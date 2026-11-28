@@ -37,6 +37,7 @@ empty `/purchase` page; when the purchase route yields nothing, the page itself 
 
 from __future__ import annotations
 
+import io
 import sys
 
 if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where requires-python is not enforced
@@ -322,4 +323,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 out whatever the console's code page: on Windows a pipe defaults to cp1252, and the
+    # first `→` or `┐` printed raised UnicodeEncodeError (measured 2026-11-29). Inside the guard
+    # because the setting is process-wide and the tests load this module by path.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

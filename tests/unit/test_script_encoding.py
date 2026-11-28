@@ -17,6 +17,9 @@ script does not control.
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -96,6 +99,17 @@ def _findings(path: Path, root: Path = ROOT) -> list[str]:
     ]
 
 
+def _main_guard_reconfigures(path: Path) -> set[str]:
+    """Which of stdout/stderr the `__main__` guard sets to UTF-8, read off the guard's own body."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.If) and "__main__" in ast.unparse(node.test):
+            body = "\n".join(ast.unparse(stmt) for stmt in node.body)
+            if "reconfigure(encoding='utf-8'" in body:
+                return {name for name in ("stdout", "stderr") if f"sys.{name}" in body}
+    return set()
+
+
 def test_there_are_scripts_to_check():
     assert len(SCRIPTS) >= 10, "the glob found almost nothing, so every test below would pass vacuously"
 
@@ -104,6 +118,34 @@ def test_there_are_scripts_to_check():
 def test_a_shipped_script_names_its_text_encoding(script: Path):
     findings = _findings(script)
     assert not findings, "\n".join(findings)
+
+
+@pytest.mark.parametrize("script", SCRIPTS, ids=IDS)
+def test_a_shipped_script_prints_utf8_whatever_the_console(script: Path):
+    """The output half. A pipe's encoding is also the locale's on Windows, so the first `→`, `┐` or
+    `Ț` a script printed raised UnicodeEncodeError outside a harness that exports
+    PYTHONIOENCODING (measured 2026-11-29). UTF-8 is what PowerShell 7 and every agent read."""
+    assert _main_guard_reconfigures(script) == {"stdout", "stderr"}, (
+        f"{script.relative_to(ROOT)}'s `if __name__ == '__main__':` must reconfigure sys.stdout and "
+        "sys.stderr to encoding='utf-8' — copy the block from any sibling script"
+    )
+
+
+def test_a_script_prints_a_character_its_console_cannot_encode():
+    """The oracle the static check stands for, on a real script and a real pipe: output encoding
+    forced to cp1252, as a Windows pipe is, and a `→` that cp1252 has no byte for. Works on any OS
+    because PYTHONIOENCODING sets the encoding the guard has to override."""
+    script = ROOT / "skills" / "repo-pitch" / "scripts" / "pitch.py"
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    ran = subprocess.run(
+        [sys.executable, str(script), "check", "Turns plans → commits ┌─┐"],
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+    assert b"UnicodeEncodeError" not in ran.stderr, ran.stderr.decode("utf-8", errors="replace")
+    assert "→".encode() in ran.stdout + ran.stderr
 
 
 def test_the_check_catches_what_it_is_for(tmp_path: Path):

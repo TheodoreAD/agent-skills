@@ -14,6 +14,7 @@ Linux controller reaches it. See references/wsl.md, step 1.
 
 import argparse
 import base64
+import io
 import os
 import subprocess
 import sys
@@ -135,4 +136,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 out whatever the console's code page: on Windows a pipe defaults to cp1252, and the
+    # first `→` or `┐` printed raised UnicodeEncodeError (measured 2026-11-29). Inside the guard
+    # because the setting is process-wide and the tests load this module by path.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

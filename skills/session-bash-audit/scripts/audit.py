@@ -16,6 +16,7 @@ no stated cost teaches nothing. Record what a new pattern found in references/re
 
 from __future__ import annotations
 
+import io
 import sys
 
 # Before any import below: `tomllib` is 3.11+, and on 3.10 the failure would otherwise be a
@@ -1871,6 +1872,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # UTF-8 out whatever the console's code page: on Windows a pipe defaults to cp1252, and the
+    # first `→` or `┐` printed raised UnicodeEncodeError (measured 2026-11-29). Inside the guard
+    # because the setting is process-wide and the tests load this module by path.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     # A cut pipe is the reader's decision, not this script's error: die on SIGPIPE (exit 141)
     # rather than print a BrokenPipeError traceback that reads as a crash. Inside the guard because
     # the disposition is process-wide and the tests load this module by path.

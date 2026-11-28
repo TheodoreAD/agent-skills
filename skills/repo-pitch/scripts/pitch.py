@@ -35,6 +35,7 @@ Exit codes: 0 clean, 1 a gate-level finding (or any finding under `--strict`), 2
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import signal
@@ -561,4 +562,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 out whatever the console's code page: on Windows a pipe defaults to cp1252, and the
+    # first `→` or `┐` printed raised UnicodeEncodeError (measured 2026-11-29). Inside the guard
+    # because the setting is process-wide and the tests load this module by path.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

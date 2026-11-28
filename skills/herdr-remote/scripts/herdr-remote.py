@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import ipaddress
 import json
 import os
@@ -1142,8 +1143,6 @@ Write-Host 'Done if icacls says: Successfully processed 1 files.'""")
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     for name, helptext in (
@@ -1201,4 +1200,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 out whatever the console's code page: on Windows a pipe defaults to cp1252, and the
+    # first `→` or `┐` printed raised UnicodeEncodeError (measured 2026-11-29). Inside the guard
+    # because the setting is process-wide and the tests load this module by path.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

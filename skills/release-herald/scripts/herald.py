@@ -196,7 +196,17 @@ def _subprocess_runner(argv: list[str]) -> tuple[int, str, str]:
     env.pop("FORCE_COLOR", None)
     env.update({"NO_COLOR": "1", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR": "0"})
     try:
-        ran = subprocess.run(argv, capture_output=True, text=True, env=env, check=False, timeout=300)
+        # UTF-8 by name: gh writes it, and the locale default is cp1252 on Windows.
+        ran = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=300,
+        )
     except FileNotFoundError as exc:
         raise HeraldError("`gh` is not installed or not on PATH; this skill needs it") from exc
     return ran.returncode, ran.stdout, ran.stderr

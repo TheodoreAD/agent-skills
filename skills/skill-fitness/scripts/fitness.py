@@ -1500,7 +1500,9 @@ def materialize_ref(ref: str, cwd: Path, into: Path) -> tuple[Path, str]:
 
 
 def _git(argv: list[str], cwd: Path) -> str | None:
-    done = subprocess.run(["git", *argv], cwd=cwd, capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        ["git", *argv], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+    )
     return done.stdout.strip() if done.returncode == 0 else None
 
 

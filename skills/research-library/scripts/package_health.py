@@ -179,7 +179,16 @@ class LiveTransport:
         if not tool:
             raise HealthError("apt-cache is not on PATH — the apt source needs a Debian or Ubuntu machine")
         env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
-        result = subprocess.run([tool, *args], capture_output=True, text=True, check=False, timeout=60, env=env)
+        result = subprocess.run(
+            [tool, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+            env=env,
+        )
         if result.returncode != 0:
             message = next((line for line in result.stderr.splitlines() if line.startswith("E:")), result.stderr)
             kind = NotFound if "No packages found" in result.stderr else HealthError
@@ -212,6 +221,10 @@ class LiveTransport:
             ["gh", "api", path],
             capture_output=True,
             text=True,
+            # gh writes UTF-8 and the locale default is cp1252 on Windows: a repo description with
+            # one emoji crashed this, measured 2026-11-27 and 2026-11-28.
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if result.returncode != 0:
@@ -244,7 +257,15 @@ def _node_version() -> str | None:
     if not node:
         return None
     try:
-        result = subprocess.run([node, "--version"], capture_output=True, text=True, check=False, timeout=10)
+        result = subprocess.run(
+            [node, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=10,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:

@@ -1360,8 +1360,13 @@ class Routing:
         return [PlanDir(where, found) for where in self.rule.read if (found := self.dir_for(where)) is not None]
 
 
-def git(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> str | None:
+def git(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
     """Run a git command, returning its stdout, or None if git failed or is unavailable.
+
+    Decoded as UTF-8 by name, with `errors="replace"`, never by the locale: on Windows the locale
+    is cp1252, so a plan, a diff or a log holding any byte cp1252 leaves undefined killed the
+    reader thread, `stdout` came back None and the `.strip()` below raised. Measured 2026-11-27..29
+    in scan and commit; `tests/unit/test_script_encoding.py` now refuses the shape in every script.
 
     [PITFALL: **this signals failure with a falsy value, and `""` is also falsy.** A successful
     command with no output and a failed one are one `if not result:` apart, which is the shape the
@@ -1381,8 +1386,10 @@ def git(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> str | 
             cwd=cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
-            timeout=15,
+            timeout=timeout,
             env=None if env is None else {**os.environ, **env},
         )
     except (OSError, subprocess.SubprocessError):
@@ -3673,15 +3680,33 @@ class ScanPlan(NamedTuple):
     unread: list[UnreadPath]
 
 
+def git_for_scan(args: list[str], root: Path) -> str:
+    """What a scan reads from git — refusing, never answering `""`, when git could not be read.
+
+    [PITFALL: **a scan that could not read reported `0 hit(s)`.** `git()` returns None on any
+    failure, and the scan used to read it as `or ""`: an empty text has no hits, so a crash, a
+    timeout or a broken repository printed the same verdict as a clean diff. Measured 2026-11-28: a
+    decode failure did exactly that in a repo whose caller chained scan and commit with `;`, and the
+    commit went in unscanned. Only an empty *success* is an empty diff.]
+    """
+    text = git(args, root, timeout=PUSH_TIMEOUT)
+    if text is None:
+        raise PlanError(
+            f"scan could not read `git {' '.join(args)}` in {root} — git failed or timed out, so nothing "
+            "was scanned. Treat this as a refusal, not as a clean result."
+        )
+    return text
+
+
 def scan_targets(root: Path, mode: str) -> ScanPlan:
     """What to scan: the tracked working tree, the staged diff, or all of history."""
     if mode == "staged":
-        return ScanPlan([ScanTarget("(staged diff)", git(["diff", "--cached"], root) or "")], [])
+        return ScanPlan([ScanTarget("(staged diff)", git_for_scan(["diff", "--cached"], root))], [])
     if mode == "history":
-        return ScanPlan([ScanTarget("(history)", git(["log", "--all", "-p"], root) or "")], [])
+        return ScanPlan([ScanTarget("(history)", git_for_scan(["log", "--all", "-p"], root))], [])
     # Tracked *and* untracked-not-ignored: a plan file written a moment ago is exactly the thing
     # being scanned for, and it is not tracked yet.
-    listed = git(["ls-files", "--cached", "--others", "--exclude-standard"], root) or ""
+    listed = git_for_scan(["ls-files", "--cached", "--others", "--exclude-standard"], root)
     targets: list[ScanTarget] = []
     unread: list[UnreadPath] = []
     for name in listed.splitlines():
@@ -7740,7 +7765,12 @@ def _push_one(store: Store, terms: list[str], args: argparse.Namespace, *, heade
     # `--cc`: plain `-p` prints no diff at all for a merge commit, so text a conflict resolution
     # introduced would be published unscanned. The combined diff shows exactly the hunks that differ
     # from every parent, which is what the merge itself added.
-    hits = list(scan_text(git(["log", *span.split(), "-p", "--cc"], root) or "", terms))
+    try:
+        outgoing = git_for_scan(["log", *span.split(), "-p", "--cc"], root)
+    except PlanError as exc:
+        print(f"REFUSED:   {exc}\n")
+        return True
+    hits = list(scan_text(outgoing, terms))
     if hits:
         for hit in hits[: args.samples]:
             print(f"  {span}:{hit.line}: [{hit.term}] {hit.text[:150]}")
@@ -7798,7 +7828,14 @@ def _run_push(command: list[str], repo: Path) -> str | None:
     """
     try:
         done = subprocess.run(
-            ["git", *command], cwd=repo, capture_output=True, text=True, check=False, timeout=PUSH_TIMEOUT
+            ["git", *command],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=PUSH_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         return f"timed out after {PUSH_TIMEOUT}s"
@@ -7889,7 +7926,16 @@ class GitRun(NamedTuple):
 
 def run_git(args: list[str], repo: Path, timeout: int = PUSH_TIMEOUT) -> GitRun:
     try:
-        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False, timeout=timeout)
+        done = subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
         return GitRun(ok=False, output=f"timed out after {timeout}s")
     except OSError as exc:

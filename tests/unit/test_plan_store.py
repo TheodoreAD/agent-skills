@@ -3479,6 +3479,43 @@ def test_a_secret_is_found_and_redacted_on_any_machine(ws, capsys):
     assert "rotate it" in out
 
 
+def test_a_staged_diff_no_code_page_can_decode_is_still_scanned(ws, capsys):
+    """Measured 2026-11-28 and 2026-11-29: on Windows the scan decoded `git diff --cached` as cp1252,
+    so a staged `┐` (UTF-8 `e2 94 90`) or `”` (`e2 80 9d`) killed the reader thread and the scan
+    died before reading a line. The bytes here also hold `0xe9` alone, which no UTF-8 decoder
+    accepts, so strict UTF-8 (Python's UTF-8 mode) would fail too. The secret on the next line is
+    what proves the diff was actually read rather than skipped."""
+    write_config(ws, 'activities = ["public", "private"]\n[ownership]\n"github.com-personal" = "own"\n')
+    shutil.rmtree(ws.projects / "client.com-bitbucket")
+    token = "AKIA" + "Q" * 16  # assembled, so this file never holds one
+    text = f"┌─┐ Ținte „ghilimele” → done\naws_access_key_id = {token}\n"
+    (ws.personal / "notes.md").write_bytes(text.encode("utf-8") + b"caf\xe9 latin-1\n")
+    subprocess.run(["git", "add", "notes.md"], cwd=ws.personal, check=True)
+
+    out = staged_hits(ws, ws.personal, capsys)
+    assert "[secret: AWS access key]" in out
+
+
+def test_a_scan_that_cannot_read_git_refuses_rather_than_reporting_clean(ws, capsys, monkeypatch):
+    """A scan used to read a failed `git` as `or ""`, and an empty text has no hits: a crash, a
+    timeout or a broken repository printed `0 hit(s)`, and a `;`-chained commit went in unscanned
+    (2026-11-28). Only an empty success is an empty diff."""
+    write_config(ws, 'activities = ["public", "private"]\n[ownership]\n"github.com-personal" = "own"\n')
+    shutil.rmtree(ws.projects / "client.com-bitbucket")
+    stage(ws.personal, "anything\n")
+    real_git = plans.git
+
+    def diff_fails(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
+        return None if args[:1] == ["diff"] else real_git(args, cwd, env, timeout)
+
+    monkeypatch.setattr(plans, "git", diff_fails)
+    capsys.readouterr()
+    assert plans.main(["scan", "--mode", "staged", "--path", str(ws.personal)]) != 0
+    captured = capsys.readouterr()
+    assert "hit(s)" not in captured.out
+    assert "nothing was scanned" in captured.err
+
+
 def test_a_new_client_repo_gets_its_own_store_and_a_folder_named_by_its_repository(ws, capsys):
     """Phase 4: each client is its own store, and a folder is named after the repository rather than
     after one machine's directories, so machines never have to agree on directory names."""
@@ -4724,6 +4761,50 @@ def test_push_refuses_when_the_outgoing_range_names_a_client(ws, capsys):
     out = capsys.readouterr().out
     assert "REFUSED" in out
     assert "cannot be taken back" in out
+
+
+def test_push_reads_an_outgoing_range_no_code_page_can_decode(ws, capsys):
+    """The push scan's own `git log -p` went through the same cp1252 decode as `scan` (2026-11-29):
+    a plan holding `┐` killed the reader, and a leak after it would have gone unread. The REFUSED
+    is what proves the line after the undecodable bytes was actually read."""
+    write_config(ws, IGNORING_THE_WORD_CLIENT)
+    plans.main(["install", "--path", str(ws.personal)])
+    store = ws.store
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=store, check=True)
+    remote = ws.home / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=store, check=True)
+    leak = store / "_unscoped" / "2026-01-01-leak.md"
+    leak.parent.mkdir(parents=True, exist_ok=True)
+    body = "---\nstatus: idea\n---\n\n# Leak\n\n┌─┐ Ținte „ghilimele”\n".encode() + b"caf\xe9\n"
+    leak.write_bytes(body + b"About the team/api work.\n")
+    subprocess.run(["git", "add", "-A"], cwd=store, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "leak"], cwd=store, check=True)
+    capsys.readouterr()
+
+    assert plans.main(["push", "--path", str(ws.personal)]) == 1
+    assert "REFUSED" in capsys.readouterr().out
+
+
+def test_a_push_whose_scan_cannot_read_git_publishes_nothing(ws, capsys, monkeypatch):
+    remote = ws.home / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    store = store_with_remote(ws, remote)
+    real_git = plans.git
+
+    def log_fails(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
+        return None if "-p" in args else real_git(args, cwd, env, timeout)
+
+    monkeypatch.setattr(plans, "git", log_fails)
+    capsys.readouterr()
+
+    assert plans.main(["push", "--path", str(ws.personal)]) == 1
+    out = capsys.readouterr().out
+    assert "nothing was scanned" in out
+    branch = git_out(store, "rev-parse", "--abbrev-ref", "HEAD")
+    published = subprocess.run(["git", "rev-parse", branch], cwd=remote, capture_output=True, check=False)
+    assert published.returncode != 0, "the remote has the branch, so the unscanned push went out"
 
 
 def test_push_scans_the_outgoing_range_and_pushes_when_it_is_clean(ws, capsys):

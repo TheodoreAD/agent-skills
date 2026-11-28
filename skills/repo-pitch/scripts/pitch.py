@@ -379,6 +379,8 @@ def github_description(repo: str) -> str | None:
             ["gh", "repo", "view", repo, "--json", "description"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except FileNotFoundError:

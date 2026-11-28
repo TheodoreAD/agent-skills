@@ -1133,6 +1133,8 @@ def instrument_commit() -> str | None:
             ["git", "-C", str(here.parent), "ls-files", "--error-unmatch", str(here)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if tracked.returncode != 0:
@@ -1141,6 +1143,8 @@ def instrument_commit() -> str | None:
             ["git", "-C", str(here.parent), "rev-parse", "--short", "HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         sha = head.stdout.strip()
@@ -1150,6 +1154,8 @@ def instrument_commit() -> str | None:
             ["git", "-C", str(here.parent), "status", "--porcelain", "--", str(here)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         return f"{sha}-dirty" if dirt.stdout.strip() else sha
@@ -1206,7 +1212,7 @@ def save_baseline(
         "models": rates_by_model(calls),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=1) + "\n")
+    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
     print(f"\nbaseline written to {path}")
 
 
@@ -1218,7 +1224,9 @@ def dump_json(calls: list[Call], path: Path) -> None:
     and nothing said so. Found 2026-09-06 by a harvest, whose adherence step is *always* a
     `--session` run — the machine-readable form was missing in precisely the mode that wanted it.
     """
-    path.write_text(json.dumps([{**c.__dict__, "tags": sorted(c.tags)} for c in calls], indent=1, default=str))
+    path.write_text(
+        json.dumps([{**c.__dict__, "tags": sorted(c.tags)} for c in calls], indent=1, default=str), encoding="utf-8"
+    )
     print(f"\nwrote {path}")
 
 

@@ -198,6 +198,29 @@ def test_two_edits_of_one_plan_merge_once_the_updated_line_is_settled(machines, 
     assert "later date, 2026-03-01" in capsys.readouterr().out
 
 
+def test_a_plan_no_code_page_can_decode_syncs_and_merges(machines, capsys):
+    """On Windows every git read here was decoded as cp1252, and `┐` is `e2 94 90` in UTF-8 — 0x90 is
+    a byte cp1252 leaves undefined (2026-11-28). The settle path reads both sides' blobs, merges them
+    and writes the result, so the characters surviving the round trip is the check."""
+    here = machines.clone_here()
+    machines.configure()
+    rel = "_unscoped/2026-01-01-seed.md"
+    body = "## One\n\n┌─┐ first\n\n## Two\n\nȚinte „ghilimele”\n\n## Three\n\nthird →\n"
+    commit(machines.there, rel, plan("Seed", body))
+    push_there(machines)
+    git(here, "pull", "-q")
+    commit(here, rel, plan("Seed", body.replace("first", "first, edited here"), updated="2026-02-01"))
+    commit(machines.there, rel, plan("Seed", body.replace("third", "third, edited there"), updated="2026-03-01"))
+    push_there(machines)
+    capsys.readouterr()
+
+    assert machines.run("sync") == 0
+    merged = (here / rel).read_text(encoding="utf-8")
+    assert "┌─┐ first, edited here" in merged
+    assert "third, edited there →" in merged
+    assert "Ținte „ghilimele”" in merged
+
+
 def test_one_name_filed_on_both_machines_keeps_both(machines, capsys):
     here = machines.clone_here()
     machines.configure()

@@ -1,0 +1,37 @@
+---
+status: idea
+updated: 2026-11-25
+source_repo: github.com-personal/hekate
+source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
+source_moment: 2026-11-08T16:40:00Z
+source_plan:
+---
+
+# Evidence for 2026-09-29-scan-has-no-outgoing-mode-for-a-repo-push.md: a file outside every repo
+
+Belongs with `2026-09-29-scan-has-no-outgoing-mode-for-a-repo-push.md` in agent-skills' `plans/`,
+which records `--list-terms` as the only way to scope a scan. A second shape of the same gap.
+
+## Context
+
+A hekate session needed to check one file before committing it into the shareable plans store: a
+verbatim transcript the user had pasted, extracted into the session's scratchpad. plan-conveyor says
+never to hand-roll the pattern. But `scan --mode tree --path <scratchpad>` exits 1 with
+`is not inside a git repository`, so there was no supported way to scan a file before it entered a
+repository.
+
+The session fell back to `rg -F -f <(plans.py scan --list-terms)`, which went wrong silently. The
+`--list-terms` output ends with a blank line and a summary line on stdout. A blank pattern matches
+every line, so the first check reported the whole file as hits. Only the size of the output gave it
+away. Filtering the blank and summary lines gave a clean result.
+
+## Evidence
+
+- The cited session around `source_moment`: the `not inside a git repository` refusal, the
+  everything-matches check, and the corrected one.
+
+## Recommended direction
+
+- `scan --path` accepting a file or directory outside any repo, scanning it as a plain tree.
+- `--list-terms` printing only terms on stdout, with the summary on stderr, so its output is safe as
+  a pattern file.

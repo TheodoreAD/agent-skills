@@ -1,0 +1,49 @@
+---
+status: idea
+updated: 2026-11-27
+source_repo: github.com-personal/hekate
+source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
+source_moment: 2026-11-27T18:49:00Z
+source_plan:
+---
+
+# session-harvest's "this repo's open plans naming a file this session changed" skips the store mirror
+
+## Context
+
+Step 5's check lists this repo's open plans that name source files this session wrote. It exists for
+the failure where a session lands what a plan designed and never touches the plan.
+
+hekate keeps every plan in the store mirror `github.com/TheodoreAD/hekate/`, not in a `plans/`
+directory. So the sweep sorted the repo's own design plan into "plans elsewhere naming a source file
+this session changed". This repo's own section printed `none`.
+
+Kind: the rule was **followed and still produced the wrong outcome**. The check ran as written,
+aimed at a repo layout this repo does not have.
+
+## Evidence
+
+The harvest sweep ran at boundary 2026-11-27T20:48:25+02:00 in hekate session
+`5f84bc91-7291-42b4-9474-846d42d45b23`. It printed:
+
+- `== this repo's open plans naming a file this session changed ==` → `none`
+- under "plans elsewhere":
+  `/home/tdumitrescu/plans/github.com/TheodoreAD/hekate/2026-11-08-hekate-framework-design.md`,
+  naming `codec.py, messages.py, settings.py, test_codec.py, test_whole_system.py`
+
+That plan was this repo's, and it was stale in exactly the way the check exists to catch.
+
+- **Status:** it read `status: idea`, though six of its pieces had been built and merged (PRs #7 to
+  #35).
+- **Date:** it read `updated: 2026-11-08`, though the session had edited it three times.
+
+`plans.py list` showed it; the harvest caught it only by reading that listing. Fixed by
+`set-status … in-progress` (store commit 9416f22).
+
+## Open questions
+
+## Recommended direction
+
+Treat the repo's store mirror as "this repo's own plans" for this check, and keep it out of the
+"plans elsewhere" check. `plans.py where` already resolves which store directory a repo routes to.
+Also flag an own plan whose `updated:` is older than this session's last write to it.

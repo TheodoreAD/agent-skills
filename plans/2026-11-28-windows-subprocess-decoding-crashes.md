@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-11-29
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
@@ -80,22 +80,90 @@ without `PYTHONUTF8`.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: which other `subprocess.run(text=True)` / `check_output` /
-`universal_newlines` calls without `encoding=` share the bug, in these two scripts and across every
-other skill's `scripts/`. A grep answers it. The fix should cover all of them, not only the four
-call sites seen to crash.]
+Which other calls share the bug was answered by a gate rather than a grep, 2026-11-29: 14 text-mode
+subprocess calls and 2 `write_text` calls without an encoding, across 8 of the 16 shipped scripts.
+All of them were fixed, not only the four call sites seen to crash.
 
-[UNVERIFIED: whether `push`'s outgoing-commit scan and `sync`'s merge read hit the same decode. They
-go through the same `git()` helper, so very likely, but neither has been seen to crash.]
+Push and sync were unverified when filed. Both now have tests with non-cp1252 content, below.
 
-## Recommended direction
+## Design
 
-- Pass `encoding="utf-8", errors="replace"` on every subprocess call whose output is parsed, or read
-  bytes and decode explicitly, in both scripts and in any other skill script the grep finds. For
-  `git log -p` over binary diffs, `errors="replace"` matters, and so does choosing between
-  `--no-binary` and `--text`.
-- In `plans.py`'s `git()`, treat a `None` stdout as a failure that shows git's stderr, never as an
-  empty result. This holds above all for `scan`, per the pitfall above.
-- Add tests that pin it under a cp1252 locale, or with `PYTHONUTF8=0` forced: a staged diff with
-  non-ASCII text, a plan whose `HEAD` blob is non-ASCII, and `gh` output containing non-ASCII (a
-  repo description with an emoji, say).
+The user asked for a more serious fix than patching call sites (2026-11-29: "the utf8 problem on
+windows needs some more serious fix, even with powershell 7 around it seems to hit us"). The bug has
+two halves, and PowerShell 7 can fix neither, because Python takes both from the Windows ANSI code
+page rather than from the shell:
+
+- **Input.** `locale.getpreferredencoding()` is cp1252, and it is the default for a text-mode
+  subprocess and for `open()` without an encoding.
+- **Output.** A pipe's stdout and stderr are cp1252 too, unless the harness exports
+  `PYTHONIOENCODING` (Claude Code here sets `utf-8:surrogateescape`, which is why this session's own
+  output looked fine). Probed 2026-11-29 with that variable removed: `print('→')` raised
+  `UnicodeEncodeError`, and `package_health.py` printed every `—` as `�`, since PowerShell 7 reads
+  the pipe as UTF-8.
+
+### 1. Every text decode and encode names UTF-8
+
+Every text-mode subprocess call passes `encoding="utf-8", errors="replace"`, and every file open
+names `encoding=`. `tests/unit/test_script_encoding.py` refuses the shape in all
+`skills/*/scripts/*.py`, so the next script cannot reintroduce it.
+
+[DECISION: explicit per call, enforced by an AST gate, rather than Python's UTF-8 mode
+(`PYTHONUTF8=1`, or re-executing under `-X utf8`). UTF-8 mode changes the default encoding but keeps
+`errors="strict"`, so a diff of a file that is not valid UTF-8 still raises; the tests stage `0xe9`
+alone to prove it. Re-executing would also double every script's start-up, and on Windows `os.execv`
+returns to the shell before the child finishes. The gate gives the same coverage, with no cost at
+run time.]
+
+### 2. A scan that could not read git refuses
+
+`plans.py`'s new `git_for_scan` raises instead of returning `""` when git fails or times out. It is
+used by `scan` in all three modes and by the push scan, which prints `REFUSED` and publishes
+nothing. The scan's timeout rises from 15s to `PUSH_TIMEOUT` (120s), because a `--mode history` scan
+of a large repo timing out would otherwise go from "silently clean" to "refused" too often.
+
+### 3. Every script prints UTF-8
+
+Each script's `if __name__ == "__main__":` guard reconfigures `sys.stdout` and `sys.stderr` to
+`encoding="utf-8", errors="replace"`, the same placement as the existing SIGPIPE disposition.
+`herdr-remote.py`'s stdout-only version inside `main()` gave way to the shared block. The gate
+requires both streams in every guard, and a behavioural test runs `pitch.py` with
+`PYTHONIOENCODING=cp1252` and a `→` in its input. That works on any OS, so CI checks it too.
+
+[DEFERRED: a machine-wide `PYTHONUTF8=1` on Windows, set in win-configs, as a backstop for Python
+outside this repo, such as other repos' own `tasks/`. ataraxia fixed its `tasks/quality.py` by hand
+on 2026-11-28. That belongs in win-configs, and is filed there rather than done from here.]
+
+## Files touched
+
+- `skills/plan-conveyor/scripts/plans.py`: `git()`, `_run_push`, `run_git`, `git_for_scan`,
+  `scan_targets`, `_push_one`, and the main guard.
+- `skills/research-library/scripts/package_health.py` and `library.py`,
+  `skills/session-harvest/scripts/harvest.py`, `skills/session-bash-audit/scripts/audit.py`,
+  `skills/skill-fitness/scripts/fitness.py`, `skills/release-herald/scripts/herald.py` and
+  `skills/repo-pitch/scripts/pitch.py`: subprocess and file encodings.
+- The main guard of all 16 shipped scripts.
+- `tests/unit/test_script_encoding.py` (new), plus cases in `tests/unit/test_plan_store.py` and
+  `tests/unit/test_plan_sync.py`.
+
+## Verification
+
+Run on Windows 11, Python 3.11, with `PYTHONUTF8` unset, so the locale was cp1252:
+
+- `test_a_staged_diff_no_code_page_can_decode_is_still_scanned` passes. With the two encoding lines
+  removed from `git()` it fails with the original `UnicodeDecodeError ... byte 0x90`.
+- `test_a_scan_that_cannot_read_git_refuses_rather_than_reporting_clean` and
+  `test_a_push_whose_scan_cannot_read_git_publishes_nothing` pass.
+- `test_push_reads_an_outgoing_range_no_code_page_can_decode` and
+  `test_a_plan_no_code_page_can_decode_syncs_and_merges` pass.
+- `test_a_script_prints_a_character_its_console_cannot_encode` passes. The `HEAD` copy of `pitch.py`
+  crashes on the same input with `UnicodeEncodeError: ... '→'`.
+- Original repros, run for real with both `PYTHONUTF8` and `PYTHONIOENCODING` removed:
+  - `package_health.py pypi pytest-xdist` completed.
+  - `plans.py scan --mode history` over this repo and over the plans store completed with 0 hits.
+- The `plans.py commit` repro (a plan with `┌──┐` in its `HEAD` blob) was not rerun. It reads
+  through `git_show` and `git()`, which the staged-diff test covers.
+- `uv run inv quality.precommit` passes.
+
+[UNVERIFIED: the original repros, rerun in ataraxia and nexus, where they happened, after
+`skills update -g` installs this: `scan --mode history` over ataraxia's PNG history, `commit` of a
+plan with `┌──┐` in its `HEAD` blob, and `scan --mode staged` over nexus's diacritics fixture.]

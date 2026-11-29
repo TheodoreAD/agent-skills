@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-25
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/hekate
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-08T16:40:00Z
@@ -35,3 +35,18 @@ away. Filtering the blank and summary lines gave a clean result.
 - `scan --path` accepting a file or directory outside any repo, scanning it as a plain tree.
 - `--list-terms` printing only terms on stdout, with the summary on stderr, so its output is safe as
   a pattern file.
+
+## Done 2026-11-29
+
+- **Scanning outside a repository:** `scan --path` accepts a file or a directory outside every
+  repository and reads it as a plain tree (`plain_targets`). `--mode staged` or `--mode history`
+  there refuses with "has no staged to scan", since only git has those.
+- **Clean `--list-terms` output:** only the terms go to stdout, and the count goes to stderr.
+- **Docs:** plan-conveyor's SKILL.md describes both.
+
+Verified by `test_scan_reads_a_file_outside_every_repository` (file, directory and the staged
+refusal) and `test_list_terms_prints_only_terms_on_stdout`. The original repro in the hekate session
+is not rerun, since that repo is on the Linux machine. The fix itself is not specific to that repo.
+
+[UNVERIFIED: the original repro, scanning a scratchpad transcript from a session on the Linux
+machine, after `skills update -g` there.]

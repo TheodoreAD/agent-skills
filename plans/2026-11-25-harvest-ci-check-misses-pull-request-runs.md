@@ -14,7 +14,7 @@ source_plan:
 `harvest.py sweep` printed, for the hekate repo:
 
 ```text
-== CI /home/tdumitrescu/projects/github.com-personal/hekate ==
+== CI /home/me/projects/github.com-personal/hekate ==
   no runs since this session began
 ```
 

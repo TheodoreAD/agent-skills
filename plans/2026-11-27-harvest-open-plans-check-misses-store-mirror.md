@@ -28,8 +28,8 @@ The harvest sweep ran at boundary 2026-11-27T20:48:25+02:00 in hekate session
 
 - `== this repo's open plans naming a file this session changed ==` → `none`
 - under "plans elsewhere":
-  `/home/tdumitrescu/plans/github.com/TheodoreAD/hekate/2026-11-08-hekate-framework-design.md`,
-  naming `codec.py, messages.py, settings.py, test_codec.py, test_whole_system.py`
+  `/home/me/plans/github.com/TheodoreAD/hekate/2026-11-08-hekate-framework-design.md`, naming
+  `codec.py, messages.py, settings.py, test_codec.py, test_whole_system.py`
 
 That plan was this repo's, and it was stale in exactly the way the check exists to catch.
 

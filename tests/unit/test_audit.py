@@ -928,7 +928,7 @@ def test_a_commit_named_inside_a_search_pattern_is_not_a_commit():
     an `rg` over a transcript whose pattern quotes the very shape being counted."""
     searching = (
         'rg -n -o \'"timestamp":"[^"]+"|git commit -m "contributing: the deps|"type":"tool_result"\' '
-        "/home/tdumitrescu/.claude/projects/-home-x/cabd6f16.jsonl"
+        "/home/me/.claude/projects/-home-x/cabd6f16.jsonl"
     )
     assert "cut-message" not in _call(searching).tags
 

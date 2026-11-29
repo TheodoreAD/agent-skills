@@ -18,9 +18,9 @@ miss there is irreversible.
 
 **The harvest found this by accident.** `sweep` reported everything clean: nothing unpushed, CI
 green, stores clean. `claims` reported 0 masked exits. The only trace was one `git-C-mutating`
-sample line in `audit.py`'s output, `git -C /home/tdumitrescu/plans push`. Reading it prompted the
-question "did a scan run before that?", and from there the question widened to the repo. Nothing in
-the procedure asks it.
+sample line in `audit.py`'s output, `git -C /home/me/plans push`. Reading it prompted the question
+"did a scan run before that?", and from there the question widened to the repo. Nothing in the
+procedure asks it.
 
 ## Evidence
 

@@ -176,8 +176,6 @@ Run on Windows 11, Python 3.11, with `PYTHONUTF8` unset, so the locale was cp125
 - Original repros, run for real with both `PYTHONUTF8` and `PYTHONIOENCODING` removed:
   - `package_health.py pypi pytest-xdist` completed.
   - `plans.py scan --mode history` over this repo and over the plans store completed with 0 hits.
-- The `plans.py commit` repro (a plan with `┌──┐` in its `HEAD` blob) was not rerun. It reads
-  through `git_show` and `git()`, which the staged-diff test covers.
 - `uv run inv quality.precommit` passes.
 
 The original repros, rerun 2026-11-29 in the repos where they happened, after
@@ -195,3 +193,25 @@ unset:
   The installed copy returned the blob, and the pre-fix copy (`7d3f552`) reproduced the original
   crash exactly: `UnicodeDecodeError ... byte 0x90`, then
   `'NoneType' object has no attribute 'strip'`.
+
+## Migrated to
+
+- **The rule and why UTF-8 mode is not enough**: the module docstring of
+  `tests/unit/test_script_encoding.py`, which is the gate that enforces it. The rejected
+  alternatives (`PYTHONUTF8=1`, re-executing under `-X utf8`) are also in the `Rejected:` trailer of
+  commit `b1b169e`.
+- **The PITFALL that a crashed scan must never read as clean**: the docstring of `git_for_scan` in
+  `skills/plan-conveyor/scripts/plans.py`.
+- **Why `git()` names its encoding**: the docstring of `git()` in the same file.
+- **The output half and why the main guard reconfigures both streams**: the comment in every shipped
+  script's `__main__` guard, and the body of commit `da99530`.
+- **Per-call-site evidence** (the bytes, sessions and repos): the docstrings of the regression tests
+  in `tests/unit/test_plan_store.py`, `tests/unit/test_plan_sync.py` and
+  `tests/unit/test_script_encoding.py`, and the bodies of commits `b1b169e`, `da99530` and
+  `5c8467c`.
+- **The machine-wide backstop**: filed for win-configs as
+  `2026-11-29-python-utf8-mode-machine-wide.md`.
+
+Deliberately not migrated: the transcript ids and the merged-away filenames. They are provenance for
+this file only, and `plans.py archive --file 2026-11-28-windows-subprocess-decoding-crashes.md`
+reads them back.

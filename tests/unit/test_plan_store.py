@@ -346,6 +346,18 @@ def test_move_relocates_and_stamps_the_repo_field(ws, capsys):
     assert plans.parse_frontmatter(moved.read_text(encoding="utf-8"))["repo"] == "example.com/x/api"
 
 
+def test_moving_a_plan_to_where_it_already_is_reports_a_no_op(ws, capsys):
+    """The plan is its own destination, so an exists() check placed first refused it as a clash."""
+    write_config(ws, '[repos]\n"client.com-bitbucket/team/api" = { mode = "both", write = "store" }\n')
+    source = ws.client / "plans" / "2026-01-01-old.md"
+    source.parent.mkdir()
+    text = "---\nstatus: idea\nupdated: 2026-01-02\n---\n\n## Context\n"
+    source.write_text(text, encoding="utf-8")
+    assert plans.main(["move", "2026-01-01-old.md", "--to", "repo", "--path", str(ws.client)]) == 0
+    assert "unchanged:" in capsys.readouterr().out
+    assert source.read_text(encoding="utf-8") == text
+
+
 def test_moving_back_to_the_repo_drops_the_repo_field(ws, capsys):
     """The round trip, which is the path no single command performs.
 

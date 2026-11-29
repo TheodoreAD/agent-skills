@@ -5603,11 +5603,13 @@ def cmd_move(args: argparse.Namespace, ws: Workspace) -> int:
     if target is None:
         raise PlanError(f"this repo has no {args.to!r} directory: {routing.reason or 'not resolvable'}")
     destination = target / plan.path.name
-    if destination.exists():
-        raise PlanError(f"{destination} already exists")
+    # The no-op check comes first: a plan already in the target *is* its destination, so the
+    # exists() refusal below would otherwise fire on it and report a no-op as an error.
     if plan.path.parent.resolve() == target.resolve():
         print(f"unchanged: {plan.path} is already in {args.to}")
         return 0
+    if destination.exists():
+        raise PlanError(f"{destination} already exists")
 
     text = plan.path.read_text(encoding="utf-8")
     if args.to == "store":

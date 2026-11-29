@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-27
+status: blocked on repo-tasks shipping pytest-xdist in the gate (filed there 2026-11-29)
+updated: 2026-11-29
 ---
 
 # Test suite runtime on Windows
@@ -21,13 +21,27 @@ on that machine. Each is from a single run, all of them local:
 
 ## Open questions
 
-[NEEDS CLARIFICATION: where the time goes. The candidates are process start-up on Windows (`git`
-subprocesses per test), filesystem cost under `%TEMP%` (Defender scanning new files), and fixtures
-rebuilding repositories that could be shared. Measure with `pytest --durations=30` before choosing a
-fix.]
+Measured 2026-11-29, on 20 logical cores, all local:
 
-[NEEDS CLARIFICATION: whether CI's Windows leg shows the same per-test cost, and how this machine
-compares with the Linux one for the same suite.]
+- **Where the time goes: git process start-up, spread evenly.** `--durations=40` shows no outlier.
+  The slowest 40 tests are 2.7–5.9 s each, all plan-store and plan-sync tests driving `plans.py` end
+  to end against real repositories, at 35–140 git subprocesses per test. One git call costs about 30
+  ms from Python here, while git's own trace puts the work at 1.3 ms. So the cost is starting the
+  process, not the work. PowerShell's own pipeline adds more on top, which made an early probe read
+  151 ms.
+- **Fixtures:** repository-building was not the lever. Most calls come from `plans.py` itself.
+- **A memo of read-only git answers inside `plans.py` was built and reverted.** It cut 15–25% of
+  calls per real invocation (`doctor` 38 → 29, `list` 20 → 16) and 8% of suite time, too little for
+  a cache that could serve a stale answer.
+- **Parallelism is the lever:** `uv run --with pytest-xdist pytest -n auto` passes all 1571 tests in
+  94 s, against 390–530 s serially. About 5×, and every test passes in parallel.
+
+The CI-versus-Linux comparison is not needed to choose the fix, so it was not made.
+
+Enabling xdist is repo-tasks' decision, because the gate's pytest invocation and the canonical
+`pytest.ini` both come from there, and `configs.pull` overwrites the local copy. Filed for
+repo-tasks 2026-11-29 as `2026-11-29-pytest-xdist-for-a-consumer-with-a-slow-gate.md`, which is also
+the consumer evidence its `contributing/test-tiers.md` said it was waiting for.
 
 ## Recommended direction
 

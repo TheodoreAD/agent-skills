@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-08
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 31253bba-1d3a-497b-a728-4ee3002b5a97.jsonl
 source_moment: 2026-11-08T15:46:00Z
@@ -37,10 +37,20 @@ one of those steps was a judgement call nothing prompted.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: skip an uncommitted filing entirely (report it as "not offered: uncommitted,
-its author may still be writing it"), or offer it with a warning and let `--apply` take it only with
-a flag? Skipping is simpler and matches `links fix`; the cost is a filing whose author crashed
-before committing, which `pending` or `doctor` could surface instead.]
+Decided by the user 2026-11-29, on the recommendation: **skip it.** That matches `links fix`. A
+filing whose author crashed before committing still shows in `pending`.
+
+## Done 2026-11-29
+
+`split_still_being_written` in `scripts/plans.py` reads one
+`git status --porcelain --untracked-files=all` over the store mirror. Any filing it lists as
+untracked or modified is left out of the report and of `--apply`, and is printed under "not offered:
+uncommitted in the store". `--json` carries it as `not_offered_uncommitted`. SKILL.md says so beside
+the absorb rules. Verified by `test_absorb_holds_back_a_filing_its_author_has_not_committed`: an
+uncommitted filing is held and stays put, and once committed the next `--apply` absorbs it.
+
+[UNVERIFIED: the original two-session race on the Linux machine. The test reproduces its shape: an
+uncommitted skeleton in a real git store.]
 
 ## Recommended direction
 

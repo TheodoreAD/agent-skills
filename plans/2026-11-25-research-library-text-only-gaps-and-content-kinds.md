@@ -71,10 +71,11 @@ ways.
 1. **Done (297fe77, 8811cab).** Was: no silent full checkout; retry with long paths, otherwise stop;
    re-clone CDDA-Tilesets and measure. Long paths are now on for every clone, the fallback is kept
    and reported (see above), and CDDA-Tilesets is 71 MB.
-2. **Extend the exclusions** with the leaked formats: `.ktx2`, `.ktx`, `.dds`, `.blend`, `.blend1`,
-   `.ogv`, `.egg.pz`, `.pcx`, `.lbm`, `.wv`, `.xwd`, `.glb`, `.mobileprovision`, `.rgs`, `.dxt1`.
-   Optionally scan the tree after a clone with the NUL-byte test and report anything the list
-   missed, the same test `size --ungreppable` already uses.
+2. **Done 2026-11-29: the exclusions now carry the leaked formats** (`.ktx2`, `.ktx`, `.dds`,
+   `.dxt1`, `.blend`, `.blend1`, `.glb`, `.ogv`, `.pz` for `.egg.pz`, `.pcx`, `.lbm`, `.wv`, `.xwd`,
+   `.rgs`, `.mobileprovision`), with `.xp` deliberately kept, pinned by a test. A per-clone NUL-byte
+   scan was not added: `size --ungreppable` already measures what any list misses, on demand, and a
+   scan on every `add` would read every file of every clone to report a tail.
 3. **A `library.py page <url>` command**: fetch, extract text, write provenance, as a new `article`
    kind. Most research is single articles and blog posts, which fit `site-mirror` poorly, and the
    extraction step is deterministic, so by the skill's own rule it belongs in the script.

@@ -169,3 +169,15 @@ Verified by six tests in `tests/unit/test_library.py` (`test_page_*`), and by re
 throwaway store: the Unicode HOWTO (723 lines of text, starting at `# Unicode HOWTO`) and
 `en.wikipedia.org/w/index.php?title=Roguelike&action=raw` (kept as wikitext). `check --strict`
 passed on both.
+
+## Migrated to
+
+- **How and when to use it**: SKILL.md's paragraph "One web page … is `library.py page <url>`",
+  which also carries the User-Agent rule from this plan's PITFALL.
+- **Why one URL per call**: `cmd_page`'s docstring in `scripts/library.py`, and a `Rejected:`
+  trailer on commit `8d85720`, which also records why there is no `article` kind.
+- **Why the text extraction skips by role and counts only its own tag**: `_PageText`'s docstring and
+  `_PAGE_SKIP_ROLES`' comment.
+
+Deliberately not migrated: the subagent's script, kept verbatim above. The command replaces it, and
+`plans.py archive --show 2026-11-29-research-library-page-mirroring.md` reads it back.

@@ -927,6 +927,53 @@ def test_scan_history_finds_what_the_working_tree_no_longer_shows(ws, capsys):
     assert "client.com-bitbucket" in capsys.readouterr().out
 
 
+def _published(ws: Workspace, tmp_path: Path) -> None:
+    """Give the personal repo a real upstream and push what it has, so later commits are outgoing."""
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    subprocess.run(["git", "remote", "set-url", "origin", str(bare)], cwd=ws.personal, check=True)
+    subprocess.run(["git", "push", "-q", "-u", "origin", "HEAD"], cwd=ws.personal, check=True)
+
+
+def test_scan_outgoing_reads_only_what_a_push_would_publish(ws, tmp_path, capsys):
+    """Decided 2026-11-29: one scan per push is the gate. `history` cannot be that gate on a repo with
+    an old, already-owned hit, because it fails on every run and says nothing about the new commits —
+    55 such hits buried a session's own 14 commits on 2026-09-28."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "old.md", "client.com-bitbucket, published long ago\n")
+    _published(ws, tmp_path)
+
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 0
+    assert "nothing — this branch is level with its upstream" in capsys.readouterr().out
+    assert plans.main(["scan", "--mode", "history", "--path", str(ws.personal)]) == 1
+    capsys.readouterr()
+
+    commit(ws.personal, "new.md", "nothing sensitive here\n")
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 0
+    assert "(outgoing: 1 commit(s)" not in capsys.readouterr().out  # labels print only beside hits
+
+    commit(ws.personal, "leak.md", "we mirror client.com-bitbucket/team/api here\n")
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 1
+    out = capsys.readouterr().out
+    assert "(outgoing: 2 commit(s)" in out
+    assert "1 hit(s) over outgoing" in out
+
+
+def test_scan_history_range_reads_only_those_commits(ws, capsys):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "old.md", "client.com-bitbucket, from before the session\n")
+    first = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ws.personal, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    commit(ws.personal, "new.md", "nothing sensitive here\n")
+
+    assert plans.main(["scan", "--mode", "history", "--range", f"{first}..HEAD", "--path", str(ws.personal)]) == 0
+    assert plans.main(["scan", "--mode", "history", "--path", str(ws.personal)]) == 1
+    capsys.readouterr()
+    assert plans.main(["scan", "--range", "a..b", "--path", str(ws.personal)]) != 0
+    assert "--range narrows --mode history" in capsys.readouterr().err
+
+
 def test_scan_says_when_a_nested_checkout_was_not_read(ws, capsys):
     # A linked worktree under `.claude/worktrees/` is ONE entry to `ls-files --others`, never its
     # files. Measured 2026-09-04: reading it raises IsADirectoryError, an OSError, which the skip

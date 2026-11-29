@@ -3766,11 +3766,28 @@ def plain_targets(path: Path) -> ScanPlan:
     return ScanPlan(targets, unread)
 
 
-def scan_targets(root: Path, mode: str) -> ScanPlan:
-    """What to scan: the tracked working tree, the staged diff, or all of history."""
+def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPlan:
+    """What to scan: the tracked working tree, the staged diff, what a push would publish, all of
+    history, or one range of it.
+
+    `outgoing` is the per-push gate, the one scan sessions actually run (decided 2026-11-29). It reads
+    exactly `outgoing_range`, the range `push` already scans for a store, so a repo with old,
+    already-owned hits in its history can still be checked for what is new. `--range` narrows
+    `history` for a harvest's retroactive "this session's commits" check, which starts at the
+    session's first commit rather than at the upstream.
+    """
     if mode == "staged":
         return ScanPlan([ScanTarget("(staged diff)", git_for_scan(["diff", "--cached"], root))], [])
+    if mode == "outgoing":
+        outgoing = outgoing_range(root)
+        if outgoing is None:
+            return ScanPlan([], [])
+        span, count, _ = outgoing
+        label = f"(outgoing: {count} commit(s), {span})"
+        return ScanPlan([ScanTarget(label, git_for_scan(["log", "-p", span], root))], [])
     if mode == "history":
+        if rev_range:
+            return ScanPlan([ScanTarget(f"({rev_range})", git_for_scan(["log", "-p", rev_range], root))], [])
         return ScanPlan([ScanTarget("(history)", git_for_scan(["log", "--all", "-p"], root))], [])
     # Tracked *and* untracked-not-ignored: a plan file written a moment ago is exactly the thing
     # being scanned for, and it is not tracked yet.
@@ -9072,19 +9089,16 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     root = repo_root_of(args.path)
     if root is None and args.mode != "tree":
         raise PlanError(f"{args.path} is not inside a git repository, so it has no {args.mode} to scan")
-    destination = destination_root(cfg, root) if root is not None else None
-    if destination is not None and cfg.activity_of(destination) == CONTRACTOR:
-        terms = private_terms(cfg, ws.repos, destination)
-        print(f"compartment: {destination} — its own names and terms may appear here, no other root's may")
-    if not terms:
-        # Onboarded (checked above), so this is the user's answer rather than a gap: every root on
-        # the machine is open and no extra name was given. Secrets are still scanned for below.
-        print("terms:   none — onboarding classified every root here as open and listed no private names;")
-        print("         scanning for secrets only")
+    if args.range and args.mode != "history":
+        raise PlanError("--range narrows --mode history; for what a push would publish, use --mode outgoing")
+    terms = _scan_terms(ws, root, terms)
 
     tally: Counter[str] = Counter()
     hits = 0
-    plan = scan_targets(root, args.mode) if root is not None else plain_targets(args.path)
+    plan = scan_targets(root, args.mode, args.range) if root is not None else plain_targets(args.path)
+    if args.mode == "outgoing" and not plan.targets:
+        # Said rather than implied: "0 hits" alone reads the same as a scan of commits that were clean.
+        print("outgoing: nothing — this branch is level with its upstream, so a push publishes nothing")
     for target in plan.targets:
         for hit in scan_text(target.text, terms):
             if hits < args.samples:
@@ -9102,6 +9116,21 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     report_unread(plan.unread, args.mode, args.samples)
     _scan_advice(tally)
     return 1 if hits else 0
+
+
+def _scan_terms(ws: Workspace, root: Path | None, terms: list[str]) -> list[str]:
+    """The terms this scan matches: a contractor root's compartment narrows them, and none is said."""
+    cfg = ws.config
+    destination = destination_root(cfg, root) if root is not None else None
+    if destination is not None and cfg.activity_of(destination) == CONTRACTOR:
+        terms = private_terms(cfg, ws.repos, destination)
+        print(f"compartment: {destination} — its own names and terms may appear here, no other root's may")
+    if not terms:
+        # Onboarded (checked by the caller), so this is the user's answer rather than a gap: every
+        # root on the machine is open and no extra name was given. Secrets are still scanned for.
+        print("terms:   none — onboarding classified every root here as open and listed no private names;")
+        print("         scanning for secrets only")
+    return terms
 
 
 def _scan_advice(tally: Counter[str]) -> None:
@@ -10842,8 +10871,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan = add("scan", "fail if a private name reaches a repo you publish")
     scan.add_argument(
-        "--mode", choices=("tree", "staged", "history"), default="tree", help="what to scan (default: tree)"
+        "--mode",
+        choices=("tree", "staged", "outgoing", "history"),
+        default="tree",
+        help="what to scan: the working tree, the staged diff, what a push would publish, or all of history "
+        "(default: tree)",
     )
+    scan.add_argument("--range", metavar="A..B", help="with --mode history, only these commits (a session's own, say)")
     scan.add_argument("--samples", type=int, default=40, help="how many hit lines to print (default: 40)")
     scan.add_argument("--list-terms", action="store_true", help="print the derived terms and stop")
     scan.set_defaults(func=cmd_scan)

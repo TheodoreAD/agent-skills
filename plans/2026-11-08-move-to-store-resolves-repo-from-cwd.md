@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-08
+status: landed
+updated: 2026-11-29
 ---
 
 # `move --to store` resolves the repo from cwd, not from the file
@@ -26,12 +26,8 @@ hand.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: should `move` derive the repo from the file's own location when the file is
-inside a repo's `plans/` and `--path` was not given, or refuse when the two disagree? Refusing is
-the least surprising; deriving is the more convenient.]
-
-[NEEDS CLARIFICATION: should `graduate` rewrite an existing `repo:` line to the destination's
-identity, rather than only stamping one where none exists?]
+Decided by the user 2026-11-29, on the recommendations: **`move` refuses** when the two disagree,
+and **`graduate` rewrites** an existing `repo:` line to the destination's identity.
 
 ## Recommended direction
 
@@ -39,3 +35,21 @@ identity, rather than only stamping one where none exists?]
   `move` refuses and names both, rather than silently using `--path`.
 - `graduate` overwrites `repo:` with the destination's identity whenever it routes to the store.
 - A regression test for each, from a cwd in one repo acting on a file in another.
+
+## Done 2026-11-29
+
+- **`cmd_move`:** when the plan sits in a repo's `plans/` and that repo is not the one `--path`
+  resolves to, it raises "belongs to <repo>, but --path resolves to <other>" and names the `--path`
+  to use. A store mirror is a git repository too, so only a `plans/` directory is compared.
+- **`cmd_graduate`:** when it routes into the store, it always writes `repo:` through
+  `with_repo_field`, which replaces any existing line.
+
+Verified by `test_move_refuses_a_file_in_a_different_repo_than_path_names` and
+`test_graduate_rewrites_a_wrong_repo_line_to_the_destination`, plus the existing move and graduate
+tests.
+
+## Migrated to
+
+- **Why `move` refuses**: the docstring of `_refuse_another_repos_plan` in `scripts/plans.py`.
+- **Why `graduate` rewrites `repo:`**: the comment in `cmd_graduate`.
+- **The two regressions**: the tests named above.

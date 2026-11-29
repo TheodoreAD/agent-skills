@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-25
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/hekate
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-25T11:35:00Z
@@ -44,9 +44,10 @@ machine every repo is store-routed.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: how to tell a filing from a native plan without new frontmatter. A store plan
-carrying `source_repo` that differs from its own repo is the natural marker: `new --for` writes it,
-and a native plan never has one.]
+Answered 2026-11-29 the way the question proposed: a store plan whose `source_repo` names a repo
+other than this one. `new --for` writes it, and a native plan never has one. For "not yet touched",
+the store's history settles it with no state to keep: only the filing commit has touched the plan,
+or no commit has.
 
 ## Recommended direction
 
@@ -54,3 +55,19 @@ and a native plan never has one.]
   that this repo's history has not yet touched, as "filed for this repo", with the same one-question
   prompt as an absorption.
 - Or have `list` mark those rows, so they stand out from the repo's own ideas.
+
+## Done 2026-11-29
+
+The first option. In a store-routed repo, `plans.py absorb` prints "N plan(s) filed for <repo> by
+another repo's session, unread here", naming each plan's `source_repo`. `--json` carries them as
+`filed_unread`. The first committed edit to a plan stops it being reported. `list` is unchanged:
+`absorb` is the once-per-session call, so it is where an arrival is seen. plan-conveyor's SKILL.md
+says so.
+
+Verified by `test_absorb_announces_a_filing_for_a_store_routed_repo_until_it_is_touched`. It files
+for a store-routed client repo, gets it announced while a native plan beside it is not, then commits
+an edit and gets silence.
+
+[UNVERIFIED: the original repro, `absorb` in the store-routed repo on the Linux machine after
+`skills update -g` there. Its filing was already folded in and retired, so the check is that a fresh
+filing is announced.]

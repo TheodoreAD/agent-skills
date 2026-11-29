@@ -70,6 +70,33 @@ def _no_real_transcripts(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------
+# skills synced from claude.ai
+
+
+def test_a_synced_skill_is_loaded_under_the_name_the_harness_lists_it_by(tmp_path):
+    """`synced/<account id>/<name>/SKILL.md` sits two levels below a scope's own skills, and the
+    harness lists it as `anthropic-skills:<name>` though its frontmatter says `<name>`. Loaded under
+    the bare name, or not at all, it is missing from inventory, overlap and the budget, and its
+    `skillUsage` priority never attaches to it."""
+    skill(tmp_path, "skill-authoring", "Use when writing a new skill or editing a skill description.")
+    skill(tmp_path / "synced" / "0000-account", "skill-creator", "Use when creating a new skill or editing a skill.")
+
+    skills = fitness.load_skills([tmp_path])
+    names = [s.name for s in skills]
+    assert "anthropic-skills:skill-creator" in names
+    assert "skill-creator" not in names
+
+    pairs, _ = fitness.overlap_pairs(skills)
+    assert {(p["a"], p["b"]) for p in pairs} == {("anthropic-skills:skill-creator", "skill-authoring")}
+
+    # The budget greedy pass reads priority by name, so the usage key has to match the loaded one.
+    synced = next(s for s in skills if s.name.startswith("anthropic-skills:"))
+    tight = sum(s.name_only_chars for s in skills) + 1 + (synced.entry_chars - synced.name_only_chars)
+    listing = fitness.simulate_listing(skills, {"anthropic-skills:skill-creator": 5.0}, tight)
+    assert listing["demoted"] == ["skill-authoring"]
+
+
+# --------------------------------------------------------------------------------------------
 # report is installer-side only
 
 

@@ -117,6 +117,12 @@ copies instead of the files being edited. `--root <dir>` (repeatable) replaces t
 it to score a corpus you do not have installed. `budget` also takes `--context-window <tokens>`,
 explained below.
 
+Each directory is read for `<name>/SKILL.md` and also for `synced/<id>/<name>/SKILL.md`, where
+Claude Code keeps the skills it syncs from a claude.ai account. Those are reported as
+`anthropic-skills:<name>`, the name the harness lists them by and keys their usage under, though
+their own frontmatter carries the bare name. Before 2026-11-29 all thirteen on the Windows machine
+were invisible, and their listing cost was charged to the entries the budget treats as undemotable.
+
 ## Reading the output
 
 **`budget` is ordered by who loses their description first, and that order is the finding.** Claude

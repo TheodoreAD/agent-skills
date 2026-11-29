@@ -205,6 +205,23 @@ class Skill:
         return (coded | plain) - STOP
 
 
+# Claude Code's account sync from claude.ai writes skills two levels deeper than a scope's own
+# `<name>/SKILL.md`, as `synced/<account id>/<name>/SKILL.md`, and lists them under a namespace the
+# files never spell: frontmatter says `docs`, while the listing and `~/.claude.json`'s `skillUsage`
+# both say `anthropic-skills:docs`. Read off both on 2026-11-29 (Windows, 13 synced skills). Without
+# this the 13 were invisible to every subcommand, and their ~9,500 listing characters were charged to
+# the "cannot see" bucket that the budget simulation never demotes.
+SYNCED_DIR = "synced"
+SYNCED_NAMESPACE = "anthropic-skills:"
+
+
+def skill_files(root: Path) -> list[tuple[Path, str]]:
+    """Each `SKILL.md` under a scope, with the prefix the harness lists it under."""
+    own = [(md, "") for md in sorted(root.glob("*/SKILL.md"))]
+    synced = [(md, SYNCED_NAMESPACE) for md in sorted(root.glob(f"{SYNCED_DIR}/*/*/SKILL.md"))]
+    return own + synced
+
+
 def load_skills(roots: list[Path]) -> list[Skill]:
     """First occurrence of each name wins, and only a *differing* second copy is worth reporting.
 
@@ -229,10 +246,10 @@ def load_skills(roots: list[Path]) -> list[Skill]:
         if not resolved.exists() or resolved in seen_roots:
             continue
         seen_roots.add(resolved)
-        for md in sorted(resolved.glob("*/SKILL.md")):
+        for md, prefix in skill_files(resolved):
             text = md.read_text(encoding="utf-8", errors="replace")
             fm = parse_frontmatter(text)
-            name = fm.get("name") or md.parent.name
+            name = prefix + (fm.get("name") or md.parent.name)
             digest = sha256(text.encode("utf-8")).hexdigest()
             if name in found:
                 if digests[name] != digest:

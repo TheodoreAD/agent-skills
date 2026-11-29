@@ -54,6 +54,15 @@ Add the local identifiers `scan` can derive without reading secrets (`socket.get
 - `plans.py scan --mode history` over agent-skills with the new terms reports 0 hits for this
   machine's names. The audit for the other machine is in the next section.
 
+## Migrated to
+
+- **The rule and its scope**: SKILL.md's paragraph "This machine's own hostname and OS username are
+  terms too", and `machine_terms`' docstring and `GENERIC_MACHINE_NAMES`' comment in
+  `scripts/plans.py`.
+- **Why `~/.ssh/config` is not read**: the same docstring, and the `Rejected:` trailer of `4490d0d`.
+- **What the audit found, a decision still open**:
+  `plans/2026-11-29-published-history-holds-machine-identifiers.md`.
+
 ## What the audit found (2026-11-29, local evidence)
 
 A history search of agent-skills for Linux home paths found **the Linux machine's username in 55

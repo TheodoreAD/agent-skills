@@ -950,7 +950,11 @@ rather than leaving it unsaid: a stated small cost cannot be inflated, and an un
   reads `gh run list --json`, and reading the conclusion as JSON is the point: `--json` has no exit
   code to lose, so there is nothing for a pipe to take away. Never hand-roll an `until` loop, and
   never watch through a filter — confirmed three times, each by a harvest executing this checklist
-  with the warning in front of it, reporting `tail`'s `0` as the run's.
+  with the warning in front of it, reporting `tail`'s `0` as the run's. **The sweep also lists runs
+  on other branches whose head is a commit this session made**, and says when that branch is gone
+  from origin. A gitflow session's CI runs on its feature branches' PRs, and the squash merge
+  deletes them, so the current branch alone read "no runs" three times in one session on 2026-11-25.
+  It read the same way for ten green runs, and would have for a red one merged anyway.
 - **Shared stores outside any repo**, if you keep any. `$RESEARCH_HOME` — set it only if you use the
   `research-library` skill — holds clones, caches, anything the session added to a location no
   `git status` covers. The failure is a half-finished convention rather than a missing file — a

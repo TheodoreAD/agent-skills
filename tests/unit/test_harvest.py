@@ -1653,6 +1653,56 @@ def test_an_own_plan_edited_this_session_but_never_restamped_is_listed(tmp_path,
     assert "edited this session, still updated 2026-11-08" in capsys.readouterr().out
 
 
+def _run(sha: str, branch: str, conclusion: str = "success", event: str = "pull_request") -> dict[str, str]:
+    return {
+        "databaseId": "1",
+        "workflowName": "CI",
+        "status": "completed",
+        "conclusion": conclusion,
+        "headSha": sha,
+        "headBranch": branch,
+        "createdAt": "2026-11-25T17:00:00Z",
+        "event": event,
+    }
+
+
+def test_ci_reports_this_sessions_pr_runs_on_branches_since_deleted(tmp_path, monkeypatch, capsys):
+    """Confirmed 2026-11-25, three harvests in one gitflow session: ten `pull_request` runs on
+    `feature/*` branches, each deleted by its squash merge, and a workflow that skips `develop`. The
+    sweep looked at `develop` and printed "no runs since this session began". A PR run's head is the
+    feature commit this session made, so it is found by SHA; another session's run is not claimed."""
+    monkeypatch.setattr(harvest.shutil, "which", lambda name: "/usr/bin/gh")
+    every = [
+        _run("abc1234def", "feature/settings"),
+        _run("fff0000aaa", "feature/someone-else", conclusion="failure"),
+        _run("0123456789", "feature/outbox", conclusion="failure"),
+    ]
+    runner = FakeRunner(
+        {
+            "gh run list --branch develop": (0, "[]", ""),
+            "gh run list --limit 50": (0, json.dumps(every), ""),
+            "git rev-parse --verify --quiet refs/remotes/origin/feature/settings": (1, "", ""),
+            "git rev-parse --verify --quiet refs/remotes/origin/feature/outbox": (0, "x\n", ""),
+        }
+    )
+    result = harvest.ci_runs(runner, tmp_path, "develop", "2026-11-25T09:00:00Z", ["abc1234", "0123456"])
+
+    assert [r["headBranch"] for r in result["elsewhere"]] == ["feature/settings", "feature/outbox"]
+    assert [r["headBranch"] for r in result["not_green"]] == ["feature/outbox"], "a red PR run is reported"
+    harvest._print_ci(str(tmp_path), result)
+    out = capsys.readouterr().out
+    assert "no runs since this session began" not in out
+    assert "pull_request on feature/settings, deleted on origin as last fetched" in out
+    assert "feature/someone-else" not in out
+
+
+def test_ci_without_session_commits_asks_only_about_the_current_branch(tmp_path, monkeypatch):
+    monkeypatch.setattr(harvest.shutil, "which", lambda name: "/usr/bin/gh")
+    runner = FakeRunner({"gh run list --branch main": (0, "[]", "")})
+    assert harvest.ci_runs(runner, tmp_path, "main", None)["elsewhere"] == []
+    assert not any("--limit 50" in " ".join(call) for call in runner.calls)
+
+
 def test_a_small_repo_never_folds_on_share_alone(tmp_path):
     """1 of 8 open plans is already 12%, so share needs a count floor or a small repo folds everything."""
     repo = tmp_path / "repo"

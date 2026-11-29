@@ -3043,40 +3043,64 @@ def depends_on(repo: Path) -> list[dict[str, Any]]:
     return found
 
 
-def ci_runs(runner: Runner, repo: Path, branch: str, since: str | None) -> dict[str, Any]:
+CI_RUN_FIELDS = "databaseId,workflowName,status,conclusion,headSha,headBranch,createdAt,event"
+
+
+def _run_list(runner: Runner, repo: Path, since: str | None, *scope: str) -> list[dict[str, Any]] | str:
+    """`gh run list` as parsed rows since the session began, or the error text."""
+    ran = runner(["gh", "run", "list", *scope, "--json", CI_RUN_FIELDS], cwd=repo)
+    if not ran.ok:
+        return ran.err.strip() or f"gh run list exited {ran.code}"
+    try:
+        runs = json.loads(ran.out or "[]")
+    except json.JSONDecodeError:
+        return "gh returned unparsable JSON"
+    return [r for r in runs if not since or not before(str(r.get("createdAt", "")), since)]
+
+
+def ci_runs(
+    runner: Runner, repo: Path, branch: str, since: str | None, session_shas: Sequence[str] = ()
+) -> dict[str, Any]:
     """CI for what this session pushed, read as JSON rather than watched.
 
     `--json` has no exit code to lose, so there is nothing for a pipe to take away — which is the
     whole argument, after three separate harvests piped `gh run watch --exit-status` into `tail` and
     reported the filter's `0`.
+
+    **The current branch is not where a gitflow session's CI ran.** Confirmed 2026-11-25 three times
+    in one session: ten runs, every one a `pull_request` run on a `feature/*` branch that
+    `gh pr merge --squash --delete-branch` then removed, in a repo whose workflow skips pushes to
+    `develop`. The sweep printed "no runs since this session began" each time, which is also exactly
+    what a red PR run merged anyway would have looked like. So the runs on *other* branches are
+    attributed by `headSha` to the commits this session's own output reported making: a PR run's head
+    is the feature-branch commit, which survives the squash and the branch deletion. Other sessions'
+    runs share no SHA with this one, so a parallel session's CI is not claimed.
     """
     if not shutil.which("gh"):
         return {"available": False, "why": "gh not installed"}
-    ran = runner(
-        [
-            "gh",
-            "run",
-            "list",
-            "--branch",
-            branch,
-            "--limit",
-            "10",
-            "--json",
-            "databaseId,workflowName,status,conclusion,headSha,createdAt,event",
-        ],
-        cwd=repo,
-    )
-    if not ran.ok:
-        return {"available": True, "error": ran.err.strip() or f"gh run list exited {ran.code}"}
-    try:
-        runs = json.loads(ran.out or "[]")
-    except json.JSONDecodeError:
-        return {"available": True, "error": "gh returned unparsable JSON"}
-    if since:
-        runs = [r for r in runs if not before(str(r.get("createdAt", "")), since)]
-    unfinished = [r for r in runs if r.get("status") not in ("completed", None)]
-    failed = [r for r in runs if r.get("conclusion") not in ("success", None, "")]
-    return {"available": True, "runs": runs, "in_flight": unfinished, "not_green": failed}
+    runs = _run_list(runner, repo, since, "--branch", branch, "--limit", "10")
+    if isinstance(runs, str):
+        return {"available": True, "error": runs}
+    elsewhere: list[dict[str, Any]] = []
+    if session_shas:
+        found = _run_list(runner, repo, since, "--limit", "50")
+        if isinstance(found, list):
+            elsewhere = [
+                r
+                for r in found
+                if r.get("headBranch") != branch and any(str(r.get("headSha", "")).startswith(s) for s in session_shas)
+            ]
+        gone: dict[str, bool] = {}
+        for run in elsewhere:
+            name = str(run.get("headBranch") or "")
+            if name and name not in gone:
+                ref = ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}"]
+                gone[name] = not runner(ref, cwd=repo).ok
+            run["branch_gone"] = gone.get(name, False)
+    every = [*runs, *elsewhere]
+    unfinished = [r for r in every if r.get("status") not in ("completed", None)]
+    failed = [r for r in every if r.get("conclusion") not in ("success", None, "")]
+    return {"available": True, "runs": runs, "elsewhere": elsewhere, "in_flight": unfinished, "not_green": failed}
 
 
 HOME_PATH_RE = re.compile(r"(?:~|/home/[\w.-]+)/[\w./@-]+")
@@ -3324,7 +3348,9 @@ def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         "sockets": lambda: {"sockets": sockets(runner, table, last)},
         "disk": lambda: {"disk": disk(runner, since, ran_docker)},
         "repos": lambda: {"repos": [asdict(state) for state in states]},
-        "ci": lambda: {"ci": {s.path: ci_runs(runner, Path(s.path), s.branch, since) for s in states}},
+        "ci": lambda: {
+            "ci": {s.path: ci_runs(runner, Path(s.path), s.branch, since, commit_receipts(entries)) for s in states}
+        },
         "stores": lambda: _sweep_stores(runner, args.checkout, repos, since, entries),
         "plans": lambda: _sweep_plans(runner, args.checkout, repos, entries, since, transcript is not None),
         "paths": lambda: _sweep_loose_files(runner, entries, transcript is not None),
@@ -3712,13 +3738,24 @@ def _print_ci(repo: str, result: dict[str, Any]) -> None:
     if result.get("error"):
         print(f"  {result['error']}")
     runs = result.get("runs", [])
-    if not runs:
+    elsewhere = result.get("elsewhere", [])
+    if not runs and not elsewhere:
         print("  no runs since this session began")
     for run in runs[:8]:
         print(
             f"    {run.get('createdAt')} {run.get('workflowName')} "
             f"{run.get('status')}/{run.get('conclusion')} {str(run.get('headSha'))[:8]}"
         )
+    if elsewhere:
+        print("  on other branches, at commits this session made:")
+    for run in elsewhere[:12]:
+        gone = ", deleted on origin as last fetched" if run.get("branch_gone") else ""
+        print(
+            f"    {run.get('createdAt')} {run.get('workflowName')} {run.get('status')}/{run.get('conclusion')} "
+            f"{str(run.get('headSha'))[:8]}  ({run.get('event')} on {run.get('headBranch')}{gone})"
+        )
+    if result.get("not_green"):
+        print(f"  {len(result['not_green'])} run(s) did not succeed — read them before calling this session done")
     if result.get("in_flight"):
         print(f"  {len(result['in_flight'])} run(s) still in flight — perishable, name it in the report")
 

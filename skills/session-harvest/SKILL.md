@@ -31,10 +31,11 @@ considered and rejected).
   repo instead. An exported transcript named by path, outside `~/.claude/projects`, is the caller's
   explicit choice and is not filtered.
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`), `gh`
-  and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and
-  `plans.py absorb` read-only. Nothing through a shell. **It never installs, re-installs or removes
-  a skill**: `skills-state` compares the installed copy with its source and reports the difference,
-  and deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
+  and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py`
+  read-only: `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public
+  repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
+  `skills-state` compares the installed copy with its source and reports the difference, and
+  deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
 - **Writes**: **the script writes nothing.** The procedure writes, through the agent, only inside
   the set stated at the top of it — the session repo, its `plans/`, and the plans store through
   `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed for a different
@@ -581,9 +582,16 @@ normal: this skill's own text quotes both markers, so any transcript that loaded
 The parts of "dangling" that are not in the conversation at all. The transcript says what was
 _intended_; these say what is actually true now. `python3 $H sweep --boundary <instant>` runs them —
 processes, listening sockets, disk artifacts, git state for every repo the session wrote to, CI,
-both stores, the absorb queue, `depends_on` plans, files written outside every repository, and paths
-named in edits that do not exist. Add `--repo <path>` for a repo the transcript cannot show. Run it
-even when the session felt tidy, because every one of these has been wrong at least once.
+both stores, the absorb queue, `depends_on` plans, files written outside every repository, paths
+named in edits that do not exist, and the confidentiality scan of every public repo the session
+committed to. Add `--repo <path>` for a repo the transcript cannot show. Run it even when the
+session felt tidy, because every one of these has been wrong at least once.
+
+**The scan row runs the scan itself**, over the session's own commits: `--mode history --range` from
+the first one, removal lines excluded. That is the check a session of 13 commits to a public repo
+never ran, filed 2026-09-26, while every other row reported clean. A hit is reported with its
+commits. If any are pushed it is a purge decision for the user, not an edit. A clean result with no
+scan named before it is still a finding about the session, so say so.
 
 **Two of those steps shell out to the platform's own tools**: processes come from `ps -eo` and
 listeners from `ss -ltnp` on Linux, and from `Get-CimInstance Win32_Process` and `netstat -ano` on

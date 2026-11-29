@@ -3362,6 +3362,7 @@ def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         "stores": lambda: _sweep_stores(runner, args.checkout, repos, since, entries),
         "plans": lambda: _sweep_plans(runner, args.checkout, repos, entries, since, transcript is not None),
         "paths": lambda: _sweep_loose_files(runner, entries, transcript is not None),
+        "scans": lambda: _sweep_scans(runner, args.checkout, repos, entries, transcript is not None),
     }
 
     payload: dict[str, Any] = {
@@ -3384,6 +3385,89 @@ def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         return payload
     _print_sweep(payload, getattr(args, "verbose", False))
     return payload
+
+
+SCAN_HITS_RE = re.compile(r"^(\d+) hit\(s\) over ", re.MULTILINE)
+SCAN_CALL_RE = re.compile(r"\bplans\.py\s+scan\b")
+
+
+def _plans_json(runner: Runner, plans_py: Path, *args: str) -> Any:
+    """A read-only `plans.py` subcommand's `--json` answer, or None when it gave none."""
+    ran = runner([sys.executable, str(plans_py), *args, "--json"])
+    try:
+        return json.loads(ran.out) if ran.out.strip() else None
+    except json.JSONDecodeError:
+        return None
+
+
+def _session_commits_in(runner: Runner, repo: Path, receipts: Sequence[str]) -> list[str]:
+    """This session's commit receipts that exist in `repo`, oldest first, as full SHAs."""
+    if not receipts:
+        return []
+    ran = runner(["git", "-C", str(repo), "log", "--no-walk", "--ignore-missing", "--format=%ct %H", *receipts])
+    rows = sorted(line.split() for line in ran.lines if line.strip()) if ran.ok else []
+    return [sha for _, sha in rows]
+
+
+def public_repo_scan(
+    runner: Runner,
+    plans_py: Path,
+    repo: Path,
+    rel: str,
+    receipts: Sequence[str],
+    commands: Sequence[str],
+    session_repo: Path | None = None,
+) -> dict[str, Any]:
+    """One public repo's commits this session, the scans that named it, and a scan of those commits.
+
+    Filed 2026-09-26 from a session that made 13 commits and 8 pushes to a public repo and never ran
+    the confidentiality scan. `sweep` reported everything clean, and the gap was found by accident in
+    one audit sample line. The user decided 2026-11-29 that this row runs the scan itself, since it
+    is read-only and is plan-conveyor's command rather than the repo's own.
+
+    The scan is `--mode history --range <first session commit>^..HEAD`, so it covers the session's
+    commits whether pushed or not, and never a repo's old, already-owned hits. Bare `--mode history`
+    reported 55 of those and said nothing about the session's own work (2026-09-28).
+    """
+    commits = _session_commits_in(runner, repo, receipts)
+    # A scan with no `--path` ran in the session's own directory, so it counts for that repo alone.
+    here = session_repo is not None and _resolved(repo) == _resolved(session_repo)
+    named = [c for c in commands if SCAN_CALL_RE.search(c) and (repo.name in c or (here and "--path" not in c))]
+    row: dict[str, Any] = {"repo": str(repo), "rel": rel, "commits": len(commits), "scans_named": len(named)}
+    if not commits:
+        return row
+    first = commits[0]
+    parent = runner(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{first}^"])
+    rev_range = f"{first}^..HEAD" if parent.ok else "HEAD"
+    scan = ["scan", "--mode", "history", "--range", rev_range, "--path", str(repo)]
+    ran = runner([sys.executable, str(plans_py), *scan])
+    found = SCAN_HITS_RE.search(ran.out)
+    row |= {"range": rev_range, "hits": int(found.group(1)) if found else None}
+    if found is None:
+        row["error"] = ran.err.strip() or f"scan exited {ran.code} without a count"
+    return row
+
+
+def _sweep_scans(
+    runner: Runner, checkout: str | None, repos: Sequence[Path], entries: Sequence[dict[str, Any]], has_transcript: bool
+) -> dict[str, Any]:
+    if not has_transcript:
+        return {"scans": {"available": False, "why": "no transcript — the session's commits come from it"}}
+    plans_py = find_plans_py(_checkout_or_none(checkout))
+    if plans_py is None:
+        return {"scans": {"available": False, "why": "plans.py not found"}}
+    listed = _plans_json(runner, plans_py, "repos", "--public-only", "--limit", "100000") or []
+    public = {row.get("rel") for row in listed if isinstance(row, dict)}
+    receipts = commit_receipts(entries)
+    commands = [command for _, command in bash_calls(entries)]
+    session_repo = git_root(runner, Path.cwd())
+    rows: list[dict[str, Any]] = []
+    for repo in repos:
+        where = _plans_json(runner, plans_py, "where", "--path", str(repo))
+        rel = where.get("rel") if isinstance(where, dict) else None
+        if rel in public:
+            rows.append(public_repo_scan(runner, plans_py, repo, str(rel), receipts, commands, session_repo))
+    return {"scans": {"available": True, "repos": [row for row in rows if row["commits"]]}}
 
 
 def _sweep_stores(
@@ -3557,6 +3641,31 @@ def _print_sweep(payload: dict[str, Any], verbose: bool = False) -> None:
     _print_consumers(payload.get("consumers"))
     _print_may_have_landed(payload.get("may_have_landed"), verbose)
     _print_loose_files(payload)
+    _print_scans(payload.get("scans"))
+
+
+def _print_scans(scans: dict[str, Any] | None) -> None:
+    if scans is None:
+        return
+    print("\n== public repos this session committed to: the confidentiality scan ==")
+    if not scans.get("available"):
+        print(f"  not checked: {scans.get('why')}")
+        return
+    rows = scans.get("repos") or []
+    if not rows:
+        print("  none — no commit receipt this session landed in a repo plans.py lists as public")
+    for row in rows:
+        print(f"  {row['rel']}: {row['commits']} commit(s), {row['scans_named']} scan call(s) naming it")
+        if row.get("error"):
+            print(f"      scan of {row.get('range')} FAILED: {row['error']} — not a clean result")
+            continue
+        hits = row.get("hits")
+        print(f"      scan --mode history --range {row['range']}: {hits} hit(s)")
+        if hits:
+            print("      ^ a private name or secret is in this session's commits. Rerun that scan for the lines;")
+            print("        if any of them is pushed, report the commits and let the user decide on a purge")
+        elif not row["scans_named"]:
+            print("      ^ clean, but only because this row checked: no scan ran before these commits went out")
 
 
 def _print_may_have_landed(state: dict[str, Any] | None, verbose: bool = False) -> None:
@@ -4730,7 +4839,7 @@ def build_parser() -> argparse.ArgumentParser:
     sweep.add_argument(
         "--only",
         action="append",
-        choices=["processes", "sockets", "disk", "repos", "ci", "stores", "plans", "paths"],
+        choices=["processes", "sockets", "disk", "repos", "ci", "stores", "plans", "paths", "scans"],
         help="run only these sections; repeatable",
     )
 

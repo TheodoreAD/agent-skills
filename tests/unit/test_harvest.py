@@ -2506,6 +2506,58 @@ def test_filed_states_its_limit_and_exposure_under_the_plan_list(capsys):
     assert "  exposure: 1 call(s) this session ran an inline script" in out
 
 
+def _scan_runner(scan_exit: int, scan_out: str) -> FakeRunner:
+    exe = sys.executable
+    return FakeRunner(
+        {
+            "git -C /repo log --no-walk": (0, "200 bbb\n100 aaa\n", ""),
+            "git -C /repo rev-parse --verify --quiet aaa^": (0, "parent\n", ""),
+            f"{exe} /plans.py scan --mode history --range aaa^..HEAD --path /repo": (scan_exit, scan_out, ""),
+        }
+    )
+
+
+def test_a_public_repos_session_commits_are_scanned_from_the_first_one(capsys):
+    """Filed 2026-09-26: 13 commits and 8 pushes to a public repo, no scan, and a sweep reporting all
+    clean. The row counts the commits and the scans, and runs the scan itself over exactly the
+    session's commits (decided 2026-11-29)."""
+    commands = [
+        "python3 plans.py scan --mode outgoing",  # no --path: ran in the session's repo
+        "git commit -m x",
+        "python3 plans.py scan --path /elsewhere/other",  # names another repo
+    ]
+    runner = _scan_runner(1, "x\n2 hit(s) over history, against 3 private term(s)\n")
+    row = harvest.public_repo_scan(
+        runner, Path("/plans.py"), Path("/repo"), "own/repo", ["aaa", "bbb"], commands, Path("/repo")
+    )
+    assert row == {
+        "repo": str(Path("/repo")),
+        "rel": "own/repo",
+        "commits": 2,
+        "scans_named": 1,
+        "range": "aaa^..HEAD",
+        "hits": 2,
+    }
+    harvest._print_scans({"available": True, "repos": [row]})
+    assert "a private name or secret is in this session's commits" in capsys.readouterr().out
+
+
+def test_a_clean_scan_with_no_scan_before_it_still_says_so(capsys):
+    runner = _scan_runner(0, "0 hit(s) over history, against 3 private term(s)\n")
+    row = harvest.public_repo_scan(runner, Path("/plans.py"), Path("/repo"), "own/repo", ["aaa"], ["git push"])
+    assert row["hits"] == 0
+    assert row["scans_named"] == 0
+    harvest._print_scans({"available": True, "repos": [row]})
+    assert "no scan ran before these commits went out" in capsys.readouterr().out
+
+
+def test_a_scan_that_printed_no_count_is_a_failure_not_a_clean_result(capsys):
+    row = harvest.public_repo_scan(_scan_runner(2, ""), Path("/plans.py"), Path("/repo"), "own/repo", ["aaa"], [])
+    assert row["hits"] is None
+    harvest._print_scans({"available": True, "repos": [row]})
+    assert "FAILED" in capsys.readouterr().out
+
+
 def test_a_search_naming_the_subcommand_is_not_a_harvest():
     """2026-09-28: a first harvest was announced as #2, from a grep over this skill's own docs."""
     entries = [

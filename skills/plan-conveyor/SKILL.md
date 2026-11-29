@@ -993,9 +993,15 @@ python3 <path> absorb --apply    # move them into this repo's plans/
 the call is still the right first one.** The mirror _is_ that repo's permanent home, so nothing is
 ever in transit — but this is the one command that carries the retirement prompt, and a store-held
 plan goes terminal like any other. On a machine where every repo is store-routed, which is the
-normal shape of a corporate one, that prompt is the whole of what it ever prints. The command is
-named for the other case; read a silent run as "nothing is owed here", not as a command that did not
-apply.]
+normal shape of a corporate one, that prompt and the arrivals below are all it ever prints. The
+command is named for the other case; read a silent run as "nothing is owed here", not as a command
+that did not apply.]
+
+**In a store-routed repo, `absorb` also announces what other repos' sessions filed for it**: store
+plans whose `source_repo` names another repo, and which only their filing commit has touched. They
+are already where they belong, so there is nothing to move. Read each one, and the first committed
+edit to it (a `set-status`, a note, a fold-in) stops it being reported. Added 2026-11-29, after a
+correction filed for a store-routed repo sat unread through two `absorb` runs 17 days apart.
 
 It is silent when the store holds nothing for this repo and nothing is owed retirement, so it costs
 nothing on the sessions where it does not apply. When it does print filed plans, **put the set to

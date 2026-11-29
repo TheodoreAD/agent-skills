@@ -5215,6 +5215,47 @@ def absorbable(routing: Routing) -> list[PlanFile]:
     return plans_in(routing.store_dir, "store")
 
 
+def unannounced_filings(routing: Routing) -> list[tuple[PlanFile, str]]:
+    """Plans another repo's session filed for a store-routed repo that nobody here has touched yet.
+
+    For such a repo the mirror is the permanent home, so `absorbable` correctly finds nothing in
+    transit, and a filing landed silently among the repo's own plans. Confirmed 2026-11-25: a
+    correction filed for a store-routed repo sat unread through two `absorb` runs 17 days apart,
+    found only because a harvest's `list` showed an unfamiliar title. On a corporate machine every
+    repo is routed this way, so the arrival signal was missing exactly where it is needed most.
+
+    The marker is `source_repo` naming a repo other than this one, which `new --for` writes and a
+    native plan never carries. "Not yet touched" is read from the store's history: only the filing
+    commit, or none if it was never committed. The first committed edit here, whether `set-status`, a
+    note or a fold-in, stops it being reported, so there is no seen-marker to keep.
+    """
+    if routing.rule is None or routing.rule.write != "store" or routing.store_dir is None:
+        return []
+    store_root = repo_root_of(routing.store_dir)
+    if store_root is None:
+        return []
+    found: list[tuple[PlanFile, str]] = []
+    for plan in plans_in(routing.store_dir, "store"):
+        source = parse_frontmatter(plan.path.read_text(encoding="utf-8")).get("source_repo", "").strip()
+        if not source or source in (routing.rel, routing.identity):
+            continue
+        touched = git(["log", "--format=%H", "--", str(plan.path)], store_root)
+        if touched is not None and len(touched.splitlines()) <= 1:
+            found.append((plan, source))
+    return found
+
+
+def _print_unannounced(routing: Routing, filed: list[tuple[PlanFile, str]]) -> None:
+    if not filed:
+        return
+    repo = routing.rel or routing.repo_root
+    print(f"\n{len(filed)} plan(s) filed for {repo} by another repo's session, unread here:")
+    for plan, source in filed:
+        print(f"  {plan.path.name:<52} {plan.status}  from {source}")
+    print("  This repo keeps its plans in the store, so these are already where they belong. Read each;")
+    print("  the first committed edit to one (set-status, a note, a fold-in) stops it being reported.")
+
+
 def retirements_owed(routing: Routing) -> tuple[list[PlanFile], list[PlanFile]]:
     """This repo's terminal plans, split into the ones stalled mid-retirement and the aged rest.
 
@@ -5267,6 +5308,7 @@ def cmd_absorb(args: argparse.Namespace, ws: Workspace) -> int:
     refresh_stores(ws)
     pending = absorbable(routing)
     pairs = consolidation_pairs(routing, pending) if pending else {}
+    filed_here = unannounced_filings(routing)
     stalled, aged = retirements_owed(routing)
 
     if args.json:
@@ -5280,12 +5322,18 @@ def cmd_absorb(args: argparse.Namespace, ws: Workspace) -> int:
             }
             for plan in pending
         ]
+        unread = [
+            {"path": str(plan.path), "name": plan.path.name, "status": plan.status, "source_repo": source}
+            for plan, source in filed_here
+        ]
         retirements = [_retirement_payload(plan, stalled=True) for plan in stalled]
         retirements += [_retirement_payload(plan, stalled=False) for plan in aged]
-        print(json.dumps({"repo": routing.rel, "absorbable": payload, "retirements_owed": retirements}, indent=2))
+        result = {"repo": routing.rel, "absorbable": payload, "filed_unread": unread, "retirements_owed": retirements}
+        print(json.dumps(result, indent=2))
         return 0
 
     status = _absorb_filed(args, ws, routing, pending, pairs)
+    _print_unannounced(routing, filed_here)
     _print_retirement_prompt(stalled, aged)
     return status
 

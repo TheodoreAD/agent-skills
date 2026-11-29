@@ -4051,6 +4051,35 @@ def test_commit_takes_only_its_own_plan_when_another_session_has_staged_work(ws,
     assert theirs.relative_to(store_repo).as_posix() in still_staged, "their staged work was disturbed"
 
 
+def test_absorb_announces_a_filing_for_a_store_routed_repo_until_it_is_touched(ws, capsys):
+    """For a store-routed repo the mirror is the permanent home, so nothing is in transit and a filing
+    landed silently among its own plans. Confirmed 2026-11-25: a correction sat unread through two
+    `absorb` runs 17 days apart. It is announced until the first committed edit here."""
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.sensitive, check=True)
+    plans.main(["new", "correction", "--for", "client.com-bitbucket/team/api", "--path", str(ws.personal)])
+    filed = next((ws.sensitive / "client.com-bitbucket" / "team" / "api").glob("*-correction.md"))
+    assert plans.main(["commit", str(filed), "--body", "filed", "--path", str(ws.personal)]) == 0
+    native = filed.with_name("2026-01-01-native.md")
+    native.write_text("---\nstatus: idea\nupdated: 2026-01-01\n---\n\n# Native\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert plans.main(["absorb", "--path", str(ws.client)]) == 0
+    out = capsys.readouterr().out
+    assert "1 plan(s) filed for client.com-bitbucket/team/api by another repo's session, unread here" in out
+    assert filed.name in out
+    assert "from github.com-personal/agent-skills" in out
+    assert native.name not in out, "a plan with no source_repo is the repo's own"
+
+    filed.write_text(filed.read_text(encoding="utf-8") + "\nRead and acted on.\n", encoding="utf-8")
+    assert plans.main(["commit", str(filed), "-m", "api: read the correction", "--path", str(ws.client)]) == 0
+    capsys.readouterr()
+    assert plans.main(["absorb", "--path", str(ws.client)]) == 0
+    assert "unread here" not in capsys.readouterr().out
+
+
 def test_commit_leaves_the_shared_index_agreeing_with_head(ws, capsys):
     """A private index is only safe if the real one is left consistent with the new HEAD.
 

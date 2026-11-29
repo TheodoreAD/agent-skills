@@ -61,6 +61,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 
 import argparse
 import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -68,6 +69,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import time
@@ -3596,9 +3598,43 @@ def private_terms(cfg: Config, repos: list[str], destination: str | None = None)
     for root, names in cfg.client_terms.items():
         if root != destination:
             terms.update(names)
+    terms.update(machine_terms())
     terms.update(cfg.private_extra)
     terms.difference_update(cfg.private_ignore)
     return sorted(term for term in terms if len(term) >= MIN_PRIVATE_TERM)
+
+
+# Account and host names that identify nobody: a container's `root`, a CI runner's `runner`, a cloud
+# image's default user. Gating on one would flag every page that says "root" in a repo published from
+# that machine, and a gate that cries wolf is one somebody switches off.
+GENERIC_MACHINE_NAMES = frozenset(
+    {"root", "user", "admin", "administrator", "localhost", "runner", "ubuntu", "debian", "vscode", "codespace"}
+    | {"docker", "node", "github", "build", "default", "guest"}
+)
+
+
+def machine_terms() -> set[str]:
+    """This machine's own name and the account running on it, which the global rule forbids in a
+    published repo as firmly as a client's name, and which nothing checked.
+
+    Confirmed 2026-11-27: a plan filed for a public repo carried the Windows machine's hostname in a
+    `--host <name>` command line, and `scan --mode staged` and `--mode tree` both reported 0 hits on
+    the commit holding it. A personal `rg` before the push found it. The home path needs no term of
+    its own, because it contains the username. Another machine's names cannot be derived from this
+    one; they belong in `[private] extra`, and are never read out of `~/.ssh/config`, which the
+    machine's agent permissions deny on purpose.
+    """
+    found: set[str] = set()
+    for probe in (socket.gethostname, getpass.getuser):
+        try:
+            value = probe().strip()
+        except (OSError, KeyError, ImportError):
+            continue
+        # `MY-PC.local` and `MY-PC.example.lan` are the same machine; its bare name is what leaks.
+        name = value.split(".", 1)[0]
+        if name and name.lower() not in GENERIC_MACHINE_NAMES:
+            found.add(name)
+    return found
 
 
 class ScanHit(NamedTuple):
@@ -8832,7 +8868,7 @@ def list_terms(cfg: Config, terms: list[str]) -> int:
     """
     for term in terms:
         print(term)
-    print(f"{len(terms)} private term(s) derived from {cfg.projects_root}", file=sys.stderr)
+    print(f"{len(terms)} private term(s) derived from {cfg.projects_root} and this machine's names", file=sys.stderr)
     return 0
 
 

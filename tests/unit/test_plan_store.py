@@ -3631,9 +3631,11 @@ def test_a_personal_machine_keeps_one_store_that_may_have_a_remote(ws, capsys):
     assert "decision: sanctioned_remotes" not in capsys.readouterr().out
 
 
-def test_an_onboarded_machine_with_nothing_private_passes_the_scan(ws, capsys):
+def test_an_onboarded_machine_with_nothing_private_passes_the_scan(ws, capsys, monkeypatch):
     """Before onboarding, no terms meant nobody had configured the scan. After it, no terms is the
-    user's answer, and refusing left a personal machine unable to publish anything (2026-11-25)."""
+    user's answer, and refusing left a personal machine unable to publish anything (2026-11-25).
+    The machine's own names are patched out: they always exist, so this is the CI-runner shape."""
+    monkeypatch.setattr(plans, "machine_terms", set)
     write_config(ws, 'activities = ["public", "private"]\n[ownership]\n"github.com-personal" = "own"\n')
     shutil.rmtree(ws.projects / "client.com-bitbucket")  # no client root: nothing here is private
 
@@ -3641,9 +3643,32 @@ def test_an_onboarded_machine_with_nothing_private_passes_the_scan(ws, capsys):
     assert "scanning for secrets only" in capsys.readouterr().out
 
 
-def test_scan_reads_a_file_outside_every_repository(ws, capsys):
+def test_the_machines_own_names_are_private_terms(ws, capsys, monkeypatch):
+    """Confirmed 2026-11-27: a plan for a public repo carried this machine's hostname in a
+    `--host <name>` line, and both `--mode staged` and `--mode tree` reported 0 hits."""
+    monkeypatch.setattr(plans.socket, "gethostname", lambda: "MY-PC.example.lan")
+    monkeypatch.setattr(plans.getpass, "getuser", lambda: "my-user")
+    write_config(ws, 'activities = ["public", "private"]\n[ownership]\n"github.com-personal" = "own"\n')
+    shutil.rmtree(ws.projects / "client.com-bitbucket")
+    stage(ws.personal, "herdr-remote.py doctor --host MY-PC\nsee C:\\Users\\my-user\\plans\n")
+
+    out = staged_hits(ws, ws.personal, capsys)
+    assert "[MY-PC]" in out
+    assert "[my-user]" in out
+
+
+def test_a_generic_account_name_is_never_a_term(monkeypatch):
+    """A container's `root` or a CI runner's `runner` identifies nobody, and gating on it would flag
+    every page that says "root"."""
+    monkeypatch.setattr(plans.socket, "gethostname", lambda: "localhost")
+    monkeypatch.setattr(plans.getpass, "getuser", lambda: "runner")
+    assert plans.machine_terms() == set()
+
+
+def test_scan_reads_a_file_outside_every_repository(ws, capsys, monkeypatch):
     """A transcript extracted into a scratchpad, checked before it is filed into a store: the scan
     refused it (2026-11-08), and the hand-rolled `rg -f` over `--list-terms` matched every line."""
+    monkeypatch.setattr(plans, "machine_terms", set)
     write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
     loose = ws.home / "scratch" / "transcript.md"
     loose.parent.mkdir(parents=True)
@@ -3658,8 +3683,9 @@ def test_scan_reads_a_file_outside_every_repository(ws, capsys):
     assert "has no staged to scan" in capsys.readouterr().err
 
 
-def test_list_terms_prints_only_terms_on_stdout(ws, capsys):
+def test_list_terms_prints_only_terms_on_stdout(ws, capsys, monkeypatch):
     """Safe as `rg -F -f`: a blank line on stdout is a pattern that matches every line."""
+    monkeypatch.setattr(plans, "machine_terms", set)
     write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
     assert plans.main(["scan", "--list-terms", "--path", str(ws.personal)]) == 0
     captured = capsys.readouterr()

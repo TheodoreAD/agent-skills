@@ -24,13 +24,18 @@ harness-specific rules directory — does not belong in this repo even as a conv
 ## Build & test
 
 - `inv dev-env.setup` once after cloning — creates `.venv` and wires direnv to it.
-- **A session here reads this working tree's skills, not the published ones**, once
-  `inv agents.install-skills` has run (part of `inv dev-env.setup`; re-run it after editing a
-  skill). The installed project copy shadows the user-wide install of the same name, and the listing
-  shows it once rather than twice — probed 2026-11-28 on Windows with Claude Code, by marking the
-  project copy's description and asking a fresh headless session what it saw. Every other repo's
-  sessions still get the published version, so an edit reaches them only after a push and
-  `skills update -g`.
+- **A skill that is also installed user-wide is read from the user-wide copy, even here.**
+  `inv agents.install-skills` (part of `inv dev-env.setup`) installs every skill into the project,
+  and Claude Code lists each name once. Where the name also exists in `~/.claude/skills/`, though,
+  the listing and the loaded skill are the **published** user-wide version, not the working tree. So
+  after editing such a skill, read its `SKILL.md` from `skills/<name>/` and call its scripts by repo
+  path (`skills/<name>/scripts/…`) rather than trusting what the session loaded. A skill with no
+  user-wide copy is read from the project install, so re-run the task after editing it. Probed
+  2026-11-29 on Windows and on Linux (WSL): a marker in the project copy's description never
+  appeared, while a project-only skill did. A session's own loads show it too:
+  `userSettings:plan-conveyor` next to `projectSettings:session-harvest`. The 2026-11-28 probe that
+  concluded the opposite marked `repo-pitch`, which had no user-wide copy on that machine. Other
+  repos' sessions get an edit only after a push and `skills update -g`.
 - `inv quality.precommit` before considering a change done. Markdown is not exempt: `dprint` reflows
   prose, and a `SKILL.md` reflow is the most common CI failure in this repo family.
 - `pytest` — `tests/unit/test_skill_layout.py` validates every skill's frontmatter and layout. It is

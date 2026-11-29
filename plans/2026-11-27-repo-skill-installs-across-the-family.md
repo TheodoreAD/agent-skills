@@ -31,11 +31,15 @@ ataraxia's `ataraxia-render-verify`, a Claude-only copy on 2026-11-27, was reins
 session there.
 
 [DECISION: agent-skills installs its own skills into the repo. The question was whether a project
-copy beside the user-wide install of the same name would be listed twice. Probed 2026-11-28 with
-Claude Code on Windows: a marker put in the installed project copy's description, reached through
-the `.claude/skills/` junction, was what a fresh headless session saw, and it saw one entry per
-name. So the project copy shadows the user one cleanly, and a session here reads the working tree.
-Recorded in AGENTS.md.]
+copy beside the user-wide install of the same name would be listed twice. It is listed once.]
+
+Corrected 2026-11-29: **the user-wide copy wins, not the project copy.** The 2026-11-28 probe marked
+`repo-pitch`, which had no user-wide copy on the Windows machine, so it saw the only copy there was.
+Re-probed with a skill present in both places. `plan-conveyor` on Windows, and `repo-pitch` and
+`plan-conveyor` on Linux (WSL), each had a marker in the project copy's description. A fresh
+`claude -p` session listed one entry per name, unmarked, while a project-only probe skill did
+appear. So the project install is read only for names with no user-wide copy. AGENTS.md now says
+that and how to work around it.
 
 [DECISION: no per-repo bootstrap in the repos that do not use repo-tasks. ataraxia, nexus and
 freshful-polite-mcp have their own invoke tasks, and win-configs has none. Their AGENTS.md install
@@ -51,8 +55,18 @@ none of the above was checked there. Whether the shadowing result holds on Linux
 Measured 2026-11-29 on Linux, in a disposable WSL Ubuntu 24.04 built by power-user-linux-setup:
 `uv run inv agents.install-skills` in a fresh agent-skills clone installed 17 skills. It wrote
 `.claude/skills/<name>` as **relative** symlinks to `../../.agents/skills/<name>`, and the survey
-script reported every one `current`. The shadowing probe was not run, because Claude Code in WSL is
-not logged in. The real Linux machine's own clones remain unsurveyed.
+script reported every one `current`. The shadowing probe ran once Claude Code there was logged in.
+Its result is the correction above. The real Linux machine's own clones remain unsurveyed.
+
+[NEEDS CLARIFICATION: should a session in agent-skills read the working tree for every skill? The
+user-wide install wins for any name it holds: 8 of the 17 on the Windows machine, and every one on a
+PULSE-built Linux machine. So editing one of those here is tested against the published copy unless
+the session reads `skills/` by hand. The options: (a) keep it, with the AGENTS.md workaround, which
+costs nothing and relies on sessions following it; (b) have `inv agents.install-skills` here warn
+about each name that a user-wide copy will shadow; (c) on a machine that develops agent-skills,
+install those skills user-wide as links into this checkout, a power-user-linux-setup change, which
+also makes other repos run unpushed work. Lean: (b). It is cheap, says the truth at install time,
+and changes nothing for other repos.]
 
 ## Recommended direction
 

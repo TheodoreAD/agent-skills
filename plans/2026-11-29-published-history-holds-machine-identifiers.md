@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-11-29
 ---
 
@@ -34,12 +34,15 @@ nothing about what is published. power-user-linux-setup already has a plan for t
 
 ## Open questions
 
-[NEEDS CLARIFICATION: purge the history of either repo or both (a rewrite, a force-push, and asking
-GitHub to expire the old objects), or accept what is published and only stop it recurring?]
+Decided by the user 2026-11-29: **stop it recurring and leave published history as it is**, with no
+purge. Both questions this plan opened are answered by that.
 
-[NEEDS CLARIFICATION: add the Linux username to `[private] extra` on this machine, and the Windows
-hostname to `[private] extra` on the Linux machine, so `scan --mode staged` catches each machine's
-names from the other one?]
+- **Done on the Windows machine, 2026-11-29:** the Linux username is in this machine's
+  `[private] extra`, so `scan --mode staged` here now catches it. The four tracked occurrences read
+  `/home/me/`.
+- **Left for the Linux machine:** add this Windows machine's hostname to that machine's
+  `[private] extra`. It is a config edit on a machine this session cannot reach. That is the one
+  step left before this plan can retire.
 
 ## Recommended direction
 

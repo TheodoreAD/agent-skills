@@ -60,10 +60,11 @@ session's commits and pushes, and the number of `scan` calls that preceded them.
 the row names the retroactive command (`plans.py scan --mode history --path <repo>`) for the harvest
 to run.
 
-That retroactive command is unscopable on a repo with old, already-owned hits:
-`2026-09-29-scan-has-no-outgoing-mode-for-a-repo-push.md` records it returning 55 pre-session hits
-and saying nothing about the session's commits, and proposes `scan --mode outgoing` or `--range`.
-This row should name whichever of those lands, not `--mode history`.
+`--mode history` alone is unscopable on a repo with old, already-owned hits: one harvest got 55
+pre-session hits and nothing about the session's commits. Since `d5376d7` there is a scope for each
+case. `scan --mode history --range <first session commit>^..HEAD` covers the session's own commits,
+pushed or not. `scan --mode outgoing` covers what is still to be pushed. The row names those, never
+bare `--mode history`.
 
 Also, a push to a plans store by any means other than `plans.py push` is itself a finding.
 `audit.py` has a `store-write-by-git` row, and it covers writes only: it read 0 here and 3 in the
@@ -74,9 +75,6 @@ Decided by the user 2026-11-29, on the recommendation: **the row runs the scan.*
 and cheap, and `scan` is plan-conveyor's command rather than the repo's own, so harvest's rule
 against running a repo's own commands does not apply.
 
-Not built yet, 2026-11-29: the row needs a scan scoped to this session's commits, the
-`--mode
-outgoing` or `--range` that `2026-09-29-scan-has-no-outgoing-mode-for-a-repo-push.md`
-proposes. A `--mode history` run reports a repo's old, already-published hits as though they were
-this session's, so building the row on it would cry wolf. Build that scope first, then this row on
-top of it.
+Unblocked 2026-11-30: the scope this row needed shipped in `d5376d7` (`--range` and
+`--mode outgoing`). Before that, a `--mode history` run reported a repo's old, already-published
+hits as though they were this session's, so a row built on it would have cried wolf.

@@ -113,6 +113,19 @@ cites; an explicit `verified:` date per measurement block; or nothing automatic 
 answer being a rule in the skill rather than a prompt in the script. The last is cheapest and is
 what this corpus's other hard-won rules look like.]
 
+Measured 2026-11-29 (local evidence): the first candidate, run over two more repos' live plans (not
+landed, abandoned or superseded). An entry is a `[DEFERRED:` block or a paragraph with a dated
+measurement verb. Its date is the latest date inside it, falling back to the plan's `updated:`. Its
+subject is any backticked token resolving to a tracked non-plan file, and it is stale when that file
+has a commit after the entry's date. **repo-tasks**: 20 live plans, 9 with such entries, 19 entries
+all older than 30 days, only 6 naming a tracked file, 3 of those changed since. That is 2 plans
+flagged. **power-user-linux-setup**: 76 live plans, 45 with entries, 117 entries, 104 older than 30
+days, only 22 naming a tracked file, 20 of those changed since. That is 10 plans flagged. Two things
+limit the trigger. Most old entries (95 of 123) name no file, so a path-change rule cannot reach
+them. And of the 28 that do, 23 have "changed", mostly because they name hub files (`setup.toml`,
+`AGENTS.md`, `tasks/ai.py`, `contributing/global-agents-md.md`) that move every week. That is the
+same noise floor as the 43% above.
+
 Settled 2026-11-29 by reading skills/plan-conveyor/SKILL.md, the Tags section, and this plan's
 Recommended direction: no new tag. The Tags section says "Five is the whole vocabulary. Don't add a
 sixth", and the Recommended direction takes the writing rule instead (the command beside the number,

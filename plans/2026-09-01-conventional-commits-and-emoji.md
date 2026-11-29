@@ -77,6 +77,19 @@ change, handling a commit that spans two types, the interaction with the split-b
 family's commit history is the evidence for which types would actually get used — a type nobody
 picks is noise in the instructions, and `chore` absorbing everything is the documented failure.]
 
+Measured 2026-11-29 (local evidence): 3,787 non-merge commits across the seven personal repos with
+50 or more (agent-skills, power-user-linux-setup, repo-tasks, win-configs and three smaller ones),
+classified by a first-match heuristic: touched paths decide `plans`, `ci`, `test`, `build` and
+`docs` when every file is of that kind, then subject keywords decide `style`, `fix`, `perf`,
+`refactor` and `feat`, and the rest is `chore`. Result: plans 39.3%, chore 28.9%, docs 16.6%, feat
+7.3%, refactor 2.7%, fix 1.7%, test 1.3%, ci 0.9%, build 0.6%, style 0.6%, perf 0.1%, revert 0. The
+chore share is mostly the heuristic failing, not real chores: about 810 of its 1,095 commits touch
+code, and the family writes subjects as a statement of the new behaviour (`<scope>: X does Y`) with
+no verb that names a type. Only about 60 lead with a chore-shaped verb (retire, drop, remove, pin,
+migrate). So the subject lines cannot be typed after the fact, and feat against fix is the split the
+heuristic cannot make. Two things are robust anyway: `plans` alone is 42-46% of each of the three
+largest repos, and `ci`, `build`, `style`, `perf` and `revert` together come to under 3%.
+
 [NEEDS CLARIFICATION: does this apply to plan-store commits too? The store's messages follow
 `<repo>: <what it is>`, a different convention already in `plan-docs`. Either it adopts the type
 prefix as well or the two conventions coexist and the skill has to say which applies where.]

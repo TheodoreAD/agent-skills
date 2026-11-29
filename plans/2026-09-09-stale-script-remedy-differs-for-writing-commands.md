@@ -67,11 +67,24 @@ something, correct the artifact rather than re-running the command, which would 
 one". A list is precise and goes stale, which is the failure this whole corpus keeps re-finding. The
 sentence looks right on that argument alone.
 
-[NEEDS CLARIFICATION: does this reach further than `new --for`? `set-status` writes, but re-running
-it is idempotent and harmless. `commit` writes a commit, and re-running it after a template change
-is a no-op on a clean tree. So `new` may be the only genuinely destructive re-run in `plan-docs` —
-worth checking rather than assuming, because if it is the only one the sentence can name it and stay
-concrete.]
+Settled 2026-11-29 by reading what a second identical run of each writing subcommand does in
+`skills/plan-conveyor/scripts/plans.py` (local evidence): slightly further than `new --for`, and
+only across a date change. `new` in every form, not just `--for`, and `migrate start` both name the
+file `<today>-<topic>.md` and refuse when it exists, so a same-day re-run is refused and only a
+re-run on a later day creates a second file. `new`'s refusal dates from `a6585a2` (2026-08-28), so
+re-running the 2026-09-09 filings that day would have been refused, not duplicated. `note` appends a
+duplicate line to the session ledger every time. The rest refuse or do nothing: `attach`, `move`,
+`rename` and `graduate` refuse because the destination exists or the source has gone; `set-status`,
+`describe` and `config set` rewrite to the same content; `absorb --apply` and
+`migrate finish --delete-sources` find nothing left to act on; `commit` refuses, with "nothing to
+commit" given `-m` and "the diff is prose" without it; `join` reports that the store is already
+joined. `push`, `sync`, `links` and `install` were not read.
+
+The question as it stood: does this reach further than `new --for`? `set-status` writes, but
+re-running it is idempotent and harmless. `commit` writes a commit, and re-running it after a
+template change is a no-op on a clean tree. So `new` may be the only genuinely destructive re-run in
+`plan-docs` — worth checking rather than assuming, because if it is the only one the sentence can
+name it and stay concrete.
 
 [NEEDS CLARIFICATION: should `skills-state` say which of the differing subcommands write? It already
 names which subcommands differ between install and checkout, which is most of the way there.

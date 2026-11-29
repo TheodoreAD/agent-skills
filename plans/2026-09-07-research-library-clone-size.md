@@ -240,3 +240,11 @@ below.]
 exists? Two implementations of one guarantee is the thing worth avoiding — the wrapper should become
 a one-line call into the skill's script, which is a change in another repo and therefore filed
 rather than made from here.]
+
+Measured 2026-11-29 (local evidence): no such filing exists yet. `library.py update` exists
+(`cmd_update`), and power-user-linux-setup still deploys `config/research-update.sh` to
+`~/.local/bin/research-update`, a script last changed 2026-08-19. A search for `research-update` and
+`library.py update` in that repo's `plans/`, its commit subjects and bodies, and the store at
+`~/plans` turns up only `2026-09-02-research-update-could-end-with-a-library-check.md`. That plan is
+an idea for having the wrapper end by running `library.py check`, not for handing the refresh to
+`update`. The filing this block calls for is still to be made.

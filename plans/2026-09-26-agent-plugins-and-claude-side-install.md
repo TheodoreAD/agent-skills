@@ -96,9 +96,20 @@ say), is installing them PULSE's job? That would mean a `setup.toml` package kin
 `claude plugin install` at user scope. The alternative is to leave plugins out of the machine setup
 entirely.
 
-[NEEDS CLARIFICATION: Does a `plugin:skill` namespace matter to `skill-fitness`? Its listing-cost
-and competition measurements read skill names from frontmatter, and plugin skills show up under a
-prefixed name.]
+Settled 2026-11-29 by running `fitness.py budget` and `inventory` and reading its name handling
+against this machine's synced skills (local evidence): **yes, and they are invisible, not
+miscounted.** The 13 synced `anthropic-skills:*` skills sit two levels down, at
+`~/.claude/skills/synced/<id>/<name>/SKILL.md`, and `load_skills` globs only `*/SKILL.md`, so
+`inventory` lists 17 skills, `overlap` cannot pair them against anything (`skill-creator` against
+`skill-authoring-taudelta`, for one), and `budget` can count their roughly 9,500 listing characters
+only as part of the 19,514 it "cannot see", which it treats as exempt from demotion. Their
+frontmatter `name` carries no prefix, while `~/.claude.json` `skillUsage` keys them prefixed (3 of
+its 17 keys, such as `anthropic-skills:docs`), so loading them by frontmatter name alone would also
+miss their priority and their invocation counts.
+
+The question as it stood: Does a `plugin:skill` namespace matter to `skill-fitness`? Its
+listing-cost and competition measurements read skill names from frontmatter, and plugin skills show
+up under a prefixed name.
 
 ## Recommended direction
 

@@ -74,3 +74,16 @@ the second class would aim the reader at the handful worth verifying rather than
 lines, of which the corpus already records most as noise. Probably a small pattern list rather than
 anything clever, and worth weighing against the same "too clever" objection the sibling filing
 raises.]
+
+Measured 2026-11-29 (local evidence): 209 citations of another plan's dated basename across
+agent-skills' `plans/` (145) and the store on the Windows machine (64), each counted where the
+paragraph names it. A pattern list (`belongs with/to/in`, `owned by`, `owns`, `owner`,
+`deferred to`, `filed alongside`, `tracked in`, `waits for`, `handed to`, `moved to`, `covered by`
+and similar), matched in the citing clause before the name, flags 5, all in agent-skills and all
+genuine ownership claims. Adding a bare `own` raised that to 9, of which 4 were noise (`its own`,
+plus a `.json` file with a dated name). Recall is the weak half: a hand read of 30 unflagged
+citations found about 6 more that assert ownership in other words (`filed for <repo> as`,
+`designed in`, `the steps … are in`, `designed after … settles`) and 2 or 3 borderline, plus 2 that
+were dated paths, not plans. So the shape this plan names is about 2% of citations by its own
+phrases, and perhaps 20-30% once "filed as" and "designed in" are counted, which is where any
+pattern list would need to reach.

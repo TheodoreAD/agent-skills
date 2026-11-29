@@ -86,6 +86,17 @@ is the same as tagging nothing. This is the sharper form of the original plan's 
 whether the fix belongs to `plan-docs` or to `session-harvest`, and it has to be answered first: a
 tagging rule nobody can apply is not a fix wherever it lives.]
 
+Measured 2026-11-29 (local evidence): the tell `because` / `, so` / `so that` / `caused` hits 1,600
+paragraphs in agent-skills (512 in `plans/`, 1,088 in `git log` bodies). A seeded sample of 30, 15
+from each, read by hand and asked whether the same paragraph cites a measurement, command, run,
+commit or dated observation bearing on the clause: 16 of 30 do (7 of 15 plans, 9 of 15 commit
+bodies), 1 cites only a file it was read from, and 13 do not. Of those 13, 6 are design or editorial
+reasoning rather than a claim about a mechanism, and 7 are empirical-shaped with nothing cited (one
+already wrapped in `[UNVERIFIED:]`). The reader's judgement was easy for 27 of 30 and unclear for 3.
+That is a reader after the fact, not the writing session about itself, so it does not answer the
+question. It does say that "cites its evidence in the same paragraph" is checkable from the text,
+and that the bare tell hits far too many paragraphs to audit unfiltered.
+
 [NEEDS CLARIFICATION: how does the harvest half interact with the report's length? The report is
 already long, and a per-claim audit could add a section nobody reads. Better as a silent pass that
 reports only what it changed than as a section listing everything it checked and found fine.]

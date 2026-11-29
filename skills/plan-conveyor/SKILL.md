@@ -627,6 +627,13 @@ It aggregates by root and names an individual repo only when that repo holds pla
 listing is one row per clone on the machine, which is a roster of employers and clients. Its output
 is for setting the machine up, never for pasting into a repo you publish.
 
+**A client store kept with no git identity on purpose is recorded, not fixed.** Such a store can
+commit nothing and so push nothing, which suits an engagement's archive. Record the choice with
+`config set archive_stores '["<root>", …]'`, and `doctor` lists those stores under "archived by
+choice" rather than as problems. Never "fix" one by setting an identity. A client store missing from
+the list and without an identity is still a problem, because an identity lost by accident is worth
+catching.
+
 **The guarded store's remote rule is the design, not an oversight** — the sensitive tier on a
 contractor device, the only store on a work device. `doctor` reports a remote there unless
 `sanctioned_remotes` covers it: local history is the benefit, and one personal remote accumulating

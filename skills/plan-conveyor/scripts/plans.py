@@ -666,6 +666,12 @@ class Config:
     client_terms: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Where each client's own store lives, one directory per contractor root.
     client_stores_dir: Path = field(default_factory=lambda: Path.home() / "plans-clients")
+    # Contractor roots whose client store is kept as an archive, with no git identity on purpose so
+    # nothing can be committed or pushed from it. A choice the user records, so `doctor` reports it as
+    # one rather than as a fault. Asked for 2026-11-26 ("leave the client stores as they are, they are
+    # mostly an archive"), keyed per store 2026-11-29 so a store that loses its identity by accident is
+    # still caught.
+    archive_stores: tuple[str, ...] = ()
 
     @property
     def classified(self) -> bool:
@@ -1198,6 +1204,7 @@ def load_config() -> Config:
         ),
         tiers=_tiers(raw),
         sync=_sync_field(raw),
+        archive_stores=tuple(name.strip("/") for name in _strings(raw.get("archive_stores"), "archive_stores")),
     )
 
 
@@ -9866,6 +9873,28 @@ def private_email_on_github(store: Store, prefix: str) -> list[str]:
     ]
 
 
+def archived_store_paths(cfg: Config) -> set[Path]:
+    """The client stores the user keeps as archives (`archive_stores`), resolved."""
+    return {cfg.client_store(root).path.resolve() for root in cfg.archive_stores}
+
+
+def archived_stores_report(cfg: Config) -> list[str]:
+    """One line per archived client store with no git identity: a recorded choice, never a problem."""
+    return [
+        f"{root}: {cfg.client_store(root).path} — an archive with no git identity, by your choice (archive_stores)"
+        for root in cfg.archive_stores
+        if cfg.client_store(root).path.is_dir() and not git(["config", "user.email"], cfg.client_store(root).path)
+    ]
+
+
+def _print_archived(cfg: Config) -> None:
+    archived = archived_stores_report(cfg)
+    if archived:
+        print(f"\narchived by choice ({len(archived)})")
+        for line in archived:
+            print(f"  {line}")
+
+
 def store_problems(cfg: Config) -> list[str]:
     """What is wrong with either store, checked every time rather than only at setup.
 
@@ -9885,6 +9914,8 @@ def store_problems(cfg: Config) -> list[str]:
                 f"the {prefix}store is not a git repository, so `archive` can retrieve nothing there — plans.py install"
             )
         elif not git(["config", "user.email"], store.path):
+            if store.path.resolve() in archived_store_paths(cfg):
+                continue  # an archive by the user's choice; `doctor` prints it on its own line
             found.append(
                 f"the {prefix}store has no git identity and cannot commit — "
                 f"git -C {store.path} config user.name/user.email"
@@ -10230,6 +10261,7 @@ def _print_doctor(
         print(f"  - {problem}")
     if not problems:
         print("  (none)")
+    _print_archived(cfg)
 
     public = set(cfg.public_root_names())
     if any(name not in public for name in roots):

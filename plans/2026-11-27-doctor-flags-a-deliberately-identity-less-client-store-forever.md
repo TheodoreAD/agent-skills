@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-27
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 8cc35a74-7667-47a4-92d5-5a1f26a0896e.jsonl
 source_moment: 2026-11-26T10:58:00Z
@@ -32,11 +32,22 @@ problem beside them.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: how the choice is recorded. A config key per client store
-(`[client_stores] commit = false`, or `archive = true`), set through `config set` like every other
-decision, so `doctor` reports it as a stated choice rather than a fault? Or should an identity-less
-client store simply be the default, since client material leaving the machine is exactly what the
-tiers exist to prevent?]
+Decided by the user 2026-11-29, on the lean: **a key naming each store**, set through `config set`,
+not a new default. An identity lost by accident stays a problem.
+
+## Done 2026-11-29
+
+- **The key:** `archive_stores = ["<root>", …]` in the config (`Config.archive_stores`).
+- **`doctor`:** `store_problems` skips the no-identity row for a listed store, and `doctor` prints
+  the listed stores under "archived by choice".
+- **Docs:** plan-conveyor's SKILL.md says to record the choice rather than set an identity.
+
+Verified by `test_an_archived_client_store_is_a_recorded_choice_not_a_problem`. Unlisted, the store
+is a problem; listed, it moves to "archived by choice".
+
+[UNVERIFIED: on the Linux machine, run `plans.py config set archive_stores '["<root>", …]'` with the
+six client roots there, then `doctor`. The six rows should leave `problems` and appear under
+"archived by choice". That machine holds the stores, and this one holds none.]
 
 ## Recommended direction
 

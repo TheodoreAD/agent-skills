@@ -3575,6 +3575,29 @@ def test_a_scan_that_cannot_read_git_refuses_rather_than_reporting_clean(ws, cap
     assert "nothing was scanned" in captured.err
 
 
+def test_an_archived_client_store_is_a_recorded_choice_not_a_problem(ws, capsys):
+    """The user, 2026-11-26: "leave the client stores as they are, they are mostly an archive". With
+    no way to record it, `doctor` listed six such stores as problems on every run."""
+    write_config(ws, CLASSIFIED)
+    assert plans.main(["install", "--quiet", "--path", str(ws.personal)]) == 0
+    store = ws.home / "plans-clients" / "client.com-bitbucket"
+    if plans.git(["config", "user.email"], store):
+        pytest.skip("this machine's global git config gives every repository an identity")
+    capsys.readouterr()
+
+    plans.main(["doctor", "--path", str(ws.personal)])
+    before = capsys.readouterr().out
+    assert f"git -C {store} config" in before.split("problems (")[1]
+
+    write_config(ws, f'archive_stores = ["client.com-bitbucket"]\n{CLASSIFIED}')
+    plans.main(["doctor", "--path", str(ws.personal)])
+    after = capsys.readouterr().out
+    problems, archived = after.split("problems (")[1].split("archived by choice")
+    assert f"git -C {store} config" not in problems
+    assert "client.com-bitbucket" in archived
+    assert "by your choice" in archived
+
+
 def test_a_new_client_repo_gets_its_own_store_and_a_folder_named_by_its_repository(ws, capsys):
     """Phase 4: each client is its own store, and a folder is named after the repository rather than
     after one machine's directories, so machines never have to agree on directory names."""

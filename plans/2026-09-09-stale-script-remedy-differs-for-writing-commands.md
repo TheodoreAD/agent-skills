@@ -29,8 +29,8 @@ the artifact the old code already produced.**
 ## Evidence
 
 Session `e0a0f092-e55e-4429-95e5-1882a6b773be.jsonl` under
-`~/.claude/projects/-home-tdumitrescu-projects-github-com-personal-repo-tasks/`, 2026-09-09, second
-harvest. The distinctive phrase to search that transcript for is "the installed copy is behind".
+`~/.claude/projects/-home-me-projects-github-com-personal-repo-tasks/`, 2026-09-09, second harvest.
+The distinctive phrase to search that transcript for is "the installed copy is behind".
 
 `skills-state` reported `plan-docs`' `scripts/` differing between install and checkout, four commits
 since session start, none of them this session's. The diff was 69 lines and was a widening:

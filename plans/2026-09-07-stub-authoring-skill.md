@@ -32,10 +32,10 @@ suppression count measured after taking it, and no open `UNVERIFIED` tag in
 ## Evidence
 
 Session `65f8437a-a90e-41c6-9b1f-9b43d713ed9b.jsonl` under
-`~/.claude/projects/-home-tdumitrescu-projects-github-com-personal-invoke-stubs/`, 2026-09-07, asked
-for this with "write a plan to create a skill for making stubs for 3rd party packages based on all
-the learnings from the sessions in this repo after we are stablize this". The learnings themselves
-are in that repo, not in the transcript:
+`~/.claude/projects/-home-me-projects-github-com-personal-invoke-stubs/`, 2026-09-07, asked for this
+with "write a plan to create a skill for making stubs for 3rd party packages based on all the
+learnings from the sessions in this repo after we are stablize this". The learnings themselves are
+in that repo, not in the transcript:
 
 - `AGENTS.md` — the standing rules, including the four deliberate departures and why the marker
   stays `partial`.

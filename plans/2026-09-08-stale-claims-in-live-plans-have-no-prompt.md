@@ -33,10 +33,10 @@ repeatedly:
 ## Evidence
 
 Session `e0a0f092-e55e-4429-95e5-1882a6b773be.jsonl` under
-`~/.claude/projects/-home-tdumitrescu-projects-github-com-personal-repo-tasks/`, 2026-09-08. The
-distinctive phrase to search that transcript for is "what can we work on next that can be done
-without complex decision making" — the request that started it, which is what makes the sample
-unbiased: it was a search for easy work, not an audit for staleness.
+`~/.claude/projects/-home-me-projects-github-com-personal-repo-tasks/`, 2026-09-08. The distinctive
+phrase to search that transcript for is "what can we work on next that can be done without complex
+decision making" — the request that started it, which is what makes the sample unbiased: it was a
+search for easy work, not an audit for staleness.
 
 **One repo, 22 open plans, one session.** Nine of them carried something wrong. Five were stale
 claims:

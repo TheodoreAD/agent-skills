@@ -39,7 +39,9 @@ purge. Both questions this plan opened are answered by that.
 
 - **Done on the Windows machine, 2026-11-29:** the Linux username is in this machine's
   `[private] extra`, so `scan --mode staged` here now catches it. The four tracked occurrences read
-  `/home/me/`.
+  `/home/me/`. A later `scan --mode tree` found three more in plans, in Claude Code's encoded
+  transcript-directory form (`-home-<user>-projects-…`), which the `/home/<user>/` search above does
+  not match. They read `-home-me-` since 2026-11-29. Search with the scan, not that regex.
 - **Left for the Linux machine:** add this Windows machine's hostname to that machine's
   `[private] extra`. It is a config edit on a machine this session cannot reach. That is the one
   step left before this plan can retire.

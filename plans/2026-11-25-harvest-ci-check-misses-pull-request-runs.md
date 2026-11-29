@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-25
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/hekate
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-25T17:18:00Z
@@ -48,3 +48,28 @@ follows. A red PR run that the session ignored before merging would be reported 
   `git push -u origin <branch>`, including through `inv gitflow.feature-finish`), or all runs since
   session start for the repo, attributing by `headSha` to commits this session made.
 - When a branch the session pushed no longer exists, still report its runs, and say it was deleted.
+
+## Done 2026-11-29
+
+- **Attribution by SHA:** when this session's output reported making commits (`commit_receipts`),
+  `ci_runs` also lists the last 50 runs since session start on every branch. It keeps those whose
+  `headSha` starts with one of those commits and whose branch is not the current one. That is the
+  second of the two recommended options. Attributing by SHA needs no parsing of push commands, and
+  never claims a parallel session's runs.
+- **Deleted branches:** a run on a branch with no `refs/remotes/origin/<branch>` is printed as
+  "deleted on origin as last fetched".
+- **Red runs:** a run on any listed branch that did not succeed is counted in a line of its own, so
+  a red PR run merged anyway is visible.
+- **Docs:** session-harvest's SKILL.md says so in its CI bullet.
+
+## Verification
+
+- `test_ci_reports_this_sessions_pr_runs_on_branches_since_deleted` uses the 2026-11-25 shape:
+  `develop` with no runs, PR runs on deleted feature branches, and one red. It also checks that
+  another session's run is not claimed.
+- `test_ci_without_session_commits_asks_only_about_the_current_branch` checks the old cost is kept
+  when the session made no commits.
+- `harvest.py sweep --only ci` ran against this session's two repos.
+
+[UNVERIFIED: the original repro, a gitflow hekate session's sweep on the Linux machine, after
+`skills update -g` there. That repo is not cloned on the Windows machine where this was built.]

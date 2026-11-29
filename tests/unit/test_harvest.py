@@ -2472,6 +2472,40 @@ def test_a_second_harvest_is_counted_from_the_transcript_not_remembered():
     assert harvest.harvest_runs(entries, until="2026-09-07T09:00:00Z") == ["2026-09-07T08:12:00.000Z"]
 
 
+def powershell_entry(command: str, timestamp: str = "2026-09-02T10:00:00.000Z") -> dict[str, object]:
+    block = {"type": "tool_use", "id": "p", "name": "PowerShell", "input": {"command": command}}
+    return blocks_entry("assistant", [block], timestamp=timestamp)
+
+
+def test_a_powershell_session_is_read_like_a_bash_one():
+    """A Windows setup that denies Bash runs every command through the PowerShell tool. Reading Bash
+    alone, a harvest there found no `boundary` call, attributed no store commit and counted no inline
+    script, so a session of hundreds of commands read as empty (2026-11-30)."""
+    entries = [
+        powershell_entry("python skills/session-harvest/scripts/harvest.py boundary", "2026-11-30T08:00:00.000Z"),
+        powershell_entry('python -c "print(1)"', "2026-11-30T08:01:00.000Z"),
+        bash_entry("python3 $H boundary", "2026-11-30T09:00:00.000Z"),
+    ]
+    assert harvest.harvest_runs(entries) == ["2026-11-30T08:00:00.000Z", "2026-11-30T09:00:00.000Z"]
+    assert harvest.inline_script_calls(entries) == 1
+
+
+def test_filed_states_its_limit_and_exposure_under_the_plan_list(capsys):
+    """`sweep` states the seam on its write-path rows and `filed` did not, so its list, the one the
+    report opens with, read as complete: 11 plan files listed of about 30 touched (2026-09-29)."""
+    entries = [bash_entry("python3 - <<'PY'\nPath('plans/x.md').write_text('y')\nPY")]
+    harvest._print_filed(
+        {
+            "plans_written": [{"path": "plans/2026-09-06-live.md", "exists": True}],
+            "plans_written_limit": harvest.SUBPROCESS_SEAM,
+            "plans_written_exposure": harvest.inline_script_exposure(entries),
+        }
+    )
+    out = capsys.readouterr().out
+    assert f"  limit: {harvest.SUBPROCESS_SEAM}" in out
+    assert "  exposure: 1 call(s) this session ran an inline script" in out
+
+
 def test_a_search_naming_the_subcommand_is_not_a_harvest():
     """2026-09-28: a first harvest was announced as #2, from a grep over this skill's own docs."""
     entries = [

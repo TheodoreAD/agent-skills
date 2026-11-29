@@ -726,7 +726,7 @@ def shell_targets(entries: Iterable[dict[str, Any]]) -> list[Path]:
     reset = cwd_reset_calls(entries)
     seen: dict[str, None] = {}
     for _, block in iter_blocks(entries):
-        if block.get("type") != "tool_use" or block.get("name") != "Bash":
+        if block.get("type") != "tool_use" or block.get("name") not in SHELL_TOOLS:
             continue
         payload = block.get("input")
         if not isinstance(payload, dict):
@@ -864,10 +864,18 @@ def span_text(delta: timedelta) -> str:
     return f"{mins}m" if mins else f"{seconds}s"
 
 
+# Claude Code's shell tools. Both take their command line in `input.command`. A Windows setup that
+# denies Bash runs every command through PowerShell, so reading Bash alone left a harvest there blind
+# to its own session: no `boundary` call found, no store commit attributed, no inline script counted
+# (measured 2026-11-30 on a Windows session that ran hundreds of PowerShell calls and no Bash).
+SHELL_TOOLS = ("Bash", "PowerShell")
+
+
 def bash_calls(entries: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Every shell command this session ran, through either shell tool, with its timestamp."""
     out: list[tuple[str, str]] = []
     for entry, block in iter_blocks(entries):
-        if block.get("type") == "tool_use" and block.get("name") == "Bash":
+        if block.get("type") == "tool_use" and block.get("name") in SHELL_TOOLS:
             payload = block.get("input")
             if isinstance(payload, dict):
                 out.append((str(entry.get("timestamp", "")), str(payload.get("command", ""))))
@@ -3421,6 +3429,17 @@ def inline_script_calls(entries: Iterable[dict[str, Any]]) -> int:
     return sum(1 for _, command in bash_calls(entries) if INLINE_SCRIPT_RE.search(command))
 
 
+def inline_script_exposure(entries: Iterable[dict[str, Any]]) -> str:
+    """The one-line reading of `inline_script_calls`, printed under each list it qualifies."""
+    inline = inline_script_calls(entries)
+    if not inline:
+        return "no inline-script calls this session, so the seam above did not bind"
+    return (
+        f"{inline} call(s) this session ran an inline script (heredoc or -c); writes inside those "
+        "are invisible here, so treat the list as a floor"
+    )
+
+
 def _sweep_loose_files(runner: Runner, entries: Sequence[dict[str, Any]], have_transcript: bool) -> dict[str, Any]:
     """The two checks that read nothing but this session's own writes — and say when they could not.
 
@@ -3438,13 +3457,7 @@ def _sweep_loose_files(runner: Runner, entries: Sequence[dict[str, Any]], have_t
     if not have_transcript:
         why = "no transcript — both checks read this session's own writes"
         return {"loose_files": {"available": False, "why": why}}
-    inline = inline_script_calls(entries)
-    exposure = (
-        f"{inline} call(s) this session ran an inline script (heredoc or -c); writes inside those "
-        "are invisible here, so treat the list as a floor"
-        if inline
-        else "no inline-script calls this session, so the seam above did not bind"
-    )
+    exposure = inline_script_exposure(entries)
     outside = [p for p in written_paths(entries) if git_root(runner, p) is None and p.exists()]
     return {
         "loose_files": {"available": True, "limit": SUBPROCESS_SEAM, "exposure": exposure},
@@ -4522,6 +4535,11 @@ def cmd_filed(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         "session_started": since,
         "harvest_runs": runs,
         "plans_written": plans,
+        # The same seam `sweep` states on its write-path rows. This list is the one step 8 opens the
+        # report with, and without these two lines it read as complete: an ingesta session listed 11
+        # plan files of about 30 it touched, most through `git rm` and heredoc edits (2026-09-29).
+        "plans_written_limit": SUBPROCESS_SEAM,
+        "plans_written_exposure": inline_script_exposure(entries),
         "stores": stores,
     }
     if args.json:
@@ -4545,7 +4563,12 @@ def _print_filed(payload: dict[str, Any], verbose: bool = False) -> None:
             "# this session, not a smaller version of it — re-derive each figure and correct the file\n"
             "# before writing the delta report. The report is the cheap half; the file is the durable one."
         )
+    _print_plans_written(payload)
+    for state in payload.get("stores") or []:
+        _print_store_commits(state, verbose)
 
+
+def _print_plans_written(payload: dict[str, Any]) -> None:
     plans = payload.get("plans_written") or []
     print(f"\n## plan files this session wrote ({len(plans)})")
     hedged = False
@@ -4573,9 +4596,10 @@ def _print_filed(payload: dict[str, Any], verbose: bool = False) -> None:
         print(f"    lines marked {UNESTABLISHED} are in a plan this session wrote to, but not in anything")
         print("    it wrote there: re-derive the unmarked ones. Not this session's to correct — unless you")
         print("    recognise one as yours through a write this check cannot see, and then say so")
-
-    for state in payload.get("stores") or []:
-        _print_store_commits(state, verbose)
+    if limit := payload.get("plans_written_limit"):
+        print(f"  limit: {limit}")
+    if exposure := payload.get("plans_written_exposure"):
+        print(f"  exposure: {exposure}")
 
 
 # How many `(not attributed)` store commits `filed` prints before folding the rest into a count. The

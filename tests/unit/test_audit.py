@@ -877,6 +877,9 @@ def test_a_store_write_by_git_is_tagged_by_the_path_it_names():
     assert "store-write-by-git" in _call(f"git -C {home}/plans commit -m 'x'").tags
     assert "store-write-by-git" in _call(f"git -C {home}/plans-sensitive add -- a.md").tags
     assert "store-write-by-git" in _call("git -C ~/plans rm -- b.md").tags
+    # A bare push skips the scan `plans.py push` runs first: seven of these went uncounted 2026-11-25.
+    assert "store-write-by-git" in _call("git -C ~/plans push").tags
+    assert "store-write-by-git" in _call(f"git -C {home}/plans push origin main").tags
 
     # Read-only verbs are how a session inspects a store it must not write to, and are not the miss.
     assert "store-write-by-git" not in _call(f"git -C {home}/plans status --short").tags

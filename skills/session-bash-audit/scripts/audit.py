@@ -458,8 +458,13 @@ def _store_write(cmd: str) -> bool:
     a row that manufactures a violation out of a repo name is worse than one that misses a store
     somebody moved. A store outside both is under-counted, which is the direction that cannot invent
     a miss.
+
+    **`push` is a write here too, and the costlier one**, since `plans.py push` and `sync` scan the
+    outgoing range before they push and a bare `git push` skips that scan. Added 2026-11-30: a
+    session pushed the shareable store seven times with `git -C ~/plans push` (2026-11-25), and
+    this row read 3 for its writes and none of the pushes, which only `git-C-mutating` saw.
     """
-    match = re.search(r"\bgit\s+-C\s+(\S+)\s+(?:commit|add|rm|mv|reset)\b", strip_heredoc(cmd))
+    match = re.search(r"\bgit\s+-C\s+(\S+)\s+(?:commit|add|rm|mv|reset|push)\b", strip_heredoc(cmd))
     if not match:
         return False
     target = Path(_absolute_target(match.group(1)))
@@ -735,7 +740,8 @@ PATTERNS: dict[str, tuple[Predicate, str]] = {
         "HEAD plus the named paths through a private index. Until 2026-09-09 that command took one "
         "file, so an absorption cost N commits and four sessions either argued their way past the "
         "rule or paid it; it takes several paths now, so a hit after that date is a miss rather than "
-        "a toll",
+        "a toll. A bare `git -C <store> push` counts too: it skips the scan `plans.py push` and `sync` "
+        "run over the outgoing range first",
     ),
     "cut-message": (
         _cut_message,

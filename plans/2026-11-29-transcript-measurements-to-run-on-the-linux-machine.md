@@ -73,16 +73,43 @@ can always tear it down and recreate with the scripts."
 
 So Linux-side **behaviour** can be tested from the Windows machine without asking first. Install
 through power-user-linux-setup in WSL, clone the personal repos under WSL's `~/projects`, and treat
-the whole environment as disposable. It suits the checks the 2026-11-29 plans left `[UNVERIFIED]` on
-"the Linux machine":
+the whole environment as disposable. **Keep everything on the distro's own disk** (`/home/...`,
+ext4), never under `/mnt/c`. The user, 2026-11-29: "make sure to use the native fs, not the windows
+disk … the performance will be terrible otheriwse".
 
-- harvest's store-mirror and CI rows (`2026-11-27-harvest-open-plans-check-misses-store-mirror.md`,
-  `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`);
-- `scan` on a file outside a repo (`2026-11-25-scan-cannot-check-a-file-outside-a-repo.md`);
-- store-routed `absorb` (`2026-11-25-filings-for-store-routed-repos-are-never-announced.md`);
-- the uncommitted-filing hold (`2026-11-08-absorb-takes-a-filing-its-author-is-still-writing.md`);
-- `archive_stores` (`2026-11-27-doctor-flags-a-deliberately-identity-less-client-store-forever.md`);
-- symlinked skill installs (`2026-11-27-repo-skill-installs-across-the-family.md`).
+**Done 2026-11-29**, in Ubuntu 24.04 under WSL2:
+
+- **Setup:** `install.sh --dev --ref master --bootstrap-only`, then `inv wsl.install --dns=no`. That
+  stops at `inv identity.init`, an interactive git-identity wizard, which was skipped because
+  nothing is committed from WSL. Repos are cloned over HTTPS into `~/projects`.
+- **Two traps for a driving session:**
+  - Once `wsl.install` makes zsh the login shell, `wsl.exe -- <cmd>` runs through zsh, which expands
+    `$var` before bash sees it. A clone loop then cloned `https://github.com/<owner>/.git` and hung.
+    Use `wsl.exe -e bash -lc '…'`.
+  - `pkill -f <pattern>` inside `bash -c` matches its own command line and kills it, exit 15.
+- **The full suite:** 1582 passed, 16 skipped, in **25 s**. The same suite takes about 7.5 minutes
+  on the Windows machine. The symlink and POSIX-mode tests that Windows skips all ran and passed.
+- **plan-conveyor, end to end on a disposable machine** under `~/e2e`: invented client roots, its
+  own config and stores, driven through the real CLI:
+  - `scan --path` on a file outside every repo: one hit on a dirty file, exit 1, and none on a clean
+    one.
+  - A committed filing for a store-routed repo is announced by `absorb` there.
+  - An uncommitted filing for a repo-routed repo is held by `absorb --apply`, then absorbed once
+    committed.
+  - `archive_stores` moves the identity-less client stores from `problems` to "archived by choice".
+  - It also found that a store-routed repo was still being told to read an uncommitted filing. That
+    is fixed in `44a44ac`.
+
+  The four plans those checks closed are retired. Setting `archive_stores` for the real client roots
+  on the Linux machine is filed for power-user-linux-setup.
+- **Repo skill installs** (`2026-11-27-repo-skill-installs-across-the-family.md`):
+  `inv agents.install-skills` on Linux writes relative symlinks, and the plan's survey reports every
+  one current. The shadowing probe is not run: it needs a logged-in Claude Code in WSL, and
+  `claude auth status` there says `loggedIn: false`.
+- **Not reproducible in WSL:** harvest's store-mirror and CI rows
+  (`2026-11-27-harvest-open-plans-check-misses-store-mirror.md`,
+  `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`). Both need the real gitflow repo, its
+  transcripts and an authenticated `gh`, so they stay with the Linux machine.
 
 What a fresh WSL install **cannot** stand in for is the corpus: the measurements above read the
 Linux machine's long Bash transcript history, and a new WSL environment has none. Those still run on

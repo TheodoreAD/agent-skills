@@ -45,9 +45,11 @@ not a new default. An identity lost by accident stays a problem.
 Verified by `test_an_archived_client_store_is_a_recorded_choice_not_a_problem`. Unlisted, the store
 is a problem; listed, it moves to "archived by choice".
 
-[UNVERIFIED: on the Linux machine, run `plans.py config set archive_stores '["<root>", …]'` with the
-six client roots there, then `doctor`. The six rows should leave `problems` and appear under
-"archived by choice". That machine holds the stores, and this one holds none.]
+Verified 2026-11-29 on Linux, end to end, in a disposable WSL machine (local evidence). `install`
+created two client stores without an identity. `doctor` listed both under `problems`. After
+`config set archive_stores '[…both…]'` they left `problems` and appeared under "archived by choice".
+Setting the key for the six real roots is a config step on the Linux machine, filed for
+power-user-linux-setup in its `2026-11-29-decisions-from-agent-skills-2026-11-29.md`.
 
 ## Recommended direction
 

@@ -48,5 +48,7 @@ Verified by `test_scan_reads_a_file_outside_every_repository` (file, directory a
 refusal) and `test_list_terms_prints_only_terms_on_stdout`. The original repro in the hekate session
 is not rerun, since that repo is on the Linux machine. The fix itself is not specific to that repo.
 
-[UNVERIFIED: the original repro, scanning a scratchpad transcript from a session on the Linux
-machine, after `skills update -g` there.]
+Verified 2026-11-29 on Linux, end to end, in a disposable WSL machine (local evidence).
+`scan --path` on a file outside every repository found the one private term in a dirty file and
+exited 1, and found none in a clean one, exiting 0. The hekate transcript itself was not rescanned.
+The fix does not depend on the file's contents, so the result carries.

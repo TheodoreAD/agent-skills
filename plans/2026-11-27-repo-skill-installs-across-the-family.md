@@ -48,6 +48,12 @@ them only for this would beat a one-line command that works.]
 none of the above was checked there. Whether the shadowing result holds on Linux, where
 `.claude/skills/` entries are symlinks rather than junctions, is also unprobed.]
 
+Measured 2026-11-29 on Linux, in a disposable WSL Ubuntu 24.04 built by power-user-linux-setup:
+`uv run inv agents.install-skills` in a fresh agent-skills clone installed 17 skills. It wrote
+`.claude/skills/<name>` as **relative** symlinks to `../../.agents/skills/<name>`, and the survey
+script reported every one `current`. The shadowing probe was not run, because Claude Code in WSL is
+not logged in. The real Linux machine's own clones remain unsurveyed.
+
 ## Recommended direction
 
 From a session on the Linux machine, in agent-skills:

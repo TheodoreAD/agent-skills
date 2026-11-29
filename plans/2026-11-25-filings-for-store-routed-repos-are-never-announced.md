@@ -68,6 +68,7 @@ Verified by `test_absorb_announces_a_filing_for_a_store_routed_repo_until_it_is_
 for a store-routed client repo, gets it announced while a native plan beside it is not, then commits
 an edit and gets silence.
 
-[UNVERIFIED: the original repro, `absorb` in the store-routed repo on the Linux machine after
-`skills update -g` there. Its filing was already folded in and retired, so the check is that a fresh
-filing is announced.]
+Verified 2026-11-29 on Linux, end to end, in a disposable WSL machine (local evidence). A fresh
+`new --for` filing for a store-routed repo, once committed, was announced by `absorb` there, which
+is the check this block asked for. The same run found an uncommitted filing announced too. That is
+fixed in `44a44ac`, which holds it back as the repo-routed path already did.

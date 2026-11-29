@@ -49,8 +49,11 @@ uncommitted in the store". `--json` carries it as `not_offered_uncommitted`. SKI
 the absorb rules. Verified by `test_absorb_holds_back_a_filing_its_author_has_not_committed`: an
 uncommitted filing is held and stays put, and once committed the next `--apply` absorbs it.
 
-[UNVERIFIED: the original two-session race on the Linux machine. The test reproduces its shape: an
-uncommitted skeleton in a real git store.]
+Verified 2026-11-29 on Linux, end to end, in a disposable WSL machine (local evidence). One clone's
+`new --for` left an uncommitted skeleton for another, repo-routed clone, whose `absorb --apply`
+printed "not offered" and left the file in the store. After `commit`, the next `--apply` absorbed
+it. That is the race's shape through the real CLI, not the original two live sessions. The same hold
+now covers store-routed announcements (`44a44ac`).
 
 ## Recommended direction
 

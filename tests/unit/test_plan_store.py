@@ -1435,6 +1435,31 @@ def test_filing_for_a_store_routed_repo_is_at_home_not_in_transit(ws, capsys):
     assert "in transit" not in capsys.readouterr().out
 
 
+def test_absorb_holds_back_a_filing_its_author_has_not_committed(ws, capsys, monkeypatch):
+    """Confirmed 2026-11-08: `absorb --apply` took the empty skeleton a parallel session's `new --for`
+    had just written, and that session then wrote and committed the real plan to the store path. An
+    uncommitted filing is held back until it is committed."""
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.store, check=True)
+    anchor_session_to(ws, ws.personal, monkeypatch)
+    plans.main(["new", "still-writing", "--for", "github.com-personal/agent-skills", "--path", str(ws.client)])
+    filed = next((ws.store / "github.com-personal" / "agent-skills").glob("*-still-writing.md"))
+    capsys.readouterr()
+
+    assert plans.main(["absorb", "--apply", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    assert "1 filing(s) not offered: uncommitted in the store" in out
+    assert "absorbed:" not in out
+    assert filed.is_file(), "the filing stays where its author is writing it"
+
+    subprocess.run(["git", "add", "--", str(filed)], cwd=ws.store, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "filed"], cwd=ws.store, check=True)
+    assert plans.main(["absorb", "--apply", "--path", str(ws.personal)]) == 0
+    assert f"absorbed: {filed.name}" in capsys.readouterr().out
+
+
 def test_absorb_completes_the_round_trip_and_empties_the_store(ws, capsys, monkeypatch):
     """File from elsewhere, absorb from inside the owning repo — the full cycle, with the target's
     tree untouched until its own session does the taking."""
@@ -4224,12 +4249,21 @@ def test_a_filed_plan_that_proposes_names_who_still_owns_the_decision(ws, capsys
         ),
         encoding="utf-8",
     )
+    commit_filing(ws.store, filed)
 
     assert plans.main(["absorb", "--path", str(ws.personal)]) == 0
     out = capsys.readouterr().out
     assert "decision owned elsewhere" in out
     assert "plans/2026-09-04-where-the-argument-lives.md" in out
     assert "archive --file" in out, "a retired source plan is recoverable, and the prompt has to say so"
+
+
+def commit_filing(store: Path, plan: Path) -> None:
+    """Commit a filing in a git store, as the filing session would, so `absorb` offers it: an
+    uncommitted one is held back because its author may still be writing it."""
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    subprocess.run(["git", "add", "--", str(plan)], cwd=store, check=True)
+    subprocess.run(["git", *identity, "commit", "-q", "-m", "filed"], cwd=store, check=True)
 
 
 def test_an_unfilled_source_plan_reads_as_no_owner_rather_than_as_a_comment(ws, capsys):
@@ -4240,6 +4274,7 @@ def test_an_unfilled_source_plan_reads_as_no_owner_rather_than_as_a_comment(ws, 
     plans.main(["install", "--path", str(ws.personal)])
     plans.main(["new", "a-report", "--for", "github.com-personal/agent-skills", "--path", str(ws.client)])
     capsys.readouterr()
+    commit_filing(ws.store, next((ws.store / "github.com-personal" / "agent-skills").glob("*-a-report.md")))
 
     assert plans.main(["absorb", "--path", str(ws.personal)]) == 0
     out = capsys.readouterr().out

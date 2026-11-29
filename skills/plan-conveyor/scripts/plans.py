@@ -5215,6 +5215,39 @@ def absorbable(routing: Routing) -> list[PlanFile]:
     return plans_in(routing.store_dir, "store")
 
 
+def split_still_being_written(routing: Routing, pending: list[PlanFile]) -> tuple[list[PlanFile], list[PlanFile]]:
+    """The filings ready to absorb, and the ones still untracked or modified in the store.
+
+    An uncommitted filing may belong to a session that is still writing it. Confirmed 2026-11-08:
+    `absorb --apply` ran moments after another session's `new --for`, moved the empty skeleton into
+    the repo, and the filing session then wrote its real plan to the store path and committed it, so
+    the repo held a blank plan and the store the real one under one name. These filings are held
+    back, as `links fix --yes` refuses a dirty store, and the next `absorb` offers them once they are
+    committed. A filing whose author crashed before committing is the cost, and `pending` shows it.
+    """
+    if not pending or routing.store_dir is None:
+        return pending, []
+    store_root = repo_root_of(routing.store_dir)
+    if store_root is None:
+        return pending, []
+    status = git(["status", "--porcelain", "--untracked-files=all", "--", str(routing.store_dir)], store_root)
+    dirty = {
+        (store_root / line[3:].strip().strip('"')).resolve() for line in (status or "").splitlines() if len(line) > 3
+    }
+    ready = [plan for plan in pending if plan.path.resolve() not in dirty]
+    held = [plan for plan in pending if plan.path.resolve() in dirty]
+    return ready, held
+
+
+def _print_held(held: list[PlanFile]) -> None:
+    if not held:
+        return
+    print(f"\n{len(held)} filing(s) not offered: uncommitted in the store, so its author may still be writing it:")
+    for plan in held:
+        print(f"  {plan.path.name}")
+    print("  The next absorb offers each one once it is committed.")
+
+
 def unannounced_filings(routing: Routing) -> list[tuple[PlanFile, str]]:
     """Plans another repo's session filed for a store-routed repo that nobody here has touched yet.
 
@@ -5306,7 +5339,7 @@ def cmd_absorb(args: argparse.Namespace, ws: Workspace) -> int:
     # First, so a plan filed on another machine is in the store before anything reads it. Without
     # it, "nothing waiting" and "never fetched" print the same nothing.
     refresh_stores(ws)
-    pending = absorbable(routing)
+    pending, held = split_still_being_written(routing, absorbable(routing))
     pairs = consolidation_pairs(routing, pending) if pending else {}
     filed_here = unannounced_filings(routing)
     stalled, aged = retirements_owed(routing)
@@ -5328,11 +5361,18 @@ def cmd_absorb(args: argparse.Namespace, ws: Workspace) -> int:
         ]
         retirements = [_retirement_payload(plan, stalled=True) for plan in stalled]
         retirements += [_retirement_payload(plan, stalled=False) for plan in aged]
-        result = {"repo": routing.rel, "absorbable": payload, "filed_unread": unread, "retirements_owed": retirements}
+        result = {
+            "repo": routing.rel,
+            "absorbable": payload,
+            "not_offered_uncommitted": [str(plan.path) for plan in held],
+            "filed_unread": unread,
+            "retirements_owed": retirements,
+        }
         print(json.dumps(result, indent=2))
         return 0
 
     status = _absorb_filed(args, ws, routing, pending, pairs)
+    _print_held(held)
     _print_unannounced(routing, filed_here)
     _print_retirement_prompt(stalled, aged)
     return status

@@ -997,6 +997,11 @@ normal shape of a corporate one, that prompt and the arrivals below are all it e
 command is named for the other case; read a silent run as "nothing is owed here", not as a command
 that did not apply.]
 
+**A filing still uncommitted in the store is not offered**: its author may still be writing it. It
+is listed as "not offered", and the next `absorb` takes it once it is committed. Added 2026-11-29,
+after `--apply` took a parallel session's empty skeleton and that session then committed the real
+plan to the store path.
+
 **In a store-routed repo, `absorb` also announces what other repos' sessions filed for it**: store
 plans whose `source_repo` names another repo, and which only their filing commit has touched. They
 are already where they belong, so there is nothing to move. Read each one, and the first committed

@@ -69,19 +69,25 @@ in the one directory several sessions write to at once, which is the rule's own 
 answer to this question is yes, rules-only — and what was missing really was only that nothing
 measured them.]
 
-[NEEDS CLARIFICATION: **would a cheap read-time signal help, or only add noise?** The shapes
+Settled, as this file already says under "What the measurement said, 2026-09-10": the numbers argue
+against building anything, and a read-time signal would never fire.
+
+The question as it stood: **would a cheap read-time signal help, or only add noise?** The shapes
 available are all approximations — a `git status` diffed against the session's last one, a check
 that `HEAD` has not moved since a file was read, a warning when the ahead-range contains a commit
 this session did not author. The last is the most precise and the easiest: a session knows which
 SHAs it created. Against: a session that reads its own commits from `git log` cannot distinguish
 them from a parallel session's by content, so this needs the session to record what it committed,
-which is state.]
+which is state.
 
-[NEEDS CLARIFICATION: **whether `session-harvest`'s sweep should report it at all.** It already
+Settled, as this file already says under "What the correction-overlap plan answered": the line now
+reports commits on both sides of a push, rather than claiming a correction.
+
+The question as it stood: **whether `session-harvest`'s sweep should report it at all.** It already
 reports the ahead-count and already had a false positive from exactly this cause — the
 correction-overlap plan, retired 2026-09-08 and readable through `plans.py archive`, where
 `published this session` meant "published by anybody today". That plan is the evidence that a naive
-parallel-session signal misattributes; it is also evidence the data is right there.]
+parallel-session signal misattributes; it is also evidence the data is right there.
 
 ## What the correction-overlap plan answered, 2026-09-08
 

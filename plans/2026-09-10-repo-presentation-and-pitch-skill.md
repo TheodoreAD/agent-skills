@@ -564,14 +564,21 @@ implements it owes three things in one change: the manifest, the amended princip
 the manifest's `skills` array cannot drift from `skills/` — the same
 generate-from-the-repo's-own-code rule that governs the README catalogue table.]
 
-[NEEDS CLARIFICATION: **ClawHub relicenses everything published to MIT-0**, which removes the
-attribution requirement this repo's MIT licence carries. That is a licensing decision, not a
-distribution one, and should be made deliberately rather than as a side effect of publishing.]
+Decided by the user 2026-11-29: **do not publish to ClawHub.** Its MIT-0 relicensing drops the
+attribution this repo's MIT licence requires. Installs go through the `skills` CLI from GitHub.
 
-[NEEDS CLARIFICATION: **what replaces `svg-term-cli`?** Animated SVG is measurably the right format
-(127 KB vs 4.45 MB) and nothing maintained produces it. Options: accept GIF and pay the bytes,
-render an asciicast to SVG with a small script, or skip animation and ship stills from `freeze`. Not
-worth solving until a demo is actually wanted.]
+The question as it stood: **ClawHub relicenses everything published to MIT-0**, which removes the
+attribution requirement this repo's MIT licence carries. That is a licensing decision, not a
+distribution one, and should be made deliberately rather than as a side effect of publishing.
+
+Decided by the user 2026-11-29, taking this plan's own lean: **not solved until a demo is actually
+wanted.** Animated SVG stays the measured best format (127 KB against 4.45 MB). The options (GIF, a
+small asciicast-to-SVG script, stills from `freeze`) are weighed then.
+
+The question as it stood: **what replaces `svg-term-cli`?** Animated SVG is measurably the right
+format (127 KB vs 4.45 MB) and nothing maintained produces it. Options: accept GIF and pay the
+bytes, render an asciicast to SVG with a small script, or skip animation and ship stills from
+`freeze`. Not worth solving until a demo is actually wanted.
 
 [DEFERRED: **applying any of this to the sibling repos.** `power-user-linux-setup`, `repo-tasks`,
 `scaffoldapy` and `invoke-stubs` all have the same empty About box and the same absent visual layer,

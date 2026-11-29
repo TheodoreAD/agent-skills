@@ -119,11 +119,16 @@ plausibly changes: whether Bash calls exist to audit at all, whether the process
 meaningful, and whether a "paste this into the next session" prompt has anywhere to be pasted. If it
 changes nothing, detect it, print it, and stop.]
 
-[NEEDS CLARIFICATION: if a transcript must be exported to a central store, **who exports it and
+Decided by the user 2026-11-29, taking this plan's own lean: **export only as a last resort**, and
+only for a harness that forces it. When it is needed, it is done by hand at the end of a session,
+never by a hook, which would break this skill's on-demand-only rule. It stays moot until the
+persistence probe finds such a harness.
+
+The question as it stood: if a transcript must be exported to a central store, **who exports it and
 when**? An export the user runs by hand at the end of a session is the thing a harvest exists to
 stop relying on. An export that runs automatically is a hook, which this skill refuses everywhere
 else — see its own "on-demand only, never installs hooks" rule. That tension has to be resolved
-deliberately, not discovered.]
+deliberately, not discovered.
 
 [NEEDS CLARIFICATION: where would an exported transcript live, and under what confidentiality rules?
 A transcript is the most sensitive artefact this corpus handles — it contains client names,

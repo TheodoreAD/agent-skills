@@ -121,12 +121,15 @@ _dated measurements_ and in `[DEFERRED:]` entries, which is narrower than "plans
 be addressable without a new tag at all — by requiring the command beside the number, which is a
 writing rule.]
 
-[NEEDS CLARIFICATION: is the honest scope "the session that closes a gap must revisit the plan that
-described it"? That is a rule about the _closing_ session rather than a prompt for a later one, and
-it is where the cost is lowest — that session has the context. But it is also exactly the rule that
-was already being broken in every case above, silently, by sessions that had no reason to know a
-plan mentioned their change. A rule nobody can tell they are breaking is the shape this corpus
-usually rejects.]
+Settled, as this file already says under "What landed the same day": the closing session revisits
+the plan, and that is built as a prompt.
+
+The question as it stood: is the honest scope "the session that closes a gap must revisit the plan
+that described it"? That is a rule about the _closing_ session rather than a prompt for a later one,
+and it is where the cost is lowest — that session has the context. But it is also exactly the rule
+that was already being broken in every case above, silently, by sessions that had no reason to know
+a plan mentioned their change. A rule nobody can tell they are breaking is the shape this corpus
+usually rejects.
 
 ## Recommended direction
 

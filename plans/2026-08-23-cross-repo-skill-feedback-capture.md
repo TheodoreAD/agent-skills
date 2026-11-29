@@ -139,9 +139,13 @@ fields, and the rule that a plan carrying `source_repo` is not done until its `#
 names the original repro in that repo — the fix has to be checked against the case that produced it,
 after the skill is re-installed.
 
-[NEEDS CLARIFICATION: does the transcript pointer need a turn-range hint, or is a quoted phrase
+Settled, as this file already says: `new --for` writes `source_moment` and an `## Evidence` section,
+and a timestamp plus a distinctive quoted phrase is the pointer (plan-conveyor's SKILL.md, "Plans
+that arrive from another repo"). No turn-range hint.
+
+The question as it stood: does the transcript pointer need a turn-range hint, or is a quoted phrase
 enough to find the right part of a multi-MB transcript? Lean: record an ISO timestamp _and_ a
-distinctive quoted phrase — cheap, and either one alone can miss.]
+distinctive quoted phrase — cheap, and either one alone can miss.
 
 ### 3. Deliberately not doing
 

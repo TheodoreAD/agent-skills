@@ -26,10 +26,14 @@ deferred rather than overdue.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: which destination, and whether one answer covers every employer. A contract
-that forbids third-party storage outright is not answered by encrypting — it is answered by never
-leaving the machine. If the roots disagree, this becomes the per-root destination the binary split
-deliberately postponed, and the tier lookup is already the hook it would use.]
+Decided by the user 2026-11-29, taking this plan's own lean: **a scheduled push to an external drive
+or a NAS first.** Per-root destinations come in only if an employer's contract turns out to differ,
+and the tier lookup is the hook they would use.
+
+The question as it stood: which destination, and whether one answer covers every employer. A
+contract that forbids third-party storage outright is not answered by encrypting — it is answered by
+never leaving the machine. If the roots disagree, this becomes the per-root destination the binary
+split deliberately postponed, and the tier lookup is already the hook it would use.
 
 [DEFERRED: a non-vendor destination — external drive, NAS, second machine. It closes the gap with no
 disclosure question at all, which is why it is the first thing to try. Carried over from

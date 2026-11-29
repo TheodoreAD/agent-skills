@@ -65,23 +65,36 @@ The two repos as they stand:
 
 ## Open questions
 
-[NEEDS CLARIFICATION: Should `AGENTS.md`'s admitted formats include an Agent Plugins root
+Decided by the user 2026-11-29, taking this plan's own lean: **no.** The repo admits no Agent
+Plugins `plugin.json`. Its governance excludes the vendor whose harness this machine mainly runs,
+and neither Claude Code nor Gemini reads it.
+
+The question as it stood: Should `AGENTS.md`'s admitted formats include an Agent Plugins root
 `plugin.json`? It is vendor-neutral on paper, but its governance excludes the vendor whose harness
-this machine mainly runs, and neither Claude Code nor Gemini reads it.]
+this machine mainly runs, and neither Claude Code nor Gemini reads it.
 
 [NEEDS CLARIFICATION: Does a single versioned plugin install buy consumers anything over
 `npx skills add`, given that the `skills` CLI already reaches all of the agents that matter? Measure
 what a Codex, VS Code or Cline user actually gets from each route before deciding.]
 
-[NEEDS CLARIFICATION: Should the claude.ai skill/plugin sync be pinned, on or off, through
+Decided by the user 2026-11-29, in their words: "i don't want any sync with a particular vendor
+without understanding all the dependencies it creates and why i need it". So the sync stays **off
+until that is understood**: what it installs, what reads it, and what it would replace. Pinning it
+in `setup.toml` is power-user-linux-setup's change, filed there 2026-11-29.
+
+The question as it stood: Should the claude.ai skill/plugin sync be pinned, on or off, through
 `setup.toml` in PULSE? It is exactly the "on by default, reaches the machine from elsewhere"
 behaviour the global rules ask to be decided rather than accepted. It also affects `skill-fitness`:
-synced skills compete in the listing and cost context.]
+synced skills compete in the listing and cost context.
 
-[NEEDS CLARIFICATION: If Claude plugins are ever used on this machine (someone else's plugin, say),
-is installing them PULSE's job? That would mean a `setup.toml` package kind that runs
+Decided by the user 2026-11-29: **it depends on the plugin's role.** One installed to evaluate it is
+installed by hand, and not through machine setup. One that becomes part of the user-wide setup is
+declared in `setup.toml`, like every other install.
+
+The question as it stood: If Claude plugins are ever used on this machine (someone else's plugin,
+say), is installing them PULSE's job? That would mean a `setup.toml` package kind that runs
 `claude plugin install` at user scope. The alternative is to leave plugins out of the machine setup
-entirely.]
+entirely.
 
 [NEEDS CLARIFICATION: Does a `plugin:skill` namespace matter to `skill-fitness`? Its listing-cost
 and competition measurements read skill names from frontmatter, and plugin skills show up under a

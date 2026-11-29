@@ -139,10 +139,13 @@ so the question is whether this ships as a skill with a script that generates a 
 prose telling the session what to write. The `skill-fitness` skill's rule about repeated one-off
 scripts argues for the former.]
 
-[NEEDS CLARIFICATION: does `scaffoldapy` want a stub-distribution template, given the repo layout
-here is now settled (stub package, two test tiers, canonical configs, no runtime code)? That is a
-different artifact from a skill and might make the skill much shorter — or might be premature at one
-instance.]
+Decided by the user 2026-11-29, taking this plan's own lean: **not yet.** At one instance a template
+is premature. Revisit at a second stub distribution.
+
+The question as it stood: does `scaffoldapy` want a stub-distribution template, given the repo
+layout here is now settled (stub package, two test tiers, canonical configs, no runtime code)? That
+is a different artifact from a skill and might make the skill much shorter — or might be premature
+at one instance.
 
 [NEEDS CLARIFICATION: what triggers it? "Write stubs for X" is the obvious phrasing, but the more
 valuable trigger is earlier — a session about to suppress the same diagnostic for the third time in

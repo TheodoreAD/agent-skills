@@ -31,11 +31,14 @@ marker sitting in the tree.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: what the marker is actually for. Two readings, and they want different things:
-a **detection** aid, so tooling can tell a specialized collection from a plain one — for which
-`.gitattributes` is a poor choice of name and something explicit would be better; or genuine
+Decided by the user 2026-11-29, taking this plan's own lean: **neither reading is built now.** The
+user said it is not worth solving yet, and nothing needs it. It stays DEFERRED until something does.
+
+The question as it stood: what the marker is actually for. Two readings, and they want different
+things: a **detection** aid, so tooling can tell a specialized collection from a plain one — for
+which `.gitattributes` is a poor choice of name and something explicit would be better; or genuine
 **per-collection git behaviour**, which needs the `includeIf` mechanism and no file in the tree at
-all. The user has said this is not worth solving now, so it should not be guessed at.]
+all. The user has said this is not worth solving now, so it should not be guessed at.
 
 [DEFERRED: nothing in the current implementation needs it. `plan-docs` derives collection-ness from
 the tree (not a repo, has repos beneath it) and reads policy from its own config, so no marker is

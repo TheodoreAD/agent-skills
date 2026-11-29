@@ -71,19 +71,24 @@ produce exactly that format, so designing it first would fix the format by accid
   carries its key and a digest of what was fetched from the start, so the same drift comparison the
   export writes can run on it.
 
-[NEEDS CLARIFICATION: **what "work on them" means once imported.** Adding new stories under an
+Decided by the user 2026-11-29, taking this plan's own lean: **a one-way import.** Edits to imported
+epics and stories are kept as local notes and applied to the tracker by hand. Nothing writes back.
+
+The question as it stood: **what "work on them" means once imported.** Adding new stories under an
 imported epic is an export of new items with a recorded parent key — already covered by the drafting
 skill. Editing an imported story and pushing the edit back is an **update to an existing ticket**,
 which is the first step onto the sync ground this plan's boundary rules out. Decide whether edits to
-imported items are written back at all, or stay local notes until someone applies them by hand.]
+imported items are written back at all, or stay local notes until someone applies them by hand.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: if (b), what does the boundary look like? An issue that becomes a plan is a
-one-way import, not a sync — the moment it is two-way, the remote is authoritative for something and
-the offline case breaks. `gh-issue-sync`'s three-way conflict detection is the prior art for doing
-it properly, and its existence is also the argument that doing it properly is more machinery than an
-inbox needs.]
+Settled, as this file already says in its sketch and recommended direction: a one-way import.
+
+The question as it stood: if (b), what does the boundary look like? An issue that becomes a plan is
+a one-way import, not a sync — the moment it is two-way, the remote is authoritative for something
+and the offline case breaks. `gh-issue-sync`'s three-way conflict detection is the prior art for
+doing it properly, and its existence is also the argument that doing it properly is more machinery
+than an inbox needs.
 
 [UNVERIFIED: reconsidering any surveyed tool means reading it at source depth first. Everything in
 `skills/plan-docs/references/prior-art-task-trackers.md` except `tasks.md`, `beads` and `Backlog.md`

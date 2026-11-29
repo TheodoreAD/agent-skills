@@ -262,13 +262,16 @@ same-class tool that names what a scanner sees.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: **is the `SECRET_NAMES` check worth what it now costs?** It is the clearest
-candidate for whatever Socket saw, and it is genuinely useful — it caught a dev server exposing a
-repository root to the LAN. Three ways to keep the value at lower cost: derive the names from
-`.gitignore` rather than a literal credential list; report only "this directory is a repo root,
+Settled, as this file already says in its 2026-09-03 DECISION: the `SECRET_NAMES` existence check
+stays.
+
+The question as it stood: **is the `SECRET_NAMES` check worth what it now costs?** It is the
+clearest candidate for whatever Socket saw, and it is genuinely useful — it caught a dev server
+exposing a repository root to the LAN. Three ways to keep the value at lower cost: derive the names
+from `.gitignore` rather than a literal credential list; report only "this directory is a repo root,
 check it yourself" and drop the filenames entirely; or keep it and document it. The first two lose
 real precision in the report, and none of them is worth doing before the alert is known — it may not
-be this at all.]
+be this at all.
 
 [NEEDS CLARIFICATION: **which scanner gates, given they disagree?** `session-harvest` is
 `ath=medium`, `socket=critical`, `snyk=low` — three verdicts, three answers. Alerting on "any
@@ -276,15 +279,21 @@ scanner non-safe" fires on 4 of 14 today and will be ignored within a week; gati
 `socket=critical` catches this instance and misses `session-bash-audit`. The policy is the design
 decision; fetching is the easy half.]
 
-[NEEDS CLARIFICATION: **where does the check live, and is it a gate or a report?** An `inv` task run
-on demand, a step in the quality gate, or a scheduled job. Against the gate: a rating changes when
-an upstream scanner re-runs, so a commit could fail for something the commit did not cause, which is
-the worst kind of red. A report plus a periodic run may be the honest shape.]
+Settled, as this file already says in its DECISION that the monitor and the diagnostic are different
+tools, and in step 4: a report, not a gate. Which task runs it is an implementation detail.
 
-[NEEDS CLARIFICATION: **is it safe to build on `add-skill.vercel.sh/audit`?** Undocumented,
+The question as it stood: **where does the check live, and is it a gate or a report?** An `inv` task
+run on demand, a step in the quality gate, or a scheduled job. Against the gate: a rating changes
+when an upstream scanner re-runs, so a commit could fail for something the commit did not cause,
+which is the worst kind of red. A report plus a periodic run may be the honest shape.
+
+Settled, as this file already says in step 4 of its recommended direction: build on it, and treat a
+failed fetch as unknown.
+
+The question as it stood: **is it safe to build on `add-skill.vercel.sh/audit`?** Undocumented,
 unversioned, found by reading a minified bundle. Not a reason to avoid it, but a reason to treat a
 failed fetch as **unknown** — never pass, never fail — and to derive the skill names from the repo
-rather than hard-code them.]
+rather than hard-code them.
 
 ## Can the scans be run here? One of three (measured 2026-09-03)
 

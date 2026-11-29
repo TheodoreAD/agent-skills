@@ -113,10 +113,13 @@ relayed plan. Probably: the harvest never does it inline, files the plan, and sa
 one wants its own session there. Worth stating in the skill rather than left to judgment, since
 every skill fix will feel like it qualifies.]
 
-[NEEDS CLARIFICATION: does the rule cover _reading_ another repo? Reading is how a plan filed for
-that repo gets written accurately, and the existing rules already treat read-only cross-repo verbs
-as fine. Worth stating so nobody over-applies the prohibition and files a plan describing a change
-they never verified was needed.]
+Settled, as this file already says under "What landed": reading another repo stays permitted, and
+the prohibition is on writing.
+
+The question as it stood: does the rule cover _reading_ another repo? Reading is how a plan filed
+for that repo gets written accurately, and the existing rules already treat read-only cross-repo
+verbs as fine. Worth stating so nobody over-applies the prohibition and files a plan describing a
+change they never verified was needed.
 
 [NEEDS CLARIFICATION: how does this interact with a repo that has no live session and obviously
 never will — a scratch clone, a vendor checkout? The rule reads as absolute, which is probably right

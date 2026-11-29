@@ -59,10 +59,13 @@ both available, and `skill-fitness`/`session-bash-audit` are the precedent for s
 like this with a script over real data rather than a hunch. Until it is measured, the honest claim
 is "helps a human skimming `git log`", which is a weaker case than the one motivating the ask.]
 
-[NEEDS CLARIFICATION: emoji, text, or both? An emoji-only convention has to survive a terminal with
-a missing glyph, a `git log --oneline` scan, and — the one that matters here — an agent grepping
-history for a category. Text is greppable and emoji is scannable; "both" doubles the prefix length
-on every subject line, which is the thing the 50-character convention is already tight on.]
+Decided by the user 2026-11-29, taking this plan's own lean: **a text Conventional Commits prefix**,
+because text can be grepped. Emoji is at most decoration, which tools ignore.
+
+The question as it stood: emoji, text, or both? An emoji-only convention has to survive a terminal
+with a missing glyph, a `git log --oneline` scan, and — the one that matters here — an agent
+grepping history for a category. Text is greppable and emoji is scannable; "both" doubles the prefix
+length on every subject line, which is the thing the 50-character convention is already tight on.
 
 [NEEDS CLARIFICATION: skill, or a paragraph in `~/AGENTS.md`? `skill-authoring` puts the fork
 explicitly: a rule that applies to _every_ commit is instructions-file material, since a skill only

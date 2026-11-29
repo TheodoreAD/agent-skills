@@ -76,8 +76,11 @@ that both are right at different times — the CLI for a re-install where the sc
 the task for a first install or a repair — in which case step 6 needs the condition, not just the
 command.]
 
-[NEEDS CLARIFICATION: whether a skill in this repo may name a task in `power-user-linux-setup` at
-all. It is a cross-repo dependency in the direction the family normally avoids: PULSE installs
+Settled, as this file already says, from this repo's `AGENTS.md` portability rule: a published skill
+must work for someone with only this repo, so it does not name a power-user-linux-setup task.
+
+The question as it stood: whether a skill in this repo may name a task in `power-user-linux-setup`
+at all. It is a cross-repo dependency in the direction the family normally avoids: PULSE installs
 skills, so a skill telling its reader to run a PULSE task inverts that. If the answer is no, the fix
 is the `skills` CLI's own gap being closed upstream or the step gaining a follow-up that creates the
 symlink without naming PULSE.
@@ -97,7 +100,7 @@ reader who installed it with `npx skills add` and has no PULSE.
 
 That does not settle the first question, and deliberately so — the symlink gap is real whichever way
 it goes. What it does settle is that "just put `inv ai.install-skills` in step 6" is not available
-as the cheap fix, which is what the measurement above was reaching for.]
+as the cheap fix, which is what the measurement above was reaching for.
 
 [UNVERIFIED: the 16 is a floor. It is a `cd <path> && inv` grep over ~30 days, so it misses any
 cross-repo reach spelled another way and everything the user did outside an agent session. The

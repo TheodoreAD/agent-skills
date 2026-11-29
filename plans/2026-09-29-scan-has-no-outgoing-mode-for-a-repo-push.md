@@ -48,9 +48,16 @@ option on `history`? The first answers the pre-push question with no argument to
 second also answers a harvest's retroactive "this session's commits" question, where the range
 starts at the session's first commit rather than at the upstream.]
 
-[NEEDS CLARIFICATION: should the pre-push check become the documented gate for repos, as it is for
-stores? Two sessions skipping `--mode staged` before every commit suggests one scan per push is the
-gate that actually gets run. The global rule currently prescribes both, before and at commit time.]
+Decided by the user 2026-11-29, taking this plan's own lean: **one scan per push becomes the
+documented confidentiality gate for repos**, as it already is for stores, because it is the scan
+that actually gets run. The global rule's wording lives in power-user-linux-setup's
+`config/agents-md/` and is filed there 2026-11-29. This repo's half is the `--mode outgoing` scope
+above.
+
+The question as it stood: should the pre-push check become the documented gate for repos, as it is
+for stores? Two sessions skipping `--mode staged` before every commit suggests one scan per push is
+the gate that actually gets run. The global rule currently prescribes both, before and at commit
+time.
 
 ## Recommended direction
 

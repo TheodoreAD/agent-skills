@@ -217,15 +217,18 @@ a scratchpad `cd` moved the working directory), and both are tagged `cd-own-repo
 counts as a miss even though the always-loaded file prescribes exactly that shape after a cross-repo
 chain.
 
-[NEEDS CLARIFICATION: the `cd-own-repo` row cannot tell the prescribed recovery from the habit it
-exists to catch, because both are `cd <session repo> && <command>`. The transcript can — the
+Settled, as this file already says in its DECISION: the `cd-recovery` split is justified on the
+plan's own criterion.
+
+The question as it stood: the `cd-own-repo` row cannot tell the prescribed recovery from the habit
+it exists to catch, because both are `cd <session repo> && <command>`. The transcript can — the
 recovery follows a call whose cwd was elsewhere — but the audit reads calls one at a time. Worth a
 `cd-recovery` split only if the row keeps being read as a miss on sessions that did the right thing;
 two calls in 248 is not that yet.
 
 **Threshold met 2026-09-08** — see the sixth sample above: 4 of 4 hits the prescribed recovery, the
 row's whole content on that session, scored MISS. The question is now which way to fix it rather
-than whether to.]
+than whether to.
 
 ## A fourth sample, 2026-09-05, and it is the first that mostly passes
 

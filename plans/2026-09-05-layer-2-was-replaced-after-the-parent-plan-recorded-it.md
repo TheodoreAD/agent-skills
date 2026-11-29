@@ -77,12 +77,15 @@ never pipes.
 That is a real disagreement between two written designs rather than an oversight, and it is the one
 thing in this plan that may want reversing rather than recording.
 
-[NEEDS CLARIFICATION: should CI set `REPO_TASKS_RUN_REPORT`? Against: a CI log has no context limit
-and a human reads it linearly, so folding hides the failure's neighbours for no gain, and CI never
-pipes so layer 1's absence costs nothing there. For: layer 2's stated property was that the verdict
-survives _anywhere_ layer 1 is absent, and a green CI log of ~50 lines per job is the case where one
-verdict line is genuinely nicer. Note the asymmetry — a failing step replays its output in full
-either way, so the disagreement is only about what a **green** CI log looks like.]
+Decided by the user 2026-11-29, taking this plan's own lean: **CI keeps streaming**, as shipped. A
+failing step replays its output in full either way, so this affects only how a green log reads.
+
+The question as it stood: should CI set `REPO_TASKS_RUN_REPORT`? Against: a CI log has no context
+limit and a human reads it linearly, so folding hides the failure's neighbours for no gain, and CI
+never pipes so layer 1's absence costs nothing there. For: layer 2's stated property was that the
+verdict survives _anywhere_ layer 1 is absent, and a green CI log of ~50 lines per job is the case
+where one verdict line is genuinely nicer. Note the asymmetry — a failing step replays its output in
+full either way, so the disagreement is only about what a **green** CI log looks like.
 
 ## 3. Smaller corrections to the two existing plans
 

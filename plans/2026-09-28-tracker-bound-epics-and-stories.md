@@ -132,13 +132,16 @@ client-supplied id, which is the only real one seen.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: **where an epic lives.** Plans route per repo; epics routinely span repos, and
-a tracker project is not a git repo. Writing an epic into one repo's `plans/` while gathering other
-repos' plans is the cross-repo write `plan-conveyor` forbids. Candidates: the store at project level
-(`<store>/<root>/<project>/`), which a flat `~/projects/<repo>` layout does not have; `_unscoped/`;
-or a new area keyed by tracker project. One collision to avoid whichever wins: a directory named for
-a plan's stem is already that plan's attachments directory, so "an epic is a directory beside its
-plan" is taken.]
+Decided by the user 2026-11-29: **a store area keyed by the tracker project**, outside any repo's
+folder, because an epic spans repos and a tracker project is not a repo.
+
+The question as it stood: **where an epic lives.** Plans route per repo; epics routinely span repos,
+and a tracker project is not a git repo. Writing an epic into one repo's `plans/` while gathering
+other repos' plans is the cross-repo write `plan-conveyor` forbids. Candidates: the store at project
+level (`<store>/<root>/<project>/`), which a flat `~/projects/<repo>` layout does not have;
+`_unscoped/`; or a new area keyed by tracker project. One collision to avoid whichever wins: a
+directory named for a plan's stem is already that plan's attachments directory, so "an epic is a
+directory beside its plan" is taken.
 
 [NEEDS CLARIFICATION: **one file per story, or stories as sections of the epic file.** Stories are
 lifecycled independently (one exported, one deferred), which argues for files carrying an `epic:`
@@ -154,10 +157,14 @@ few.]
 status is a `plan-conveyor` change, since `set-status` owns the vocabulary and its drift check —
 that is the one place the two skills cannot stay fully separate.]
 
-[NEEDS CLARIFICATION: **the fields a draft owns.** Proposed: title, issue type, description,
+Decided by the user 2026-11-29, taking this plan's own lean: **the proposed list as it stands**:
+title, issue type, description, acceptance criteria, parent, links, labels and components, and
+priority. Points, sprint and assignee stay in the tracker, and "As a … I want …" is optional.
+
+The question as it stood: **the fields a draft owns.** Proposed: title, issue type, description,
 acceptance criteria, parent, blocks/relates links, labels or components, and priority (the user is
 backlog owner). Story points, sprint and assignee are left to the tracker. Whether "As a … I want …
-so that …" is required or optional — it is theatre for platform work, so optional is the lean.]
+so that …" is required or optional — it is theatre for platform work, so optional is the lean.
 
 [NEEDS CLARIFICATION: **acceptance-criteria format.** Given/When/Then, a checklist, or EARS
 notation. The evidence points at a checklist: Atlassian's own `spec-to-backlog` skill writes a
@@ -169,9 +176,13 @@ Definition of Done kept separate — Backlog.md: "AC defines product scope/behav
 completion hygiene". Where it lands in the tracker is per destination instance: the description by
 default, a `customfield_…` by mapping.]
 
-[NEEDS CLARIFICATION: **hierarchy depth.** Epic and story only, or sub-tasks, bugs and spikes too.
-The format should use neutral names mapped per tracker: Linear calls an epic a project, GitHub uses
-parent and sub-issues, GitLab has epics.]
+Decided by the user 2026-11-29, taking this plan's own lean: **epics, stories and spikes.** The
+readiness gate already turns an unsettled question into a spike story. Sub-tasks and bugs stay out
+until a draft needs one.
+
+The question as it stood: **hierarchy depth.** Epic and story only, or sub-tasks, bugs and spikes
+too. The format should use neutral names mapped per tracker: Linear calls an epic a project, GitHub
+uses parent and sub-issues, GitLab has epics.
 
 [NEEDS CLARIFICATION: **the transport: `jira-cli` or an MCP server.** Reopened by the user
 2026-09-28, who has built a system before on `jira-cli` and TOML ticket files. It "doesn't play very
@@ -233,14 +244,18 @@ wiki-markup string on both Cloud and Data Center, so one description format serv
 Center. With Python `keyring` as the store, it takes the token from `keyring get` and needs neither
 `secret-tool` nor `ctypes`.
 
-[NEEDS CLARIFICATION: **a REST script makes this skill create the tickets, which the original
+Decided by the user 2026-11-29, taking this plan's own lean: **a launcher around `jira-cli`**, which
+keeps the boundary the original request drew. It is confirmed once the keyring proof has run, as the
+user said they would decide.
+
+The question as it stood: **a REST script makes this skill create the tickets, which the original
 request placed outside it** ("the actual management of tickets/issues would not be the
 responsibility of plan-conveyor"). The trade is real in both directions. For it: no binary to
 install on either platform, one description format, a raw read, and none of `jira-cli`'s PowerShell
 or release-cadence risk. Against it: every Jira API change becomes this skill's to track, and the
 boundary that kept ticket management out of this corpus is gone. The launcher keeps the boundary,
 since `jira-cli` still does the talking. Decide which, or keep the launcher now and the script as
-the fallback. The user, 2026-09-28: decide after the keyring proof has run.]
+the fallback. The user, 2026-09-28: decide after the keyring proof has run.
 
 **Three facts from the survey that constrain every option:**
 

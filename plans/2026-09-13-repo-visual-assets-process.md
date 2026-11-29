@@ -187,11 +187,14 @@ design has to state rather than leave to whoever exports:
   or GIF only, under 1 MB, which is comfortable at 1280×640 as JPEG. A `<picture>` light/dark pair
   doubles the bytes of whichever surface uses it.
 
-[NEEDS CLARIFICATION: **the export step is unowned.** Something has to take a 1920-wide master to a
-≤250 KB deliverable, and this machine has no Pillow, no ImageMagick and no `cwebp` (verified
+Settled, as this file already says in its DECISION: ImageMagick is the one tool, converting with a
+byte target, installed as IM7 where power-user-linux-setup can.
+
+The question as it stood: **the export step is unowned.** Something has to take a 1920-wide master
+to a ≤250 KB deliverable, and this machine has no Pillow, no ImageMagick and no `cwebp` (verified
 2026-09-18). Options: declare export a manual step beside generation, declare an optional dependency
 and check for it, or accept larger files and drop the budget. The byte check in §6 catches a
-violation either way, and that is the part that must not be optional.]
+violation either way, and that is the part that must not be optional.
 
 [UNVERIFIED: **what resolutions NightCafe actually offers, and at what credit cost.** The brief's
 own `[UNVERIFIED:]` says its 21:9 and its model list are search-summary depth, unchecked in the app.
@@ -742,11 +745,14 @@ the path that exists in the repo. Where no site exists or the choice is still op
 and recoverable by symlink if the site later roots somewhere else. The tracker records `path` per
 slot, so a move is a recorded change rather than a hunt.]
 
-[NEEDS CLARIFICATION: **the rejects are a different question and stay open.** They are not repo
+Settled, as this file already says in its DECISION: the generator is the archive, and the local
+directory is a cache, which settles the retention question.
+
+The question as it stood: **the rejects are a different question and stay open.** They are not repo
 assets and should not be binary churn in git, which is what the sketch above means by storing a
 hash. The candidates remain `plans.py attach --local` (already copies outside every repo and records
 a sha256, but binds to a plan that will retire), an XDG data directory keyed by repo, or keeping
-only the reason. The pilot decides, because it is the first run that will actually hold rejects.]
+only the reason. The pilot decides, because it is the first run that will actually hold rejects.
 
 ### 3. Prompts are files
 
@@ -809,12 +815,16 @@ it does not, the manifest has to record the batch **when the prompt is handed ou
 "prompted"`, the prompt file, the expected count, the date — so that a later handoff has
 something to attach candidates to rather than a memory to interrogate.
 
-[NEEDS CLARIFICATION: **does a stalled slot deserve a prompt, and from what?** The options are the
-sweep reading manifests (one more thing for `session-harvest` to own, and it already declines to
+Decided by the user 2026-11-29, taking this plan's own lean: **nothing is built before the pilot**,
+and the question is reopened only if a stalled slot is actually seen. `session-harvest` declines to
+carry other skills' checks, and this family keeps rejecting nagging checks.
+
+The question as it stood: **does a stalled slot deserve a prompt, and from what?** The options are
+the sweep reading manifests (one more thing for `session-harvest` to own, and it already declines to
 carry other skills' checks), `status --all` growing an age column so the answer is there whenever it
 is asked, or nothing at all on the argument that image work is not urgent and a nagging check is the
 alarm-fatigue shape this family keeps rejecting. Decide after the pilot, which is the first run that
-will actually have a slot sit for days.]
+will actually have a slot sit for days.
 
 ### 6. Checks a gate can run
 
@@ -926,16 +936,21 @@ the _act_ ("derive the favicon set", "capture a terminal demo for the README") r
 artifact, before either is treated as out of scope. Selection is non-deterministic and this is 3
 runs, so a 1-of-3 miss is weak evidence on its own.]
 
-[NEEDS CLARIFICATION: **the manifest's format and path.** TOML matches this family (`setup.toml`,
-`pyproject.toml`); YAML sits beside `_brand.yml`, which has a schema and consumers. The path could
-be `assets/`, `docs/assets/` or `.github/assets/`. Decide by writing one by hand for the pilot repo
-and seeing what reads it.]
+Settled, as this file already says in its DECISIONs: a file of its own, at the repo root, in TOML.
 
-[NEEDS CLARIFICATION: **where tried-but-not-kept images live.** Not in git: they are binary churn
-and not assets. Candidates are `plans.py attach --local`, which already copies a file outside every
-repo and records a sha256 but ties it to a plan that will retire; an XDG data directory keyed by
-repo; or not keeping them at all and recording only the reason. The reason is the valuable part
-either way.]
+The question as it stood: **the manifest's format and path.** TOML matches this family
+(`setup.toml`, `pyproject.toml`); YAML sits beside `_brand.yml`, which has a schema and consumers.
+The path could be `assets/`, `docs/assets/` or `.github/assets/`. Decide by writing one by hand for
+the pilot repo and seeing what reads it.
+
+Settled, as this file already says by the same DECISION as the rejects above: the generator is the
+archive.
+
+The question as it stood: **where tried-but-not-kept images live.** Not in git: they are binary
+churn and not assets. Candidates are `plans.py attach --local`, which already copies a file outside
+every repo and records a sha256 but ties it to a plan that will retire; an XDG data directory keyed
+by repo; or not keeping them at all and recording only the reason. The reason is the valuable part
+either way.
 
 [UNVERIFIED: **that NightCafe has no public API.** From the scaffoldapy plan, 2026-08-21, which
 cites a third-party roundup. The design assumes manual generation regardless, so this changes only

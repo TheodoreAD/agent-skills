@@ -806,7 +806,46 @@ def _parse_transcript(path: Path, project: str) -> list[Call]:
     for tid, call in pending.items():
         call.error, call.result = results.get(tid, (False, ""))
         classify(call)
-    return list(pending.values())
+    ordered = list(pending.values())
+    tag_heredoc_rewrites(ordered)
+    return ordered
+
+
+# A heredoc fed to an interpreter is a script, the shape of a mechanical rewrite across many sites;
+# one written to a file with `cat`/`tee` is a whole-file write, which is Write's job.
+HEREDOC_SCRIPT_RE = re.compile(r"\b(?:python3?|py|node|perl|ruby|uv\s+run\s+python3?)\s+(?:-\w+\s+)*-\s*<<")
+# What ends the window in which the rewrite's `git diff` had to be read: the commit or the gate.
+DIFF_DEADLINE_RE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b|\binv\s+quality\.|\bprecommit\b|\bpytest\b")
+DIFF_READ_RE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:diff|show)\b")
+
+
+def tag_heredoc_rewrites(calls: list[Call]) -> None:
+    """Split the `heredoc` row by the rule it now answers to, using the calls that followed.
+
+    Since 2026-11-08 the home instructions sanction one heredoc shape: a script making a mechanical
+    rewrite across many sites, **on condition that its `git diff` is read before the gate or the
+    commit**. The row counted every heredoc as a miss, so it over-reported by an amount nobody could
+    see. Now `heredoc-write` is a whole-file write (still a miss), `heredoc-rewrite` a script, and
+    `heredoc-rewrite-unread` a script whose window closed, at the next commit or gate call or at the
+    end of the transcript, with no `git diff`/`git show` read: the one miss the new rule leaves.
+    `heredoc` itself stays as the total, so a stored baseline still compares.
+    """
+    for index, call in enumerate(calls):
+        if "heredoc" not in call.tags:
+            continue
+        if not HEREDOC_SCRIPT_RE.search(call.cmd):
+            call.tags.add("heredoc-write")
+            continue
+        call.tags.add("heredoc-rewrite")
+        read = False
+        for later in calls[index + 1 :]:
+            if DIFF_READ_RE.search(strip_heredoc(later.cmd)):
+                read = True
+                break
+            if DIFF_DEADLINE_RE.search(strip_heredoc(later.cmd)):
+                break
+        if not read:
+            call.tags.add("heredoc-rewrite-unread")
 
 
 def _job_transcript(session: str) -> Path | None:
@@ -981,6 +1020,9 @@ SESSION_ROWS = [
     "store-write-by-git",
     "cut-message",
     "bash-c",
+    "heredoc-write",
+    "heredoc-rewrite",
+    "heredoc-rewrite-unread",
 ]
 
 # What a re-measurement after the 2026-08-24 changes (acceptEdits default, rewritten ~/.agents/AGENTS.md
@@ -1483,6 +1525,7 @@ SAMPLE_TAGS = (
     "store-write-by-git",
     "cut-message",
     "bash-c",
+    "heredoc-rewrite-unread",
 )
 
 

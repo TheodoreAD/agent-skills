@@ -186,6 +186,32 @@ def test_an_unterminated_heredoc_still_cuts_to_the_end():
     assert audit.strip_heredoc("python3 - <<'PY'\nprint('x')\ninv precommit | tail -3") == "python3 - "
 
 
+def _transcript_calls(*cmds: str):
+    calls = [_call(cmd) for cmd in cmds]
+    audit.tag_heredoc_rewrites(calls)
+    return calls
+
+
+def test_a_heredoc_script_counts_as_a_miss_only_when_no_diff_was_read_before_the_commit():
+    """Since 2026-11-08 the home instructions sanction a script making a mechanical rewrite across
+    many sites, if its `git diff` is read before the gate or the commit. The `heredoc` row counted it
+    as a miss anyway. A whole-file write through `cat >` is still Write's job."""
+    rewrite = "python3 - <<'PY'\nimport pathlib\nfor p in pathlib.Path('plans').glob('*.md'): pass\nPY"
+    read, unread, written = (
+        _transcript_calls(rewrite, "git diff --stat", "git commit -m x"),
+        _transcript_calls(rewrite, "inv quality.precommit", "git diff"),
+        _transcript_calls("cat > notes.md <<'EOF'\nhello\nEOF"),
+    )
+    assert {"heredoc", "heredoc-rewrite"} <= read[0].tags
+    assert "heredoc-rewrite-unread" not in read[0].tags
+    assert "heredoc-rewrite-unread" in unread[0].tags, "the gate ran before the diff was read"
+    assert "heredoc-write" in written[0].tags
+    assert "heredoc-rewrite" not in written[0].tags
+    for row in ("heredoc-write", "heredoc-rewrite", "heredoc-rewrite-unread"):
+        assert row in audit.SESSION_ROWS
+        assert row not in audit.EXPECTATIONS, "reported, not judged — not decided"
+
+
 def test_a_here_string_is_not_a_heredoc():
     """`<<<` feeds one line to stdin and has no terminator, so reading it as a heredoc cut the
     command there and tagged `heredoc`. The only instance in the 7 days to 2026-09-06 was a `<<<`

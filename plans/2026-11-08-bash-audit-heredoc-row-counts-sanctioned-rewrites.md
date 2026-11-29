@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-08
+status: in-progress
+updated: 2026-11-29
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 31253bba-1d3a-497b-a728-4ee3002b5a97.jsonl
 source_moment: 2026-11-08
@@ -26,9 +26,25 @@ them are compliant, so the row now over-reports, and by an amount nobody can see
 
 ## Open questions
 
-[NEEDS CLARIFICATION: how to separate the two shapes in a transcript. A heredoc writing one file
-whole versus one rewriting a pattern across several is the split the auto-mode plan named; whether a
-following `git diff` call was made is the condition's half, and is visible in the next few calls.]
+Settled 2026-11-29 as a technical question, which the user left to the agent. The shape is read from
+what the heredoc feeds: an interpreter (`python3 -`, `node -`, `perl -`…) is a script, and
+`cat`/`tee` into a file is a whole-file write. The condition is read from the calls after it: a
+`git diff` or `git show` before the next `git commit`, `pytest`, `inv quality.` or `precommit` call,
+or before the transcript ends.
+
+## Done 2026-11-29
+
+- **New post-pass:** `session-bash-audit`'s `tag_heredoc_rewrites` runs over each transcript's calls
+  in order, and adds `heredoc-write`, `heredoc-rewrite` and `heredoc-rewrite-unread`.
+- **Rows:** all three are in `SESSION_ROWS`, the last also in `SAMPLE_TAGS`, and none in
+  `EXPECTATIONS`, so they are reported, not judged.
+- **Baselines:** `heredoc` stays as the total, so a stored baseline still compares.
+
+Verified by `test_a_heredoc_script_counts_as_a_miss_only_when_no_diff_was_read_before_the_commit`.
+
+[UNVERIFIED: the rows' counts over a real Bash corpus. The Windows machine's sessions use
+PowerShell, so its transcripts hold almost no Bash calls. Run `audit.py --days 30` on the Linux
+machine and read the three rows' samples.]
 
 ## Recommended direction
 

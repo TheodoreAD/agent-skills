@@ -58,15 +58,19 @@ Measured 2026-11-29 on Linux, in a disposable WSL Ubuntu 24.04 built by power-us
 script reported every one `current`. The shadowing probe ran once Claude Code there was logged in.
 Its result is the correction above. The real Linux machine's own clones remain unsurveyed.
 
-[NEEDS CLARIFICATION: should a session in agent-skills read the working tree for every skill? The
-user-wide install wins for any name it holds: 8 of the 17 on the Windows machine, and every one on a
-PULSE-built Linux machine. So editing one of those here is tested against the published copy unless
-the session reads `skills/` by hand. The options: (a) keep it, with the AGENTS.md workaround, which
-costs nothing and relies on sessions following it; (b) have `inv agents.install-skills` here warn
-about each name that a user-wide copy will shadow; (c) on a machine that develops agent-skills,
+Decided by the user 2026-11-29: **(b), warn at install.** The task lives in repo-tasks, so it is
+filed there as `2026-11-29-install-skills-warns-about-user-wide-shadowing.md`. Once it ships, point
+the AGENTS.md bullet at the warning.
+
+The question as it stood: should a session in agent-skills read the working tree for every skill?
+The user-wide install wins for any name it holds: 8 of the 17 on the Windows machine, and every one
+on a PULSE-built Linux machine. So editing one of those here is tested against the published copy
+unless the session reads `skills/` by hand. The options: (a) keep it, with the AGENTS.md workaround,
+which costs nothing and relies on sessions following it; (b) have `inv agents.install-skills` here
+warn about each name that a user-wide copy will shadow; (c) on a machine that develops agent-skills,
 install those skills user-wide as links into this checkout, a power-user-linux-setup change, which
 also makes other repos run unpushed work. Lean: (b). It is cheap, says the truth at install time,
-and changes nothing for other repos.]
+and changes nothing for other repos.
 
 ## Recommended direction
 

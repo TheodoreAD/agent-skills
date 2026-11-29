@@ -100,8 +100,11 @@ disk … the performance will be terrible otheriwse".
   - It also found that a store-routed repo was still being told to read an uncommitted filing. That
     is fixed in `44a44ac`.
 
-  The four plans those checks closed are retired. Setting `archive_stores` for the real client roots
-  on the Linux machine is filed for power-user-linux-setup.
+  The driver is attached: `e2e_setup.py` builds the machine and runs checks A to E, all of the
+  above. Copy it into WSL and run `python3 ~/e2e_setup.py`. It deletes and rebuilds `~/e2e` on every
+  run, and reads plans.py from `~/projects/agent-skills`. The four plans those checks closed are
+  retired. Setting `archive_stores` for the real client roots on the Linux machine is filed for
+  power-user-linux-setup.
 - **Repo skill installs** (`2026-11-27-repo-skill-installs-across-the-family.md`):
   `inv agents.install-skills` on Linux writes relative symlinks, and the plan's survey reports every
   one current. The shadowing probe is not run: it needs a logged-in Claude Code in WSL, and
@@ -124,3 +127,7 @@ None. Each measurement is defined by its own plan.
 Work down the list in one Linux session, record results as above, and retire this plan once every
 item has either a result in its plan or a note saying why it could not be run, such as an expired
 transcript.
+
+## Attachments
+
+- `e2e_setup.py` — committed, 6 KB, attached 2026-11-29

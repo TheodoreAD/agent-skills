@@ -4656,6 +4656,48 @@ def test_commit_tells_a_retirement_from_a_bare_removal(ws, capsys):
     assert "message:   api: retire legacy-poller, migrated to docs/polling.md" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("section", "expected"),
+    [
+        pytest.param(
+            "- **Deliberately narrower than the generic form above**: no machine-wide\n"
+            "  scan for variables, kept in `tasks/zsh.py` instead.\n",
+            ["tasks/zsh.py"],
+            id="wrapped-bold-label-with-path-on-line-two",
+        ),
+        pytest.param(
+            "- **The research body** — every section of it, in the vault note\n"
+            "- **Prescriber questions** — the list, as a checklist\n",
+            ["The research body", "Prescriber questions"],
+            id="bold-label-and-em-dash-no-path",
+        ),
+        pytest.param(
+            "- The two decisions, the in-process-predicate pitfall, the rejected option,\n"
+            "  and verification on both sides: `contributing/test-tiers.md`, the anyio section\n",
+            ["contributing/test-tiers.md"],
+            id="plain-wrapped-bullet-path-on-line-two",
+        ),
+        pytest.param(
+            "- The note on `uv run --with` lives in `~/.agents/AGENTS.md` now\n",
+            ["~/.agents/AGENTS.md"],
+            id="term-mentioned-before-the-path",
+        ),
+        pytest.param(
+            "- `docs/polling.md` — the backoff decision\n\nA closing paragraph that is no bullet.\n  indented\n",
+            ["docs/polling.md"],
+            id="leading-path-and-trailing-prose",
+        ),
+        pytest.param("Nothing needed a new home.\n", [], id="nothing-migrated-stays-a-removal"),
+    ],
+)
+def test_migrated_destinations_reads_whole_bullets(section, expected):
+    """Three repos' retirement subjects, September 2026, took a bold label with its `**`, a prose
+    fragment, or a command mentioned in passing, because only a bullet's first line was read and its
+    first backticked span trusted. The samples are those, reduced."""
+    text = f"---\nstatus: landed\n---\n\n# A plan\n\n## Migrated to\n\n{section}"
+    assert plans.migrated_destinations(text) == expected
+
+
 def test_commit_reports_what_is_still_uncommitted_and_unpushed(ws, capsys):
     """The 83 `git status` and 30 `git log @{u}..HEAD` calls measured within two Bash calls of a
     commit, answered by the process that had just built it."""

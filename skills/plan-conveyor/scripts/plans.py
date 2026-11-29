@@ -6353,17 +6353,59 @@ def migrated_destinations(text: str) -> list[str]:
     start = next((index for index, line in enumerate(lines) if MIGRATED_RE.match(line)), None)
     if start is None:
         return []
-    found: list[str] = []
-    for line in lines[start + 1 :]:
+    found = [_bullet_destination(body) for body in _section_bullets(lines[start + 1 :])]
+    return [name for name in found if name]
+
+
+def _section_bullets(lines: list[str]) -> list[str]:
+    """Each top-level bullet of a section, joined with its indented continuation lines.
+
+    dprint wraps at 100, so a destination often sits on a bullet's second line. Reading the first
+    physical line alone took a bold label or a prose fragment instead, as three repos' retirement
+    subjects showed in September 2026.
+    """
+    bullets: list[str] = []
+    open_bullet = False
+    for line in lines:
         if line.startswith("#"):
             break
-        stripped = line.strip()
-        if not stripped.startswith(("-", "*")):
-            continue
-        body = stripped.lstrip("-* ").strip()
-        quoted = re.findall(r"`([^`]+)`", body)
-        found.append(quoted[0] if quoted else body.split(" — ")[0].split(" - ")[0].strip())
-    return [name for name in found if name]
+        if re.match(r"[-*] ", line):
+            bullets.append(line[2:].strip())
+            open_bullet = True
+        elif open_bullet and line[:1] == " " and line.strip():
+            bullets[-1] += " " + line.strip()
+        elif line.strip():
+            # A paragraph at the margin closes the bullet before it, so prose after a list is not
+            # read as part of its last item.
+            open_bullet = False
+    return bullets
+
+
+# A backticked span that names a file: it holds a directory separator, or ends in an extension.
+_PATHLIKE_RE = re.compile(r"/|\.[A-Za-z0-9]{1,8}$")
+_BOLD_LABEL_RE = re.compile(r"^(\*\*|__)(.+?)\1")
+
+
+def _bullet_destination(body: str) -> str:
+    """The one name a `## Migrated to` bullet contributes to the subject.
+
+    In order: the first backticked span that looks like a path, since that is the destination the
+    retirement procedure writes; else a leading bold label, which is the author's name for the item;
+    else the first backticked span; else the words before an em dash or a colon. A bullet that merely
+    mentions a command or term before its path no longer contributes the term.
+    """
+    spans = re.findall(r"`([^`]+)`", body)
+    pathlike = next((span for span in spans if _PATHLIKE_RE.search(span.strip())), None)
+    label = _BOLD_LABEL_RE.match(body)
+    if pathlike:
+        name = pathlike
+    elif label:
+        name = label.group(2)
+    elif spans:
+        name = spans[0]
+    else:
+        name = re.split(r" — |: ", body, maxsplit=1)[0]
+    return re.sub(r"\*\*|__|`", "", name).strip(" _:")
 
 
 def absorbed_from(cfg: Config, repo: Path, added: Path) -> Path | None:

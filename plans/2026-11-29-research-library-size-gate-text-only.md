@@ -40,6 +40,13 @@ GB reported, which is the case that prompted this.
   batch advice, with this measurement beside the existing 0.23x-1.32x one (which was for full
   checkouts).
 
+## Migrated to
+
+- **The rule and its measurement**: SKILL.md's paragraph "A text-only clone is never stopped on
+  size", and the comment above the gate in `cmd_add` in `scripts/library.py`.
+- **The rejected alternative** (raising the line): the `Rejected:` trailer of commit `57d39e8`.
+- **The verification**: the two tests in `tests/unit/test_library.py` named below.
+
 ## Verification
 
 - `test_a_text_only_clone_is_not_gated_and_reports_its_real_size`: a 12,256 MB-reported repo,

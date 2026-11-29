@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-11-29
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
@@ -26,7 +26,9 @@ Merged 2026-11-29, during their absorption into this repo, from four plans filed
 same bug: this file, `2026-11-28-plans-py-git-output-decoding-on-windows.md`,
 `2026-11-28-scan-staged-crashes-on-non-cp1252-diff.md` and
 `2026-11-27-package-health-windows-encoding.md`. Each report's evidence is kept below under its own
-script.
+script. Two more filings for the same bug, made while the fix was being written, were merged in
+later the same day: `2026-11-29-plan-conveyor-history-scan-crashes-on-windows.md` and
+`2026-11-29-package-health-windows-encoding.md`.
 
 ## Evidence
 
@@ -55,10 +57,19 @@ entry points have been seen to reach it:
 - **`scan --mode staged`**, in agent-skills itself (2026-11-29, Python 3.11): staging these very
   plans failed on byte `0x90`, the same `git(["diff", "--cached"])` path. The rerun with
   `PYTHONUTF8=1` was clean.
+- **`scan --mode history`**, in ataraxia again (session `e81476a9-…`, 2026-11-29, Python 3.14, "just
+  before pushing the star map merge to ataraxia's main"): the same `AttributeError` at line 1390.
+  The history held 22 outgoing commits on top of a long history, including binary PNGs and a
+  regenerated compiled ink JSON. `scan --mode tree` worked, so **the push went out checked by
+  `--mode tree` only**. On a machine with no private terms, that misses a secret added and removed
+  again on the way. That filing asked why `stdout` is None with `returncode == 0`. The answer is the
+  reader thread: when its decode raises, the thread dies, `stdout` stays None, and the exit code is
+  git's own 0.
 
 [PITFALL: **a crashed scan must never read as a clean one.** In nexus a `;` chain committed
-unscanned because the scan's failure was a traceback rather than a refusal. Whatever the fix, a
-`None` stdout must be an error that names git's stderr, never an empty diff.]
+unscanned because the scan's failure was a traceback rather than a refusal. In ataraxia the
+fallback, `--mode tree`, was the wrong gate for a push. Whatever the fix, a `None` stdout must be an
+error that names git's stderr, never an empty diff.]
 
 ### research-library `package_health.py`: `gh` output
 
@@ -71,6 +82,10 @@ unscanned because the scan's failure was a traceback rather than a refusal. What
   crashes on Windows with a cp1252 `UnicodeDecodeError` while reading `gh` output; works with
   `PYTHONUTF8=1`." That filing's `source_plan` is ataraxia's `plans/2026-11-27-magpie-flight.md`,
   which owns the decision the tool was serving, not this fix.
+- **Judging audio packages** (pyfxr, soundfile, pyminiaudio) in ataraxia (session `615730b7-…`,
+  2026-11-29, a research subagent): "`package_health.py` crashes on Windows with a cp1252
+  `UnicodeDecodeError` reading `gh` output; it runs fine under `python -X utf8`." Not reproduced by
+  hand in that session.
 
 That report left the call site open; the pytest-xdist report above names it as `transport.github`.
 Reproduce the pymunk case with
@@ -129,9 +144,10 @@ Each script's `if __name__ == "__main__":` guard reconfigures `sys.stdout` and `
 requires both streams in every guard, and a behavioural test runs `pitch.py` with
 `PYTHONIOENCODING=cp1252` and a `→` in its input. That works on any OS, so CI checks it too.
 
-[DEFERRED: a machine-wide `PYTHONUTF8=1` on Windows, set in win-configs, as a backstop for Python
-outside this repo, such as other repos' own `tasks/`. ataraxia fixed its `tasks/quality.py` by hand
-on 2026-11-28. That belongs in win-configs, and is filed there rather than done from here.]
+A machine-wide `PYTHONUTF8=1` would back this up for Python outside this repo, such as other repos'
+own `tasks/`; ataraxia fixed its `tasks/quality.py` by hand on 2026-11-28. That belongs in
+win-configs, and was filed there on 2026-11-29 as `2026-11-29-python-utf8-mode-machine-wide.md`, not
+done from here.
 
 ## Files touched
 
@@ -164,6 +180,18 @@ Run on Windows 11, Python 3.11, with `PYTHONUTF8` unset, so the locale was cp125
   through `git_show` and `git()`, which the staged-diff test covers.
 - `uv run inv quality.precommit` passes.
 
-[UNVERIFIED: the original repros, rerun in ataraxia and nexus, where they happened, after
-`skills update -g` installs this: `scan --mode history` over ataraxia's PNG history, `commit` of a
-plan with `┌──┐` in its `HEAD` blob, and `scan --mode staged` over nexus's diacritics fixture.]
+The original repros, rerun 2026-11-29 in the repos where they happened, after
+`npx skills update -g`, against the installed copy, with both `PYTHONUTF8` and `PYTHONIOENCODING`
+unset:
+
+- **ataraxia:** `plans.py scan --mode history` covered 465 commits, PNG history included, with 0
+  hits and exit 0.
+- **nexus:** `plans.py scan --mode history`, whose history includes `5f58ae9` and its diacritics
+  fixture, gave 0 hits and exit 0. The staged form cannot be rerun there without staging into nexus,
+  so the history scan, which reads the same bytes, stands in for it.
+- **`package_health.py`:** `pypi pymunk` and `pypi soundfile` (the 11-27 and 11-29 reports)
+  completed. The em dash in the output now arrives as `—` rather than `�`.
+- **The `commit` crash:** a probe called `head_blob` on a temporary repo whose `HEAD` holds `┌──┐`.
+  The installed copy returned the blob, and the pre-fix copy (`7d3f552`) reproduced the original
+  crash exactly: `UnicodeDecodeError ... byte 0x90`, then
+  `'NoneType' object has no attribute 'strip'`.

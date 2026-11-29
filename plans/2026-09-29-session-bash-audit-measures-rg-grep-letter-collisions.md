@@ -21,10 +21,14 @@ always-loaded rule that produced it is filed for power-user-linux-setup as
 
 ## Open questions
 
-[NEEDS CLARIFICATION: one row or three. `-h` is always an accident inside a search (help ignores the
-pattern), so it can carry a `zero` expectation like `rg-replace-bundle`; `-L` and `-I` have
+Settled 2026-11-29 by reading this question's own reasoning and this plan's Recommended direction,
+which adds "the rows": three rows. `-h` carries a `zero` expectation like `rg-replace-bundle`, and
+`-L` and `-I` are unjudged rows that print samples, like `rg-replace`.
+
+The question as it stood: one row or three. `-h` is always an accident inside a search (help ignores
+the pattern), so it can carry a `zero` expectation like `rg-replace-bundle`; `-L` and `-I` have
 legitimate uses in rg (following symlinks, dropping filenames), so they are unjudged rows that print
-samples, the way `rg-replace` is.]
+samples, the way `rg-replace` is.
 
 ## Recommended direction
 

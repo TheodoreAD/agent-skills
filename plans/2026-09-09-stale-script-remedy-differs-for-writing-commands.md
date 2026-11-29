@@ -56,11 +56,16 @@ subcommand rather than about the change.]
 
 ## Open questions
 
-[NEEDS CLARIFICATION: is the right fix one sentence in step 0, or a list of which `plan-docs`
+Settled 2026-11-29 by reading this plan's Recommended direction: one sentence, not a list. It goes
+in step 0's `scripts/` paragraph next to the existing read-shaped remedy, saying a stale call that
+answered a question is re-run and a stale call that created an artifact is not, because re-running
+creates a second one.
+
+The question as it stood: is the right fix one sentence in step 0, or a list of which `plan-docs`
 subcommands write? A sentence generalises and needs no upkeep — "if the stale call **created**
 something, correct the artifact rather than re-running the command, which would create a second
 one". A list is precise and goes stale, which is the failure this whole corpus keeps re-finding. The
-sentence looks right on that argument alone.]
+sentence looks right on that argument alone.
 
 [NEEDS CLARIFICATION: does this reach further than `new --for`? `set-status` writes, but re-running
 it is idempotent and harmless. `commit` writes a commit, and re-running it after a template change

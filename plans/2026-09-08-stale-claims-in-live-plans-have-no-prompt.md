@@ -113,13 +113,18 @@ cites; an explicit `verified:` date per measurement block; or nothing automatic 
 answer being a rule in the skill rather than a prompt in the script. The last is cheapest and is
 what this corpus's other hard-won rules look like.]
 
-[NEEDS CLARIFICATION: does this want to be a tag? There is deliberately no sixth tag — "five is the
-whole vocabulary" — and this would be the obvious sixth, something like
+Settled 2026-11-29 by reading skills/plan-conveyor/SKILL.md, the Tags section, and this plan's
+Recommended direction: no new tag. The Tags section says "Five is the whole vocabulary. Don't add a
+sixth", and the Recommended direction takes the writing rule instead (the command beside the number,
+the cost of checking beside the deferral), which needs no new tag.
+
+The question as it stood: does this want to be a tag? There is deliberately no sixth tag — "five is
+the whole vocabulary" — and this would be the obvious sixth, something like
 `[MEASURED: <date>, <command>]`. Against: the same argument that keeps the vocabulary closed, and
 `[UNVERIFIED:]` already carries half of it. For: the evidence above says the rot is specifically in
 _dated measurements_ and in `[DEFERRED:]` entries, which is narrower than "plans go stale" and might
 be addressable without a new tag at all — by requiring the command beside the number, which is a
-writing rule.]
+writing rule.
 
 Settled, as this file already says under "What landed the same day": the closing session revisits
 the plan, and that is built as a prompt.

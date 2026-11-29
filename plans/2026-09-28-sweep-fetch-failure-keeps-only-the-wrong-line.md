@@ -37,9 +37,12 @@ A resumed session is the likely shape for this, since the socket was captured at
 
 ## Open questions
 
-[NEEDS CLARIFICATION: print the first line containing `Permission denied`, or the whole stderr? The
-whole thing is two or three lines and loses nothing; matching one known phrase fixes this case and
-the next unfamiliar failure is truncated the same way.]
+Settled 2026-11-29 by reading this plan's Recommended direction: the whole stderr, joined. When it
+contains `Permission denied (publickey)`, the sweep adds one line naming the machine's diagnostic.
+
+The question as it stood: print the first line containing `Permission denied`, or the whole stderr?
+The whole thing is two or three lines and loses nothing; matching one known phrase fixes this case
+and the next unfamiliar failure is truncated the same way.
 
 ## Recommended direction
 

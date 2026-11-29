@@ -51,12 +51,17 @@ subject matter.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: is the case-1 result a steal or a correct routing? On reflection
+Settled 2026-11-29 by reading skills/skill-fitness/references/measurements.md, the
+broad-request-shape write-up: the routing was correct. `python-refactor-audit` took case 1 3/3
+"correctly, on reflection", so the suite's `expect` was wrong and only the narrow NamedTuple miss
+counts as a finding.
+
+The question as it stood: is the case-1 result a steal or a correct routing? On reflection
 `python-refactor-audit` is arguably right for "this module has grown for weeks and nobody has
 reviewed the whole thing — how do I clean up how its data is shaped", which is its stated territory.
 If so, the suite's `expect` was wrong rather than the corpus, and only the narrow miss counts. That
 distinction has to be settled before either result is cited, and it is a judgement about the two
-descriptions' intended boundary rather than something a run can answer.]
+descriptions' intended boundary rather than something a run can answer.
 
 [NEEDS CLARIFICATION: does the narrow miss reproduce, and is it specific to that prompt? Two of
 three is a small sample and selection is not deterministic. The cheap next step is the same case at

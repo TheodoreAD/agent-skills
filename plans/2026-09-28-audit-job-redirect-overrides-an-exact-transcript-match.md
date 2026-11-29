@@ -42,12 +42,17 @@ prevent.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: which file is right when both exist? The two cases on record disagree. On
+Settled 2026-11-29 by reading this plan's Recommended direction: neither file is picked. When a job
+record redirects and a transcript named exactly `<id>.jsonl` also exists, `audit.py` prints both
+paths with their sizes and last-write times and exits non-zero asking for `--session <path>`,
+because that is the only option that cannot be wrong silently.
+
+The question as it stood: which file is right when both exist? The two cases on record disagree. On
 2026-09-01 the id-named file was a stranger's session. Here it is the job's own pre-resume run.
 Existence alone cannot tell them apart. Candidates: refuse and print both paths, asking for a path;
 measure both and label them; or prefer the id-named file when the record carries a `resumeSessionId`
 that differs from `sessionId`, which is this case's signature. Only the first option cannot be wrong
-silently.]
+silently.
 
 ## Recommended direction
 

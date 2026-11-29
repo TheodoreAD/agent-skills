@@ -107,11 +107,18 @@ session is in, which matters because its whole subject is the edit → gate → 
 re-install sequence. Both took the clause in one commit, so the "one pass" this question asked for
 is what happened.]
 
-[NEEDS CLARIFICATION: what happens to the "very complex work that needs back and forth" exception
-inside a harvest? A multi-step skill redesign genuinely wants a session in `agent-skills`, not a
-relayed plan. Probably: the harvest never does it inline, files the plan, and says plainly that this
-one wants its own session there. Worth stating in the skill rather than left to judgment, since
-every skill fix will feel like it qualifies.]
+Settled 2026-11-29 by reading skills/session-harvest/SKILL.md, step 6 ("Where the session is decides
+whether 'act on it now' means an edit or a filing"), and skills/plan-conveyor/SKILL.md, "Something
+that belongs to a repo you are not in": a harvest outside the skill's source repo never edits or
+commits, with no exception, and files the fix with `plans.py new --for`. The back-and-forth escape
+hatch does not let the harvest do the work inline; plan-conveyor states that such a change "wants
+its own session in the owning repo rather than a relay".
+
+The question as it stood: what happens to the "very complex work that needs back and forth"
+exception inside a harvest? A multi-step skill redesign genuinely wants a session in `agent-skills`,
+not a relayed plan. Probably: the harvest never does it inline, files the plan, and says plainly
+that this one wants its own session there. Worth stating in the skill rather than left to judgment,
+since every skill fix will feel like it qualifies.
 
 Settled, as this file already says under "What landed": reading another repo stays permitted, and
 the prohibition is on writing.

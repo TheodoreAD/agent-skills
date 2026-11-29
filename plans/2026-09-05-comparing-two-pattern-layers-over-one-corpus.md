@@ -82,9 +82,14 @@ report both columns. Against: importing a second copy of the module under a diff
 kind of cleverness a stdlib script should not carry, and a `git show` to a temp file plus an import
 by path is what the throwaway did.]
 
-[NEEDS CLARIFICATION: whether the disagreement listing is part of it or a separate flag. The counts
-alone would not have found the seven gains; the listing is where the finding was. But it is
-unbounded output on a corpus of 29,000 calls, so it wants a cap and a per-row split.]
+Settled 2026-11-29 by reading this plan's Recommended direction: the listing is part of the same
+flag, not a separate one. The one flag prints the per-row before/after and a capped sample of the
+commands the two tables disagree about, and classifying each disagreement by cause is left to the
+reader.
+
+The question as it stood: whether the disagreement listing is part of it or a separate flag. The
+counts alone would not have found the seven gains; the listing is where the finding was. But it is
+unbounded output on a corpus of 29,000 calls, so it wants a cap and a per-row split.
 
 [NEEDS CLARIFICATION: whether this belongs in `audit.py` or in `fitness.py`. `fitness.py` already
 owns `derivable --compare <baseline>`, which is the same "did this corpus drift against a saved

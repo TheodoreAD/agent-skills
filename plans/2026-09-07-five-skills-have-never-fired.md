@@ -85,7 +85,12 @@ costs neither.
 
 **The cost model forks on one unverified fact, and everything else follows from it.**
 
-[NEEDS CLARIFICATION: **can a skill be invokable by name while absent from the model-visible
+Settled 2026-11-29 by reading skills/skill-fitness/references/measurements.md, "The listing budget,
+read from the binary (2026-08-31)", the levers paragraph: yes, on Claude Code. Its `skillOverrides`
+setting takes `user-invocable-only` per skill, which keeps the skill typable as `/name` and hides it
+from the model, so a skill set that way costs no listing budget.
+
+The question as it stood: **can a skill be invokable by name while absent from the model-visible
 listing?** If yes, a user-only skill is genuinely free: no contention, no listing characters, and
 `python-refactor-audit`'s scripts get a home without their `SKILL.md` competing for requests it does
 not want. If no — if a skill must be listed to be invokable — then the idea saves contention and
@@ -93,15 +98,21 @@ not want. If no — if a skill must be listed to be invokable — then the idea 
 exhausted. Nothing gathered so far answers it: the specification's progressive disclosure defines
 tier 1 as "the `name` and `description` fields are loaded at startup for **all** skills", and every
 loader read renders both, which points at "no" — but that is the default path, not proof that no
-exclusion exists.]
+exclusion exists.
 
-[NEEDS CLARIFICATION: **is there any mechanism at all, or would this have to be invented?** The
+Settled 2026-11-29 by reading skills/skill-fitness/references/measurements.md, "The listing budget,
+read from the binary (2026-08-31)", the levers paragraph: a mechanism already exists and does not
+have to be invented. It is Claude Code's `skillOverrides` setting, with `user-invocable-only` and
+`name-only` among its four per-skill values, and it is harness configuration, not a frontmatter key
+in the skill.
+
+The question as it stood: **is there any mechanism at all, or would this have to be invented?** The
 spec's frontmatter is six keys and none of them is a trigger mode; `allowed-tools` is the only
 experimental one and it constrains tools rather than selection. So the options are a spec proposal,
 a vendor-specific flag, or a convention with no enforcement — and the middle one collides with this
 repo's own principle that anything vendor-specific is plumbing and never a carrier for instructions.
 Worth noting the principle is already being amended once, for a distribution manifest; amending it
-twice for a selection flag is a different and larger claim.]
+twice for a selection flag is a different and larger claim.
 
 [UNVERIFIED: **that invocation by name works without the listing.** Both harnesses do accept a named
 invocation — Claude Code takes `/skill-name`, and Codex's prompt says "if the user names a skill

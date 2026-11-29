@@ -81,9 +81,13 @@ picks is noise in the instructions, and `chore` absorbing everything is the docu
 `<repo>: <what it is>`, a different convention already in `plan-docs`. Either it adopts the type
 prefix as well or the two conventions coexist and the skill has to say which applies where.]
 
-[NEEDS CLARIFICATION: existing history — leave it alone. Rewriting published history to add prefixes
-is off the table, so the convention starts at a date and `git log` is mixed forever. Worth stating
-in the plan so nobody proposes a backfill later.]
+Settled 2026-11-29 by reading this block's own text: existing history is left alone and never
+backfilled, since rewriting published history to add prefixes is off the table. The convention
+applies from its adoption date onward, and `git log` stays mixed.
+
+The question as it stood: existing history — leave it alone. Rewriting published history to add
+prefixes is off the table, so the convention starts at a date and `git log` is mixed forever. Worth
+stating in the plan so nobody proposes a backfill later.
 
 ## Recommended direction
 

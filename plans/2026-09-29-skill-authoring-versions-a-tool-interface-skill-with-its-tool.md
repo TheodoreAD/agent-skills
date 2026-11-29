@@ -57,9 +57,14 @@ Research, 2026-09-28/29, full report attached to repo-tasks'
 
 ## Open questions
 
-[NEEDS CLARIFICATION: **Does it belong in `skill-authoring` or in a `references/` file?** The rule
-is two or three sentences. The drift evidence is rationale and fits the "body is what an agent must
-follow" split.]
+Settled 2026-11-29 by reading this plan's Recommended direction and this repo's `AGENTS.md`,
+"Authoring a skill": both, split by kind. The two-to-three-sentence rule goes in
+`skill-authoring-taudelta`'s "Publishing a skill repo" section, and the drift evidence and the
+rejected copy-install option go in `skills/skill-authoring-taudelta/references/rationale.md`.
+
+The question as it stood: **Does it belong in `skill-authoring` or in a `references/` file?** The
+rule is two or three sentences. The drift evidence is rationale and fits the "body is what an agent
+must follow" split.
 
 ## Recommended direction
 

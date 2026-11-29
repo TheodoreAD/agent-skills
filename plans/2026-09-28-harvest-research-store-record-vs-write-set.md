@@ -31,9 +31,16 @@ divergence is recorded only in the harvest report and here.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: widen the write set to include the research store's per-entry metadata, since
-it is a store like the plans store, managed by the research-library skill; or change step 5 to say
-report the divergence, and record it through research-library's own command if it has one?]
+Settled 2026-11-29 by reading this plan's Recommended direction and
+skills/research-library/SKILL.md, "Updating, deepening, and getting the disk back": the write set
+stays as stated, and step 5 changes to report the divergence and record it through
+research-library's own command. That command already exists: `library.py deepen <entry> --depth <n>`
+records a deliberate deepening in the entry's `depth:` field, and `library.py reshallow <entry>`
+returns it to depth 1.
+
+The question as it stood: widen the write set to include the research store's per-entry metadata,
+since it is a store like the plans store, managed by the research-library skill; or change step 5 to
+say report the divergence, and record it through research-library's own command if it has one?
 
 ## Recommended direction
 

@@ -59,12 +59,17 @@ symptom, and this counter finds it from the test side, which is where it is visi
 
 ## Open questions
 
-[NEEDS CLARIFICATION: one script or four? The existing two are one file per shape
+Settled 2026-11-29 by reading this plan's Recommended direction, section 1: one script,
+`scripts/find_boundaries.py` in `python-refactor-audit`, stdlib-only and taking a package directory,
+carrying all four walks. The test-patching counter stays in it, as the fourth row of the same
+ownership table, and does not move to `python-testing-conventions`.
+
+The question as it stood: one script or four? The existing two are one file per shape
 (`count_shapes.py`, `find_mutations.py`), which argues for a third — `find_boundaries.py`, taking a
 package directory rather than a file list, since every one of these counts is about a **set** of
 modules and none of them means anything against a single file. The test-patching counter is the odd
 one out: it reads the suite, not the package, and may belong to `python-testing-conventions` instead
-— though the finding it produces is about production code, which argues for keeping it here.]
+— though the finding it produces is about production code, which argues for keeping it here.
 
 [NEEDS CLARIFICATION: does the table's "what it means when high" column survive for these? A high
 private-import count is not automatically bad — a package with one genuinely internal helper used

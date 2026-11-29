@@ -44,11 +44,15 @@ where a vendor happens to collide, and the reader cannot tell an omission-for-pr
 omission-for-sloppiness. A one-line convention — say why the name is missing, as the reworded plan
 now does — may be the whole fix.]
 
-[NEEDS CLARIFICATION: would a scoped allow-list be better than an ignore-list? Something like a
+Settled 2026-11-29 by reading this plan's Recommended direction: yes, a scoped allow-list beats
+widening `ignore`, because `ignore` removes a term from the whole corpus. Neither gets built yet:
+the mechanism waits for a second collision, and until then the citation is reworded.
+
+The question as it stood: would a scoped allow-list be better than an ignore-list? Something like a
 `[private] allow_in` mapping a term to the paths where it is a legitimate citation, so the org stays
 gated everywhere except a named prior-art file. It is precise, and it is also a second list to
 maintain and a new way to punch a hole in the gate — price that against how often this collides.
-Once, so far.]
+Once, so far.
 
 [NEEDS CLARIFICATION: how often does this actually happen? One occurrence is not a pattern, and the
 answer may be "reword it each time". Worth counting before building anything: the trigger is a work

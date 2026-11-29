@@ -68,13 +68,19 @@ the rest of the machine's documentation says matters.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: **which command is the canonical last step?** The case for
+Settled 2026-11-29 by reading skills/skill-authoring-taudelta/SKILL.md, step 6 "Re-install": both,
+with the condition stated. Where the machine installs skills declaratively (a setup repo, a dotfile
+manager), step 6 says to run that mechanism, without naming any one repo's task; only where there is
+no such mechanism does it give `npx skills update --global <name>` and
+`npx skills add <owner>/<repo> --global --agent universal --agent claude-code --skill <name>`.
+
+The question as it stood: **which command is the canonical last step?** The case for
 `inv ai.install-skills` is the symlink gap, documented in two instruction files. The case for
 `npx skills add` is that it is one mechanism deep, needs no checkout of another repo, works on a
 machine where PULSE is not installed, and is what the skill already says. A third possibility is
 that both are right at different times — the CLI for a re-install where the scaffold already exists,
 the task for a first install or a repair — in which case step 6 needs the condition, not just the
-command.]
+command.
 
 Settled, as this file already says, from this repo's `AGENTS.md` portability rule: a published skill
 must work for someone with only this repo, so it does not name a power-user-linux-setup task.

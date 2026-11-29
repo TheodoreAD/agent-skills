@@ -43,10 +43,15 @@ check retroactively:
 
 ## Open questions
 
-[NEEDS CLARIFICATION: `--mode outgoing` reusing `outgoing_range` for any repo, or a `--range <a..b>`
-option on `history`? The first answers the pre-push question with no argument to get wrong. The
-second also answers a harvest's retroactive "this session's commits" question, where the range
-starts at the session's first commit rather than at the upstream.]
+Settled 2026-11-29 by reading this plan's Recommended direction and the user's decision below:
+`--mode outgoing`, reusing `outgoing_range` for any repo, is the change to make, since it is the
+scope the documented per-push gate needs. `--range <a..b>` is an optional addition for the harvest's
+retroactive case, not a replacement.
+
+The question as it stood: `--mode outgoing` reusing `outgoing_range` for any repo, or a
+`--range <a..b>` option on `history`? The first answers the pre-push question with no argument to
+get wrong. The second also answers a harvest's retroactive "this session's commits" question, where
+the range starts at the session's first commit rather than at the upstream.
 
 Decided by the user 2026-11-29, taking this plan's own lean: **one scan per push becomes the
 documented confidentiality gate for repos**, as it already is for stores, because it is the scan

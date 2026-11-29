@@ -2632,8 +2632,14 @@ def plans_directories(root: Path, exclude: Path | None, depth: int = 3) -> list[
     ]
 
 
-def superseded_candidates(entries: Sequence[dict[str, Any]], session_repo: Path | None) -> dict[str, Any]:
+def superseded_candidates(
+    entries: Sequence[dict[str, Any]], session_repo: Path | None, own_dirs: Sequence[Path] = ()
+) -> dict[str, Any]:
     """Plans in *other* repos that name a source file this session changed.
+
+    `own_dirs` are this repo's own plan directories (`own_plan_dirs`), its store mirror included,
+    which the sibling check reads and this one therefore skips. Without it a store-routed repo's own
+    design plan was reported here as somebody else's, 2026-11-27.
 
     **Every other check in the sweep asks what is dangling _for_ this session; this one asks the
     inverse.** A plan describing a mechanism this session just replaced is not dangling state, not a
@@ -2692,9 +2698,12 @@ def superseded_candidates(entries: Sequence[dict[str, Any]], session_repo: Path 
     # question about its own source file, and the confirmed instance sits in the shareable tier.
     store = next((path for label, path in _stores() if label == "plans"), None)
     directories = plans_directories(projects_root(), session_repo.resolve() if session_repo else None)
+    own = {path.resolve() for path in own_dirs}
     for directory in [*directories, *([store] if store and store.is_dir() else [])]:
         searched.append(str(directory))
         for plan in sorted(directory.rglob("*.md")):
+            if plan.parent.resolve() in own:
+                continue
             try:
                 text = plan.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -2826,10 +2835,47 @@ COMMAND_NAME_RE = re.compile(r"<command-name>/([\w-]+)</command-name>")
 OPEN_PLAN_STATUSES = ("idea", "planned", "in-progress", "blocked")
 
 
+def own_plan_dirs(runner: Runner, plans_py: Path | None, repo: Path | None) -> list[Path]:
+    """Every directory holding this repo's own plans: its `plans/`, and its store mirror when its
+    route reads one — resolved by `plans.py where`, which reads the store's link table, rather than
+    derived here from a clone path the mirror is no longer named after.
+
+    **A repo whose plans live in the store has no `plans/` at all**, so reading only that directory
+    found none of them. Confirmed 2026-11-27 on a store-routed repo: its own design plan, at `idea`
+    while six of its pieces had merged, was sorted into "plans elsewhere" and this repo's section
+    printed `none`. A `where` that cannot answer leaves `plans/` alone, which is the old behaviour.
+    """
+    if repo is None:
+        return []
+    found = [repo / "plans"]
+    if plans_py is not None:
+        # `where` exits 3 for a repo no rule routes, and still prints the JSON that says so.
+        ran = runner([sys.executable, str(plans_py), "where", "--path", str(repo), "--json"])
+        try:
+            read_dirs = json.loads(ran.out or "{}").get("read_dirs") or {}
+        except (json.JSONDecodeError, AttributeError):
+            read_dirs = {}
+        found += [Path(value) for value in read_dirs.values() if isinstance(value, str)]
+    unique: dict[Path, Path] = {}
+    for path in found:
+        unique.setdefault(path.resolve(), path)
+    return list(unique.values())
+
+
 def plans_this_session_may_have_landed(
-    entries: Sequence[dict[str, Any]], session_repo: Path | None, since: str | None
+    entries: Sequence[dict[str, Any]],
+    session_repo: Path | None,
+    since: str | None,
+    own_dirs: Sequence[Path] | None = None,
 ) -> dict[str, Any]:
     """This repo's own open plans naming a source file this session wrote.
+
+    "Own" is every directory `own_plan_dirs` returns, the store mirror included, so a store-routed
+    repo's plans are read here rather than as somebody else's. A plan this session *edited* whose
+    `updated:` still predates the session is listed too, whatever it names: the frontmatter was
+    changed by hand rather than by `set-status`, so its date, and probably its status, are stale.
+    Confirmed 2026-11-27, the same plan: edited three times that session, still `updated:
+    2026-11-08`.
 
     **The case is a session that builds everything a plan designed, documents it, and never touches
     the plan.** The plan keeps saying `idea` with open questions the code has answered, `absorb`
@@ -2851,34 +2897,47 @@ def plans_this_session_may_have_landed(
     cannot see plans it never opens; here, it does not think to open its own.
     """
     names = changed_source_names(entries)
-    if not names or session_repo is None:
+    if session_repo is None:
         return {"names": names, "candidates": []}
+    dirs = list(own_dirs) if own_dirs is not None else [session_repo / "plans"]
+    edited = {path.resolve() for path in written_paths(entries) if path.suffix == ".md"}
     found: list[dict[str, Any]] = []
     open_plans = 0
     subject_of: Counter[str] = Counter()
-    for plan in sorted((session_repo / "plans").glob("*.md")):
-        try:
-            text = plan.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        status, updated = _plan_frontmatter(text)
-        if not any(status.startswith(open_status) for open_status in OPEN_PLAN_STATUSES):
-            continue
-        open_plans += 1
-        subjects = sorted({name for name in names if text.count(name) >= 3})
-        subject_of.update(subjects)
-        # Only a plan that predates this session can have been landed *by* it and left behind.
-        if since and updated and updated > since[:10]:
-            continue
-        # A design plan lists what it will change, once each, so several touched files named at all
-        # is the other shape of "this is the plan's subject". Confirmed 2026-09-28: a CI-matrix plan
-        # this session answered outright named three of its files, none three times, and was missed
-        # while a plan naming one incidental `conftest.py` three times was listed.
-        spread = sorted({name for name in names if name in text})
-        if len(spread) >= SPREAD_MIN_FILES and len(spread) > len(subjects):
-            subjects = spread
-        if subjects:
-            found.append({"plan": plan.name, "status": status, "updated": updated, "names": subjects})
+    for directory in dirs:
+        in_repo = directory.resolve() == (session_repo / "plans").resolve()
+        for plan in sorted(directory.glob("*.md")):
+            try:
+                text = plan.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            status, updated = _plan_frontmatter(text)
+            if not any(status.startswith(open_status) for open_status in OPEN_PLAN_STATUSES):
+                continue
+            open_plans += 1
+            subjects = sorted({name for name in names if text.count(name) >= 3})
+            subject_of.update(subjects)
+            unstamped = bool(since and updated and updated < since[:10] and plan.resolve() in edited)
+            # Only a plan that predates this session can have been landed *by* it and left behind.
+            if since and updated and updated > since[:10]:
+                continue
+            # A design plan lists what it will change, once each, so several touched files named at
+            # all is the other shape of "this is the plan's subject". Confirmed 2026-09-28: a CI-matrix
+            # plan this session answered outright named three of its files, none three times, and was
+            # missed while a plan naming one incidental `conftest.py` three times was listed.
+            spread = sorted({name for name in names if name in text})
+            if len(spread) >= SPREAD_MIN_FILES and len(spread) > len(subjects):
+                subjects = spread
+            if subjects or unstamped:
+                found.append(
+                    {
+                        "plan": plan.name if in_repo else str(plan),
+                        "status": status,
+                        "updated": updated,
+                        "names": subjects,
+                        "unstamped": unstamped,
+                    }
+                )
     # The plan naming the most of what this session touched is the likeliest to be the one it built.
     found.sort(key=lambda row: (-len(row["names"]), row["plan"]))
     vocabulary = {
@@ -2887,7 +2946,10 @@ def plans_this_session_may_have_landed(
         if count >= VOCABULARY_MIN_PLANS and count >= VOCABULARY_MIN_SHARE * open_plans
     }
     for row in found:
-        row["vocabulary_only"] = all(name in vocabulary for name in row["names"])
+        # An unstamped plan is listed for its date, not for a name, so it is never folded away.
+        row["vocabulary_only"] = (
+            bool(row["names"]) and not row["unstamped"] and all(name in vocabulary for name in row["names"])
+        )
     return {"names": names, "candidates": found, "open_plans": open_plans, "vocabulary": vocabulary}
 
 
@@ -3219,6 +3281,24 @@ def _stores() -> list[tuple[str, Path]]:
     ]
 
 
+def _sweep_plans(
+    runner: Runner,
+    checkout: str | None,
+    repos: Sequence[Path],
+    entries: Sequence[dict[str, Any]],
+    since: str | None,
+    has_transcript: bool,
+) -> dict[str, Any]:
+    session_repo = git_root(runner, Path.cwd())
+    own = own_plan_dirs(runner, find_plans_py(_checkout_or_none(checkout)), session_repo)
+    return {
+        "depends_on": {str(path): depends_on(path) for path in repos},
+        "superseded": superseded_candidates(entries, session_repo, own),
+        "consumers": consumer_candidates(projects_root(), repos, entries=entries if has_transcript else None),
+        "may_have_landed": plans_this_session_may_have_landed(entries, session_repo, since, own),
+    }
+
+
 def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     transcript, transcript_note = _sweep_transcript(args)
     since = args.since or (transcript.started if transcript else None)
@@ -3246,12 +3326,7 @@ def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         "repos": lambda: {"repos": [asdict(state) for state in states]},
         "ci": lambda: {"ci": {s.path: ci_runs(runner, Path(s.path), s.branch, since) for s in states}},
         "stores": lambda: _sweep_stores(runner, args.checkout, repos, since, entries),
-        "plans": lambda: {
-            "depends_on": {str(path): depends_on(path) for path in repos},
-            "superseded": superseded_candidates(entries, git_root(runner, Path.cwd())),
-            "consumers": consumer_candidates(projects_root(), repos, entries=entries if transcript else None),
-            "may_have_landed": plans_this_session_may_have_landed(entries, git_root(runner, Path.cwd()), since),
-        },
+        "plans": lambda: _sweep_plans(runner, args.checkout, repos, entries, since, transcript is not None),
         "paths": lambda: _sweep_loose_files(runner, entries, transcript is not None),
     }
 
@@ -3458,7 +3533,10 @@ def _print_may_have_landed(state: dict[str, Any] | None, verbose: bool = False) 
         if row in folded:
             continue
         print(f"    {row['plan']}  [{row['status']}, updated {row['updated']}]")
-        print(f"      names: {', '.join(row['names'])}")
+        if row["names"]:
+            print(f"      names: {', '.join(row['names'])}")
+        if row.get("unstamped"):
+            print(f"      edited this session, still updated {row['updated']} — set-status, not a hand edit, stamps it")
     if folded:
         vocabulary = state.get("vocabulary") or {}
         names = sorted({name for row in folded for name in row["names"]})
@@ -3519,7 +3597,7 @@ def _print_superseded(state: dict[str, Any] | None) -> None:
         print(f"      names: {', '.join(row['names'])}")
     if not state["candidates"]:
         print("  none")
-    print(f"  searched: {len(state['searched'])} location(s), this repo's own plans/ excluded")
+    print(f"  searched: {len(state['searched'])} location(s), this repo's own plans excluded, store mirror included")
     print("  limit: candidates, not a verdict — a plan naming one of these may be about something else")
     print("  limit: a plan elsewhere counts only if a paragraph also names the file's repo; oblique ones are missed")
 

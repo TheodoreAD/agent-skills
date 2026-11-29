@@ -1095,7 +1095,12 @@ rather than leaving it unsaid: a stated small cost cannot be inflated, and an un
   2026-09-26: a setup-repo session's 15 rows became 4 rows and one line, because 11 matched only the
   repo's own config file. The same rule folds a genuinely central file (`plans.py` here, 20%) —
   accepted, since the line still names it, and the session that landed a design knows which plan it
-  built.
+  built. **"This repo's plans" includes its store mirror**, resolved by `plans.py where`. A
+  store-routed repo has no `plans/`, and its own design plan used to land under "plans elsewhere"
+  while this section printed `none`. Confirmed 2026-11-27, on a plan still at `idea` with six of its
+  pieces merged. **A plan this session edited whose `updated:` still predates the session is listed
+  whatever it names**: its frontmatter was changed by hand rather than by `set-status`, so both its
+  date and its status are suspect.
 - **What this session made stale somewhere else** — the reactive bullet above turned around. Every
   other check here asks what is dangling _for_ this session; a plan in another repo describing a
   mechanism this session just replaced is the inverse, and nothing else surfaces it: not dangling,

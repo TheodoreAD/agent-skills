@@ -1600,6 +1600,59 @@ def test_rows_naming_only_the_repos_vocabulary_fold_into_a_count(tmp_path, capsy
     assert "more name only" not in out
 
 
+def test_a_store_routed_repos_mirror_is_its_own_plans_and_not_somebody_elses(tmp_path, monkeypatch):
+    """Confirmed 2026-11-27 on a repo whose plans all live in the store mirror: its own design plan,
+    at `idea` while six of its pieces had merged, was listed under "plans elsewhere", and this repo's
+    section printed `none`. The mirror is this repo's, so it is read as such and skipped there."""
+    repo = tmp_path / "projects" / "hekate"
+    (repo / ".git").mkdir(parents=True)
+    store = tmp_path / "plans"
+    mirror = store / "github.com" / "me" / "hekate"
+    mirror.mkdir(parents=True)
+    (mirror / "2026-11-08-framework-design.md").write_text(
+        "---\nstatus: idea\nupdated: 2026-11-08\n---\n\ncodec.py, messages.py, settings.py and the hekate repo\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(harvest, "projects_root", lambda: tmp_path / "projects")
+    monkeypatch.setattr(harvest, "_stores", lambda: [("plans", store)])
+    entries = [_edit(repo / name) for name in ("codec.py", "messages.py", "settings.py")]
+    own = [repo / "plans", mirror]
+
+    landed = harvest.plans_this_session_may_have_landed(entries, repo, "2026-11-27T09:00:00Z", own)
+    assert [Path(row["plan"]).name for row in landed["candidates"]] == ["2026-11-08-framework-design.md"]
+    elsewhere = harvest.superseded_candidates(entries, repo, own)
+    assert elsewhere["candidates"] == [], "this repo's own mirror is not a plan elsewhere"
+
+
+def test_own_plan_dirs_reads_the_mirror_from_plans_py_where(tmp_path):
+    """`where` reads the store's link table, which is what names the mirror; a clone path does not."""
+    repo = tmp_path / "repo"
+    mirror = tmp_path / "plans" / "github.com" / "me" / "repo"
+
+    def runner(argv, cwd=None):
+        assert argv[2:4] == ["where", "--path"]
+        out = json.dumps({"read_dirs": {"store": str(mirror)}})
+        return harvest.Ran(tuple(argv), 3, out, "")  # a needs-decision exit still prints the JSON
+
+    assert harvest.own_plan_dirs(runner, tmp_path / "plans.py", repo) == [repo / "plans", mirror]
+    assert harvest.own_plan_dirs(runner, None, repo) == [repo / "plans"]
+
+
+def test_an_own_plan_edited_this_session_but_never_restamped_is_listed(tmp_path, capsys):
+    """The same plan, 2026-11-27: edited three times that session and still `updated: 2026-11-08`,
+    because the frontmatter was changed by hand rather than by `set-status`. It names nothing the
+    session changed, and is listed for its date."""
+    repo = tmp_path / "repo"
+    (repo / "plans").mkdir(parents=True)
+    plan = repo / "plans" / "2026-11-08-design.md"
+    plan.write_text("---\nstatus: idea\nupdated: 2026-11-08\n---\n\nprose only\n", encoding="utf-8")
+    found = harvest.plans_this_session_may_have_landed([_edit(plan)], repo, "2026-11-27T09:00:00Z")
+
+    assert [(row["plan"], row["unstamped"]) for row in found["candidates"]] == [("2026-11-08-design.md", True)]
+    harvest._print_may_have_landed(found)
+    assert "edited this session, still updated 2026-11-08" in capsys.readouterr().out
+
+
 def test_a_small_repo_never_folds_on_share_alone(tmp_path):
     """1 of 8 open plans is already 12%, so share needs a count floor or a small repo folds everything."""
     repo = tmp_path / "repo"

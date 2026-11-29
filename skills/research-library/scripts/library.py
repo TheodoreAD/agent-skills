@@ -21,6 +21,7 @@ it.
     library.py reshallow <entry>                           # back to a depth-1 footprint, disk included
     library.py unpack <archive> --name <n> --url <u> --ref <version>   # a release archive, text-only
     library.py svn https://svn.example.org/repo/trunk/     # a Subversion tree over HTTP, text-only
+    library.py page https://example.org/blog/a-post        # one web page: page.html, page.txt, SOURCE.md
     library.py asset <file url>... --page <url> --license CC0   # art and tilesets, every byte kept
     library.py asset <downloaded file>... --page <url> --license CC0   # after browser_download.py
 
@@ -33,8 +34,9 @@ reclaim nothing while reporting success. See `reshallow` for the numbers.
 out, and `RESEARCH_TEXT_ONLY=0` opts a whole machine out.
 
 Stdlib only, so it runs by path with no install step. `add`, `provenance`, `update`, `deepen`,
-`reshallow`, `unpack`, `svn` and `asset` write, and only inside `$RESEARCH_HOME`; `name`, `check`
-and `size` are read-only. `svn` and `asset` make HTTP requests themselves, to the URLs they are given.
+`reshallow`, `unpack`, `svn`, `page` and `asset` write, and only inside `$RESEARCH_HOME`; `name`,
+`check` and `size` are read-only. `svn`, `page` and `asset` make HTTP requests themselves, to the
+URLs they are given.
 Every subcommand takes `--json`.
 
 Exit codes: 0 ok, 1 error (or a finding under `check --strict`), 2 argparse usage, 3 needs-decision
@@ -69,6 +71,7 @@ import zipfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
@@ -1634,6 +1637,158 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
 
 
 # --------------------------------------------------------------------------------------------
+# page: one web page, as HTML and as text
+#
+# Most research is single articles, devlogs and wiki pages with no repository behind them. Until
+# 2026-11-29 each was saved by a hand-written fetcher and a separate `provenance` call, so the
+# metadata half was a step to remember. On 2026-11-29 a research subagent wrote exactly that script
+# to save eleven pages; this is it as a command, sending this library's own User-Agent rather than
+# the browser one the ad-hoc script impersonated.
+
+PAGE_HTML = "page.html"
+PAGE_TEXT = "page.txt"
+_PAGE_SKIP = frozenset({"script", "style", "noscript", "svg", "head", "nav", "footer", "form", "template"})
+_PAGE_BLOCK = frozenset(
+    {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "pre", "blockquote", "section"}
+    | {"article", "ul", "ol", "table", "dd", "dt", "figcaption", "hr"}
+)
+
+
+# Page furniture marked by role rather than by tag: documentation themes build their navigation from
+# `<div role="navigation">`, which a tag list alone keeps (docs.python.org, 2026-11-29).
+_PAGE_SKIP_ROLES = frozenset({"navigation", "banner", "contentinfo", "search", "menu", "menubar"})
+
+
+class _PageText(HTMLParser):
+    """Readable text out of HTML: block elements become line breaks, headings keep their level as
+    `#`, list items a `- `, and an image its alt text, so a grep for a caption still lands.
+
+    A skipped element ends at the end tag of its own name, counting only that name's nesting. Counting
+    every tag would be wrong on real pages, which leave `</li>` and `</p>` out, and one unclosed item
+    inside a skipped menu would then swallow the rest of the page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skip_tag: str = ""
+        self.skip_depth: int = 0
+        self.prefix: str = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.skip_depth:
+            self.skip_depth += tag == self.skip_tag
+            return
+        attributes = dict(attrs)
+        if tag in _PAGE_SKIP or attributes.get("role") in _PAGE_SKIP_ROLES:
+            self.skip_tag, self.skip_depth = tag, 1
+            return
+        if tag in _PAGE_BLOCK:
+            self.out.append("\n")
+        if tag == "li":
+            self.prefix = "- "
+        elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.prefix = "#" * int(tag[1]) + " "
+        elif tag == "img" and (alt := attributes.get("alt")):
+            self.out.append(f"{self.prefix}[image: {alt}]")
+            self.prefix = ""
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # `<br/>`, `<img/>`: no content and no end tag, so never the start of a skipped region.
+        if not self.skip_depth:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.skip_depth:
+            self.skip_depth -= tag == self.skip_tag
+            return
+        if tag in _PAGE_BLOCK:
+            self.out.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self.skip_depth:
+            return
+        # The marker waits for the item's first real text: an `<li>` is usually followed by
+        # indentation before its link, and the marker would otherwise sit on a line of its own.
+        if self.prefix and data.strip():
+            self.out.append(self.prefix)
+            self.prefix = ""
+        self.out.append(data)
+
+
+def page_text(html: str) -> str:
+    """The page as text, whitespace-trimmed per line and with runs of blank lines folded to one."""
+    parser = _PageText()
+    parser.feed(html)
+    parser.close()
+    lines: list[str] = []
+    for line in "".join(parser.out).splitlines():
+        stripped = " ".join(line.split())
+        if stripped or (lines and lines[-1]):
+            lines.append(stripped)
+    return "\n".join(lines).strip() + "\n"
+
+
+def is_raw_wiki(url: str) -> bool:
+    """MediaWiki's `action=raw` returns the page's own wikitext, which is cleaner to search than any
+    text scraped from the rendered page, so it is kept as it comes rather than parsed as HTML."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    return "raw" in query.get("action", [])
+
+
+def page_entry_name(url: str) -> str:
+    """`<host>--<slug>`, like the other buckets, so two copies of one page collide visibly. The slug
+    is the last path segment, or a wiki's `title=` when the path is only `index.php`."""
+    parts = urllib.parse.urlsplit(url)
+    title = urllib.parse.parse_qs(parts.query).get("title", [""])[0]
+    segments = [urllib.parse.unquote(s) for s in parts.path.split("/") if s]
+    slug = title or (segments[-1] if segments else "")
+    slug = re.sub(r"\.(html?|php|aspx?)$", "", slug, flags=re.IGNORECASE)
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug).strip("-.")
+    if not parts.hostname or not slug:
+        raise LibraryError(f"cannot name an entry from {url!r} — pass --name")
+    return f"{parts.hostname}--{slug}"
+
+
+def cmd_page(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
+    """Mirror one web page into `pages/`: the HTML as fetched and its text, plus the provenance file.
+
+    One URL per call, deliberately. A list into one entry would need its own per-file origin record to
+    say which text came from where, which `asset` has and a page set does not, and a call per page
+    keeps every entry's `url` true.
+    """
+    root = store_root(args.root)
+    name = args.name or page_entry_name(args.url)
+    target = root / "pages" / name
+    raw = args.raw_wiki or is_raw_wiki(args.url)
+    payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "raw_wiki": raw}
+    if target.exists():
+        raise LibraryError(f"{target} already exists — delete it to fetch the page again")
+    provenance = render_provenance(args.url, "site-mirror", today(), today(), args.note or "")
+    if args.dry_run:
+        payload |= {"dry_run": True, "provenance": provenance}
+        if not args.json:
+            print(f"would mirror {args.url} into {target}")
+        return payload
+
+    try:
+        body = (fetch or LiveFetcher())(args.url).decode("utf-8", errors="replace")
+    except OSError as error:
+        raise LibraryError(f"{args.url}: {error}") from error
+    text = body if raw else page_text(body)
+    target.mkdir(parents=True)
+    if not raw:
+        (target / PAGE_HTML).write_text(body, encoding="utf-8", newline="\n")
+    (target / PAGE_TEXT).write_text(text, encoding="utf-8", newline="\n")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    payload |= {"provenance": provenance, "text_bytes": len(text.encode("utf-8"))}
+    if not args.json:
+        kept = PAGE_TEXT if raw else f"{PAGE_HTML} and {PAGE_TEXT}"
+        print(f"mirrored {args.url} into {target}")
+        print(f"  kept {kept}, {len(text.splitlines())} lines of text{' (wikitext as served)' if raw else ''}")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
 # assets: files kept for their bytes
 #
 # Everything above keeps what a search reads. Art research is the case where the bytes are the point
@@ -2073,6 +2228,15 @@ def build_parser() -> argparse.ArgumentParser:
     svn.add_argument("--resume", action="store_true", help="continue into an existing entry, fetching what it lacks")
     svn.add_argument("--dry-run", action="store_true", help="read the revision and name the entry, fetch no files")
 
+    page = subparsers.add_parser(
+        "page", parents=[common], help="mirror one web page into pages/: its HTML, its text and the provenance"
+    )
+    page.add_argument("url", help="the page; a MediaWiki ...?title=X&action=raw URL is kept as wikitext")
+    page.add_argument("--name", help="the entry under pages/ (default: <host>--<last path segment or title>)")
+    page.add_argument("--raw-wiki", action="store_true", help="keep the response as text, unparsed")
+    page.add_argument("--note")
+    page.add_argument("--dry-run", action="store_true", help="name the entry and print its provenance, fetch nothing")
+
     asset = subparsers.add_parser(
         "asset", parents=[common], help="download files kept for their bytes (art, tilesets) into assets/, every file"
     )
@@ -2121,6 +2285,7 @@ COMMANDS = {
     "reshallow": cmd_reshallow,
     "unpack": cmd_unpack,
     "svn": cmd_svn,
+    "page": cmd_page,
     "asset": cmd_asset,
     "manifest": cmd_manifest,
 }

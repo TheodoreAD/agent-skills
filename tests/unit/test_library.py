@@ -11,10 +11,12 @@ and a test that writes into the real library would corrupt the thing it is check
 # annotation. Structural, so suppressed for the file rather than at every call site.
 # pyright: reportAny=false
 
+import argparse
 import importlib.util
 import io
 import sys
 import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -1045,6 +1047,116 @@ def test_svn_notes_a_tree_that_moved_during_the_walk(tmp_path, capsys):
     capsys.readouterr()
     source = (store / "docs" / "svn.example.org--p--game--code--trunk-r864" / "SOURCE.md").read_text(encoding="utf-8")
     assert "moved from r864 to r865" in source
+
+
+ARTICLE_HTML = (
+    "<html><head><title>t</title><script>var x = 1;</script></head><body>"
+    "<nav>Home | About</nav><h2>Points of interest</h2><p>Ținte &amp; „ghilimele” →</p>"
+    "<ul><li>first</li><li>second</li></ul><img src='a.png' alt='the map screen'>"
+    "<footer>© site</footer></body></html>"
+)
+
+
+def test_page_text_skips_navigation_by_role_and_survives_unclosed_items():
+    """docs.python.org builds its menu as `<div role="navigation">` with `<li>` items followed by
+    indentation, and real pages leave `</li>` out. Measured 2026-11-29 on the Unicode HOWTO: the
+    first version kept the menu and put every `- ` on a line of its own."""
+    html = (
+        '<div role="navigation"><ul><li>\n  <a>index</a><li><a>modules</a></ul><div>inner</div></div>'
+        "<div><h1>Unicode HOWTO</h1><ul><li>\n   <a>first</a><li><a>second</a></ul><p>after</p></div>"
+    )
+    text = library.page_text(html)
+    assert "index" not in text
+    assert "modules" not in text
+    assert "inner" not in text
+    assert "# Unicode HOWTO" in text
+    assert "- first" in text
+    assert "- second" in text
+    assert "after" in text, "an unclosed <li> must not swallow the rest of the page"
+
+
+def page_args(store: Path, url: str, *extra: str) -> argparse.Namespace:
+    return library.build_parser().parse_args(["page", url, "--root", str(store), *extra])
+
+
+def test_page_keeps_the_html_and_its_text_and_writes_the_provenance(tmp_path, capsys):
+    """One page, three files, one call: the 2026-11-29 subagent wrote a fetcher for eleven pages
+    and a separate `provenance` call for each. Script, nav and footer are not text a reader wants;
+    headings keep their level, list items their marker, and an image its alt text for a grep."""
+    store = make_store(tmp_path)
+    url = "https://www.gridsagegames.com/blog/2021/05/points-of-interest/"
+    payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=lambda _: ARTICLE_HTML.encode())
+    capsys.readouterr()
+    entry = store / "pages" / "www.gridsagegames.com--points-of-interest"
+
+    assert payload["name"] == entry.name
+    assert (entry / "page.html").read_text(encoding="utf-8") == ARTICLE_HTML
+    text = (entry / "page.txt").read_text(encoding="utf-8")
+    assert "## Points of interest" in text
+    assert "Ținte & „ghilimele” →" in text
+    assert "- first" in text
+    assert "[image: the map screen]" in text
+    assert "var x" not in text
+    assert "Home | About" not in text
+    assert "© site" not in text
+    source = (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert f"url: {url}" in source
+    assert "kind: site-mirror" in source
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+def test_page_keeps_mediawiki_raw_wikitext_as_served(tmp_path, capsys):
+    """`action=raw` is the page's own wikitext, cleaner than anything scraped from the render, so it
+    is detected from the URL and kept unparsed, and the entry is named for its title."""
+    store = make_store(tmp_path)
+    url = "https://wiki.cavesofqud.com/index.php?title=Options&action=raw"
+    wikitext = "== Display ==\n* '''Fullscreen''' <ref>x</ref>\n"
+    library.cmd_page(page_args(store, url), FakeGit(), fetch=lambda _: wikitext.encode())
+    capsys.readouterr()
+    entry = store / "pages" / "wiki.cavesofqud.com--Options"
+
+    assert (entry / "page.txt").read_text(encoding="utf-8") == wikitext
+    assert not (entry / "page.html").exists()
+
+
+def test_page_sends_the_librarys_own_user_agent_never_a_browsers():
+    """The ad-hoc script impersonated Chrome. An automated client says what it is; a site that
+    refuses one is a site to fetch another way, as browser_download.py exists to."""
+    seen: dict[str, str] = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b"ok"
+
+    def opener(request: urllib.request.Request, timeout: float) -> Response:
+        seen["ua"] = str(request.get_header("User-agent"))
+        return Response()
+
+    assert library.LiveFetcher(opener=opener)("https://example.org/a") == b"ok"
+    assert seen["ua"] == library.USER_AGENT
+    assert "Mozilla" not in seen["ua"]
+
+
+def test_page_refuses_an_existing_entry_and_a_dry_run_fetches_nothing(tmp_path, capsys):
+    store = make_store(tmp_path)
+    url = "https://example.org/notes/a-post.html"
+
+    def never(_: str) -> bytes:
+        raise AssertionError("a dry run must not fetch")
+
+    payload = library.cmd_page(page_args(store, url, "--dry-run"), FakeGit(), fetch=never)
+    assert payload["name"] == "example.org--a-post"
+    assert not (store / "pages" / "example.org--a-post").exists()
+    library.cmd_page(page_args(store, url), FakeGit(), fetch=lambda _: b"<p>x</p>")
+    with pytest.raises(library.LibraryError, match="already exists"):
+        library.cmd_page(page_args(store, url), FakeGit(), fetch=lambda _: b"<p>x</p>")
+    capsys.readouterr()
 
 
 def test_svn_refuses_a_page_that_is_not_a_subversion_view(tmp_path):

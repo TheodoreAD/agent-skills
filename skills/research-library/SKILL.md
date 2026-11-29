@@ -31,20 +31,21 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
 - **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
   the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
   writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
-  `unpack` and `svn` write a new entry under `docs/` and its provenance file, and `asset` writes one
-  under `assets/` (from URLs or from files already downloaded) with its `MANIFEST.tsv` and
-  `_origin/`, `manifest` writes those for existing asset entries, and `browser_download.py` saves
-  into `.downloads/` in the store, or `--out`, with an `.origin.json` per file and a page snapshot.
-  `name`, `check` and `size` write nothing, and `--dry-run` prints what would run. Never a symlink
-  or a copy into a project repo, and nothing outside the store is ever touched.
+  `unpack` and `svn` write a new entry under `docs/` and its provenance file, `page` writes one
+  under `pages/` (`page.html`, `page.txt`, `SOURCE.md`), and `asset` writes one under `assets/`
+  (from URLs or from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest`
+  writes those for existing asset entries, and `browser_download.py` saves into `.downloads/` in the
+  store, or `--out`, with an `.origin.json` per file and a page snapshot. `name`, `check` and `size`
+  write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project
+  repo, and nothing outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
-- **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `asset` the file
-  URLs you give, and for `browser_download.py` the page you give and whatever that page loads, over
-  HTTPS; PyPI, the npm registry, crates.io, Debian's madison API (`api.ftp-master.debian.org`),
-  Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`, and GitHub for the pre-clone
-  size question, GitHub through your own `gh` login. Only public read-only endpoints; nothing is
-  uploaded.
+- **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
+  URL you give, for `asset` the file URLs you give, and for `browser_download.py` the page you give
+  and whatever that page loads, over HTTPS; PyPI, the npm registry, crates.io, Debian's madison API
+  (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`,
+  and GitHub for the pre-clone size question, GitHub through your own `gh` login. Only public
+  read-only endpoints; nothing is uploaded.
 
 ## Before fetching anything from the web
 
@@ -59,6 +60,7 @@ $RESEARCH_HOME/
   repos/<host>--<owner>--<repo>/   # shallow git clones
   docs/<file>.pdf|.epub            # downloaded reference docs
   docs/<host>--<path>-<version>/   # source snapshots (unpack, svn) of projects with no clonable git
+  pages/<host>--<slug>/            # one web page (page): page.html + page.txt
   pages/<slug>/                    # mirrored/llms.txt-derived doc site snapshots
   assets/<host>--<slug>/           # files kept for their bytes: tilesets, sprite sheets, sample art
   README.md                        # full conventions + rationale
@@ -77,14 +79,26 @@ without saying so), and a store nothing version-controls has nothing else that w
 python3 $S/scripts/library.py name <url>            # the entry name, from any spelling of a remote
 python3 $S/scripts/library.py add <url>             # clone, canonical name, SOURCE.md written
 python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
+python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md
 python3 $S/scripts/library.py check                 # every entry against these conventions
 ```
 
 `S=~/.agents/skills/research-library`. `add` re-derives the name from the clone's own remote after
 cloning and renames the entry when they disagree; it records `ref` as the branch and short sha it
 actually got, and it clones **text-only** unless told otherwise — see below for what that leaves out
-and why it costs a search nothing. For an entry that is not a git clone — a downloaded PDF, a
-mirrored docs site — fetch it however the material requires, then
+and why it costs a search nothing.
+
+**One web page — an article, a devlog post, a wiki page — is `library.py page <url>`**, never a
+hand-written fetcher. It writes `pages/<host>--<slug>/` with the HTML as served, its readable text
+as `page.txt` (navigation, scripts and footers dropped, headings as `#`, image alt text kept), and
+the `site-mirror` provenance, all in one step. A MediaWiki URL ending `action=raw` is kept as its
+own wikitext, which reads cleaner than anything scraped from the rendered page. Make one call per
+page, so every entry's `url` stays true. It sends this library's own User-Agent; a site that refuses
+an automated client is one for `browser_download.py`, never one to impersonate a browser at. Added
+2026-11-29, after a research subagent wrote its own fetcher to save eleven pages.
+
+For any other entry that is not a git clone — a downloaded PDF, a mirrored docs site — fetch it
+however the material requires, then
 `library.py provenance <path> --url <url> --kind <kind> --ref <ref>` writes the metadata half, which
 is the deterministic part and the part that gets skipped. `--json` on everything; `name` and `check`
 are read-only, `add` and `provenance` write only inside `$RESEARCH_HOME`.

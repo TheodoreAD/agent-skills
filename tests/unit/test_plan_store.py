@@ -1742,6 +1742,40 @@ def test_graduate_into_a_store_routed_repo_stamps_the_identity(ws, capsys):
     assert plans.parse_frontmatter(landed.read_text(encoding="utf-8"))["repo"] == "example.com/x/api"
 
 
+def test_graduate_rewrites_a_wrong_repo_line_to_the_destination(ws, capsys):
+    """Confirmed 2026-11-08: `graduate` was the recovery for a plan `move` had put in the wrong
+    repo's mirror, and it kept that wrong `repo:` line, so it had to be fixed by hand."""
+    write_config(ws, 'default = "store"\n')
+    plans.main(["new", "misfiled", "--unscoped", "--path", str(ws.client)])
+    source = next((ws.store / "_unscoped").glob("*-misfiled.md"))
+    source.write_text(plans.with_repo_field(source.read_text(encoding="utf-8"), "github.com/me/elsewhere"))
+    capsys.readouterr()
+
+    plans.main(["graduate", source.name, "--to", str(ws.client), "--path", str(ws.client)])
+    landed = (ws.sensitive / "client.com-bitbucket" / "team" / "api" / source.name).read_text(encoding="utf-8")
+    assert plans.parse_frontmatter(landed)["repo"] == "example.com/x/api"
+    assert landed.count("\nrepo:") == 1
+
+
+def test_move_refuses_a_file_in_a_different_repo_than_path_names(ws, capsys):
+    """Confirmed 2026-11-08: run from one repo on a plan in another repo's `plans/`, `move --to store`
+    put it in the first repo's mirror and stamped that repo's identity, with no warning."""
+    write_config(
+        ws,
+        '[roots]\n"github.com-personal" = "repo"\n'
+        '[repos]\n"client.com-bitbucket/team/api" = { mode = "both", write = "store" }\n',
+    )
+    foreign = ws.client / "plans" / "2026-01-01-theirs.md"
+    foreign.parent.mkdir()
+    foreign.write_text("---\nstatus: idea\nupdated: 2026-01-02\n---\n\n## Context\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert plans.main(["move", str(foreign), "--to", "store", "--path", str(ws.personal)]) == 1
+    err = capsys.readouterr().err
+    assert f"--path {ws.client}" in err
+    assert foreign.is_file(), "nothing moved"
+
+
 # --------------------------------------------------------------------------------------------
 # repo knowledge
 

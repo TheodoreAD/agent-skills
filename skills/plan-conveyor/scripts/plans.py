@@ -5572,10 +5572,26 @@ def _take_plans(chosen: list[PlanFile], target: Path) -> TakenPlans:
     return TakenPlans(moved, blocked)
 
 
+def _refuse_another_repos_plan(plan: PlanFile, routing: Routing) -> None:
+    """A plan inside one repo's `plans/`, moved with `--path` naming another (cwd by default), used to
+    be moved into the *other* repo's store mirror and stamped with its identity, with no warning.
+    Confirmed 2026-11-08. Refusing and naming both is the least surprising answer, chosen by the user
+    2026-11-29 over deriving the repo from the file. A store mirror is a git repository too, so only a
+    repo's own `plans/` is compared."""
+    owner = repo_root_of(plan.path.parent) if plan.path.parent.name == "plans" else None
+    if owner is None or routing.repo_root is None or owner.resolve() == routing.repo_root.resolve():
+        return
+    raise PlanError(
+        f"{plan.path} belongs to {owner}, but --path resolves to {routing.repo_root}. "
+        f"Run it with --path {owner} to move that repo's plan."
+    )
+
+
 def cmd_move(args: argparse.Namespace, ws: Workspace) -> int:
     cfg = ws.config
     routing = ws.require_routable()
     plan = locate(cfg, routing, args.file)
+    _refuse_another_repos_plan(plan, routing)
     target = routing.dir_for(args.to)
     if target is None:
         raise PlanError(f"this repo has no {args.to!r} directory: {routing.reason or 'not resolvable'}")
@@ -9171,8 +9187,11 @@ def cmd_graduate(args: argparse.Namespace, ws: Workspace) -> int:
 
     text = plan.path.read_text(encoding="utf-8")
     into_store = bool(routing.rule and routing.rule.write == "store")
-    if into_store and "repo" not in parse_frontmatter(text):
-        text = text.replace("\nupdated:", f"\nrepo: {routing.identity or routing.rel}\nupdated:", 1)
+    if into_store:
+        # Always the destination's identity, an existing `repo:` line included. It used to be stamped
+        # only where none existed, so a plan carrying the wrong repository kept it through the very
+        # command used to put it right (2026-11-08); decided by the user 2026-11-29.
+        text = with_repo_field(text, routing.identity or routing.rel or "")
     target.mkdir(parents=True, exist_ok=True)
     destination.write_text(text, encoding="utf-8", newline="\n")
     carried = move_attachments(plan.path, target)

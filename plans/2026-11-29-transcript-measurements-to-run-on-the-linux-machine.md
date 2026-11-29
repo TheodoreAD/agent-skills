@@ -87,6 +87,10 @@ disk … the performance will be terrible otheriwse".
     `$var` before bash sees it. A clone loop then cloned `https://github.com/<owner>/.git` and hung.
     Use `wsl.exe -e bash -lc '…'`.
   - `pkill -f <pattern>` inside `bash -c` matches its own command line and kills it, exit 15.
+  - Under `bash -lc`, nvm's node is not on PATH, because PULSE sets nvm up for zsh only. So `npx`
+    resolves to the **Windows** one through WSL's PATH interop, runs in `C:\Windows`, and
+    `inv agents.install-skills` fails with `Local path does not exist: C:\Windows\skills`. Anything
+    that needs node goes through `wsl.exe -e zsh -lic '…'`.
 - **The full suite:** 1582 passed, 16 skipped, in **25 s**. The same suite takes about 7.5 minutes
   on the Windows machine. The symlink and POSIX-mode tests that Windows skips all ran and passed.
 - **plan-conveyor, end to end on a disposable machine** under `~/e2e`: invented client roots, its

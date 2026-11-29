@@ -970,6 +970,11 @@ def test_scan_history_range_reads_only_those_commits(ws, capsys):
     assert plans.main(["scan", "--mode", "history", "--range", f"{first}..HEAD", "--path", str(ws.personal)]) == 0
     assert plans.main(["scan", "--mode", "history", "--path", str(ws.personal)]) == 1
     capsys.readouterr()
+
+    # A redaction inside the range deletes a name the range did not publish, so it is not a hit.
+    commit(ws.personal, "old.md", "redacted\n")
+    assert plans.main(["scan", "--mode", "history", "--range", f"{first}..HEAD", "--path", str(ws.personal)]) == 0
+    capsys.readouterr()
     assert plans.main(["scan", "--range", "a..b", "--path", str(ws.personal)]) != 0
     assert "--range narrows --mode history" in capsys.readouterr().err
 

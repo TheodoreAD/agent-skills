@@ -3766,6 +3766,17 @@ def plain_targets(path: Path) -> ScanPlan:
     return ScanPlan(targets, unread)
 
 
+def _added_side(patch: str) -> str:
+    """A range's patch with its removal lines blanked, line numbers kept.
+
+    A `-` line inside a range was published before the range began, so it is not what this range
+    publishes. Counting it made a session's own redaction commits read as leaks: on 2026-11-30, 7
+    of 9 hits in one session's range were the lines its redactions deleted. A name added and removed
+    inside the range is still caught by its `+` line. `---` file headers are kept.
+    """
+    return "\n".join("" if line.startswith("-") and not line.startswith("---") else line for line in patch.split("\n"))
+
+
 def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPlan:
     """What to scan: the tracked working tree, the staged diff, what a push would publish, all of
     history, or one range of it.
@@ -3784,10 +3795,11 @@ def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPla
             return ScanPlan([], [])
         span, count, _ = outgoing
         label = f"(outgoing: {count} commit(s), {span})"
-        return ScanPlan([ScanTarget(label, git_for_scan(["log", "-p", span], root))], [])
+        return ScanPlan([ScanTarget(label, _added_side(git_for_scan(["log", "-p", span], root)))], [])
     if mode == "history":
         if rev_range:
-            return ScanPlan([ScanTarget(f"({rev_range})", git_for_scan(["log", "-p", rev_range], root))], [])
+            text = _added_side(git_for_scan(["log", "-p", rev_range], root))
+            return ScanPlan([ScanTarget(f"({rev_range})", text)], [])
         return ScanPlan([ScanTarget("(history)", git_for_scan(["log", "--all", "-p"], root))], [])
     # Tracked *and* untracked-not-ignored: a plan file written a moment ago is exactly the thing
     # being scanned for, and it is not tracked yet.

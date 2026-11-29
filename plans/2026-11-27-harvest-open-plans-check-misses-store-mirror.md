@@ -69,5 +69,5 @@ Also flag an own plan whose `updated:` is older than this session's last write t
 - `harvest.py sweep --only plans` ran clean against this session.
 
 [UNVERIFIED: the original repro, `harvest.py sweep --only plans` in a hekate session on the Linux
-machine after `skills update -g` there. That repo is not cloned on the Windows machine where this was
-built, so it is the one check left before this can land.]
+machine after `skills update -g` there. That repo is not cloned on the Windows machine where this
+was built, so it is the one check left before this can land.]

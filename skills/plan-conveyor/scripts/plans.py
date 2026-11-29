@@ -5267,7 +5267,8 @@ def unannounced_filings(routing: Routing) -> list[tuple[PlanFile, str]]:
     The marker is `source_repo` naming a repo other than this one, which `new --for` writes and a
     native plan never carries. "Not yet touched" is read from the store's history: only the filing
     commit, or none if it was never committed. The first committed edit here, whether `set-status`, a
-    note or a fold-in, stops it being reported, so there is no seen-marker to keep.
+    note or a fold-in, stops it being reported, so there is no seen-marker to keep. An uncommitted one
+    is returned too, and `cmd_absorb` holds it back through `split_still_being_written`.
     """
     if routing.rule is None or routing.rule.write != "store" or routing.store_dir is None:
         return []
@@ -5348,7 +5349,13 @@ def cmd_absorb(args: argparse.Namespace, ws: Workspace) -> int:
     refresh_stores(ws)
     pending, held = split_still_being_written(routing, absorbable(routing))
     pairs = consolidation_pairs(routing, pending) if pending else {}
+    # The same hold for a store-routed repo's announcements: "read each" sends a session to a filing
+    # whose author may still be writing it, and its first committed edit there races the author's.
     filed_here = unannounced_filings(routing)
+    ready_here, held_here = split_still_being_written(routing, [plan for plan, _ in filed_here])
+    ready_paths = {plan.path for plan in ready_here}
+    filed_here = [(plan, source) for plan, source in filed_here if plan.path in ready_paths]
+    held = held + held_here
     stalled, aged = retirements_owed(routing)
 
     if args.json:

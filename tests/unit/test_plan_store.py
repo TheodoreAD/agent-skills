@@ -4174,6 +4174,32 @@ def test_absorb_announces_a_filing_for_a_store_routed_repo_until_it_is_touched(w
     assert "unread here" not in capsys.readouterr().out
 
 
+def test_a_store_routed_repo_is_not_sent_to_a_filing_its_author_is_still_writing(ws, capsys):
+    """Found 2026-11-29 in a disposable WSL machine: the hold `absorb` applies before moving a filing
+    into a repo did not cover the announcement to a store-routed repo, which named an uncommitted
+    skeleton as "unread here" and invited the edit that races its author."""
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.sensitive, check=True)
+    plans.main(["new", "draft", "--for", "client.com-bitbucket/team/api", "--path", str(ws.personal)])
+    filed = next((ws.sensitive / "client.com-bitbucket" / "team" / "api").glob("*-draft.md"))
+    capsys.readouterr()
+
+    assert plans.main(["absorb", "--path", str(ws.client)]) == 0
+    out = capsys.readouterr().out
+    assert "unread here" not in out
+    assert "1 filing(s) not offered: uncommitted in the store" in out
+    assert filed.name in out
+
+    assert plans.main(["commit", str(filed), "--body", "filed", "--path", str(ws.personal)]) == 0
+    capsys.readouterr()
+    assert plans.main(["absorb", "--path", str(ws.client)]) == 0
+    out = capsys.readouterr().out
+    assert "1 plan(s) filed for client.com-bitbucket/team/api by another repo's session, unread here" in out
+    assert "not offered" not in out
+
+
 def test_commit_leaves_the_shared_index_agreeing_with_head(ws, capsys):
     """A private index is only safe if the real one is left consistent with the new HEAD.
 

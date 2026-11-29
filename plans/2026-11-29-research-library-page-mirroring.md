@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-11-29
 source_repo: personal/ataraxia
 source_session: f32afb1a-06c9-488f-a21c-c02b197c57b6.jsonl
@@ -130,8 +130,10 @@ if __name__ == "__main__":
 
 ## Open questions
 
-[NEEDS CLARIFICATION: one page per call, or a list of URLs into one entry (the Cogmind blog posts
-could have been one `pages/cogmind-blog` entry)?]
+One page per call, decided 2026-11-29 when building it: a list into one entry would need a per-file
+origin record to say which text came from which URL, which `asset` has and a page set does not, and
+one call per page keeps every entry's `url` true. The Cogmind posts become three entries, which the
+`<host>--<slug>` names group together anyway.
 
 ## Recommended direction
 
@@ -143,3 +145,27 @@ could have been one `pages/cogmind-blog` entry)?]
   refuses it as one to fetch another way.]
 - Keep `--raw-wiki` (MediaWiki's `action=raw` gives the page's own text, cleaner than parsing
   rendered HTML); detect it from the URL rather than a flag if that is reliable.
+
+## Done 2026-11-29
+
+`library.py page <url> [--name] [--raw-wiki] [--note] [--dry-run]` writes `pages/<host>--<slug>/`
+with `page.html`, `page.txt` and a `site-mirror` `SOURCE.md` in one call. The kind stays
+`site-mirror`, as the eleven hand-saved pages already were, so the store's kind vocabulary did not
+change. The slug comes from the last path segment, or from a wiki's `title=`. A URL with
+`action=raw` is detected and kept as wikitext. It fetches through the library's existing
+`LiveFetcher`, which sends this library's `USER_AGENT` and retries, so the pitfall about
+impersonating a browser is closed.
+
+The text extraction goes beyond the ad-hoc script in two ways. Both were found on a real page,
+docs.python.org's Unicode HOWTO:
+
+- **Navigation marked by role:** it skips `<div role="navigation">` and the other page-furniture
+  roles as well as `<nav>`. A skipped element ends at the end tag of its own name, counting only
+  that name's nesting, because real pages leave `</li>` out.
+- **List markers:** a `-` or `#` waits for the item's first real text, rather than landing on a line
+  of its own.
+
+Verified by six tests in `tests/unit/test_library.py` (`test_page_*`), and by real runs into a
+throwaway store: the Unicode HOWTO (723 lines of text, starting at `# Unicode HOWTO`) and
+`en.wikipedia.org/w/index.php?title=Roguelike&action=raw` (kept as wikitext). `check --strict`
+passed on both.

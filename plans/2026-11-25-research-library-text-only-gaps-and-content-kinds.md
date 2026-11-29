@@ -76,9 +76,10 @@ ways.
    `.rgs`, `.mobileprovision`), with `.xp` deliberately kept, pinned by a test. A per-clone NUL-byte
    scan was not added: `size --ungreppable` already measures what any list misses, on demand, and a
    scan on every `add` would read every file of every clone to report a tail.
-3. **A `library.py page <url>` command**: fetch, extract text, write provenance, as a new `article`
-   kind. Most research is single articles and blog posts, which fit `site-mirror` poorly, and the
-   extraction step is deterministic, so by the skill's own rule it belongs in the script.
+3. **Done 2026-11-29: `library.py page <url>`** fetches, extracts text and writes provenance, as the
+   page-mirroring plan (`2026-11-29-research-library-page-mirroring.md`, retired) asked. It records
+   `site-mirror` rather than a new `article` kind. The eleven hand-saved pages already use it, and a
+   new kind is a change to the store's own vocabulary that nothing here needed.
 4. **More kinds, as they come up:** MediaWiki pages through the wiki's API (clean wikitext beats
    scraped HTML; the Qud and Stardew wikis), transcripts of talks and devlogs (subtitles via yt-dlp;
    the transcript is the searchable part), and a deliberate small-images kind for art research, with

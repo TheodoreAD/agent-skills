@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-11-29
 ---
 

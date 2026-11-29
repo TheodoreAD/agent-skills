@@ -6,7 +6,7 @@ subprocess call or an `open()` that names no encoding reads `git` and `gh` outpu
 cp1252. The first byte cp1252 leaves undefined (0x81, 0x8d, 0x8f, 0x90, 0x9d) kills subprocess's
 reader thread, `stdout` comes back None, and the caller fails somewhere unrelated. Measured
 2026-11-27..29: five sessions in three repos, through `plans.py` scan and commit and through
-`package_health.py`; see plans/2026-11-28-windows-subprocess-decoding-crashes.md.
+`package_health.py`; from the now-retired plans/2026-11-28-windows-subprocess-decoding-crashes.md.
 
 Python's UTF-8 mode (`PYTHONUTF8=1`, the default from 3.15) is not a substitute: it changes the
 default to UTF-8 but keeps `errors="strict"`, so a diff of a file that is not valid UTF-8 still

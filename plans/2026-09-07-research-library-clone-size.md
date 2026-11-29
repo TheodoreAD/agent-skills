@@ -236,10 +236,16 @@ is retired**: the mechanism is in `SKILL.md` and `library.py`, the retrofit's ow
 nothing records, whatever narrowed it — the "so the grep saw everything is never assumed" half named
 below.]
 
-[NEEDS CLARIFICATION: what happens to the machine's `research-update` once `library.py update`
+Settled 2026-11-30 by power-user-linux-setup `3918f3c`, made from this repo's session with the
+user's approval to work there. `config/research-update.sh` now runs `library.py update "$@"` and
+then `library.py check`, so the refresh has one implementation, and an entry deepened on purpose
+keeps its depth. It was checked in WSL against a throwaway library. The Linux machine's real
+library, with its deepened and pinned entries, has not been run through it.
+
+The question as it stood: what happens to the machine's `research-update` once `library.py update`
 exists? Two implementations of one guarantee is the thing worth avoiding — the wrapper should become
 a one-line call into the skill's script, which is a change in another repo and therefore filed
-rather than made from here.]
+rather than made from here.
 
 Measured 2026-11-29 (local evidence): no such filing exists yet. `library.py update` exists
 (`cmd_update`), and power-user-linux-setup still deploys `config/research-update.sh` to

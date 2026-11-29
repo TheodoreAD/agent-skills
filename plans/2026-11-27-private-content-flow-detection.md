@@ -42,9 +42,11 @@ The cost is that a public repo of yours is treated as private: the transcript re
 into another repo, even though its content is public anyway. It is safe, but it withholds more than
 it needs to.]
 
-[NEEDS CLARIFICATION: what a fingerprint would be. Candidates are a hash of each line above some
-length, shingled n-grams, or the plan's tagged lines only. Each trades recall against the number of
-ordinary sentences that two plans share by chance.]
+Decided by the user 2026-11-29: **spend one session measuring before choosing.** The three
+fingerprint candidates are a hash of each line above some length, shingled n-grams, and the plan's
+tagged lines only. That session runs them over the real plan corpus: how many private lines each
+finds quoted elsewhere, and how many ordinary sentences two unrelated plans share by chance. Then it
+reports which, if any, is worth building. Nothing is built before that.
 
 ## Recommended direction
 

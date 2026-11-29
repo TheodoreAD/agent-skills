@@ -70,6 +70,13 @@ Also, a push to a plans store by any means other than `plans.py push` is itself 
 2026-11-25 sample while `git-C-mutating` caught every push. Extend it to match `push` too, so the
 audit's own summary surfaces a bare-git store push rather than one sample line.
 
-[NEEDS CLARIFICATION: should the row prompt the retroactive scan, or run it? Running it is read-only
-and cheap. But `sweep` deliberately runs no repo's own commands, and `scan` belongs to `plan-docs`,
-not to the repo.]
+Decided by the user 2026-11-29, on the recommendation: **the row runs the scan.** It is read-only
+and cheap, and `scan` is plan-conveyor's command rather than the repo's own, so harvest's rule
+against running a repo's own commands does not apply.
+
+Not built yet, 2026-11-29: the row needs a scan scoped to this session's commits, the
+`--mode
+outgoing` or `--range` that `2026-09-29-scan-has-no-outgoing-mode-for-a-repo-push.md`
+proposes. A `--mode history` run reports a repo's old, already-published hits as though they were
+this session's, so building the row on it would cry wolf. Build that scope first, then this row on
+top of it.

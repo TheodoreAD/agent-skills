@@ -92,8 +92,11 @@ finding the source repo.
    `git rev-parse --git-common-dir` pointing somewhere other than this checkout's `.git` is the
    direct test.]
 
-6. **Re-install.** Nothing watches the source. A skill already installed is refreshed from the
-   source its lock entry records; a new one is added:
+6. **Re-install.** Nothing watches the source. **Where the machine installs skills declaratively**
+   (a setup repo, a dotfile manager), run that mechanism, one skill or all of them, so its own
+   record of which agents get what stays accurate. It calls the same CLI underneath with the agents
+   it declares. Only where there is no such mechanism, refresh a skill already installed from the
+   source its lock entry records, or add a new one:
 
    ```shell
    npx skills update --global <name>      # one installed skill (omit the name for all of them)
@@ -105,10 +108,10 @@ finding the source repo.
    `~/.claude/skills/` and leaves `~/.agents/skills/` — the directory every other agent reads —
    empty; with `universal` beside it, it writes the one real copy there and links Claude Code to it
    per skill. Naming further agents only adds links, since nearly all of them read
-   `~/.agents/skills/` themselves. Measured 2026-11-25 on a throwaway `HOME`.
-
-   Where a machine installs skills declaratively (a setup repo, a dotfile manager), run that
-   mechanism instead so its own record stays accurate — it will call the same CLI underneath.
+   `~/.agents/skills/` themselves. Measured 2026-11-25 on a throwaway `HOME`. Without `--agent`, run
+   non-interactively, the CLI installs for every agent it detects. Seen 2026-11-08: one skill was
+   installed for seventeen agents, and on a machine with an agent keeping its own directory, a later
+   declarative install never removes those copies.
 
    [PITFALL: **`-g`/`--global` is not a default — without it the scope depends on where you are
    standing, silently, with a green summary either way.** The flag is documented as "install skill

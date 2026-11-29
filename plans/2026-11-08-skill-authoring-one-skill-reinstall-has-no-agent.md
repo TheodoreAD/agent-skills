@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-08
+status: landed
+updated: 2026-11-29
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 31253bba-1d3a-497b-a728-4ee3002b5a97.jsonl
 source_moment: 2026-11-08
@@ -32,10 +32,21 @@ This is a fact report: nothing here proposes a decision owned in power-user-linu
 
 ## Open questions
 
-[NEEDS CLARIFICATION: whether the generic command in the SKILL.md should gain `--agent <agent>`
-placeholders, or whether the step should lead with "run the declarative mechanism" and demote the
-raw command to the no-mechanism case. The READMEs' install lines are for a stranger, where "every
-agent you have" is arguably the right default, so they are probably out of scope.]
+Decided by the user 2026-11-29, on the recommendation: **lead with the declarative mechanism**, and
+keep the raw command for a machine without one. The READMEs' install lines stay out of scope.
+
+## Done 2026-11-29
+
+- **Already in place:** step 6 of `skills/skill-authoring-taudelta/SKILL.md` already named
+  `--agent universal --agent claude-code` on the raw `add` command since 2026-11-25.
+- **Order:** the step now opens with the declarative mechanism. The raw `update` and `add` commands
+  are for the no-mechanism case.
+- **Why `--agent` matters:** one added sentence says what happens without it, with this plan's
+  2026-11-08 observation: seventeen agents, and copies a later declarative install never removes.
+
+## Migrated to
+
+- **The rule and its evidence**: step 6 of `skills/skill-authoring-taudelta/SKILL.md`.
 
 ## Recommended direction
 

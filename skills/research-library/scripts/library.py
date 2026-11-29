@@ -141,6 +141,14 @@ UNGREPPABLE_EXTENSIONS = (
     # model weights, databases, opaque blobs
     *("onnx", "safetensors", "pt", "pth", "ckpt", "npy", "npz", "h5", "hdf5"),
     *("pkl", "pickle", "parquet", "feather", "sqlite", "sqlite3"),
+    # game and graphics assets, the formats an audit found leaking into text-only clones of engine
+    # repos on 2026-11-25 (NUL-byte test, PDFs and ebooks excluded): bevy 34.1 MB of `.ktx2`,
+    # panda3d 10.6 MB of `.ogv` and `.egg.pz`, ursina 8.9 MB of `.blend`/`.blend1`, Defold 11.8 MB
+    # with `.mobileprovision`, PixiJS `.dds`/`.ktx`, pygame-ce `.pcx`/`.wv`/`.lbm`, Fyrox `.rgs`.
+    # REXPaint `.xp` is binary too and deliberately absent: a few KB each, and the repos' own code
+    # loads them (the user, 2026-11-27: "let's keep .xp files in general").
+    *("ktx", "ktx2", "dds", "dxt1", "blend", "blend1", "glb", "ogv", "pz"),
+    *("pcx", "lbm", "wv", "xwd", "rgs", "mobileprovision"),
 )
 
 # Binary to a grep and **kept anyway**, because the line that matters is document-versus-demo-asset

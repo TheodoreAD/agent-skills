@@ -300,6 +300,16 @@ def test_svg_is_kept_and_svgz_is_not():
     assert "svgz" in library.UNGREPPABLE_EXTENSIONS
 
 
+def test_the_game_asset_formats_an_audit_found_leaking_are_excluded_and_xp_is_kept():
+    """Audited 2026-11-25 over text-only clones of engine repos: about 70 MB of binaries the list did
+    not name (bevy's `.ktx2`, ursina's `.blend1`, Defold's `.mobileprovision`...). REXPaint `.xp` is
+    binary as well and kept by the user's decision, 2026-11-27: small, and the repos' code loads it."""
+    excluded = {p.removeprefix("!*.") for p in library.sparse_patterns()}
+    leaked = {"ktx2", "ktx", "dds", "blend", "blend1", "ogv", "pz", "pcx", "lbm", "wv", "xwd", "glb"}
+    assert leaked | {"mobileprovision", "rgs", "dxt1"} <= excluded
+    assert "xp" not in excluded
+
+
 def test_the_patterns_are_non_cone_because_the_criterion_is_a_file_type():
     """Cone mode matches directories and cannot express this at all — the two are not alternatives.
     Git calls non-cone deprecated and schedules no removal (`Documentation/BreakingChanges.adoc`

@@ -3641,6 +3641,32 @@ def test_an_onboarded_machine_with_nothing_private_passes_the_scan(ws, capsys):
     assert "scanning for secrets only" in capsys.readouterr().out
 
 
+def test_scan_reads_a_file_outside_every_repository(ws, capsys):
+    """A transcript extracted into a scratchpad, checked before it is filed into a store: the scan
+    refused it (2026-11-08), and the hand-rolled `rg -f` over `--list-terms` matched every line."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    loose = ws.home / "scratch" / "transcript.md"
+    loose.parent.mkdir(parents=True)
+    loose.write_text("the user said\nabout client.com-bitbucket's api\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert plans.main(["scan", "--path", str(loose)]) == 1
+    assert "transcript.md:2: [client.com-bitbucket]" in capsys.readouterr().out
+    assert plans.main(["scan", "--path", str(loose.parent)]) == 1
+    capsys.readouterr()
+    assert plans.main(["scan", "--mode", "staged", "--path", str(loose)]) == 1
+    assert "has no staged to scan" in capsys.readouterr().err
+
+
+def test_list_terms_prints_only_terms_on_stdout(ws, capsys):
+    """Safe as `rg -F -f`: a blank line on stdout is a pattern that matches every line."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    assert plans.main(["scan", "--list-terms", "--path", str(ws.personal)]) == 0
+    captured = capsys.readouterr()
+    assert all(line.strip() for line in captured.out.splitlines())
+    assert "private term(s)" in captured.err
+
+
 def test_doctor_names_plans_left_in_a_sensitive_store_a_personal_machine_stopped_reading(ws, capsys):
     """Re-onboarding as personal drops the sensitive store from every read; a plan still in it
     would vanish from listings without a word."""

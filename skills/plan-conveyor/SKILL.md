@@ -655,6 +655,11 @@ into a public repo.
 `[private] extra` is not optional decoration: an employer with no repo on this machine has no
 directory to derive from, and is invisible to the scan until someone adds it.
 
+**To check something before it enters a repository**, such as a draft, a pasted transcript, or a
+file about to be filed into a store, pass it straight to `scan --path <file or directory>`. Outside
+any repository it is read as a plain tree. `--list-terms` prints only the terms on stdout, with its
+count on stderr, so its output is safe as a pattern file.
+
 **The scan judges by where the write lands.** In a repo under a `contractor` root, that client's own
 names and its own `[private_terms]` list may appear — they move freely between its repos — while
 every other client's names and terms are hits, and so are the names of your private repos, which may

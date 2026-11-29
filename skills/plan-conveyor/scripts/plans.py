@@ -3699,6 +3699,30 @@ def git_for_scan(args: list[str], root: Path) -> str:
     return text
 
 
+def plain_targets(path: Path) -> ScanPlan:
+    """A file, or every file under a directory, that no repository holds yet, read as a plain tree.
+
+    For checking something *before* it enters a repo: a transcript extracted into a scratchpad, a
+    draft about to be filed into a store. Until 2026-11-25 the scan refused any path outside a
+    repository, the only workaround was a hand-rolled `rg -f` over `--list-terms`, and the first such
+    check reported every line of the file as a hit.
+    """
+    if not path.exists():
+        raise PlanError(f"{path} does not exist")
+    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file() and ".git" not in p.parts)
+    targets: list[ScanTarget] = []
+    unread: list[UnreadPath] = []
+    for file in files:
+        name = file.name if file == path else file.relative_to(path).as_posix()
+        try:
+            targets.append(ScanTarget(name, file.read_text(encoding="utf-8")))
+        except UnicodeDecodeError:
+            continue  # binary: nothing greppable in it anyway
+        except OSError as error:
+            unread.append(UnreadPath(name, f"unreadable: {error.strerror or error}", nested=False))
+    return ScanPlan(targets, unread)
+
+
 def scan_targets(root: Path, mode: str) -> ScanPlan:
     """What to scan: the tracked working tree, the staged diff, or all of history."""
     if mode == "staged":
@@ -8800,9 +8824,15 @@ def show_lifecycle(cfg: Config, sources: list[Source], name: str) -> int:
 
 
 def list_terms(cfg: Config, terms: list[str]) -> int:
+    """The terms on stdout, one per line and nothing else, so the output is safe as a pattern file.
+
+    The count goes to stderr. On stdout its blank separator line was a pattern matching every line:
+    a session used this as `rg -F -f` to check a file outside any repo, 2026-11-08, and the whole file
+    came back as hits.
+    """
     for term in terms:
         print(term)
-    print(f"\n{len(terms)} private term(s) derived from {cfg.projects_root}")
+    print(f"{len(terms)} private term(s) derived from {cfg.projects_root}", file=sys.stderr)
     return 0
 
 
@@ -8842,9 +8872,9 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
         return list_terms(cfg, terms)
     require_onboarded(cfg, "scan")
     root = repo_root_of(args.path)
-    if root is None:
-        raise PlanError(f"{args.path} is not inside a git repository")
-    destination = destination_root(cfg, root)
+    if root is None and args.mode != "tree":
+        raise PlanError(f"{args.path} is not inside a git repository, so it has no {args.mode} to scan")
+    destination = destination_root(cfg, root) if root is not None else None
     if destination is not None and cfg.activity_of(destination) == CONTRACTOR:
         terms = private_terms(cfg, ws.repos, destination)
         print(f"compartment: {destination} — its own names and terms may appear here, no other root's may")
@@ -8856,7 +8886,7 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
 
     tally: Counter[str] = Counter()
     hits = 0
-    plan = scan_targets(root, args.mode)
+    plan = scan_targets(root, args.mode) if root is not None else plain_targets(args.path)
     for target in plan.targets:
         for hit in scan_text(target.text, terms):
             if hits < args.samples:

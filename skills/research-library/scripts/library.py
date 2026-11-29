@@ -38,7 +38,7 @@ and `size` are read-only. `svn` and `asset` make HTTP requests themselves, to th
 Every subcommand takes `--json`.
 
 Exit codes: 0 ok, 1 error (or a finding under `check --strict`), 2 argparse usage, 3 needs-decision
-— `add` found a repo the host reports as large, so the user chooses rather than the script.
+— `add --all-files` found a repo the host reports as large, so the user chooses rather than the script.
 """
 
 from __future__ import annotations
@@ -525,7 +525,13 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         # this file's tests assert rather than assume.
         return payload | _dry_run(args, target, clone, text_only=text_only)
 
-    reported = None if args.yes else reported_size_mb(runner, args.url)
+    # Only a checkout of every file is gated. GitHub's figure is the packed whole history, binaries
+    # included, which a text-only depth-1 clone fetches almost none of. Measured 2026-11-29 on
+    # `CleverRaven/Cataclysm-DDA`: 12,256 MB reported, 143 MB on disk text-only (1.2%), and the gate
+    # had made a subagent skip it. The user: "don't be afraid to clone larger things, since the
+    # research library excludes large assets". A text-only clone reports its real size afterwards
+    # instead, so a surprise is seen rather than prevented.
+    reported = None if args.yes or text_only else reported_size_mb(runner, args.url)
     payload["reported_mb"] = reported
     if reported is not None and reported >= args.min:
         # Exit 3 rather than prompting: this runs inside an agent's Bash call, where an interactive
@@ -561,7 +567,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         origin, args.kind, ref, today(), args.note or "", depth=kept, text_only=text_only, licence=args.license or ""
     )
     (target / PROVENANCE).write_text(body, encoding="utf-8")
-    payload |= {"provenance": body, "ref": ref, "origin": origin, "text_only": text_only}
+    on_disk = tree_size(target)
+    payload |= {"provenance": body, "ref": ref, "origin": origin, "text_only": text_only, "on_disk_mb": mb(on_disk)}
 
     # After the provenance file, deliberately. The entry on disk is a complete clone with a correct
     # provenance file by this point, so the failure is loud without also leaving behind the store's
@@ -570,7 +577,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         raise LibraryError(failure)
 
     if not args.json:
-        print(f"added {target}")
+        shown = f"{on_disk / MB:.1f}" if on_disk < 10 * MB else str(mb(on_disk))
+        print(f"added {target}  ({shown} MB on disk{', text-only' if text_only else ''})")
         if payload.get("renamed_from"):
             print(f"  renamed from {payload['renamed_from']} — the remote resolves to a different name")
         print(f"  {target / PROVENANCE}:")
@@ -1977,7 +1985,11 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--depth", type=int, default=1, help="clone this many commits (default: 1)")
     add.add_argument("--full", action="store_true", help="clone the whole history; recorded as depth: full")
     add.add_argument(
-        "--min", type=int, default=PROBLEMATIC_MB, metavar="MB", help="host-reported size that makes this a question"
+        "--min",
+        type=int,
+        default=PROBLEMATIC_MB,
+        metavar="MB",
+        help="with --all-files, the host-reported size that makes this a question",
     )
     add.add_argument("--yes", action="store_true", help="clone without asking the host how big it is")
     add.add_argument("--dry-run", action="store_true", help="print the clone and the provenance file, write nothing")

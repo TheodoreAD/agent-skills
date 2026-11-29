@@ -98,16 +98,24 @@ and `provenance` records it anywhere), `downloads` for the file URLs an `asset` 
 `note` only when non-obvious — e.g. docs publishing from a different branch or repo than the one
 cloned.
 
-**`add` asks before cloning something the host calls large**, exiting 3 with the reported figure
-rather than prompting — an interactive prompt inside an agent's Bash call hangs with nothing to type
-into. `--yes` proceeds, `--min <MB>` moves the line (default 250 MB), `--depth N` or `--full` clones
-more than one commit and records it. The check is GitHub's API, so a host it cannot ask is never a
-host it refuses to clone from.
+**A text-only clone is never stopped on size: clone it, and read the size `add` reports.** The
+host's figure is the packed whole history with every binary, and a text-only depth-1 clone fetches
+almost none of it. Measured 2026-11-29: `CleverRaven/Cataclysm-DDA` reported 12,256 MB and took 143
+MB text-only (1.2%), after the old gate had made a subagent skip it. `add` prints the on-disk size
+of every clone (`added … (143 MB on disk, text-only)`). Bring a figure back to the user only when
+that number, not the host's, is surprising.
 
-**Adding many at once, the exit-3 ones are the list to bring back.** Run the batch, collect the
-entries that stopped on size, and put that list to the user, or rerun it with `--yes` when they have
-already said to take everything. Seen 2026-11-25 on a 35-repo batch: four stopped (raylib, pydantic,
-crawl, nerd-fonts) and the rest went in unattended.
+**`add --all-files` asks before cloning something the host calls large**, exiting 3 with the
+reported figure rather than prompting — an interactive prompt inside an agent's Bash call hangs with
+nothing to type into. `--yes` proceeds, `--min <MB>` moves the line (default 250 MB), `--depth N` or
+`--full` clones more than one commit and records it. The check is GitHub's API, so a host it cannot
+ask is never a host it refuses to clone from.
+
+**Adding many `--all-files` clones at once, the exit-3 ones are the list to bring back.** Run the
+batch, collect the entries that stopped on size, and put that list to the user, or rerun it with
+`--yes` when they have already said to take everything. Seen 2026-11-25 on a 35-repo batch, before
+text-only clones stopped being gated: four stopped (raylib, pydantic, crawl, nerd-fonts) and the
+rest went in unattended.
 
 **On Windows, two checkout failures are handled for you, and a third cannot be.** `add` clones with
 `core.longpaths=true`, written into the clone's own config: without it a path past 260 characters
@@ -120,10 +128,10 @@ deletes the half clone and says so. Clone that one from Linux or WSL, or take a 
 below). Never turn off `core.protectNTFS` to get past it: it is a security protection.
 
 **The reported size is a trigger, never a prediction, and the warning deliberately quotes no
-estimate.** Measured 2026-09-07 against five real entries at depth 1: on-disk cost ran from 0.23×
-the reported size (`cpython`, 851 MB reported and 192 MB on disk) to 1.32× (`Roo-Code`, 359 reported
-and 473 on disk). A 5.7× spread, and not even an upper bound — a warning naming a predicted figure
-would have been wrong by 4× in the reassuring direction.
+estimate.** Measured 2026-09-07 against five real full checkouts at depth 1: on-disk cost ran from
+0.23× the reported size (`cpython`, 851 MB reported and 192 MB on disk) to 1.32× (`Roo-Code`, 359
+reported and 473 on disk). A 5.7× spread, and not even an upper bound — a warning naming a predicted
+figure would have been wrong by 4× in the reassuring direction.
 
 ## Clones hold text, because that is all anyone searches
 

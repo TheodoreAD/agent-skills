@@ -692,16 +692,38 @@ def test_reshallow_refuses_a_detached_head_because_its_tags_may_be_the_point(tmp
         library.cmd_reshallow(args, git)
 
 
-def test_add_asks_before_cloning_a_repo_the_host_calls_large(tmp_path, capsys):
+def test_add_asks_before_cloning_every_file_of_a_repo_the_host_calls_large(tmp_path, capsys):
     """Exit 3, not a prompt: this runs inside an agent's Bash call, where an interactive prompt
     hangs with nothing to type into. `--yes` is the documented way past it."""
     store = make_store(tmp_path)
     big = FakeGit({"gh api": (0, f"{600 * 1024}\n", "")})
-    argv = ["add", "https://github.com/nodejs/node", "--root", str(store)]
+    argv = ["add", "https://github.com/nodejs/node", "--root", str(store), "--all-files"]
 
     assert library.main(argv, big) == library.NEEDS_DECISION
     assert "600 MB" in capsys.readouterr().err
     assert not (store / "repos" / "github.com--nodejs--node").exists()
+
+
+def test_a_text_only_clone_is_not_gated_and_reports_its_real_size(tmp_path, capsys):
+    """GitHub's figure is the packed whole history with every binary; a text-only depth-1 clone
+    fetches almost none of it. Measured 2026-11-29: `CleverRaven/Cataclysm-DDA` reported 12,256 MB
+    and took 143 MB text-only, and the gate had made a subagent skip it. So text-only clones without
+    asking, and says afterwards what it cost."""
+    store = make_store(tmp_path)
+    target = store / "repos" / "github.com--CleverRaven--Cataclysm-DDA"
+    git = FakeGit({"gh api": (0, f"{12_256 * 1024}\n", ""), "rev-parse --abbrev-ref HEAD": (0, "master\n", "")})
+
+    def fake_clone(argv, cwd=None):
+        if argv[:2] == ["git", "clone"]:
+            (target / ".git").mkdir(parents=True)
+            (target / "data.json").write_bytes(b"x" * (3 * library.MB))
+            return library.Ran(tuple(argv), 0, "", "")
+        return git(argv, cwd)
+
+    argv = ["add", "https://github.com/CleverRaven/Cataclysm-DDA", "--root", str(store)]
+    assert library.main(argv, fake_clone) == 0
+    assert not any(call[:2] == ["gh", "api"] for call in git.calls), "a text-only add asks the host nothing"
+    assert "(3.0 MB on disk, text-only)" in capsys.readouterr().out
 
 
 def test_the_reported_size_is_a_trigger_and_the_warning_never_predicts_a_number(tmp_path, capsys):
@@ -710,7 +732,7 @@ def test_the_reported_size_is_a_trigger_and_the_warning_never_predicts_a_number(
     predicted figure would have been wrong by 4x in the reassuring direction."""
     store = make_store(tmp_path)
     huge = FakeGit({"gh api": (0, "999999\n", "")})
-    library.main(["add", "https://github.com/nodejs/node", "--root", str(store)], huge)
+    library.main(["add", "https://github.com/nodejs/node", "--root", str(store), "--all-files"], huge)
     err = capsys.readouterr().err
     assert "not a prediction" in err
     assert "0.2x and 1.3x" in err

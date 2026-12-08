@@ -138,7 +138,9 @@ failed:
    read through `api.php?action=parse`, which adds `page.wiki` (the wikitext) and records `title:`
    and `revision:`. Fandom answered the HTML with a 403 challenge and the API with a 200 on
    2026-12-09. A URL ending `action=raw` is kept as its own wikitext, as served.
-2. **Direct**, with this library's own honest User-Agent.
+2. **Direct**, with this library's own honest User-Agent, asking for Markdown first: a site that
+   serves its own (`text/markdown`, or a `<link rel="alternate" type="text/markdown">`) gives
+   `page.md`, which beats any extraction. Cloudflare's docs did on 2026-12-09.
 3. **Chrome, through Playwright**, only when the site refused (401, 403, 429, 503, or a bot-check
    page). It runs the page's own scripts and waits up to 30 s for a challenge to clear by itself,
    and nothing more: no stealth, no altered fingerprint or User-Agent, nothing clicked or solved.

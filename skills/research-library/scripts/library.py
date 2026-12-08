@@ -1752,8 +1752,9 @@ class LiveFetcher:
     def get(self, url: str) -> Fetched:
         """A page: the transfer encoding undone, and the final URL and content type that say where
         it came from and how to read its text. An HTTP error status still raises `HTTPError`, which
-        `fetch_page` turns into an answer."""
-        body, response = self._open(url)
+        `fetch_page` turns into an answer. It asks for Markdown first: a docs host that can serve
+        its own Markdown (several do, by content negotiation) beats any extraction of its HTML."""
+        body, response = self._open(url, accept=PAGE_ACCEPT)
         headers = getattr(response, "headers", None)
         return Fetched(
             str(response.geturl()) if hasattr(response, "geturl") else url,
@@ -1762,8 +1763,9 @@ class LiveFetcher:
             headers.get("Content-Type", "") if headers else "",
         )
 
-    def _open(self, url: str) -> tuple[bytes, Any]:
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    def _open(self, url: str, accept: str = "") -> tuple[bytes, Any]:
+        headers = {"User-Agent": USER_AGENT} | ({"Accept": accept} if accept else {})
+        request = urllib.request.Request(url, headers=headers)
         for attempt in range(1, self.attempts + 1):
             try:
                 with self.opener(request, timeout=60) as response:
@@ -1794,6 +1796,8 @@ class Fetched:
 
 
 GZIP_MAGIC = b"\x1f\x8b"
+# Markdown first, HTML next, anything after: a server without Markdown answers as it always did.
+PAGE_ACCEPT = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9, */*;q=0.8"
 
 
 def decode_body(body: bytes, content_encoding: str = "") -> bytes:
@@ -2410,6 +2414,7 @@ class PageCopy:
     note: str = ""
     extra: tuple[tuple[str, str], ...] = ()
     pdf: bytes = b""
+    markdown: str = ""
 
 
 PAGE_WIKI = "page.wiki"
@@ -2508,6 +2513,9 @@ def write_page(target: Path, copy: PageCopy, runner: Runner | None = None) -> li
     if copy.wikitext:
         files[PAGE_WIKI] = copy.wikitext
         files.setdefault(PAGE_TEXT, copy.wikitext)
+    if copy.markdown:
+        files[PAGE_MARKDOWN] = copy.markdown
+        files.setdefault(PAGE_TEXT, copy.markdown)
     if copy.text:
         files[PAGE_TEXT] = copy.text
     for file, content in files.items():
@@ -2569,6 +2577,18 @@ def saved_copy(path: Path) -> PageCopy:
     return PageCopy("a file saved by hand", html=decode_text(decode_body(body)), note=note, extra=extra)
 
 
+_ALTERNATE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+
+
+def markdown_alternate(html: str, base: str) -> str:
+    """The URL a page names for its own Markdown (`<link rel="alternate" type="text/markdown">`)."""
+    for tag in _ALTERNATE.findall(html[:200000]):
+        lowered = tag.lower()
+        if "alternate" in lowered and "text/markdown" in lowered and (href := re.search(r'href=["\']([^"\']+)', tag)):
+            return urllib.parse.urljoin(base, html_unescape(href.group(1)))
+    return ""
+
+
 REFUSED_STATUSES = frozenset({401, 403, 429, 503})
 
 
@@ -2584,6 +2604,11 @@ def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[Page
         return PageCopy("direct (PDF)", pdf=got.body), False
     challenge = is_challenge(got.text)
     if got.status < 400 and not challenge:
+        if "text/markdown" in got.content_type.lower():
+            return PageCopy("direct (Markdown as served)", markdown=got.text), False
+        alternate = markdown_alternate(got.text, got.url or url)
+        if alternate and (md := _try_get(fetch, alternate, "Markdown alternate", attempts)):
+            return PageCopy("direct, with its Markdown alternate", html=got.text, markdown=md.text), False
         return PageCopy("direct", html=got.text), False
     reason = f"HTTP {got.status}" + (", a bot-check page" if challenge else "")
     attempts.append(f"direct: {reason}")

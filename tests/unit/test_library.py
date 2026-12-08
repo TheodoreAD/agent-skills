@@ -1757,6 +1757,41 @@ def test_api_keeps_the_answer_and_the_query_that_produced_it(tmp_path, capsys):
     assert library.check_entry(FakeGit(), store, entry)["findings"] == []
 
 
+def test_page_asks_for_markdown_first_and_keeps_it_when_served(tmp_path, capsys):
+    seen: dict[str, str] = {}
+
+    def opener(request, timeout):
+        seen["accept"] = str(request.get_header("Accept"))
+        return CannedResponse(b"# Docs\n", {"Content-Type": "text/markdown; charset=utf-8"})
+
+    got = library.LiveFetcher(opener=opener).get("https://docs.example.org/guide")
+    assert seen["accept"].startswith("text/markdown")
+    assert "text/html" in seen["accept"], "a server without Markdown answers as before"
+
+    store = make_store(tmp_path)
+    payload = library.cmd_page(
+        page_args(store, "https://docs.example.org/guide"), FakeGit(), fetch=lambda u: got, render=never_render
+    )
+    capsys.readouterr()
+    entry = store / "pages" / "docs.example.org--guide"
+    assert payload["via"] == "direct (Markdown as served)"
+    assert (entry / "page.md").read_text(encoding="utf-8") == "# Docs\n"
+    assert (entry / "page.txt").read_text(encoding="utf-8") == "# Docs\n"
+
+
+def test_a_pages_own_markdown_alternate_is_fetched_beside_it(tmp_path, capsys):
+    store = make_store(tmp_path)
+    url = "https://docs.example.org/guide/"
+    html = '<html><head><link rel="alternate" type="text/markdown" href="index.md"></head><body><p>x</p></body></html>'
+    web = FakeWeb({"guide/index.md": b"# Guide\n", url: html.encode()})
+    payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=web, render=never_render)
+    capsys.readouterr()
+
+    assert web.calls[-1] == "https://docs.example.org/guide/index.md"
+    assert payload["via"] == "direct, with its Markdown alternate"
+    assert (store / "pages" / "docs.example.org--guide" / "page.md").read_text(encoding="utf-8") == "# Guide\n"
+
+
 def test_a_page_saved_by_hand_is_stored_as_that_and_nothing_is_fetched(tmp_path, capsys):
     store = make_store(tmp_path)
     saved = tmp_path / "Starfall Drifters review.html"

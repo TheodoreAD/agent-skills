@@ -73,6 +73,7 @@ import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html import escape as html_escape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -332,8 +333,10 @@ def render_provenance(
     text_only: bool = False,
     licence: str = "",
     downloads: Sequence[str] = (),
+    extra: Sequence[tuple[str, str]] = (),
 ) -> str:
     lines = [f"url: {url}", f"kind: {kind}", f"ref: {ref}", f"fetched: {fetched}"]
+    lines.extend(f"{key}: {value}" for key, value in extra if value)
     if licence:
         lines.append(f"{LICENSE_FIELD}: {licence}")
     if downloads:
@@ -1871,32 +1874,220 @@ def cmd_page(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "raw_wiki": raw}
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to fetch the page again")
-    provenance = render_provenance(args.url, "site-mirror", today(), today(), args.note or "")
     if args.dry_run:
+        provenance = render_provenance(args.url, "site-mirror", today(), today(), args.note or "")
         payload |= {"dry_run": True, "provenance": provenance}
         if not args.json:
             print(f"would mirror {args.url} into {target}")
         return payload
 
-    try:
-        got = fetch_page(fetch or LiveFetcher().get, args.url)
-    except OSError as error:
-        raise LibraryError(f"{args.url}: {error}") from error
-    if got.status >= 400:
-        raise LibraryError(f"{args.url}: HTTP {got.status}")
-    body = got.text
-    text = body if raw else page_text(body)
-    target.mkdir(parents=True)
-    if not raw:
-        (target / PAGE_HTML).write_text(body, encoding="utf-8", newline="\n")
-    (target / PAGE_TEXT).write_text(text, encoding="utf-8", newline="\n")
+    attempts: list[str] = []
+    copy = page_copy(args, fetch or LiveFetcher(attempts=3, pause=2.0).get, attempts, raw=raw)
+    if copy is None:
+        raise LibraryError(f"{args.url}: nothing saved. " + "; ".join(attempts))
+    written = write_page(target, copy)
+    note = "; ".join(n for n in (args.note, copy.note) if n)
+    provenance = render_provenance(
+        copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=copy.extra
+    )
     (target / PROVENANCE).write_text(provenance, encoding="utf-8")
-    payload |= {"provenance": provenance, "text_bytes": len(text.encode("utf-8"))}
+    text = (target / PAGE_TEXT).read_text(encoding="utf-8")
+    payload |= {
+        "provenance": provenance,
+        "via": copy.via,
+        "files": written,
+        "attempts": attempts,
+        "text_bytes": len(text.encode("utf-8")),
+    }
     if not args.json:
-        kept = PAGE_TEXT if raw else f"{PAGE_HTML} and {PAGE_TEXT}"
         print(f"mirrored {args.url} into {target}")
-        print(f"  kept {kept}, {len(text.splitlines())} lines of text{' (wikitext as served)' if raw else ''}")
+        for line in attempts:
+            print(f"  tried {line}")
+        print(f"  via {copy.via}: kept {', '.join(written)}, {len(text.splitlines())} lines of text")
     return payload
+
+
+@dataclass(frozen=True)
+class PageCopy:
+    """What one route brought back, and what the provenance file must say about it.
+
+    `html` is markup to save and read text from, `wikitext` a wiki page's own source, `text` a body
+    kept verbatim as `page.txt` (an `action=raw` URL). `url` and `ref` override the recorded ones
+    when the copy is not the page asked for, as a Wayback snapshot is not."""
+
+    via: str
+    html: str = ""
+    wikitext: str = ""
+    text: str = ""
+    url: str = ""
+    ref: str = ""
+    note: str = ""
+    extra: tuple[tuple[str, str], ...] = ()
+
+
+PAGE_WIKI = "page.wiki"
+
+
+def write_page(target: Path, copy: PageCopy) -> list[str]:
+    target.mkdir(parents=True)
+    files: dict[str, str] = {}
+    if copy.html:
+        files[PAGE_HTML] = copy.html
+        files[PAGE_TEXT] = page_text(copy.html)
+    if copy.wikitext:
+        files[PAGE_WIKI] = copy.wikitext
+        files.setdefault(PAGE_TEXT, copy.wikitext)
+    if copy.text:
+        files[PAGE_TEXT] = copy.text
+    for file, content in files.items():
+        (target / file).write_text(content, encoding="utf-8", newline="\n")
+    return list(files)
+
+
+def page_copy(args: argparse.Namespace, fetch: PageFetcher, attempts: list[str], *, raw: bool) -> PageCopy | None:
+    """The routes, in order, each recording why it gave nothing in `attempts`. A wiki page goes
+    through its own API first, which answers where the HTML is refused and gives the wikitext and
+    revision besides; then the page as served."""
+    if raw:
+        got = _try_get(fetch, args.url, "direct", attempts)
+        return PageCopy("direct (wikitext as served)", text=got.text) if got else None
+    guess = wiki_guess(args.url)
+    api = confirm_wiki_api(fetch, guess, attempts) if guess else ""
+    if guess and api:
+        copy = wiki_copy(fetch, api, guess, attempts)
+        if copy:
+            return copy
+    got = _try_get(fetch, args.url, "direct", attempts)
+    return PageCopy("direct", html=got.text) if got else None
+
+
+def _try_get(fetch: PageFetcher, url: str, label: str, attempts: list[str]) -> Fetched | None:
+    """A 2xx answer, or None with the reason recorded under `label`."""
+    try:
+        got = fetch_page(fetch, url)
+    except OSError as error:
+        attempts.append(f"{label}: {error}")
+        return None
+    if got.status >= 400:
+        attempts.append(f"{label}: HTTP {got.status}")
+        return None
+    return got
+
+
+# --------------------------------------------------------------------------------------------
+# MediaWiki: a wiki page through the wiki's own API
+#
+# Measured 2026-12-09: Fandom answered `/wiki/Guts` with a 403 Cloudflare challenge and the same
+# page through `api.php?action=parse` with a 200, and wiki.gg, UESP and PCGamingWiki the same way.
+# The API also hands over the wikitext and the revision, which no scrape of the HTML can.
+
+# Hosts known to run MediaWiki, and where each keeps `api.php` below the path before `/wiki/` —
+# Fandom's language wikis are `/<lang>/wiki/...` with `/<lang>/api.php`. Read from each site's own
+# siteinfo `scriptpath` on 2026-12-09. Any other `/wiki/<Title>` URL is asked (`confirm_wiki_api`).
+MEDIAWIKI_HOSTS: tuple[tuple[str, str], ...] = (
+    ("fandom.com", "/api.php"),
+    ("wiki.gg", "/api.php"),
+    ("wikipedia.org", "/w/api.php"),
+    ("uesp.net", "/w/api.php"),
+    ("pcgamingwiki.com", "/w/api.php"),
+)
+_WIKI_PATH = re.compile(r"^(?P<prefix>.*?)/wiki/(?P<title>.+)$")
+
+
+@dataclass(frozen=True)
+class WikiGuess:
+    title: str
+    apis: tuple[str, ...]
+    known: bool
+    article_base: str = ""  # `<origin><prefix>/wiki/`, for the canonical link; "" for index.php URLs
+
+
+def wiki_guess(url: str) -> WikiGuess | None:
+    """Where this URL's wiki would keep its API, if it is a wiki page at all: a `/wiki/<Title>` path,
+    or `index.php?title=<Title>`."""
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    origin = f"{parts.scheme}://{parts.netloc}"
+    known = [path for domain, path in MEDIAWIKI_HOSTS if host == domain or host.endswith("." + domain)]
+    query_title = urllib.parse.parse_qs(parts.query).get("title", [""])[0]
+    if query_title and parts.path.endswith("index.php"):
+        return WikiGuess(query_title, (origin + parts.path.removesuffix("index.php") + "api.php",), bool(known))
+    matched = _WIKI_PATH.match(parts.path)
+    if not matched or not host:
+        return None
+    prefix = matched.group("prefix")
+    apis = tuple(origin + prefix + path for path in (known or ["/w/api.php", "/api.php"]))
+    title = urllib.parse.unquote(matched.group("title"))
+    return WikiGuess(title, apis, bool(known), origin + prefix + "/wiki/")
+
+
+def confirm_wiki_api(fetch: PageFetcher, guess: WikiGuess, attempts: list[str]) -> str:
+    """The API to use: a known host's without asking, else the first candidate whose siteinfo says
+    MediaWiki — one small JSON request each, so a `/wiki/` path on a site that is no wiki (a GitHub
+    wiki) costs two quick 404s and nothing else."""
+    if guess.known:
+        return guess.apis[0]
+    for api in guess.apis:
+        try:
+            got = fetch_page(fetch, api + "?action=query&meta=siteinfo&format=json")
+            general = json.loads(got.text)["query"]["general"] if got.status == 200 else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if str(general.get("generator", "")).startswith("MediaWiki"):
+            return api
+    return ""
+
+
+def wiki_copy(fetch: PageFetcher, api: str, guess: WikiGuess, attempts: list[str]) -> PageCopy | None:
+    """`action=parse` for the rendered HTML, the wikitext and the revision; `action=raw` for the
+    wikitext alone when the parse API will not answer."""
+    query = urllib.parse.urlencode(
+        {
+            "action": "parse",
+            "page": guess.title,
+            "redirects": "1",
+            "prop": "text|wikitext|displaytitle|revid",
+            "format": "json",
+            "formatversion": "2",
+        }
+    )
+    got = _try_get(fetch, f"{api}?{query}", "MediaWiki parse API", attempts)
+    parsed: dict[str, Any] = {}
+    if got:
+        try:
+            answer = json.loads(got.text)
+            parsed = answer.get("parse") or {}
+            if not parsed:
+                error = answer.get("error") or {}
+                attempts.append(f"MediaWiki parse API: {error.get('code', 'no parse in the answer')}")
+        except ValueError:
+            attempts.append("MediaWiki parse API: the answer was not JSON")
+    if parsed.get("text"):
+        title = str(parsed.get("title") or guess.title)
+        heading = str(parsed.get("displaytitle") or html_escape(title))
+        canonical = guess.article_base + urllib.parse.quote(title.replace(" ", "_")) if guess.article_base else ""
+        link = f'<link rel="canonical" href="{html_escape(canonical)}">' if canonical else ""
+        document = (
+            f'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>{html_escape(title)}</title>{link}</head>\n'
+            f"<body><h1>{heading}</h1>\n{parsed['text']}\n</body></html>\n"
+        )
+        revision = str(parsed.get("revid") or "")
+        return PageCopy(
+            f"MediaWiki parse API ({api})",
+            html=document,
+            wikitext=str(parsed.get("wikitext") or ""),
+            extra=(("title", title), ("revision", revision)),
+        )
+    index = api.removesuffix("api.php") + "index.php"
+    raw = _try_get(
+        fetch,
+        f"{index}?{urllib.parse.urlencode({'title': guess.title, 'action': 'raw'})}",
+        "MediaWiki action=raw",
+        attempts,
+    )
+    if raw is None:
+        return None
+    return PageCopy(f"MediaWiki action=raw ({index})", wikitext=raw.text, extra=(("title", guess.title),))
 
 
 # --------------------------------------------------------------------------------------------

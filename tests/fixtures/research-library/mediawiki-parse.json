@@ -1,0 +1,12 @@
+{
+  "_comment": "Invented content in the shape of api.php?action=parse&redirects=1&prop=text|wikitext|displaytitle|revid&format=json&formatversion=2 as a Fandom wiki answered it on 2026-12-09: a redirect resolved, an infobox in an <aside>, a table of contents and edit links.",
+  "parse": {
+    "title": "Drifter Captain",
+    "pageid": 4242,
+    "revid": 987654,
+    "redirects": [{ "from": "Captain", "to": "Drifter Captain" }],
+    "displaytitle": "<span class=\"mw-page-title-main\">Drifter Captain</span>",
+    "text": "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\"><aside role=\"region\" class=\"portable-infobox pi-theme-wikia\"><h2 class=\"pi-item pi-title\">Drifter Captain</h2><div class=\"pi-item pi-data\"><h3 class=\"pi-data-label\">Ship</h3><div class=\"pi-data-value\">The Long Haul</div></div></aside><p>The <b>Drifter Captain</b> runs a salvage crew out of the outer belt.</p><div id=\"toc\" class=\"toc\"><ul><li>1 History</li></ul></div><h2><span class=\"mw-headline\" id=\"History\">History</span><span class=\"mw-editsection\">[edit]</span></h2><p>She bought the ship at an auction nobody else attended.</p></div>",
+    "wikitext": "{{Infobox character|name=Drifter Captain|ship=The Long Haul}}\nThe '''Drifter Captain''' runs a salvage crew out of the outer belt.\n\n== History ==\nShe bought the ship at an auction nobody else attended.\n"
+  }
+}

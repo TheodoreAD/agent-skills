@@ -1196,6 +1196,112 @@ def test_page_text_is_decoded_by_the_charset_the_response_names(body, content_ty
     assert library.Fetched("u", 200, body, content_type).text == expected
 
 
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "research-library"
+
+
+class FakeWeb:
+    """Canned answers keyed by a substring of the URL, first match wins; anything else is a 404.
+    A `(status, body)` answer stands for an HTTP error with that body, as a challenge page is."""
+
+    def __init__(self, routes: dict[str, bytes | tuple[int, bytes]]):
+        self.routes: dict[str, bytes | tuple[int, bytes]] = routes
+        self.calls: list[str] = []
+
+    def __call__(self, url: str):
+        self.calls.append(url)
+        for key, answer in self.routes.items():
+            if key in url:
+                if isinstance(answer, tuple):
+                    return library.Fetched(url, answer[0], answer[1], "text/html; charset=utf-8")
+                return library.Fetched(url, 200, answer, "text/html; charset=utf-8")
+        return library.Fetched(url, 404, b"", "text/html")
+
+
+def test_a_fandom_page_goes_through_its_parse_api_and_keeps_wikitext_and_revision(tmp_path, capsys):
+    """2026-12-09: Fandom answered `/wiki/Guts` with a 403 Cloudflare challenge and the parse API
+    with a 200. The API is asked first, so the HTML route is never tried for a known wiki host."""
+    store = make_store(tmp_path)
+    url = "https://drifters.fandom.com/wiki/Captain"
+    web = FakeWeb({"/api.php?action=parse": (FIXTURES / "mediawiki-parse.json").read_bytes()})
+    payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=web)
+    capsys.readouterr()
+    entry = store / "pages" / "drifters.fandom.com--Captain"
+
+    assert web.calls[0].startswith("https://drifters.fandom.com/api.php?action=parse&page=Captain&redirects=1")
+    assert len(web.calls) == 1, "no siteinfo probe for a known host, and no HTML fetch after a parse"
+    assert payload["via"].startswith("MediaWiki parse API")
+    assert (entry / "page.wiki").read_text(encoding="utf-8").startswith("{{Infobox character")
+    html = (entry / "page.html").read_text(encoding="utf-8")
+    assert "<title>Drifter Captain</title>" in html
+    assert 'href="https://drifters.fandom.com/wiki/Drifter_Captain"' in html, "the redirect's target"
+    assert "auction nobody else attended" in (entry / "page.txt").read_text(encoding="utf-8")
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+    assert source["url"] == url
+    assert source["title"] == "Drifter Captain"
+    assert source["revision"] == "987654"
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    ("url", "apis", "title"),
+    [
+        ("https://drifters.fandom.com/es/wiki/Capit%C3%A1n", ("https://drifters.fandom.com/es/api.php",), "Capitán"),
+        ("https://en.wikipedia.org/wiki/Roguelike", ("https://en.wikipedia.org/w/api.php",), "Roguelike"),
+        ("https://terraria.wiki.gg/wiki/Guide", ("https://terraria.wiki.gg/api.php",), "Guide"),
+        ("https://en.uesp.net/wiki/Lore:Dwemer", ("https://en.uesp.net/w/api.php",), "Lore:Dwemer"),
+        ("https://www.pcgamingwiki.com/wiki/Tyrian_2000", ("https://www.pcgamingwiki.com/w/api.php",), "Tyrian_2000"),
+        (
+            "https://wiki.example.org/wiki/Page",
+            ("https://wiki.example.org/w/api.php", "https://wiki.example.org/api.php"),
+            "Page",
+        ),
+        ("https://wiki.example.org/index.php?title=Page", ("https://wiki.example.org/api.php",), "Page"),
+    ],
+    ids=["fandom-language", "wikipedia", "wiki-gg", "uesp", "pcgamingwiki", "unknown-host", "index-php"],
+)
+def test_where_a_wiki_keeps_its_api(url, apis, title):
+    guess = library.wiki_guess(url)
+    assert guess is not None
+    assert guess.apis == apis
+    assert guess.title == title
+
+
+def test_a_page_that_is_no_wiki_is_not_guessed_at():
+    assert library.wiki_guess("https://example.org/blog/a-post") is None
+
+
+def test_an_unknown_wiki_is_confirmed_by_its_siteinfo_before_its_api_is_trusted(tmp_path, capsys):
+    store = make_store(tmp_path)
+    siteinfo = b'{"query": {"general": {"generator": "MediaWiki 1.43.0"}}}'
+    web = FakeWeb(
+        {
+            "/w/api.php?action=query&meta=siteinfo": siteinfo,
+            "/w/api.php?action=parse": (FIXTURES / "mediawiki-parse.json").read_bytes(),
+        }
+    )
+    payload = library.cmd_page(page_args(store, "https://wiki.example.org/wiki/Captain"), FakeGit(), fetch=web)
+    capsys.readouterr()
+    assert payload["via"] == "MediaWiki parse API (https://wiki.example.org/w/api.php)"
+
+    not_a_wiki = FakeWeb({"github.com/o/r/wiki/Home": b"<p>a GitHub wiki page</p>"})
+    payload = library.cmd_page(page_args(store, "https://github.com/o/r/wiki/Home"), FakeGit(), fetch=not_a_wiki)
+    capsys.readouterr()
+    assert payload["via"] == "direct", "two siteinfo 404s, then the page as served"
+
+
+def test_a_wiki_whose_parse_api_refuses_falls_back_to_action_raw(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = FakeWeb({"api.php?action=parse": (403, b"no"), "index.php?title=Captain&action=raw": b"== Raw ==\n"})
+    payload = library.cmd_page(page_args(store, "https://drifters.fandom.com/wiki/Captain"), FakeGit(), fetch=web)
+    capsys.readouterr()
+    entry = store / "pages" / "drifters.fandom.com--Captain"
+
+    assert payload["via"] == "MediaWiki action=raw (https://drifters.fandom.com/index.php)"
+    assert (entry / "page.wiki").read_text(encoding="utf-8") == "== Raw ==\n"
+    assert (entry / "page.txt").read_text(encoding="utf-8") == "== Raw ==\n"
+    assert payload["attempts"] == ["MediaWiki parse API: HTTP 403"]
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

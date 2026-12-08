@@ -1757,6 +1757,38 @@ def test_api_keeps_the_answer_and_the_query_that_produced_it(tmp_path, capsys):
     assert library.check_entry(FakeGit(), store, entry)["findings"] == []
 
 
+def test_index_lists_every_entry_in_one_line_and_check_notices_when_it_goes_stale(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_clone(
+        store, "github.com--a--b", "url: https://github.com/a/b\nkind: repo-clone\nref: r\nfetched: 2026-12-01\n"
+    )
+    (store / "repos" / "github.com--a--b" / "README.md").write_text("# A tool for b\n", encoding="utf-8")
+    page = store / "pages" / "example.org--qud-options"
+    page.mkdir()
+    source = "url: https://example.org/qud\nkind: site-mirror\nref: d\nfetched: 2026-12-02\n"
+    (page / "SOURCE.md").write_text(source + "summary: Caves of Qud's options\n", encoding="utf-8")
+    library.main(["index", "--root", str(store)])
+    capsys.readouterr()
+    index = (store / "INDEX.md").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in (store / "catalog.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    assert "- `repos/github.com--a--b` — A tool for b (repo-clone, 2026-12-01) <https://github.com/a/b>" in index
+    assert "- `pages/example.org--qud-options` — Caves of Qud's options" in index
+    assert {r["name"] for r in rows} == {"github.com--a--b", "example.org--qud-options"}
+
+    library.main(["index", "--kind", "page", "--grep", "QUD", "--root", str(store)])
+    filtered = capsys.readouterr().out
+    assert "qud-options" in filtered
+    assert "github.com--a--b" not in filtered
+    assert (store / "INDEX.md").read_text(encoding="utf-8") == index, "a filter prints and writes nothing"
+
+    assert library.index_staleness(store) == ""
+    make_clone(store, "github.com--a--c")
+    assert "1 entry not listed" in library.index_staleness(store)
+    assert library.main(["check", "--strict", "--root", str(store)], runner=FakeGit()) == 1
+    capsys.readouterr()
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

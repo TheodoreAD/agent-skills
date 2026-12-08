@@ -41,7 +41,9 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
   files in a temporary directory it deletes), and `asset` writes one under `assets/` (from URLs or
   from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for
   existing asset entries, and `browser_download.py` saves into `.downloads/` in the store, or
-  `--out`, with an `.origin.json` per file and a page snapshot. `name`, `check` and `size` write
+  `--out`, with an `.origin.json` per file and a page snapshot. `index` writes `INDEX.md` and
+  `catalog.jsonl` at the store's root (with a filter, nothing). `mode` rewrites a clone's sparse
+  list and its record, and `api` writes one entry under `pages/`. `name`, `check` and `size` write
   nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and
   nothing outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
@@ -57,8 +59,14 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
 ## Before fetching anything from the web
 
 Check `$RESEARCH_HOME/repos/`, `docs/`, `pages/` and `assets/` for existing material on the topic
-before reaching for WebFetch/WebSearch or cloning a fresh copy. A project's own `AGENTS.md` may
-already point at the specific entry relevant to that project.
+before reaching for WebFetch/WebSearch or cloning a fresh copy. **Read `$RESEARCH_HOME/INDEX.md`
+first** when it exists: one line per entry (name, what it is, kind, date, licence, URL), written by
+`library.py index`, with `catalog.jsonl` beside it for scripts. `index --grep <word>` and
+`index --kind page|repo|doc|asset` print the matching lines without rewriting anything. Rerun
+`index` after adding entries; `check` reports an index that no longer lists what the store holds. A
+`summary:` line in an entry's SOURCE.md is what the index shows; without one it takes the page's
+title or the README's first heading. A project's own `AGENTS.md` may already point at the specific
+entry relevant to that project.
 
 ## Layout
 
@@ -90,6 +98,7 @@ python3 $S/scripts/library.py page <url>            # one web page: page.html, p
 python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
 python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam
 python3 $S/scripts/library.py check                 # every entry against these conventions
+python3 $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```
 
 `S=~/.agents/skills/research-library`. `add` re-derives the name from the clone's own remote after

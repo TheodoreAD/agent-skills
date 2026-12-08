@@ -1353,16 +1353,135 @@ def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     root = store_root(args.root)
     records = [check_entry(runner, root, entry, remote=args.remote) for entry in iter_entries(root)]
     flagged = [r for r in records if r["findings"]]
-    payload = {"root": str(root), "entries": len(records), "flagged": len(flagged), "records": records}
+    stale = index_staleness(root)
+    payload = {
+        "root": str(root),
+        "entries": len(records),
+        "flagged": len(flagged) + bool(stale),
+        "records": records,
+        "index": stale,
+    }
     if args.json:
         return payload
     print(f"{root}: {len(records)} entries, {len(flagged)} with findings")
+    if stale:
+        print(f"\n  {INDEX_MD}: {stale}")
     for record in flagged:
         print(f"\n  {record['entry']}")
         for finding in record["findings"]:
             print(f"    - {finding}")
     if not flagged:
         print("  every entry carries its provenance, matches its own remote, and tracks a moving branch")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
+# index: one line per entry, so an agent reads one file before it searches the web
+#
+# A store of a hundred entries is opened by listing four directories and guessing from names. The
+# index is the catalogue an agent reads first: what each entry is, where it came from, when, under
+# what licence, in one short line. `INDEX.md` for reading, `catalog.jsonl` for a script.
+
+INDEX_MD = "INDEX.md"
+CATALOG = "catalog.jsonl"
+SUMMARY_FIELD = "summary"
+_BUCKET_ALIASES = {"repo": "repos", "page": "pages", "doc": "docs", "asset": "assets"}
+
+
+def entry_summary(entry: Path, fields: dict[str, str]) -> str:
+    """`summary:` from SOURCE.md when someone wrote one; else the `title:` page.txt opens with, its
+    first heading, or the first heading or line of a README."""
+    if fields.get(SUMMARY_FIELD):
+        return fields[SUMMARY_FIELD]
+    if fields.get("query"):  # an `api` entry: the question is the description
+        return f"{fields.get('source', 'API').split(' (')[0]} answer for {fields['query']!r}"
+    candidates = [entry / PAGE_TEXT, *sorted(entry.glob("README*")), *sorted(entry.glob("readme*"))]
+    for path in candidates:
+        if path.is_file() and (found := _first_title(path)):
+            return found
+    return ""
+
+
+def _first_title(path: Path) -> str:
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace")[:4000].splitlines()]
+    except OSError:
+        return ""
+    for line in lines:
+        if line.startswith("title:"):
+            return line.removeprefix("title:").strip()
+        if line.startswith("#"):
+            return line.lstrip("#").strip()
+    return next((line[:160] for line in lines if line and not line.startswith(("<", "[", "{", "!", "---", "="))), "")
+
+
+def catalog(root: Path) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for entry in iter_entries(root):
+        path = provenance_path(entry)
+        fields = parse_provenance(path.read_text(encoding="utf-8", errors="replace")) if path.is_file() else {}
+        rows.append(
+            {
+                "name": entry.name,
+                "bucket": entry.parent.name,
+                "kind": fields.get("kind", ""),
+                "url": fields.get("original-url") or fields.get("url", ""),
+                "fetched": fields.get("fetched", ""),
+                "license": fields.get(LICENSE_FIELD, ""),
+                "summary": " ".join(entry_summary(entry, fields).split())[:200] if entry.is_dir() else "",
+            }
+        )
+    return rows
+
+
+def index_line(row: dict[str, str]) -> str:
+    facts = ", ".join(v for v in (row["kind"], row["fetched"], row["license"] and f"licence {row['license']}") if v)
+    summary = f" — {row['summary']}" if row["summary"] else ""
+    return f"- `{row['bucket']}/{row['name']}`{summary} ({facts}) <{row['url']}>"
+
+
+def index_staleness(root: Path) -> str:
+    """Why `INDEX.md` no longer describes the store, or "" when it does."""
+    index = root / INDEX_MD
+    if not index.is_file():
+        return ""  # a store nobody indexed is not a stale one; the index is opt-in
+    names = {line.split("`")[1] for line in index.read_text(encoding="utf-8").splitlines() if line.startswith("- `")}
+    present = {f"{e.parent.name}/{e.name}" for e in iter_entries(root)}
+    if names != present:
+        added, gone = len(present - names), len(names - present)
+        unlisted = f"{added} entr{'y' if added == 1 else 'ies'} not listed"
+        return f"stale: {unlisted}, {gone} listed but gone — rerun `library.py index`"
+    return ""
+
+
+def cmd_index(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Write `INDEX.md` and `catalog.jsonl` at the store's root; with a filter, print the matching
+    lines instead and write nothing."""
+    root = store_root(args.root)
+    rows = catalog(root)
+    filtered = bool(args.kind or args.grep)
+    if args.kind:
+        bucket = _BUCKET_ALIASES.get(args.kind, args.kind)
+        rows = [r for r in rows if r["bucket"] == bucket or r["kind"] == args.kind]
+    if args.grep:
+        needle = args.grep.lower()
+        rows = [r for r in rows if needle in " ".join(r.values()).lower()]
+    payload: dict[str, Any] = {"root": str(root), "entries": len(rows), "rows": rows}
+    if filtered:
+        if not args.json:
+            for row in rows:
+                print(index_line(row))
+        return payload
+    sections = [f"# Research library index\n\nGenerated by `library.py index` on {today()}; {len(rows)} entries.\n"]
+    for bucket in BUCKETS:
+        lines = [index_line(r) for r in rows if r["bucket"] == bucket]
+        if lines:
+            sections.append(f"## {bucket}\n\n" + "\n".join(lines) + "\n")
+    (root / INDEX_MD).write_text("\n".join(sections), encoding="utf-8", newline="\n")
+    (root / CATALOG).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    payload["written"] = [str(root / INDEX_MD), str(root / CATALOG)]
+    if not args.json:
+        print(f"indexed {len(rows)} entries into {root / INDEX_MD} and {root / CATALOG}")
     return payload
 
 
@@ -3504,6 +3623,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--capture-page", action="store_true", help="save the page now, as _origin/page-captured-<date>.html"
     )
 
+    index = subparsers.add_parser(
+        "index", parents=[common], help="write INDEX.md and catalog.jsonl: one line per entry; filters print instead"
+    )
+    index.add_argument("--kind", help="a bucket (repo, page, doc, asset) or a provenance kind")
+    index.add_argument("--grep", help="only entries whose name, url or summary contains this (any case)")
+
     check = subparsers.add_parser("check", parents=[common], help="every entry against the store's conventions")
     check.add_argument("--strict", action="store_true", help="exit 1 when any entry has a finding")
     check.add_argument(
@@ -3520,6 +3645,7 @@ COMMANDS = {
     "mode": cmd_mode,
     "provenance": cmd_provenance,
     "check": cmd_check,
+    "index": cmd_index,
     "size": cmd_size,
     "update": cmd_update,
     "deepen": cmd_deepen,

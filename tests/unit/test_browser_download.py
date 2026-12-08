@@ -103,6 +103,24 @@ def test_each_download_gets_an_origin_record_library_py_reads(tmp_path):
     assert f'SIDECAR_SUFFIX = "{browser.SIDECAR_SUFFIX}"' in library_path.read_text(encoding="utf-8")
 
 
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "research-library"
+
+
+def test_a_challenge_page_is_recognised_by_its_markup_and_an_article_is_not():
+    """Fandom's and MobyGames' 403s on 2026-12-09 were Cloudflare's managed challenge."""
+    assert browser.is_challenge((FIXTURES / "challenge-page.html").read_text(encoding="utf-8"))
+    assert not browser.is_challenge((FIXTURES / "review-page.html").read_text(encoding="utf-8"))
+
+
+def test_render_without_playwright_says_how_to_get_it(monkeypatch):
+    def missing(name: str):
+        raise ImportError(name)
+
+    monkeypatch.setattr(browser.importlib, "import_module", missing)
+    with pytest.raises(browser.DownloadError, match="uv run --with playwright"):
+        browser.render("https://example.org/a")
+
+
 def test_without_playwright_the_error_names_the_command(monkeypatch):
     def missing(name: str):
         raise ImportError(name)

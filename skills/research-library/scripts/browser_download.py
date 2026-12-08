@@ -44,6 +44,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"browser_download.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import contextlib
 import importlib
 import json
 import os
@@ -143,14 +144,90 @@ def _playwright() -> Any:
         ) from error
 
 
-def _launch(api: Any, playwright: Any, channel: str | None) -> Any:
+def _launch(api: Any, playwright: Any, channel: str | None, headless: bool = True) -> Any:
     tried: list[str] = []
     for candidate in [channel] if channel is not None else list(BROWSER_CHANNELS):
         try:
-            return playwright.chromium.launch(channel=candidate or None, headless=True)
+            return playwright.chromium.launch(channel=candidate or None, headless=headless)
         except api.Error as error:
             tried.append(f"{candidate or 'chromium'}: {str(error).splitlines()[0]}")
     raise DownloadError("no browser could start — " + "; ".join(tried) + " (`python -m playwright install chromium`)")
+
+
+# --------------------------------------------------------------------------------------------
+# render: one page read by a real browser, for `library.py page`
+#
+# Asked for by the user 2026-12-09: "use playwright with chrome to read from sites that are unwilling
+# to let themselves be read through your normal means". A real browser running the page's own
+# scripts, and nothing more: the library's own browser profile, no stealth plugin, no altered
+# fingerprint or User-Agent, nothing typed or clicked. A challenge that clears by itself in a real
+# browser clears here; one that wants a person is given up on, and `page` moves on to the archive.
+
+CHALLENGE_MARKERS = (
+    "<title>just a moment",
+    "<title>attention required",
+    "cf-chl-",
+    "_cf_chl_opt",
+    "/cdn-cgi/challenge-platform/h/",
+    "challenges.cloudflare.com/turnstile",
+    "captcha-delivery.com",
+    "px-captcha",
+    "g-recaptcha",
+    "h-captcha",
+    "ddos-guard",
+)
+RENDER_CHANNEL = "chrome"
+RENDER_TIMEOUT_MS = 30000  # how long a challenge is given to clear itself
+RENDER_POLL_MS = 1000
+
+
+def is_challenge(html: str) -> bool:
+    """Whether a page is a bot check rather than the page: a Cloudflare interstitial, a CAPTCHA
+    vendor's frame. Read from markup, never from a status, since a challenge can arrive with 200."""
+    head = html[:200000].lower()
+    return any(marker in head for marker in CHALLENGE_MARKERS)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    html: str
+    url: str
+    browser: str
+
+
+def render(url: str, *, channel: str | None = RENDER_CHANNEL, headed: bool = False) -> Rendered:
+    """The page's DOM once it has settled, or `DownloadError` saying why not: Playwright or the
+    browser missing, or a challenge still standing after `RENDER_TIMEOUT_MS`."""
+    api = _playwright()
+    with api.sync_playwright() as playwright:
+        browser = _launch(api, playwright, channel, headless=not headed)
+        try:
+            tab = browser.new_context().new_page()
+            tab.goto(url, wait_until="domcontentloaded", timeout=60000)
+            waited = 0
+            html = tab.content()
+            while is_challenge(html) and waited < RENDER_TIMEOUT_MS:
+                tab.wait_for_timeout(RENDER_POLL_MS)
+                waited += RENDER_POLL_MS
+                try:
+                    html = tab.content()
+                except api.Error:
+                    continue  # the challenge navigating to the page mid-read
+            if is_challenge(html):
+                raise DownloadError(
+                    f"a bot check was still standing after {RENDER_TIMEOUT_MS // 1000}s and wants a person; "
+                    "not solved or clicked through, by design"
+                )
+            # A page that never goes quiet (ads, polling) is still a page.
+            with contextlib.suppress(api.TimeoutError):
+                tab.wait_for_load_state("networkidle", timeout=8000)
+            tab.wait_for_timeout(SETTLE_MS)
+            label = f"{channel or 'chromium'}, {'headed' if headed else 'headless'}"
+            return Rendered(tab.content(), tab.url, label)
+        except api.Error as error:
+            raise DownloadError(f"the browser could not load the page: {str(error).splitlines()[0]}") from error
+        finally:
+            browser.close()
 
 
 SETTLE_MS = 2500  # after a load or a click that moves the page on, for the page's own script to run

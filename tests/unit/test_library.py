@@ -1302,6 +1302,151 @@ def test_a_wiki_whose_parse_api_refuses_falls_back_to_action_raw(tmp_path, capsy
     assert payload["attempts"] == ["MediaWiki parse API: HTTP 403"]
 
 
+CHALLENGE = (FIXTURES / "challenge-page.html").read_bytes()
+REVIEW = (FIXTURES / "review-page.html").read_text(encoding="utf-8")
+
+
+def renders(html: str, browser: str = "chrome, headless"):
+    seen: list[str] = []
+
+    def render(url: str):
+        seen.append(url)
+        return library.RenderedPage(html, url, browser)
+
+    return render, seen
+
+
+def never_render(url: str):
+    raise AssertionError(f"a browser was opened for {url}")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(403, CHALLENGE), (503, b"busy"), (429, b"slow down"), CHALLENGE],
+    ids=["403-challenge", "503", "429", "challenge-with-200"],
+)
+def test_a_refused_page_is_read_through_a_browser_and_says_so(tmp_path, capsys, answer):
+    """MobyGames and Fandom answered with Cloudflare's challenge on 2026-12-09, and the user asked
+    for Chrome through Playwright for exactly those. A challenge served as 200 is a refusal too."""
+    store = make_store(tmp_path)
+    url = "https://games.example.org/game/42/drifters/"
+    render, seen = renders(REVIEW)
+    payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=FakeWeb({url: answer}), render=render)
+    capsys.readouterr()
+    entry = store / "pages" / "games.example.org--drifters"
+
+    assert seen == [url]
+    assert payload["via"] == "browser render (chrome, headless)"
+    assert "salvage loop is the game" in (entry / "page.txt").read_text(encoding="utf-8")
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+    assert source["rendered-by"] == "chrome, headless"
+    assert "real browser" in source["note"]
+
+
+def test_a_missing_page_is_not_rendered_and_no_render_is_honoured(tmp_path, capsys):
+    store = make_store(tmp_path)
+    with pytest.raises(library.LibraryError, match="HTTP 404"):
+        library.cmd_page(
+            page_args(store, "https://example.org/gone"), FakeGit(), fetch=FakeWeb({}), render=never_render
+        )
+    refused = FakeWeb({"example.org/a": (403, CHALLENGE)})
+    with pytest.raises(library.LibraryError, match="bot-check"):
+        library.cmd_page(
+            page_args(store, "https://example.org/a", "--no-render"), FakeGit(), fetch=refused, render=never_render
+        )
+
+
+def test_render_forced_skips_the_direct_fetch(tmp_path, capsys):
+    store = make_store(tmp_path)
+    render, seen = renders(REVIEW)
+    web = FakeWeb({})
+    library.cmd_page(page_args(store, "https://example.org/a", "--render"), FakeGit(), fetch=web, render=render)
+    capsys.readouterr()
+    assert web.calls == []
+    assert seen == ["https://example.org/a"]
+
+
+def test_a_render_that_cannot_run_is_recorded_not_raised(tmp_path):
+    store = make_store(tmp_path)
+
+    def unavailable(url: str):
+        raise library.RenderFailed("Playwright is not importable here")
+
+    with pytest.raises(library.LibraryError, match="browser render: Playwright is not importable"):
+        library.cmd_page(
+            page_args(store, "https://example.org/a"),
+            FakeGit(),
+            fetch=FakeWeb({"example.org/a": (403, CHALLENGE)}),
+            render=unavailable,
+        )
+
+
+def unrendered(url: str):
+    raise library.RenderFailed("a bot check was still standing")
+
+
+def test_a_page_nothing_else_can_read_comes_from_the_wayback_machine_and_says_when(tmp_path, capsys):
+    """The `id_` snapshot is the page as served then, gzipped unasked (2026-12-09). The entry's url
+    is the snapshot and its ref the capture time, so it is never mistaken for today's page."""
+    store = make_store(tmp_path)
+    url = "https://games.example.org/game/42/drifters/"
+    available = (
+        b'{"archived_snapshots": {"closest": {"available": true, "status": "200", "timestamp": "20250102030405",'
+        b' "url": "http://web.archive.org/web/20250102030405/https://games.example.org/game/42/drifters/"}}}'
+    )
+    web = FakeWeb(
+        {
+            "archive.org/wayback/available": available,
+            "web/20250102030405id_/https://games.example.org/game/42/drifters/": gzip.compress(REVIEW.encode()),
+            url: (403, CHALLENGE),
+        }
+    )
+    payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=web, render=unrendered)
+    capsys.readouterr()
+    entry = store / "pages" / "games.example.org--drifters"
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert payload["via"] == "Wayback Machine snapshot 20250102030405"
+    assert source["url"] == "https://web.archive.org/web/20250102030405/https://games.example.org/game/42/drifters/"
+    assert source["ref"] == "20250102030405"
+    assert source["original-url"] == url
+    assert source["captured"] == "2025-01-02T03:04:05Z"
+    assert "not the live page" in source["note"]
+    assert "salvage loop is the game" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+def test_cdx_finds_a_snapshot_the_availability_api_does_not(tmp_path, capsys):
+    store = make_store(tmp_path)
+    url = "https://example.org/a"
+    cdx = b'[["urlkey","timestamp","original"],["org,example)/a","20200101000000","http://example.org/a"]]'
+    web = FakeWeb(
+        {
+            "archive.org/wayback/available": b'{"archived_snapshots": {}}',
+            "cdx/search/cdx": cdx,
+            "web/20200101000000id_/http://example.org/a": b"<p>old copy</p>",
+        }
+    )
+    payload = library.cmd_page(page_args(store, url, "--archive"), FakeGit(), fetch=web, render=never_render)
+    capsys.readouterr()
+    assert payload["via"] == "Wayback Machine snapshot 20200101000000"
+    assert not any(call == url for call in web.calls), "--archive goes straight to the archive"
+
+
+def test_a_total_miss_exits_non_zero_and_says_not_to_substitute_a_summary(tmp_path, capsys, monkeypatch):
+    store = make_store(tmp_path)
+    url = "https://example.org/a"
+    web = FakeWeb({"archive.org/wayback/available": b'{"archived_snapshots": {}}', url: (403, CHALLENGE)})
+    monkeypatch.setattr(library.LiveFetcher, "get", lambda self, u: web(u))
+    monkeypatch.setattr(library, "live_renderer", lambda channel, headed: unrendered)
+    code = library.main(["page", url, "--root", str(store)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "no snapshot" in err
+    assert "do not substitute a search-result summary" in err
+    assert not (store / "pages" / "example.org--a").exists()
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

@@ -53,8 +53,10 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"library.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import functools
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1856,11 +1858,14 @@ def fetch_page(fetch: PageFetcher, url: str) -> Fetched:
         encoding = headers.get("Content-Encoding", "") if headers else ""
         return Fetched(url, error.code, decode_body(raw, encoding), headers.get("Content-Type", "") if headers else "")
     if isinstance(result, Fetched):
-        return result
+        # Again, whatever the fetcher did: undoing a gzip twice is a no-op, missing it is noise.
+        return Fetched(result.url, result.status, decode_body(result.body), result.content_type)
     return Fetched(url, 200, decode_body(result))
 
 
-def cmd_page(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+def cmd_page(
+    args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None, render: Renderer | None = None
+) -> dict[str, Any]:
     """Mirror one web page into `pages/`: the HTML as fetched and its text, plus the provenance file.
 
     One URL per call, deliberately. A list into one entry would need its own per-file origin record to
@@ -1882,9 +1887,14 @@ def cmd_page(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None
         return payload
 
     attempts: list[str] = []
-    copy = page_copy(args, fetch or LiveFetcher(attempts=3, pause=2.0).get, attempts, raw=raw)
+    copy = page_copy(args, fetch or LiveFetcher(attempts=3, pause=2.0).get, attempts, raw=raw, render=render)
     if copy is None:
-        raise LibraryError(f"{args.url}: nothing saved. " + "; ".join(attempts))
+        # Loud on purpose: an agent that gets nothing here must say so, not quietly fall back to a
+        # search engine's summary of the page and present that as having read it.
+        raise LibraryError(
+            f"{args.url}: nothing saved — every route failed ({'; '.join(attempts)}). "
+            "Report the page as unreadable; do not substitute a search-result summary for it."
+        )
     written = write_page(target, copy)
     note = "; ".join(n for n in (args.note, copy.note) if n)
     provenance = render_provenance(
@@ -1944,21 +1954,184 @@ def write_page(target: Path, copy: PageCopy) -> list[str]:
     return list(files)
 
 
-def page_copy(args: argparse.Namespace, fetch: PageFetcher, attempts: list[str], *, raw: bool) -> PageCopy | None:
-    """The routes, in order, each recording why it gave nothing in `attempts`. A wiki page goes
-    through its own API first, which answers where the HTML is refused and gives the wikitext and
-    revision besides; then the page as served."""
+def page_copy(
+    args: argparse.Namespace,
+    fetch: PageFetcher,
+    attempts: list[str],
+    *,
+    raw: bool,
+    render: Renderer | None = None,
+) -> PageCopy | None:
+    """The routes, in order, each recording why it gave nothing in `attempts`.
+
+    A wiki page goes through its own API first, which answers where the HTML is refused and gives the
+    wikitext and revision besides; then the page as served; then, only when that was **refused** (a
+    403, 429 or 503, or a bot-check page), the page read by a real browser. A 404 is an answer about
+    the page, which no browser changes."""
     if raw:
         got = _try_get(fetch, args.url, "direct", attempts)
         return PageCopy("direct (wikitext as served)", text=got.text) if got else None
-    guess = wiki_guess(args.url)
-    api = confirm_wiki_api(fetch, guess, attempts) if guess else ""
-    if guess and api:
-        copy = wiki_copy(fetch, api, guess, attempts)
+    if args.archive:
+        return archive_copy(fetch, args.url, attempts)
+    refused = True
+    if not args.render:
+        guess = wiki_guess(args.url)
+        api = confirm_wiki_api(fetch, guess, attempts) if guess else ""
+        if guess and api:
+            copy = wiki_copy(fetch, api, guess, attempts)
+            if copy:
+                return copy
+        copy, refused = direct_copy(fetch, args.url, attempts)
         if copy:
             return copy
-    got = _try_get(fetch, args.url, "direct", attempts)
-    return PageCopy("direct", html=got.text) if got else None
+    if refused and not args.no_render:
+        copy = render_copy(render or live_renderer(args.channel, args.headed), args.url, attempts)
+        if copy:
+            return copy
+    return None if args.no_archive else archive_copy(fetch, args.url, attempts)
+
+
+REFUSED_STATUSES = frozenset({401, 403, 429, 503})
+
+
+def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[PageCopy | None, bool]:
+    """The page as served, or None and whether the site refused this client (as against the page
+    not existing, which no other route can fix)."""
+    try:
+        got = fetch_page(fetch, url)
+    except OSError as error:
+        attempts.append(f"direct: {error}")
+        return None, False
+    challenge = is_challenge(got.text)
+    if got.status < 400 and not challenge:
+        return PageCopy("direct", html=got.text), False
+    reason = f"HTTP {got.status}" + (", a bot-check page" if challenge else "")
+    attempts.append(f"direct: {reason}")
+    return None, challenge or got.status in REFUSED_STATUSES
+
+
+@dataclass(frozen=True)
+class RenderedPage:
+    html: str
+    url: str
+    browser: str
+
+
+class RenderFailed(Exception):
+    """The browser route could not run or could not get past the page; the message says which."""
+
+
+class Renderer(Protocol):
+    def __call__(self, url: str) -> RenderedPage: ...
+
+
+@functools.cache
+def browser_module() -> Any:
+    """`browser_download.py`, the sibling script that owns every Playwright call, loaded by path:
+    it imports Playwright only when a browser actually opens, so loading it costs nothing."""
+    path = Path(__file__).with_name("browser_download.py")
+    spec = importlib.util.spec_from_file_location("research_library_browser", path)
+    if spec is None or spec.loader is None:  # pragma: no cover — the file ships beside this one
+        raise LibraryError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve their module by name while the class is built
+    spec.loader.exec_module(module)
+    return module
+
+
+def is_challenge(html: str) -> bool:
+    return bool(browser_module().is_challenge(html))
+
+
+def live_renderer(channel: str | None, headed: bool) -> Renderer:
+    def run(url: str) -> RenderedPage:
+        browser = browser_module()
+        try:
+            got = browser.render(url, channel=channel if channel is not None else browser.RENDER_CHANNEL, headed=headed)
+        except browser.DownloadError as error:
+            message = str(error)
+            if "needs Playwright" in message:
+                message = (
+                    "Playwright is not importable here; rerun as "
+                    f"`uv run --with playwright python {Path(__file__).name} page <url>` with Chrome installed "
+                    "(or `--channel msedge`, or `--channel ''` after `python -m playwright install chromium`)"
+                )
+            raise RenderFailed(message) from error
+        return RenderedPage(got.html, got.url, got.browser)
+
+    return run
+
+
+WAYBACK_AVAILABLE = "https://archive.org/wayback/available?"
+WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx?"
+WAYBACK = "https://web.archive.org/web/"
+
+
+def wayback_snapshot(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[str, str] | None:
+    """`(timestamp, original URL)` of the newest snapshot that answered 200: the availability API
+    first, then CDX, which still finds one when the availability API says nothing (it often does
+    for a URL captured only under a slightly different spelling)."""
+    got = _try_get(fetch, WAYBACK_AVAILABLE + urllib.parse.urlencode({"url": url}), "archive availability", attempts)
+    if got:
+        try:
+            closest = json.loads(got.text).get("archived_snapshots", {}).get("closest") or {}
+        except (ValueError, AttributeError):
+            closest = {}
+        if closest.get("available") and str(closest.get("status", "200")) == "200" and closest.get("timestamp"):
+            original = re.sub(r"^https?://web\.archive\.org/web/\d+/", "", str(closest.get("url", ""))) or url
+            return str(closest["timestamp"]), original
+    query = urllib.parse.urlencode({"url": url, "output": "json", "filter": "statuscode:200", "limit": "-1"})
+    got = _try_get(fetch, WAYBACK_CDX + query, "archive CDX", attempts)
+    if got:
+        try:
+            rows = json.loads(got.text) if got.text.strip() else []
+        except ValueError:
+            rows = []
+        if len(rows) > 1 and len(rows[-1]) > 2:
+            return str(rows[-1][1]), str(rows[-1][2])
+    return None
+
+
+def archive_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> PageCopy | None:
+    """The newest Wayback Machine snapshot, its original HTML (`id_`, no toolbar or rewritten
+    links), recorded as what it is: `url` is the snapshot, `ref` its timestamp, and the note names
+    the live URL and the capture date, so nobody reads it as today's page."""
+    found = wayback_snapshot(fetch, url, attempts)
+    if found is None:
+        attempts.append("archive: no snapshot in the Wayback Machine")
+        return None
+    stamp, original = found
+    got = _try_get(fetch, f"{WAYBACK}{stamp}id_/{original}", "archive snapshot", attempts)
+    if got is None:
+        return None
+    try:
+        when = datetime.strptime(stamp[:14].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+        captured = when.isoformat(timespec="seconds").replace("+00:00", "Z")
+    except ValueError:
+        captured = stamp
+    return PageCopy(
+        f"Wayback Machine snapshot {stamp}",
+        html=got.text,
+        url=f"{WAYBACK}{stamp}/{original}",
+        ref=stamp,
+        note=f"an archived copy of {url} captured {captured}, not the live page; the live page refused or was gone",
+        extra=(("original-url", url), ("captured", captured)),
+    )
+
+
+def render_copy(render: Renderer, url: str, attempts: list[str]) -> PageCopy | None:
+    try:
+        got = render(url)
+    except RenderFailed as error:
+        attempts.append(f"browser render: {error}")
+        return None
+    moved = (("final-url", got.url),) if got.url and got.url != url else ()
+    return PageCopy(
+        f"browser render ({got.browser})",
+        html=got.html,
+        note="read through a real browser after the site refused a direct fetch; the DOM after its scripts ran",
+        extra=(("rendered-by", got.browser), *moved),
+    )
 
 
 def _try_get(fetch: PageFetcher, url: str, label: str, attempts: list[str]) -> Fetched | None:
@@ -2536,6 +2709,22 @@ def build_parser() -> argparse.ArgumentParser:
     page.add_argument("url", help="the page; a MediaWiki ...?title=X&action=raw URL is kept as wikitext")
     page.add_argument("--name", help="the entry under pages/ (default: <host>--<last path segment or title>)")
     page.add_argument("--raw-wiki", action="store_true", help="keep the response as text, unparsed")
+    rendering = page.add_mutually_exclusive_group()
+    rendering.add_argument(
+        "--render", action="store_true", help="read the page through Chrome (Playwright) straight away"
+    )
+    rendering.add_argument(
+        "--no-render", action="store_true", help="never open a browser, even when the site refuses a direct fetch"
+    )
+    archiving = page.add_mutually_exclusive_group()
+    archiving.add_argument(
+        "--archive", action="store_true", help="take the newest Wayback Machine snapshot straight away"
+    )
+    archiving.add_argument("--no-archive", action="store_true", help="never fall back to the Wayback Machine")
+    page.add_argument("--headed", action="store_true", help="show the browser window, for a site refusing headless")
+    page.add_argument(
+        "--channel", help="the browser to render with: chrome (default), msedge, or '' for Playwright's Chromium"
+    )
     page.add_argument("--note")
     page.add_argument("--dry-run", action="store_true", help="name the entry and print its provenance, fetch nothing")
 

@@ -2708,6 +2708,79 @@ def wiki_copy(fetch: PageFetcher, api: str, guess: WikiGuess, attempts: list[str
 
 
 # --------------------------------------------------------------------------------------------
+# api: a site's own public read API, kept with the query that produced it
+#
+# Where a site publishes structured data, its API answers what its pages make you scrape for, and
+# answers an automated client without a fight. Each source is one URL template over a public,
+# key-free, read-only endpoint, read 2026-12-09 from each provider's own documentation.
+
+API_SOURCES: dict[str, tuple[str, str]] = {
+    # name: (URL template with {q} quoted for a query string or {p} quoted for a path, what it is)
+    "hn": ("https://hn.algolia.com/api/v1/search?query={q}&tags=story&hitsPerPage=50", "Hacker News stories (Algolia)"),
+    "hn-item": ("https://hn.algolia.com/api/v1/items/{p}", "one Hacker News item with its comment tree"),
+    "arxiv": ("https://export.arxiv.org/api/query?search_query={q}&max_results=50", "arXiv search, Atom XML"),
+    "ia-search": (
+        "https://archive.org/advancedsearch.php?q={q}&fl[]=identifier&fl[]=title&fl[]=year&fl[]=mediatype"
+        "&rows=100&output=json",
+        "Internet Archive item search",
+    ),
+    "ia-item": ("https://archive.org/metadata/{p}", "one Internet Archive item's metadata and file list"),
+    "steam": ("https://store.steampowered.com/api/appdetails?appids={p}", "one Steam app's store details"),
+}
+
+
+def api_url(source: str, query: str) -> str:
+    template, _ = API_SOURCES[source]
+    return template.format(q=urllib.parse.quote_plus(query), p=urllib.parse.quote(query, safe=""))
+
+
+def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+    """One API answer into `pages/<host>--<source>-<query>/`: `response.json` (or `.xml`) as served,
+    `page.txt` readable, and SOURCE.md with the exact request and the query."""
+    root = store_root(args.root)
+    url = api_url(args.source, args.query)
+    host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", args.query).strip("-.")[:60] or "query"
+    name = args.name or f"{host}--{args.source}-{slug}"
+    target = root / "pages" / name
+    if target.exists():
+        raise LibraryError(f"{target} already exists — delete it to ask again")
+    payload: dict[str, Any] = {
+        "source": args.source,
+        "query": args.query,
+        "url": url,
+        "name": name,
+        "path": str(target),
+    }
+    if args.dry_run:
+        if not args.json:
+            print(f"would ask {url}\n  into {target}")
+        return payload | {"dry_run": True}
+    try:
+        got = fetch_page(fetch or LiveFetcher(attempts=3, pause=2.0).get, url)
+    except OSError as error:
+        raise LibraryError(f"{url}: {error}") from error
+    if got.status >= 400:
+        raise LibraryError(f"{url}: HTTP {got.status}")
+    text = got.text
+    try:
+        readable = json.dumps(json.loads(text), indent=1, ensure_ascii=False) + "\n"
+        suffix = "json"
+    except ValueError:
+        readable, suffix = text, ("xml" if text.lstrip().startswith("<") else "txt")
+    target.mkdir(parents=True)
+    (target / f"response.{suffix}").write_text(text, encoding="utf-8", newline="\n")
+    (target / PAGE_TEXT).write_text(readable, encoding="utf-8", newline="\n")
+    extra = (("source", f"{args.source} ({API_SOURCES[args.source][1]})"), ("query", args.query))
+    provenance = render_provenance(url, "site-mirror", today(), today(), args.note or "", extra=extra)
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    payload["provenance"] = provenance
+    if not args.json:
+        print(f"saved {args.source} for {args.query!r} into {target} ({len(text):,} characters)")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
 # transcript: what a video says, as text
 #
 # A talk, a devlog video or a GDC postmortem is research material whose words are its whole value,
@@ -3384,6 +3457,17 @@ def build_parser() -> argparse.ArgumentParser:
     page.add_argument("--note")
     page.add_argument("--dry-run", action="store_true", help="name the entry and print its provenance, fetch nothing")
 
+    api = subparsers.add_parser(
+        "api", parents=[common], help="a site's public read API into pages/, with the query recorded"
+    )
+    api.add_argument(
+        "source", choices=sorted(API_SOURCES), help="; ".join(f"{k}: {v[1]}" for k, v in API_SOURCES.items())
+    )
+    api.add_argument("query", help="search words, or the id for hn-item, ia-item and steam")
+    api.add_argument("--name", help="the entry under pages/ (default: <host>--<source>-<query>)")
+    api.add_argument("--note")
+    api.add_argument("--dry-run", action="store_true")
+
     transcript = subparsers.add_parser(
         "transcript", parents=[common], help="a video's captions into pages/: transcript.vtt, page.txt, SOURCE.md"
     )
@@ -3444,6 +3528,7 @@ COMMANDS = {
     "svn": cmd_svn,
     "page": cmd_page,
     "transcript": cmd_transcript,
+    "api": cmd_api,
     "asset": cmd_asset,
     "manifest": cmd_manifest,
 }

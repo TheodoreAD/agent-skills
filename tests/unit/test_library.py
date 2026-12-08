@@ -1720,6 +1720,43 @@ def test_extract_writes_page_md_from_the_saved_html_never_the_url(tmp_path, caps
     assert library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))["extracted-by"] == extractor
 
 
+@pytest.mark.parametrize(
+    ("source", "query", "expected"),
+    [
+        ("hn", "roguelike salvage", "https://hn.algolia.com/api/v1/search?query=roguelike+salvage&tags=story"),
+        ("hn-item", "123", "https://hn.algolia.com/api/v1/items/123"),
+        (
+            "arxiv",
+            "all:procedural generation",
+            "https://export.arxiv.org/api/query?search_query=all%3Aprocedural+generation",
+        ),
+        ("ia-search", "tyrian", "https://archive.org/advancedsearch.php?q=tyrian&fl[]=identifier"),
+        ("ia-item", "tyrian-2000", "https://archive.org/metadata/tyrian-2000"),
+        ("steam", "1145360", "https://store.steampowered.com/api/appdetails?appids=1145360"),
+    ],
+    ids=["hn", "hn-item", "arxiv", "ia-search", "ia-item", "steam"],
+)
+def test_each_api_source_is_one_public_url(source, query, expected):
+    assert library.api_url(source, query).startswith(expected)
+
+
+def test_api_keeps_the_answer_and_the_query_that_produced_it(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = FakeWeb({"hn.algolia.com": b'{"hits": [{"title": "Show HN: a salvage roguelike"}]}'})
+    args = library.build_parser().parse_args(["api", "hn", "salvage roguelike", "--root", str(store)])
+    payload = library.cmd_api(args, FakeGit(), fetch=web)
+    capsys.readouterr()
+    entry = Path(payload["path"])
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert entry.name == "hn.algolia.com--hn-salvage-roguelike"
+    assert (entry / "response.json").is_file()
+    assert "Show HN: a salvage roguelike" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert source["url"] == web.calls[0]
+    assert source["query"] == "salvage roguelike"
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

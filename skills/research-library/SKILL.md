@@ -88,6 +88,7 @@ python3 $S/scripts/library.py add <url>             # clone, canonical name, SOU
 python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
 python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
 python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
+python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam
 python3 $S/scripts/library.py check                 # every entry against these conventions
 ```
 
@@ -132,6 +133,12 @@ tables, code or links matter more than `page.txt` keeps. Both read the **saved**
 the URL, so the entry holds what was extracted from: defuddle through `npx` at a pinned version
 (`DEFUDDLE` in `library.py`), trafilatura through `uv run --with`. A missing tool is a line in the
 output, never a failed entry.
+
+**Where a site publishes an API, ask it instead of scraping it: `library.py api <source> <query>`.**
+`hn` (Hacker News stories, Algolia) and `hn-item <id>`, `arxiv` (export API, e.g. `all:roguelike`),
+`ia-search` and `ia-item <identifier>` (Internet Archive), `steam <appid>` (store details). It keeps
+the answer as served (`response.json` or `.xml`), a readable `page.txt`, and the exact request and
+query in SOURCE.md, so the result can be asked for again and compared.
 
 **A PDF URL goes through `page` too.** It keeps the file as `page.pdf`, which an agent reads
 natively, and writes its text to `page.txt` with a `[page N]` line before each page, through

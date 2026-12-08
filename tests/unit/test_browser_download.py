@@ -38,7 +38,7 @@ def plan(*argv: str):
 def test_kenney_needs_no_selectors_and_clicks_past_the_donation_panel(tmp_path):
     steps = plan("https://kenney.nl/assets/micro-roguelike", "--root", str(tmp_path))
     assert steps["page"] == "https://kenney.nl/assets/micro-roguelike"
-    assert steps["steps"][-1] == "text=/continue without donating/i"
+    assert steps["steps"] == ["a[href='#inline-download']", "#donate-text"], "Kenney's page as of 2026-12-09"
     assert steps["every"] is False
     assert Path(steps["out"]) == tmp_path / ".downloads" / "kenney.nl--micro-roguelike"
 
@@ -77,7 +77,7 @@ def test_dry_run_opens_no_browser_and_needs_no_playwright(tmp_path):
         check=False,
     )
     assert ran.returncode == 0, ran.stderr
-    assert "continue without donating" in ran.stdout
+    assert "#donate-text" in ran.stdout
     assert not (tmp_path / ".downloads").exists()
 
 

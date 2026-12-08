@@ -75,7 +75,9 @@ class Preset:
 
 
 PRESETS: dict[str, Preset] = {
-    "kenney.nl": Preset(("text=/^Download$/i", "text=/continue without donating/i")),
+    # Kenney's page changed by 2026-12-09: the old "Download" then "Continue without donating" text
+    # steps found nothing, and the inline download link then the donation panel's skip worked.
+    "kenney.nl": Preset(("a[href='#inline-download']", "#donate-text")),
     "itch.io": Preset(
         ("text=/No thanks, just take me to the downloads/i", "a.download_btn"), every=True, purchase_page=True
     ),

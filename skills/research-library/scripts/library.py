@@ -2529,6 +2529,8 @@ def page_copy(
     wikitext and revision besides; then the page as served; then, only when that was **refused** (a
     403, 429 or 503, or a bot-check page), the page read by a real browser. A 404 is an answer about
     the page, which no browser changes."""
+    if getattr(args, "from_file", None):
+        return saved_copy(Path(args.from_file))
     if raw:
         got = _try_get(fetch, args.url, "direct", attempts)
         return PageCopy("direct (wikitext as served)", text=got.text) if got else None
@@ -2550,6 +2552,21 @@ def page_copy(
         if copy:
             return copy
     return None if args.no_archive else archive_copy(fetch, args.url, attempts)
+
+
+def saved_copy(path: Path) -> PageCopy:
+    """A page someone saved from their own browser ("Save page as", HTML only), for a site that
+    refuses every automated route. Recorded as exactly that, with the file's own modification time,
+    so nobody mistakes it for a fetch this library made."""
+    if not path.is_file():
+        raise LibraryError(f"--from-file {path}: no such file")
+    body = path.read_bytes()
+    saved = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    note = "saved by hand from a browser and handed to the library; not fetched by it"
+    extra = (("saved", saved),)
+    if body.startswith(b"%PDF"):
+        return PageCopy("a file saved by hand (PDF)", pdf=body, note=note, extra=extra)
+    return PageCopy("a file saved by hand", html=decode_text(decode_body(body)), note=note, extra=extra)
 
 
 REFUSED_STATUSES = frozenset({401, 403, 429, 503})
@@ -3558,6 +3575,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rendering.add_argument(
         "--no-render", action="store_true", help="never open a browser, even when the site refuses a direct fetch"
+    )
+    page.add_argument(
+        "--from-file",
+        metavar="PATH",
+        help="store a page you saved from your own browser (HTML or PDF) as this URL's entry; fetches nothing",
     )
     page.add_argument(
         "--extract",

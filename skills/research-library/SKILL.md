@@ -137,6 +137,11 @@ failed:
 substitute a search engine's summary of it.** Measured 2026-12-09: MobyGames' Cloudflare managed
 challenge did not clear in Chrome, headless or headed, and the page came from a 2022 snapshot.
 
+**When the user can open the page and the library cannot**, ask them to save it from their browser
+("Save page as", HTML only) and store that file: `library.py page <url> --from-file <saved.html>`.
+Nothing is fetched; the entry records `url` as the page, the file's own time as `saved:`, and a note
+that it was saved by hand. A PDF works the same way.
+
 **`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
 tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never
 the URL, so the entry holds what was extracted from: defuddle through `npx` at a pinned version

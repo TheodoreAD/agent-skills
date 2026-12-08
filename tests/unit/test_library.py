@@ -1757,6 +1757,30 @@ def test_api_keeps_the_answer_and_the_query_that_produced_it(tmp_path, capsys):
     assert library.check_entry(FakeGit(), store, entry)["findings"] == []
 
 
+def test_a_page_saved_by_hand_is_stored_as_that_and_nothing_is_fetched(tmp_path, capsys):
+    store = make_store(tmp_path)
+    saved = tmp_path / "Starfall Drifters review.html"
+    saved.write_text(REVIEW, encoding="utf-8")
+    url = "https://games.example.org/starfall-drifters-review"
+
+    def never(url: str):
+        raise AssertionError(f"fetched {url}")
+
+    args = page_args(store, url, "--from-file", str(saved))
+    payload = library.cmd_page(args, FakeGit(), fetch=never, render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / "games.example.org--starfall-drifters-review"
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert payload["via"] == "a file saved by hand"
+    assert "salvage loop is the game" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert source["url"] == url
+    assert "saved by hand" in source["note"]
+    assert source["saved"].endswith("Z")
+    with pytest.raises(library.LibraryError, match="no such file"):
+        library.cmd_page(page_args(store, url + "x", "--from-file", str(tmp_path / "nope.html")), FakeGit())
+
+
 def test_index_lists_every_entry_in_one_line_and_check_notices_when_it_goes_stale(tmp_path, capsys):
     store = make_store(tmp_path)
     make_clone(

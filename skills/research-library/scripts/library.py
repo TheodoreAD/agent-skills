@@ -157,7 +157,23 @@ UNGREPPABLE_EXTENSIONS = (
     # loads them (the user, 2026-11-27: "let's keep .xp files in general").
     *("ktx", "ktx2", "dds", "dxt1", "blend", "blend1", "glb", "ogv", "pz"),
     *("pcx", "lbm", "wv", "xwd", "rgs", "mobileprovision"),
+    # Old games' own video and audio, added 2026-12-09 with `--images`, which keeps a game's art and
+    # must still leave these out: Smacker, Bink and FLIC video, Creative Voice and tracker music.
+    *("smk", "bik", "bk2", "fli", "flc", "voc", "mod", "xm", "s3m", "it"),
 )
+
+# What `--images` lets back into a text-only clone. The user, 2026-12-09: "it might be useful to keep
+# the sprites or image assets, but not videos or audio". Every one of these is binary, so a grep
+# still skips them; they are kept to be opened, not searched. `xpm`, `pal` and `iff` are not in the
+# exclusion at all (XPM is text, and the other two too rare to have been measured), so they are named
+# here only to say they are images.
+IMAGE_EXTENSIONS = frozenset(
+    {
+        *("png", "bmp", "gif", "pcx", "tga", "jpg", "jpeg", "ico", "icns", "xpm", "pal", "lbm", "iff"),
+        *("webp", "avif", "tif", "tiff", "psd", "xcf", "dds", "ktx", "ktx2", "svgz", "heic", "heif", "xwd"),
+    }
+)
+IMAGES_FIELD = "images"
 
 # Binary to a grep and **kept anyway**, because the line that matters is document-versus-demo-asset
 # rather than greppable-versus-not: an agent reads a PDF natively, so excluding one would lose
@@ -334,6 +350,7 @@ def render_provenance(
     depth: str = "",
     text_only: bool = False,
     licence: str = "",
+    images: bool = False,
     downloads: Sequence[str] = (),
     extra: Sequence[tuple[str, str]] = (),
 ) -> str:
@@ -349,6 +366,8 @@ def render_provenance(
         # Recorded rather than inferred from a file listing: an entry whose checkout is a subset of
         # its own HEAD has to say so, or the next reader assumes a grep over it saw everything.
         lines.append(f"{TEXT_ONLY_FIELD}: yes")
+        if images:
+            lines.append(f"{IMAGES_FIELD}: yes")
     if note:
         lines.append(f"note: {note}")
     return "\n".join(lines) + "\n"
@@ -413,6 +432,16 @@ def sparse_patterns() -> list[str]:
     return ["/*", *(f"!*.{extension}" for extension in UNGREPPABLE_EXTENSIONS)]
 
 
+def image_patterns() -> list[str]:
+    """The text-only set with the image formats let back in: `--images`, for an old game whose
+    sprites and palettes are what you came for, while its video and audio stay on the server."""
+    return ["/*", *(f"!*.{extension}" for extension in UNGREPPABLE_EXTENSIONS if extension not in IMAGE_EXTENSIONS)]
+
+
+def checkout_patterns(images: bool) -> list[str]:
+    return image_patterns() if images else sparse_patterns()
+
+
 def text_only_default() -> bool:
     """On, unless `$RESEARCH_TEXT_ONLY` turns it off for the whole machine.
 
@@ -427,9 +456,25 @@ def text_only_default() -> bool:
 def wants_text_only(args: argparse.Namespace) -> bool:
     if args.all_files:
         return False
-    if args.text_only:
+    if args.text_only or getattr(args, "images", False):
         return True
     return text_only_default()
+
+
+def recorded_images(entry: Path) -> bool:
+    path = provenance_path(entry)
+    if not path.is_file():
+        return False
+    value = parse_provenance(path.read_text(encoding="utf-8", errors="replace")).get(IMAGES_FIELD, "")
+    return value.strip().lower() in ("yes", "true", "1")
+
+
+def checkout_keeps_images(entry: Path) -> bool | None:
+    """What the clone's own sparse list says: None when it has none to read."""
+    listing = entry / ".git" / "info" / "sparse-checkout"
+    if not listing.is_file():
+        return None
+    return "!*.png" not in listing.read_text(encoding="utf-8", errors="replace").split()
 
 
 def is_sparse(runner: Runner, entry: Path) -> bool:
@@ -541,7 +586,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     if args.dry_run:
         # Before the size probe, deliberately: a dry run runs nothing at all, which is a contract
         # this file's tests assert rather than assume.
-        return payload | _dry_run(args, target, clone, text_only=text_only)
+        return payload | _dry_run(args, target, clone, text_only=text_only, images=bool(getattr(args, "images", False)))
 
     # Only a checkout of every file is gated. GitHub's figure is the packed whole history, binaries
     # included, which a text-only depth-1 clone fetches almost none of. Measured 2026-11-29 on
@@ -573,8 +618,10 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         target = moved
         payload |= {"renamed_from": name, "name": target.name, "path": str(target)}
 
-    failure = apply_text_only(runner, target) if text_only else ""
+    images = text_only and bool(getattr(args, "images", False))
+    failure = apply_text_only(runner, target, images=images) if text_only else ""
     text_only = text_only and not failure
+    images = images and text_only
 
     origin = clone_origin(runner, target) or args.url
     ref = args.ref or head_ref(runner, target)
@@ -582,7 +629,15 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     # whether a deep entry was meant — the guess it would otherwise make is the one that truncates.
     kept = FULL_DEPTH if args.full else (str(args.depth) if args.depth != 1 else "")
     body = render_provenance(
-        origin, args.kind, ref, today(), args.note or "", depth=kept, text_only=text_only, licence=args.license or ""
+        origin,
+        args.kind,
+        ref,
+        today(),
+        args.note or "",
+        depth=kept,
+        text_only=text_only,
+        licence=args.license or "",
+        images=images,
     )
     (target / PROVENANCE).write_text(body, encoding="utf-8")
     on_disk = tree_size(target)
@@ -596,7 +651,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
 
     if not args.json:
         shown = f"{on_disk / MB:.1f}" if on_disk < 10 * MB else str(mb(on_disk))
-        print(f"added {target}  ({shown} MB on disk{', text-only' if text_only else ''})")
+        mode = ", text and images" if images else (", text-only" if text_only else "")
+        print(f"added {target}  ({shown} MB on disk{mode})")
         if payload.get("renamed_from"):
             print(f"  renamed from {payload['renamed_from']} — the remote resolves to a different name")
         print(f"  {target / PROVENANCE}:")
@@ -641,10 +697,12 @@ def _clear_read_only(function: Any, path: str, _excinfo: Any) -> None:
     function(path)
 
 
-def _dry_run(args: argparse.Namespace, target: Path, clone: list[str], *, text_only: bool) -> dict[str, Any]:
+def _dry_run(
+    args: argparse.Namespace, target: Path, clone: list[str], *, text_only: bool, images: bool = False
+) -> dict[str, Any]:
     """Both commands and the file they would write, with nothing run and nothing on disk."""
-    sparse = ["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", *sparse_patterns()]
-    provenance = render_provenance(args.url, "repo-clone", "<ref>", today(), text_only=text_only)
+    sparse = ["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", *checkout_patterns(images)]
+    provenance = render_provenance(args.url, "repo-clone", "<ref>", today(), text_only=text_only, images=images)
     payload: dict[str, Any] = {"dry_run": True, "provenance": provenance, "text_only": text_only}
     if text_only:
         payload["sparse"] = sparse
@@ -672,7 +730,7 @@ def rename_to_canonical(runner: Runner, root: Path, target: Path, name: str) -> 
     return destination
 
 
-def apply_text_only(runner: Runner, target: Path) -> str:
+def apply_text_only(runner: Runner, target: Path, images: bool = False) -> str:
     """Narrow the checkout to what a grep can read, or say why the entry is not text-only after all.
 
     The repair matters more than the exclusion does. A clone made with `--sparse` starts with only
@@ -681,7 +739,7 @@ def apply_text_only(runner: Runner, target: Path) -> str:
     `sparse-checkout disable` restores the full checkout, refetching from the promisor pack what the
     filter deferred, which is exactly the `--all-files` outcome.
     """
-    ran = runner(["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", *sparse_patterns()])
+    ran = runner(["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", *checkout_patterns(images)])
     if ran.ok:
         return ""
     reason = ran.err.strip() or ran.out.strip() or str(ran.code)
@@ -692,6 +750,52 @@ def apply_text_only(runner: Runner, target: Path) -> str:
         else "AND restoring the full checkout also failed — this entry holds only its root files, re-add it"
     )
     return f"sparse-checkout failed ({reason}); {repaired}"
+
+
+def drop_provenance_field(entry: Path, key: str) -> None:
+    path = provenance_path(entry)
+    if not path.is_file():
+        return
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    kept = [line for line in lines if line.partition(":")[0].strip().lower() != key]
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def cmd_mode(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Switch an existing clone between text-only, text and images, and every file, in place.
+
+    Narrowing needs nothing from the network; widening a clone made with `--filter=blob:none`
+    fetches the newly wanted blobs from the remote on the way, which is what a re-add would fetch,
+    without the re-add's rename and provenance churn."""
+    root = store_root(args.root)
+    entry = repo_entry(root, args.entry)
+    mode = "images" if args.images else ("all-files" if args.all_files else "text-only")
+    if mode == "all-files":
+        command = ["git", "-C", str(entry), "sparse-checkout", "disable"]
+    else:
+        command = ["git", "-C", str(entry), "sparse-checkout", "set", "--no-cone", *checkout_patterns(mode == "images")]
+    payload: dict[str, Any] = {"entry": entry.name, "mode": mode, "command": command}
+    if args.dry_run:
+        if not args.json:
+            print(" ".join(command[:6]) + (" <patterns>" if len(command) > 6 else ""))
+        return payload | {"dry_run": True}
+    ran = runner(command)
+    if not ran.ok:
+        raise LibraryError(f"{entry.name}: {' '.join(command[3:5])} failed: {ran.err.strip() or ran.code}")
+    if mode == "all-files":
+        drop_provenance_field(entry, TEXT_ONLY_FIELD)
+        drop_provenance_field(entry, IMAGES_FIELD)
+    else:
+        set_provenance_field(entry, TEXT_ONLY_FIELD, "yes")
+        if mode == "images":
+            set_provenance_field(entry, IMAGES_FIELD, "yes")
+        else:
+            drop_provenance_field(entry, IMAGES_FIELD)
+    on_disk = tree_size(entry)
+    payload["on_disk_mb"] = mb(on_disk)
+    if not args.json:
+        print(f"{entry.name}: now {mode} ({mb(on_disk)} MB on disk), recorded in {PROVENANCE}")
+    return payload
 
 
 def head_ref(runner: Runner, path: Path) -> str:
@@ -1188,6 +1292,11 @@ def _sparse_findings(runner: Runner, entry: Path) -> list[str]:
     hand-run path-based `sparse-checkout` somebody applied to save disk. The entry has to say.
     """
     sparse, recorded = is_sparse(runner, entry), recorded_text_only(entry)
+    keeps = checkout_keeps_images(entry) if sparse else None
+    if keeps is not None and recorded and keeps != recorded_images(entry):
+        said = "records images" if recorded_images(entry) else "records text-only without images"
+        did = "keeps images" if keeps else "excludes images"
+        return [f"{said} but the sparse list {did} — `library.py mode {entry.name} ...` sets both together"]
     if recorded and not sparse:
         return [
             f"records {TEXT_ONLY_FIELD} but core.sparseCheckout is not true — the checkout holds "
@@ -2872,6 +2981,19 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"skip the file types a grep skips anyway (the default; {TEXT_ONLY_ENV}=0 turns it off)",
     )
     text.add_argument("--all-files", action="store_true", help="check out every file, images and binaries included")
+    text.add_argument(
+        "--images", action="store_true", help="text-only plus image files (sprites, palettes), never video or audio"
+    )
+
+    mode = subparsers.add_parser(
+        "mode", parents=[common], help="switch a clone between text-only, --images and --all-files, in place"
+    )
+    mode.add_argument("entry")
+    chosen = mode.add_mutually_exclusive_group(required=True)
+    chosen.add_argument("--text-only", action="store_true")
+    chosen.add_argument("--images", action="store_true")
+    chosen.add_argument("--all-files", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
     add.add_argument("--license", help="the licence, recorded in SOURCE.md; worth it for a repo kept for its assets")
 
     size = subparsers.add_parser("size", parents=[common], help="what the library costs, biggest entry first")
@@ -3002,6 +3124,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "name": cmd_name,
     "add": cmd_add,
+    "mode": cmd_mode,
     "provenance": cmd_provenance,
     "check": cmd_check,
     "size": cmd_size,

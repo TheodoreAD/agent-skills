@@ -181,6 +181,8 @@ model weights are left on the server, and everything a text search can read is c
 ```shell
 python3 $S/scripts/library.py add <url>               # text-only, the default
 python3 $S/scripts/library.py add <url> --all-files   # every file, images and binaries included
+python3 $S/scripts/library.py add <url> --images      # text plus images: sprites, palettes, no video or audio
+python3 $S/scripts/library.py mode <entry> --images   # switch an existing clone in place (or --text-only, --all-files)
 python3 $S/scripts/library.py add <url> --dry-run     # the two commands and the file it would write
 ```
 
@@ -216,6 +218,16 @@ someone applied by hand.
 
 `update` needs no special case: a shallow fetch and hard reset leave `core.sparseCheckout` and the
 pattern list intact, confirmed on a real refresh.
+
+**`--images` is for a game whose art is the point.** The user, 2026-12-09: "it might be useful to
+keep the sprites or image assets, but not videos or audio". It is text-only with every image format
+let back in (PNG, BMP, GIF, PCX, TGA, JPEG, ICO, LBM, WebP and kin), while video (MP4, Smacker,
+Bink, FLIC...) and audio (WAV, OGG, VOC, MIDI, tracker modules...) stay on the server. The entry
+records `images: yes` beside `text-only: yes`, and `check` reports a sparse list that disagrees with
+it. **Switch an existing clone with `mode`, never by re-adding it**: it rewrites the sparse list and
+the record together, fetching only the newly wanted blobs. Checked live 2026-12-09 on
+`opentyrian/opentyrian`: `--images` kept its six icons, `mode --text-only` removed them, and `check`
+found nothing.
 
 ## When there is no git repo to clone
 

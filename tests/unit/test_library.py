@@ -379,6 +379,80 @@ def test_the_two_flags_cannot_both_be_given(capsys):
     capsys.readouterr()
 
 
+def test_images_keeps_a_games_art_and_never_its_video_or_audio():
+    """The user, 2026-12-09: "it might be useful to keep the sprites or image assets, but not
+    videos or audio". Old games' own formats included: PCX and LBM art, Smacker and Bink video,
+    Creative Voice and tracker music."""
+    excluded = {p.removeprefix("!*.") for p in library.image_patterns()}
+    for image in ("png", "bmp", "gif", "pcx", "tga", "jpg", "jpeg", "ico", "lbm", "webp"):
+        assert image not in excluded, image
+    for media in ("mp4", "avi", "mov", "mkv", "webm", "smk", "bik", "fli", "flc", "mpg"):
+        assert media in excluded, media
+    for audio in ("wav", "ogg", "mp3", "flac", "voc", "mid", "midi", "mod", "xm", "s3m", "it", "opus"):
+        assert audio in excluded, audio
+    assert {"zip", "exe", "ttf"} <= excluded, "everything else text-only leaves out stays out"
+    assert {p.removeprefix("!*.") for p in library.sparse_patterns()} >= {"png", "smk", "voc"}
+
+
+def test_add_images_is_a_text_only_clone_with_images_and_records_both(tmp_path, capsys):
+    store = make_store(tmp_path)
+    target = store / "repos" / "github.com--someone--oldgame"
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/someone/oldgame\n", "")})
+    argv = ["add", "https://github.com/someone/oldgame", "--images", "--root", str(store)]
+    payload = library.cmd_add(library.build_parser().parse_args(argv), clone_into(target, git))
+    capsys.readouterr()
+    sparse = next(call for call in git.calls if "sparse-checkout" in call)
+
+    assert payload["text_only"] is True
+    assert "!*.png" not in sparse
+    assert "!*.wav" in sparse
+    source = library.parse_provenance((target / "SOURCE.md").read_text(encoding="utf-8"))
+    assert source["text-only"] == "yes"
+    assert source["images"] == "yes"
+    with pytest.raises(SystemExit):
+        library.build_parser().parse_args(["add", "u", "--images", "--all-files"])
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("flag", "git_verb", "text_only", "images"),
+    [("--images", "set", "yes", "yes"), ("--text-only", "set", "yes", None), ("--all-files", "disable", None, None)],
+    ids=["to-images", "to-text-only", "to-all-files"],
+)
+def test_mode_switches_an_existing_clone_in_place_and_rewrites_its_record(
+    tmp_path, capsys, flag, git_verb, text_only, images
+):
+    store = make_store(tmp_path)
+    entry = make_clone(
+        store, "github.com--someone--oldgame", "url: u\nkind: repo-clone\nref: r\nfetched: f\ntext-only: yes\n"
+    )
+    git = FakeGit()
+    library.cmd_mode(library.build_parser().parse_args(["mode", entry.name, flag, "--root", str(store)]), git)
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert git.calls[0][3:5] == ["sparse-checkout", git_verb]
+    assert source.get("text-only") == text_only
+    assert source.get("images") == images
+
+
+def test_check_reports_an_images_record_the_sparse_list_does_not_match(tmp_path):
+    store = make_store(tmp_path)
+    entry = make_clone(
+        store,
+        "github.com--someone--oldgame",
+        "url: u\nkind: repo-clone\nref: r\nfetched: f\ntext-only: yes\nimages: yes\n",
+    )
+    (entry / ".git" / "info").mkdir()
+    (entry / ".git" / "info" / "sparse-checkout").write_text("\n".join(library.sparse_patterns()), encoding="utf-8")
+    git = FakeGit({"config --get core.sparseCheckout": (0, "true\n", "")})
+    findings = library._sparse_findings(git, entry)
+    assert findings
+    assert "records images" in findings[0]
+    (entry / ".git" / "info" / "sparse-checkout").write_text("\n".join(library.image_patterns()), encoding="utf-8")
+    assert library._sparse_findings(git, entry) == []
+
+
 def test_add_records_text_only_so_a_later_grep_is_not_assumed_complete(tmp_path, capsys):
     store = make_store(tmp_path)
     target = store / "repos" / "github.com--encode--httpx"

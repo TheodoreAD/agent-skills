@@ -53,6 +53,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"library.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -68,6 +69,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1281,7 +1283,10 @@ SNIFF_BYTES = 8192
 # recurse without end.
 NESTED_LIMIT = 3
 NESTED_SUFFIX = ".d"
-USER_AGENT = "research-library (+https://github.com/TheodoreAD/agent-skills)"
+# Honest about being an automated client and about nothing else: no person's login, no URL that
+# names one, since this header goes to every site the library fetches from. Until 2026-12-09 it
+# carried the skill author's GitHub URL.
+USER_AGENT = "research-library/1 (local research tool)"
 SVN_REVISION = re.compile(r"Revision (\d+):")
 # mod_dav_svn's plain index is `<li><a href="name/">`; with `SVNIndexXSLT` set it serves XML instead,
 # `<dir name=".." href=".."/>` and `<file .../>`. Both shapes, so a host's styling choice does not
@@ -1504,12 +1509,31 @@ class LiveFetcher:
         self.opener: Any = opener or urllib.request.urlopen
 
     def __call__(self, url: str) -> bytes:
+        """The body exactly as sent. A file is kept for its bytes here, and a server that labels a
+        `.tar.gz` with `Content-Encoding: gzip` would otherwise have it stored as a bare tar."""
+        body, _ = self._open(url)
+        return body
+
+    def get(self, url: str) -> Fetched:
+        """A page: the transfer encoding undone, and the final URL and content type that say where
+        it came from and how to read its text. An HTTP error status still raises `HTTPError`, which
+        `fetch_page` turns into an answer."""
+        body, response = self._open(url)
+        headers = getattr(response, "headers", None)
+        return Fetched(
+            str(response.geturl()) if hasattr(response, "geturl") else url,
+            int(getattr(response, "status", 200) or 200),
+            decode_body(body, headers.get("Content-Encoding", "") if headers else ""),
+            headers.get("Content-Type", "") if headers else "",
+        )
+
+    def _open(self, url: str) -> tuple[bytes, Any]:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         for attempt in range(1, self.attempts + 1):
             try:
                 with self.opener(request, timeout=60) as response:
                     body: bytes = response.read()
-                    return body
+                    return body, response
             except urllib.error.HTTPError:
                 raise  # a 404 or a 403 is an answer; asking again changes nothing
             except OSError:
@@ -1517,6 +1541,64 @@ class LiveFetcher:
                     raise
                 self.sleep(self.pause * attempt)
         raise AssertionError("unreachable")  # pragma: no cover
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """One HTTP answer as `page` reads it: where it ended up, its status, the body with any transfer
+    encoding undone, and the content type that names its charset."""
+
+    url: str
+    status: int
+    body: bytes
+    content_type: str = ""
+
+    @property
+    def text(self) -> str:
+        return decode_text(self.body, self.content_type)
+
+
+GZIP_MAGIC = b"\x1f\x8b"
+
+
+def decode_body(body: bytes, content_encoding: str = "") -> bytes:
+    """Undo a transfer encoding, declared or not. The Wayback Machine's `id_` snapshots arrive
+    gzipped with no `Accept-Encoding` sent and, at least on 2026-12-09, no header saying so — the
+    page then decoded as UTF-8 was binary noise. Brotli is never undone: nothing here asks for it."""
+    encoding = content_encoding.strip().lower()
+    try:
+        if encoding in {"gzip", "x-gzip"} or body.startswith(GZIP_MAGIC):
+            return gzip.decompress(body)
+        if encoding == "deflate":
+            try:
+                return zlib.decompress(body)
+            except zlib.error:
+                return zlib.decompress(body, -zlib.MAX_WBITS)  # raw deflate, as some servers send it
+    except (OSError, EOFError, zlib.error):
+        return body  # labelled compressed and not: keep what arrived rather than nothing
+    return body
+
+
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+
+
+def decode_text(body: bytes, content_type: str = "") -> str:
+    """The charset the response names, else the page's own `<meta charset>`, else UTF-8 — the order
+    a browser uses. An unknown or wrong name falls through to the next rather than failing."""
+    candidates: list[str] = []
+    if body.startswith(b"\xef\xbb\xbf"):
+        candidates.append("utf-8-sig")
+    declared = re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9_.:-]+)", content_type or "", re.IGNORECASE)
+    if declared:
+        candidates.append(declared.group(1))
+    if meta := _META_CHARSET.search(body[:4096]):
+        candidates.append(meta.group(1).decode("ascii", "replace"))
+    for name in [*candidates, "utf-8"]:
+        try:
+            return body.decode(name)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return body.decode("utf-8", errors="replace")
 
 
 def svn_revision(listing: str) -> str:
@@ -1749,7 +1831,33 @@ def page_entry_name(url: str) -> str:
     return f"{parts.hostname}--{slug}"
 
 
-def cmd_page(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
+class PageFetcher(Protocol):
+    """`LiveFetcher.get`, or anything returning bytes the way `Fetcher` does — which is what lets a
+    test hand `page` a lambda."""
+
+    def __call__(self, url: str) -> Fetched | bytes: ...
+
+
+def fetch_page(fetch: PageFetcher, url: str) -> Fetched:
+    """One GET as a `Fetched`, whichever shape the fetcher answers in. An `HTTPError` is an answer
+    here, not a failure: the 403's body is what says whether a challenge stood in the way."""
+    try:
+        result = fetch(url)
+    except urllib.error.HTTPError as error:
+        headers = error.headers
+        try:
+            raw = error.read()
+        except (OSError, AttributeError):
+            raw = b""
+        error.close()
+        encoding = headers.get("Content-Encoding", "") if headers else ""
+        return Fetched(url, error.code, decode_body(raw, encoding), headers.get("Content-Type", "") if headers else "")
+    if isinstance(result, Fetched):
+        return result
+    return Fetched(url, 200, decode_body(result))
+
+
+def cmd_page(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
     """Mirror one web page into `pages/`: the HTML as fetched and its text, plus the provenance file.
 
     One URL per call, deliberately. A list into one entry would need its own per-file origin record to
@@ -1771,9 +1879,12 @@ def cmd_page(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = N
         return payload
 
     try:
-        body = (fetch or LiveFetcher())(args.url).decode("utf-8", errors="replace")
+        got = fetch_page(fetch or LiveFetcher().get, args.url)
     except OSError as error:
         raise LibraryError(f"{args.url}: {error}") from error
+    if got.status >= 400:
+        raise LibraryError(f"{args.url}: HTTP {got.status}")
+    body = got.text
     text = body if raw else page_text(body)
     target.mkdir(parents=True)
     if not raw:

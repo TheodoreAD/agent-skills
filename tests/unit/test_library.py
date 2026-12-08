@@ -12,6 +12,7 @@ and a test that writes into the real library would corrupt the thing it is check
 # pyright: reportAny=false
 
 import argparse
+import gzip
 import importlib.util
 import io
 import sys
@@ -1141,6 +1142,69 @@ def test_page_sends_the_librarys_own_user_agent_never_a_browsers():
     assert library.LiveFetcher(opener=opener)("https://example.org/a") == b"ok"
     assert seen["ua"] == library.USER_AGENT
     assert "Mozilla" not in seen["ua"]
+    # The header goes to every site fetched, so it names the tool and nobody's account (2026-12-09).
+    assert "github" not in seen["ua"].lower()
+    assert "http" not in seen["ua"].lower()
+
+
+class CannedResponse:
+    """What `urlopen` returns, with the headers a test chooses."""
+
+    def __init__(self, body: bytes, headers: dict[str, str] | None = None, url: str = "https://example.org/a"):
+        self.body: bytes = body
+        self.headers: dict[str, str] = headers or {}
+        self.url: str = url
+        self.status: int = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+    def geturl(self) -> str:
+        return self.url
+
+
+def test_a_gzipped_body_is_undone_for_a_page_whether_or_not_a_header_says_so():
+    """The Wayback Machine's `id_` snapshots arrived gzipped with nothing asked and nothing declared
+    (2026-12-09); read as UTF-8 they were noise. A file kept for its bytes is never touched."""
+    page = "<p>Ținte</p>".encode()
+    packed = gzip.compress(page)
+    undeclared = library.LiveFetcher(opener=lambda request, timeout: CannedResponse(packed))
+    declared = library.LiveFetcher(opener=lambda request, timeout: CannedResponse(packed, {"Content-Encoding": "gzip"}))
+
+    assert undeclared.get("https://example.org/a").text == "<p>Ținte</p>"
+    assert declared.get("https://example.org/a").text == "<p>Ținte</p>"
+    assert undeclared("https://example.org/a.gz") == packed, "an asset's bytes stay as sent"
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type", "expected"),
+    [
+        ("Ținte".encode(), "text/html; charset=utf-8", "Ținte"),
+        ("café".encode("latin-1"), "text/html; charset=ISO-8859-1", "café"),
+        (b'<meta charset="windows-1252"><p>caf\xe9</p>', "text/html", '<meta charset="windows-1252"><p>café</p>'),
+        (b"<p>caf\xe9</p>", "text/html; charset=no-such-codec", "<p>caf�</p>"),
+    ],
+    ids=["header-utf8", "header-latin1", "meta-charset", "unknown-charset-falls-back"],
+)
+def test_page_text_is_decoded_by_the_charset_the_response_names(body, content_type, expected):
+    assert library.Fetched("u", 200, body, content_type).text == expected
+
+
+def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
+    store = make_store(tmp_path)
+
+    def gone(url: str) -> bytes:
+        raise library.urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    with pytest.raises(library.LibraryError, match="HTTP 404"):
+        library.cmd_page(page_args(store, "https://example.org/gone"), FakeGit(), fetch=gone)
+    assert not (store / "pages" / "example.org--gone").exists()
 
 
 def test_page_refuses_an_existing_entry_and_a_dry_run_fetches_nothing(tmp_path, capsys):

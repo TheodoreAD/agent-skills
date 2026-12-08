@@ -1689,6 +1689,37 @@ def test_a_pdf_is_kept_whole_and_read_by_pypdf_or_else_pdfplumber(tmp_path, caps
     assert not any("pymupdf" in " ".join(a).lower() or "fitz" in " ".join(a) for a in ran)
 
 
+@pytest.mark.parametrize(
+    ("extractor", "program"),
+    [("defuddle", ["npx", "-y", "defuddle@"]), ("trafilatura", ["uv", "run", "--no-project", "--with", "trafilatura"])],
+    ids=["defuddle", "trafilatura"],
+)
+def test_extract_writes_page_md_from_the_saved_html_never_the_url(tmp_path, capsys, extractor, program):
+    store = make_store(tmp_path)
+    url = "https://games.example.org/starfall-drifters-review"
+    ran: list[list[str]] = []
+
+    def runner(argv, cwd=None):
+        args = [str(a) for a in argv]
+        ran.append(args)
+        out = Path(args[args.index("--output") + 1]) if "--output" in args else Path(args[-2])
+        out.write_text("# Starfall Drifters review\n", encoding="utf-8")
+        return library.Ran(tuple(args), 0, "", "")
+
+    args = page_args(store, url, "--extract", extractor)
+    payload = library.cmd_page(args, runner, fetch=FakeWeb({url: REVIEW.encode()}), render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / "games.example.org--starfall-drifters-review"
+
+    assert Path(ran[0][0]).stem == program[0], "npx found by path, as npx.cmd on Windows"
+    assert ran[0][1 : len(program) - 1] == program[1:-1]
+    assert ran[0][len(program) - 1].startswith(program[-1])
+    assert str(entry / "page.html") in ran[0], "the extractor reads the saved copy"
+    assert url not in ran[0][:-1] or extractor == "trafilatura", "defuddle is never handed the URL"
+    assert "page.md" in payload["files"]
+    assert library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))["extracted-by"] == extractor
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

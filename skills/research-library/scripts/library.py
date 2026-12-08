@@ -2240,6 +2240,19 @@ def cmd_page(
             "Report the page as unreadable; do not substitute a search-result summary for it."
         )
     written = write_page(target, copy, runner)
+    if getattr(args, "extract", None) and (target / PAGE_HTML).is_file():
+        problem = extract_markdown(runner, args.extract, target / PAGE_HTML, copy.url or args.url)
+        if problem:
+            attempts.append(f"extract: {problem}")
+        else:
+            written.append(PAGE_MARKDOWN)
+            copy = PageCopy(
+                copy.via,
+                url=copy.url,
+                ref=copy.ref,
+                note=copy.note,
+                extra=(*copy.extra, ("extracted-by", args.extract)),
+            )
     note = "; ".join(n for n in (args.note, copy.note) if n)
     provenance = render_provenance(
         copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=copy.extra
@@ -2310,6 +2323,50 @@ def pdf_text(runner: Runner, path: Path) -> tuple[str, str]:
             return ran.out.strip() + "\n", package
         failures.append(f"{package}: {(ran.err.strip() or 'no text').splitlines()[-1]}")
     return "", "; ".join(failures)
+
+
+PAGE_MARKDOWN = "page.md"
+# A pinned version, so what runs is a release someone chose rather than whatever npm serves today.
+# Read 2026-12-09 from the registry: 0.19.13, MIT.
+DEFUDDLE = "defuddle@0.19.13"
+_TRAFILATURA = (
+    "import sys, pathlib, trafilatura\n"
+    "html = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')\n"
+    "md = trafilatura.extract(html, url=sys.argv[3] or None, output_format='markdown', with_metadata=True,\n"
+    "                         include_links=True, include_images=True, include_tables=True)\n"
+    "pathlib.Path(sys.argv[2]).write_text(md or '', encoding='utf-8')\n"
+)
+EXTRACTORS = ("defuddle", "trafilatura")
+
+
+def extract_markdown(runner: Runner, extractor: str, html: Path, url: str) -> str:
+    """`page.md` from the **saved** `page.html` — never from the URL, so the extractor reads exactly
+    the copy the entry holds and makes no request of its own. Returns why not, or ""."""
+    out = html.with_name(PAGE_MARKDOWN)
+    if extractor == "defuddle":
+        # On Windows npx is `npx.cmd`, which a bare name passed without a shell never finds.
+        argv = [shutil.which("npx") or "npx", "-y", DEFUDDLE, "parse", str(html), "--markdown", "--output", str(out)]
+    else:
+        argv = [
+            "uv",
+            "run",
+            "--no-project",
+            "--with",
+            "trafilatura",
+            "python",
+            "-c",
+            _TRAFILATURA,
+            str(html),
+            str(out),
+            url,
+        ]
+    ran = runner(argv)
+    if ran.code == 127:
+        return f"{extractor} needs {'node (npx)' if extractor == 'defuddle' else 'uv'} on PATH"
+    if not ran.ok or not out.is_file() or not out.read_text(encoding="utf-8", errors="replace").strip():
+        out.unlink(missing_ok=True)
+        return f"{extractor} produced nothing: {(ran.err.strip() or str(ran.code)).splitlines()[-1]}"
+    return ""
 
 
 def write_page(target: Path, copy: PageCopy, runner: Runner | None = None) -> list[str]:
@@ -3309,6 +3366,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rendering.add_argument(
         "--no-render", action="store_true", help="never open a browser, even when the site refuses a direct fetch"
+    )
+    page.add_argument(
+        "--extract",
+        choices=EXTRACTORS,
+        help="also write page.md from the saved page.html: defuddle (npx, pinned) or trafilatura (uv)",
     )
     archiving = page.add_mutually_exclusive_group()
     archiving.add_argument(

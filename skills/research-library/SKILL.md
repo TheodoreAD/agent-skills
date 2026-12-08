@@ -29,7 +29,9 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
   cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's
   Chromium) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome the same
   way, through that script, only when a site refuses a direct fetch. `transcript` runs `uvx yt-dlp`,
-  and `uv run --with youtube-transcript-api` as its fallback.
+  and `uv run --with youtube-transcript-api` as its fallback; `page` on a PDF runs
+  `uv run --with pypdf` (or pdfplumber), and `page --extract` runs a pinned `npx defuddle` or
+  `uv run --with trafilatura` over the saved HTML.
 - **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
   the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
   writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
@@ -124,6 +126,12 @@ failed:
 **When every route fails it exits 1 and says so. Report that page as unreadable; never quietly
 substitute a search engine's summary of it.** Measured 2026-12-09: MobyGames' Cloudflare managed
 challenge did not clear in Chrome, headless or headed, and the page came from a 2022 snapshot.
+
+**`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
+tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never
+the URL, so the entry holds what was extracted from: defuddle through `npx` at a pinned version
+(`DEFUDDLE` in `library.py`), trafilatura through `uv run --with`. A missing tool is a line in the
+output, never a failed entry.
 
 **A PDF URL goes through `page` too.** It keeps the file as `page.pdf`, which an agent reads
 natively, and writes its text to `page.txt` with a `[page N]` line before each page, through

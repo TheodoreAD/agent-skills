@@ -1664,6 +1664,31 @@ def test_transcript_falls_back_to_youtube_transcript_api_and_fails_loudly_withou
         library.cmd_transcript(transcript_args(store, "https://vimeo.com/123"), run)
 
 
+def test_a_pdf_is_kept_whole_and_read_by_pypdf_or_else_pdfplumber(tmp_path, capsys):
+    """Never PyMuPDF (AGPL). The PDF itself stays: an agent reads it natively, and the text is for grep."""
+    store = make_store(tmp_path)
+    url = "https://papers.example.org/salvage.pdf"
+    pdf = b"%PDF-1.7\n...binary..."
+    ran: list[list[str]] = []
+
+    def runner(argv, cwd=None):
+        args = [str(a) for a in argv]
+        ran.append(args)
+        if "pypdf" in args:
+            return library.Ran(tuple(args), 1, "", "pypdf.errors.PdfReadError: EOF marker not found")
+        return library.Ran(tuple(args), 0, "\n[page 1]\nSalvage rights in the belt\n", "")
+
+    payload = library.cmd_page(page_args(store, url), runner, fetch=FakeWeb({url: pdf}), render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / "papers.example.org--salvage.pdf"
+
+    assert payload["via"] == "direct (PDF)"
+    assert (entry / "page.pdf").read_bytes() == pdf
+    assert "[page 1]\nSalvage rights" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert [a[4] for a in ran] == ["pypdf", "pdfplumber"]
+    assert not any("pymupdf" in " ".join(a).lower() or "fitz" in " ".join(a) for a in ran)
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

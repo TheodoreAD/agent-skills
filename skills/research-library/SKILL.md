@@ -125,6 +125,11 @@ failed:
 substitute a search engine's summary of it.** Measured 2026-12-09: MobyGames' Cloudflare managed
 challenge did not clear in Chrome, headless or headed, and the page came from a 2022 snapshot.
 
+**A PDF URL goes through `page` too.** It keeps the file as `page.pdf`, which an agent reads
+natively, and writes its text to `page.txt` with a `[page N]` line before each page, through
+`uv run --with pypdf`, or pdfplumber when pypdf fails. Never PyMuPDF: it is AGPL. Without uv the PDF
+is still kept and the run says the text is missing. Checked live 2026-12-09 on an arXiv PDF.
+
 **A video's words — a talk, a devlog, a postmortem — are `library.py transcript <url>`.** It saves
 the captions the host publishes, never the video: `transcript.vtt` as served, and `page.txt` with a
 header (title, channel, date, duration, whether the captions were written by hand or generated) and

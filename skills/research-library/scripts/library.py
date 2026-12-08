@@ -2239,13 +2239,13 @@ def cmd_page(
             f"{args.url}: nothing saved — every route failed ({'; '.join(attempts)}). "
             "Report the page as unreadable; do not substitute a search-result summary for it."
         )
-    written = write_page(target, copy)
+    written = write_page(target, copy, runner)
     note = "; ".join(n for n in (args.note, copy.note) if n)
     provenance = render_provenance(
         copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=copy.extra
     )
     (target / PROVENANCE).write_text(provenance, encoding="utf-8")
-    text = (target / PAGE_TEXT).read_text(encoding="utf-8")
+    text = (target / PAGE_TEXT).read_text(encoding="utf-8") if (target / PAGE_TEXT).is_file() else ""
     payload |= {
         "provenance": provenance,
         "via": copy.via,
@@ -2277,14 +2277,54 @@ class PageCopy:
     ref: str = ""
     note: str = ""
     extra: tuple[tuple[str, str], ...] = ()
+    pdf: bytes = b""
 
 
 PAGE_WIKI = "page.wiki"
+PAGE_PDF = "page.pdf"
+
+# PDF text through uv, as optional extras: pypdf (BSD-3) first, pdfplumber (MIT) when pypdf raises.
+# Never PyMuPDF, which is AGPL. Each prints `[page N]` before a page's text, so a hit can be found
+# in the PDF again; stdout is UTF-8 whatever the console's code page.
+_PDF_TEXT = {
+    "pypdf": (
+        "import sys\nsys.stdout.reconfigure(encoding='utf-8')\nfrom pypdf import PdfReader\n"
+        "for n, p in enumerate(PdfReader(sys.argv[1]).pages, 1):\n"
+        "    sys.stdout.write(f'\\n[page {n}]\\n' + (p.extract_text() or '') + '\\n')\n"
+    ),
+    "pdfplumber": (
+        "import sys\nsys.stdout.reconfigure(encoding='utf-8')\nimport pdfplumber\n"
+        "with pdfplumber.open(sys.argv[1]) as pdf:\n"
+        "    for n, p in enumerate(pdf.pages, 1):\n"
+        "        sys.stdout.write(f'\\n[page {n}]\\n' + (p.extract_text() or '') + '\\n')\n"
+    ),
+}
 
 
-def write_page(target: Path, copy: PageCopy) -> list[str]:
+def pdf_text(runner: Runner, path: Path) -> tuple[str, str]:
+    """`(text, the library that read it)`, or `("", why not)`."""
+    failures: list[str] = []
+    for package, script in _PDF_TEXT.items():
+        ran = runner(["uv", "run", "--no-project", "--with", package, "python", "-c", script, str(path)])
+        if ran.ok and ran.out.strip():
+            return ran.out.strip() + "\n", package
+        failures.append(f"{package}: {(ran.err.strip() or 'no text').splitlines()[-1]}")
+    return "", "; ".join(failures)
+
+
+def write_page(target: Path, copy: PageCopy, runner: Runner | None = None) -> list[str]:
     target.mkdir(parents=True)
     files: dict[str, str] = {}
+    if copy.pdf:
+        (target / PAGE_PDF).write_bytes(copy.pdf)
+        text, reader = pdf_text(runner or LiveRunner(), target / PAGE_PDF)
+        if text:
+            files[PAGE_TEXT] = text
+        else:
+            print(f"  kept {PAGE_PDF}, but no text came out of it ({reader}); is uv on PATH?", file=sys.stderr)
+        written = [PAGE_PDF]
+    else:
+        written = []
     if copy.html:
         files[PAGE_HTML] = copy.html
         files[PAGE_TEXT] = page_main_text(copy.html)
@@ -2296,7 +2336,7 @@ def write_page(target: Path, copy: PageCopy) -> list[str]:
         files[PAGE_TEXT] = copy.text
     for file, content in files.items():
         (target / file).write_text(content, encoding="utf-8", newline="\n")
-    return list(files)
+    return [*written, *files]
 
 
 def page_copy(
@@ -2347,6 +2387,8 @@ def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[Page
     except OSError as error:
         attempts.append(f"direct: {error}")
         return None, False
+    if got.status < 400 and (got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower()):
+        return PageCopy("direct (PDF)", pdf=got.body), False
     challenge = is_challenge(got.text)
     if got.status < 400 and not challenge:
         return PageCopy("direct", html=got.text), False

@@ -15,6 +15,7 @@ import argparse
 import gzip
 import importlib.util
 import io
+import json
 import sys
 import tarfile
 import urllib.request
@@ -1445,6 +1446,43 @@ def test_a_total_miss_exits_non_zero_and_says_not_to_substitute_a_summary(tmp_pa
     assert "no snapshot" in err
     assert "do not substitute a search-result summary" in err
     assert not (store / "pages" / "example.org--a").exists()
+
+
+def test_page_txt_is_the_article_under_a_header_and_the_whole_page_stays_beside_it(tmp_path, capsys):
+    """A review page's text was mostly furniture (survey 2026-12-09). page.txt keeps the article
+    and what the page says about itself; page-full.txt keeps everything, so no grep loses a hit."""
+    store = make_store(tmp_path)
+    url = "https://games.example.org/starfall-drifters-review"
+    library.cmd_page(page_args(store, url), FakeGit(), fetch=FakeWeb({url: REVIEW.encode()}), render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / "games.example.org--starfall-drifters-review"
+    text = (entry / "page.txt").read_text(encoding="utf-8")
+    full = (entry / "page-full.txt").read_text(encoding="utf-8")
+    header, _, body = text.partition("---\n")
+
+    assert library.parse_provenance(header) == {
+        "title": "Starfall Drifters review | Example Games Press",
+        "canonical": "https://games.example.org/starfall-drifters-review",
+        "site": "Example Games Press",
+        "description": "A salvage roguelike that rewards patience more than reflexes.",
+        "type": "Review",
+        "published": "2026-03-14T09:30:00+00:00",
+        "modified": "2026-03-15T11:00:00+00:00",
+        "author": "Ana Pop",
+    }
+    for kept in ("# Starfall Drifters review", "salvage loop is the game", "[image: A cut-open hull", "better for it"):
+        assert kept in body
+    for dropped in ("Accept all", "Most read", "First!", "Ten more salvage games", "Share on a social site"):
+        assert dropped not in body
+        assert dropped in full, "the whole page is still searchable"
+
+
+def test_main_text_keeps_a_wikis_infobox_and_falls_back_to_the_whole_page():
+    parsed = json.loads((FIXTURES / "mediawiki-parse.json").read_text(encoding="utf-8"))["parse"]["text"]
+    text = library.main_text(parsed)
+    assert "The Long Haul" in text, "a portable infobox is an <aside>, and it is the page's data"
+    teaser = "<main><p>short</p></main><div>" + "the real article text " * 40 + "</div>"
+    assert "the real article text" in library.main_text(teaser), "a small landmark is not the main content"
 
 
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):

@@ -1815,6 +1815,239 @@ def page_text(html: str) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+# --------------------------------------------------------------------------------------------
+# page.txt: the main content, under a header of what the page says about itself
+#
+# Review sites' whole-page text was mostly furniture (survey 2026-12-09: a games-press review kept
+# its menus, a consent banner, "most read" and the comments around a 6,900-character article). The
+# pass below is a stdlib prototype measured against trafilatura, readability-lxml and defuddle on
+# five pages that day: close to them on articles, and it keeps a wiki's infobox where they drop it.
+# The whole page stays beside it as page-full.txt, so nothing a grep could want is lost.
+
+PAGE_FULL_TEXT = "page-full.txt"
+
+# Mozilla Readability's `unlikelyCandidates`, plus the consent and share furniture of 2026; and its
+# `okMaybeItsACandidate`, whose match rescues an element the first one caught.
+_UNLIKELY = re.compile(
+    r"-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|"
+    r"legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|"
+    r"ad-break|agegate|pagination|pager|popup|yom-remote|newsletter|cookie|consent|promo|share",
+    re.IGNORECASE,
+)
+_MAYBE = re.compile(r"and|article|body|column|content|main|mathjax|shadow|infobox", re.IGNORECASE)
+# Furniture that `_MAYBE` must not rescue: `related-articles`, `share-content` and `comments-body`
+# all carry a rescuing word, and all three are exactly what a reader of the article does not want.
+_ALWAYS_FURNITURE = re.compile(
+    r"related|share|comment|cookie|consent|newsletter|promo|social|sponsor|sidebar|breadcrumbs", re.IGNORECASE
+)
+_LANDMARK_CLASSES = re.compile(r"(^|\s)(mw-parser-output|entry-content|article-body|post-content)(\s|$)")
+_LANDMARK_IDS = frozenset({"content", "main-content", "mw-content-text", "article-body"})
+_VOID = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+)
+_NEVER_FURNITURE = frozenset({"html", "body", "article", "main", "h1", "h2", "h3", "h4", "h5", "h6"})
+# The largest landmark is the main content only if it holds this share of the page's text; less, and
+# it is more likely a teaser block than the article, so the whole page is kept.
+MAIN_SHARE = 0.3
+
+
+class _MainText(_PageText):
+    """`_PageText` that also drops furniture by class and id, and mirrors the text inside each
+    outermost landmark (`<article>`, `<main>`, `role=main`, a wiki's parser output) into a region."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[tuple[str, int | None]] = []
+        self.regions: list[list[str]] = []
+        self.active: list[int] = []
+
+    @staticmethod
+    def _furniture(tag: str, attributes: dict[str, str | None]) -> bool:
+        if tag in _NEVER_FURNITURE:
+            return False
+        label = f"{attributes.get('class') or ''} {attributes.get('id') or ''}".strip()
+        if "infobox" in label.lower():
+            return False  # a wiki's infobox is an <aside> and holds the page's data
+        if tag == "aside" or _ALWAYS_FURNITURE.search(label):
+            return True
+        return bool(label) and bool(_UNLIKELY.search(label)) and not _MAYBE.search(label)
+
+    @staticmethod
+    def _landmark(tag: str, attributes: dict[str, str | None]) -> bool:
+        return (
+            tag in {"article", "main"}
+            or attributes.get("role") == "main"
+            or bool(_LANDMARK_CLASSES.search(attributes.get("class") or ""))
+            or (attributes.get("id") or "") in _LANDMARK_IDS
+        )
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if not self.skip_depth and tag not in _VOID:
+            if self._furniture(tag, attributes):
+                self.skip_tag, self.skip_depth = tag, 1
+                return
+            mark = None
+            if not self.active and self._landmark(tag, attributes):
+                mark = len(self.regions)
+                self.regions.append([])
+                self.active.append(mark)
+            self.stack.append((tag, mark))
+        before = len(self.out)
+        super().handle_starttag(tag, attrs)
+        self._mirror(before)
+
+    def handle_endtag(self, tag: str) -> None:
+        skipping = self.skip_depth
+        before = len(self.out)
+        super().handle_endtag(tag)
+        self._mirror(before)
+        if skipping:
+            return
+        for index in range(len(self.stack) - 1, -1, -1):  # tolerate unclosed children
+            if self.stack[index][0] == tag:
+                for _, mark in self.stack[index:]:
+                    if mark is not None and mark in self.active:
+                        self.active.remove(mark)
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        before = len(self.out)
+        super().handle_data(data)
+        self._mirror(before)
+
+    def _mirror(self, before: int) -> None:
+        for mark in self.active:
+            self.regions[mark].extend(self.out[before:])
+
+
+def _tidy(parts: Sequence[str]) -> str:
+    lines: list[str] = []
+    for line in "".join(parts).splitlines():
+        stripped = " ".join(line.split())
+        if stripped or (lines and lines[-1]):
+            lines.append(stripped)
+    return "\n".join(lines).strip() + "\n"
+
+
+def main_text(html: str) -> str:
+    """The page's main content as text: furniture dropped, then the largest landmark if it holds at
+    least `MAIN_SHARE` of what is left, else all of it."""
+    parser = _MainText()
+    parser.feed(html)
+    parser.close()
+    whole = _tidy(parser.out)
+    if parser.regions:
+        best = max((_tidy(region) for region in parser.regions), key=len)
+        if len(best) >= MAIN_SHARE * len(whole):
+            return best
+    return whole
+
+
+class _PageMeta(HTMLParser):
+    """What a page says about itself in `<head>`: title, canonical link, `<meta>` and JSON-LD."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title: str = ""
+        self.meta: dict[str, str] = {}
+        self.canonical: str = ""
+        self.ld: list[str] = []
+        self._in: str = ""
+        self._buffer: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = {k: v or "" for k, v in attrs}
+        if tag == "title" and not self.title:
+            self._in, self._buffer = "title", []
+        elif tag == "script" and attributes.get("type", "").lower() == "application/ld+json":
+            self._in, self._buffer = "ld", []
+        elif tag == "meta":
+            key = (attributes.get("property") or attributes.get("name") or "").lower()
+            if key and attributes.get("content") and key not in self.meta:
+                self.meta[key] = attributes["content"]
+        elif tag == "link" and "canonical" in attributes.get("rel", "").lower().split() and not self.canonical:
+            self.canonical = attributes.get("href", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._in == "title" and tag == "title":
+            self.title = " ".join("".join(self._buffer).split())
+            self._in = ""
+        elif self._in == "ld" and tag == "script":
+            self.ld.append("".join(self._buffer))
+            self._in = ""
+
+    def handle_data(self, data: str) -> None:
+        if self._in:
+            self._buffer.append(data)
+
+
+def _ld_nodes(value: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(value, list):
+        for item in value:
+            yield from _ld_nodes(item)
+    elif isinstance(value, dict):
+        yield value
+        yield from _ld_nodes(value.get("@graph", []))
+
+
+def _ld_names(value: Any) -> str:
+    items = value if isinstance(value, list) else [value]
+    names = [str(i.get("name", "")) if isinstance(i, dict) else str(i) for i in items]
+    return ", ".join(n for n in names if n)
+
+
+# JSON-LD types that describe a page's content, rather than the site or a breadcrumb trail.
+_LD_CONTENT_TYPES = re.compile(r"Article|Review|Posting|Report|Page|CreativeWork|Recipe|Event|Product|VideoObject")
+
+
+def page_meta(html: str) -> list[tuple[str, str]]:
+    """The header `page.txt` starts with, in a fixed order, omitting what the page does not say."""
+    parser = _PageMeta()
+    try:
+        parser.feed(html)
+        parser.close()
+    except AssertionError:  # pragma: no cover — HTMLParser on badly broken markup
+        pass
+    meta = parser.meta
+    ld: dict[str, str] = {}
+    for block in parser.ld:
+        try:
+            nodes = list(_ld_nodes(json.loads(block)))
+        except ValueError:
+            continue
+        for node in nodes:
+            kind = node.get("@type")
+            kinds = kind if isinstance(kind, list) else [kind]
+            if not any(isinstance(k, str) and _LD_CONTENT_TYPES.search(k) for k in kinds):
+                continue
+            ld.setdefault("type", ", ".join(str(k) for k in kinds))
+            for source, key in (("datePublished", "published"), ("dateModified", "modified")):
+                if node.get(source):
+                    ld.setdefault(key, str(node[source]))
+            if node.get("author"):
+                ld.setdefault("author", _ld_names(node["author"]))
+    fields = [
+        ("title", parser.title or meta.get("og:title", "")),
+        ("canonical", parser.canonical or meta.get("og:url", "")),
+        ("site", meta.get("og:site_name", "")),
+        ("description", meta.get("description") or meta.get("og:description", "")),
+        ("type", ld.get("type", "") or meta.get("og:type", "")),
+        ("published", meta.get("article:published_time") or ld.get("published", "")),
+        ("modified", meta.get("article:modified_time") or ld.get("modified", "")),
+        ("author", meta.get("author") or meta.get("article:author") or ld.get("author", "")),
+    ]
+    return [(key, " ".join(value.split())) for key, value in fields if value and value.strip()]
+
+
+def page_main_text(html: str) -> str:
+    """`page.txt`: the metadata header, a `---` line, then the main content."""
+    header = "".join(f"{key}: {value}\n" for key, value in page_meta(html))
+    body = main_text(html)
+    return f"{header}---\n\n{body}" if header else body
+
+
 def is_raw_wiki(url: str) -> bool:
     """MediaWiki's `action=raw` returns the page's own wikitext, which is cleaner to search than any
     text scraped from the rendered page, so it is kept as it comes rather than parsed as HTML."""
@@ -1943,7 +2176,8 @@ def write_page(target: Path, copy: PageCopy) -> list[str]:
     files: dict[str, str] = {}
     if copy.html:
         files[PAGE_HTML] = copy.html
-        files[PAGE_TEXT] = page_text(copy.html)
+        files[PAGE_TEXT] = page_main_text(copy.html)
+        files[PAGE_FULL_TEXT] = page_text(copy.html)
     if copy.wikitext:
         files[PAGE_WIKI] = copy.wikitext
         files.setdefault(PAGE_TEXT, copy.wikitext)

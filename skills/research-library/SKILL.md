@@ -1,7 +1,7 @@
 ---
 name: research-library
 description: "Use when working with, adding to, or updating the shared cross-project research library at $RESEARCH_HOME (vendor repo clones, reference PDFs/epubs, mirrored docs pages) — before fetching the same material from the web, when cloning a reference repo for a project, or when asked to update/refresh the library. Also owns judging a named package or tool before depending on or installing it — from PyPI, npm, crates.io or apt, or shipped only as GitHub release binaries: whether it is still maintained, who actually commits to it, how often it releases on its stable line, what a release really ships and costs (wheel or sdist, npm platform packages and install scripts, prebuilt binaries), whether its Python, node or glibc floor fits this machine, how far an apt package lags upstream, whether it ships types, how much test suite backs it, whether a version cap will hold you back — read from the registry, the GitHub API and the project's own source rather than from a search summary."
-compatibility: Python 3.11+ (stdlib; Playwright for browser_download.py), git, network - clones, mirrors or downloads the URLs you give; package health from PyPI, npm, crates.io, Debian madison and Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. Text-only clones need a git with `clone --filter=blob:none --sparse` and `sparse-checkout set --no-cone`, measured on git 2.43; `--all-files` needs neither. A library directory ($RESEARCH_HOME, default ~/research) that you create.
+compatibility: Python 3.11+ stdlib; optional extras run through uv or npx (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, npm, crates.io, Debian madison and Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research) that you create.
 ---
 
 # Research library
@@ -27,25 +27,28 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
   `package_health.py` also runs `node --version` when node is on `PATH`, to compare a floor, and for
   its `apt` source `apt-cache policy` and `apt-cache show`, which only read this machine's apt
   cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's
-  Chromium) with a fresh profile: no cookies, no logins.
+  Chromium) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome the same
+  way, through that script, only when a site refuses a direct fetch.
 - **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
   the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
   writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
   `unpack` and `svn` write a new entry under `docs/` and its provenance file, `page` writes one
-  under `pages/` (`page.html`, `page.txt`, `SOURCE.md`), and `asset` writes one under `assets/`
-  (from URLs or from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest`
-  writes those for existing asset entries, and `browser_download.py` saves into `.downloads/` in the
-  store, or `--out`, with an `.origin.json` per file and a page snapshot. `name`, `check` and `size`
-  write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project
-  repo, and nothing outside the store is ever touched.
+  under `pages/` (`page.html`, `page.txt`, `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`),
+  and `asset` writes one under `assets/` (from URLs or from files already downloaded) with its
+  `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
+  `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
+  per file and a page snapshot. `name`, `check` and `size` write nothing, and `--dry-run` prints
+  what would run. Never a symlink or a copy into a project repo, and nothing outside the store is
+  ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
-  URL you give, for `asset` the file URLs you give, and for `browser_download.py` the page you give
-  and whatever that page loads, over HTTPS; PyPI, the npm registry, crates.io, Debian's madison API
-  (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`,
-  and GitHub for the pre-clone size question, GitHub through your own `gh` login. Only public
-  read-only endpoints; nothing is uploaded.
+  URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
+  archive.org), for `asset` the file URLs you give, and for `browser_download.py` or a rendered
+  `page` the page you give and whatever that page loads, over HTTPS; PyPI, the npm registry,
+  crates.io, Debian's madison API (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and
+  GitHub for `package_health.py`, and GitHub for the pre-clone size question, GitHub through your
+  own `gh` login. Only public read-only endpoints; nothing is uploaded.
 
 ## Before fetching anything from the web
 
@@ -79,7 +82,7 @@ without saying so), and a store nothing version-controls has nothing else that w
 python3 $S/scripts/library.py name <url>            # the entry name, from any spelling of a remote
 python3 $S/scripts/library.py add <url>             # clone, canonical name, SOURCE.md written
 python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
-python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md
+python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
 python3 $S/scripts/library.py check                 # every entry against these conventions
 ```
 
@@ -89,13 +92,35 @@ actually got, and it clones **text-only** unless told otherwise — see below fo
 and why it costs a search nothing.
 
 **One web page — an article, a devlog post, a wiki page — is `library.py page <url>`**, never a
-hand-written fetcher. It writes `pages/<host>--<slug>/` with the HTML as served, its readable text
-as `page.txt` (navigation, scripts and footers dropped, headings as `#`, image alt text kept), and
-the `site-mirror` provenance, all in one step. A MediaWiki URL ending `action=raw` is kept as its
-own wikitext, which reads cleaner than anything scraped from the rendered page. Make one call per
-page, so every entry's `url` stays true. It sends this library's own User-Agent; a site that refuses
-an automated client is one for `browser_download.py`, never one to impersonate a browser at. Added
+hand-written fetcher. It writes `pages/<host>--<slug>/` and the `site-mirror` provenance in one
+step: `page.html` as read, `page.txt` (a header of what the page says about itself — title,
+canonical URL, site, description, type, dates, author — then the main content, with menus, consent
+banners, sidebars, related links and comments dropped) and `page-full.txt`, the whole page's text,
+for a grep that must miss nothing. Make one call per page, so every entry's `url` stays true. Added
 2026-11-29, after a research subagent wrote its own fetcher to save eleven pages.
+
+It tries four routes in order and stops at the first that works, printing why each earlier one
+failed:
+
+1. **A wiki's own API.** A `/wiki/<Title>` or `index.php?title=` URL on a MediaWiki site (Fandom,
+   wiki.gg, Wikipedia, UESP and PCGamingWiki known; any other confirmed by one siteinfo request) is
+   read through `api.php?action=parse`, which adds `page.wiki` (the wikitext) and records `title:`
+   and `revision:`. Fandom answered the HTML with a 403 challenge and the API with a 200 on
+   2026-12-09. A URL ending `action=raw` is kept as its own wikitext, as served.
+2. **Direct**, with this library's own honest User-Agent.
+3. **Chrome, through Playwright**, only when the site refused (401, 403, 429, 503, or a bot-check
+   page). It runs the page's own scripts and waits up to 30 s for a challenge to clear by itself,
+   and nothing more: no stealth, no altered fingerprint or User-Agent, nothing clicked or solved.
+   Needs `uv run --with playwright python $S/scripts/library.py page <url>`; without Playwright the
+   run says so and moves on. `--headed` for a site refusing headless browsers, `--channel msedge`
+   without Chrome.
+4. **The Wayback Machine's newest snapshot.** Recorded as what it is — `url:` the snapshot, `ref:`
+   its timestamp, `original-url:`, `captured:` and a note — so it is never read as today's page.
+
+`--render` and `--archive` go straight to route 3 or 4; `--no-render` and `--no-archive` skip them.
+**When every route fails it exits 1 and says so. Report that page as unreadable; never quietly
+substitute a search engine's summary of it.** Measured 2026-12-09: MobyGames' Cloudflare managed
+challenge did not clear in Chrome, headless or headed, and the page came from a 2022 snapshot.
 
 For any other entry that is not a git clone — a downloaded PDF, a mirrored docs site — fetch it
 however the material requires, then
@@ -270,10 +295,10 @@ python3 $S/scripts/library.py add <repo url> --all-files --license CC0          
   `downloads` field, and marks the rest unrecorded; a page captured later is dated in its name so it
   is never mistaken for the page at download time. Asked for 2026-11-28: "a clear record of origin
   for everything, in case we need to trace what we used".
-- **When a page has no direct link, click through it with a browser.** Kenney's "Continue without
-  donating" and itch.io's "No thanks, just take me to the downloads" build the link with JavaScript
-  or sign it to expire within a minute, so there is no URL to pass. `browser_download.py` opens the
-  page in a headless Edge, Chrome or Playwright Chromium, clicks through and saves the files into
+- **When a page has no direct link, click through it with a browser.** Kenney's donation panel and
+  itch.io's "No thanks, just take me to the downloads" build the link with JavaScript or sign it to
+  expire within a minute, so there is no URL to pass. `browser_download.py` opens the page in a
+  headless Edge, Chrome or Playwright Chromium, clicks through and saves the files into
   `$RESEARCH_HOME/.downloads/<host>--<slug>/` (a staging folder `check` never reads, safe to delete
   once stored); `asset` then takes those files like URLs, with `--page` required:
 
@@ -285,11 +310,14 @@ python3 $S/scripts/library.py add <repo url> --all-files --license CC0          
   ```
 
   Kenney and itch.io need no `--click`; any other site takes one `--click` per button, in order
-  (Playwright selectors). It needs Playwright, the one third-party dependency in this skill, loaded
-  only when a page opens, so `--help` and `--dry-run` work without it. **Free downloads only**: it
-  never logs in, fills a form, pays or gets past a CAPTCHA, and a page wanting any of those gives no
-  download, so it prints the page's download-looking links and exits 1. Seen 2026-11-27: six Kenney
-  packs and an itch.io tileset, none of which had a URL to fetch.
+  (Playwright selectors). Kenney's page changed by 2026-12-09: the download is now the
+  `a[href='#inline-download']` link, then `#donate-text`, which the preset clicks. When a preset
+  stops working, pass the steps yourself and update `PRESETS`. It needs Playwright, the one
+  third-party dependency in this skill, loaded only when a page opens, so `--help` and `--dry-run`
+  work without it. **Free downloads only**: it never logs in, fills a form, pays or gets past a
+  CAPTCHA, and a page wanting any of those gives no download, so it prints the page's
+  download-looking links and exits 1. Seen 2026-11-27: six Kenney packs and an itch.io tileset, none
+  of which had a URL to fetch.
 - First used 2026-11-27 for a 1-bit 16x24 roguelike tileset from OpenGameArt (six PNG sheets), for a
   game weighing Caves of Qud-style tiles.
 

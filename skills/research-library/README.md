@@ -28,8 +28,11 @@ Cursor, Copilot, Gemini CLI and others.
   archives inside it; another mirrors a Subversion tree over its web view, with no svn client and
   resuming after a dropped connection.
 - One command to keep a web page, such as an article, a devlog post or a wiki page. It saves the
-  HTML and a readable text copy without the navigation, and writes the provenance file. A MediaWiki
-  `action=raw` URL is kept as its own wikitext.
+  HTML, the article's text under a header of its title, author and dates, the whole page's text
+  beside it, and the provenance file. A wiki page comes through the wiki's own API, with its
+  wikitext and revision. A site that refuses the tool is read in your installed Chrome, running the
+  page's own scripts and nothing more, or else from the Wayback Machine, recorded as a dated
+  snapshot. When nothing works it fails loudly rather than guessing.
 - Assets kept whole when the images are the point: tilesets, sprite sheets, sample art. One command
   downloads them, unpacks any archive with every file kept, and records the page and the licence.
   Where a site only offers a button (Kenney, itch.io), an optional browser script clicks through the

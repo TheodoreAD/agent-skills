@@ -28,18 +28,20 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
   its `apt` source `apt-cache policy` and `apt-cache show`, which only read this machine's apt
   cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's
   Chromium) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome the same
-  way, through that script, only when a site refuses a direct fetch.
+  way, through that script, only when a site refuses a direct fetch. `transcript` runs `uvx yt-dlp`,
+  and `uv run --with youtube-transcript-api` as its fallback.
 - **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
   the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
   writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
   `unpack` and `svn` write a new entry under `docs/` and its provenance file, `page` writes one
   under `pages/` (`page.html`, `page.txt`, `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`),
-  and `asset` writes one under `assets/` (from URLs or from files already downloaded) with its
-  `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
-  `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
-  per file and a page snapshot. `name`, `check` and `size` write nothing, and `--dry-run` prints
-  what would run. Never a symlink or a copy into a project repo, and nothing outside the store is
-  ever touched.
+  `transcript` one under `pages/` (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch
+  files in a temporary directory it deletes), and `asset` writes one under `assets/` (from URLs or
+  from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for
+  existing asset entries, and `browser_download.py` saves into `.downloads/` in the store, or
+  `--out`, with an `.origin.json` per file and a page snapshot. `name`, `check` and `size` write
+  nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and
+  nothing outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
@@ -83,6 +85,7 @@ python3 $S/scripts/library.py name <url>            # the entry name, from any s
 python3 $S/scripts/library.py add <url>             # clone, canonical name, SOURCE.md written
 python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
 python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
+python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
 python3 $S/scripts/library.py check                 # every entry against these conventions
 ```
 
@@ -121,6 +124,15 @@ failed:
 **When every route fails it exits 1 and says so. Report that page as unreadable; never quietly
 substitute a search engine's summary of it.** Measured 2026-12-09: MobyGames' Cloudflare managed
 challenge did not clear in Chrome, headless or headed, and the page came from a 2022 snapshot.
+
+**A video's words — a talk, a devlog, a postmortem — are `library.py transcript <url>`.** It saves
+the captions the host publishes, never the video: `transcript.vtt` as served, and `page.txt` with a
+header (title, channel, date, duration, whether the captions were written by hand or generated) and
+the text with rolling auto-captions folded back into lines and a `[mm:ss]` mark each minute. It runs
+`uvx yt-dlp --skip-download` (YouTube and every site yt-dlp supports, asking as itself, no
+impersonation), then youtube-transcript-api through `uv run --with` for YouTube when yt-dlp is
+refused. Needs uv; exits 1 naming both failures when neither works. Checked live 2026-12-09 on a
+2012 GDC-style talk: the hand-written English track, chosen over the automatic and translated ones.
 
 For any other entry that is not a git clone — a downloaded PDF, a mirrored docs site — fetch it
 however the material requires, then

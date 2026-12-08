@@ -1559,6 +1559,111 @@ def test_main_text_keeps_a_wikis_infobox_and_falls_back_to_the_whole_page():
     assert "the real article text" in library.main_text(teaser), "a small landmark is not the main content"
 
 
+ROLLING_VTT = """WEBVTT
+Kind: captions
+Language: en
+
+00:00:01.000 --> 00:00:03.000 align:start position:0%
+so<00:00:01.500><c> we're</c><c> gonna</c>
+
+00:00:03.000 --> 00:00:03.010
+so we're gonna
+
+00:00:03.010 --> 00:00:05.000
+so we're gonna
+talk about juice &amp; feel
+
+00:01:05.000 --> 00:01:07.000
+much later
+"""
+
+
+def test_vtt_text_folds_rolling_auto_captions_back_into_lines_with_minute_marks():
+    text = library.vtt_text(ROLLING_VTT)
+    assert text.count("so we're gonna") == 1
+    assert "talk about juice & feel" in text
+    assert "[00:01]" in text
+    assert "[01:05]" in text
+    assert "-->" not in text
+    assert "Kind:" not in text
+
+
+def ytdlp_runner(tracks: dict[str, str], manual: tuple[str, ...] = (), fails: bool = False):
+    calls: list[list[str]] = []
+
+    def run(argv, cwd=None):
+        args = [str(a) for a in argv]
+        calls.append(args)
+        if args[:2] == ["uvx", "yt-dlp"]:
+            if fails:
+                return library.Ran(tuple(args), 1, "", "ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+            out = Path(args[args.index("-o") + 1]).parent
+            info: dict[str, object] = {"id": "abc", "title": "A talk", "channel": "Someone", "upload_date": "20120524"}
+            info["subtitles"] = {lang: [] for lang in manual}
+            (out / "abc.info.json").write_text(json.dumps(info), encoding="utf-8")
+            for language, body in tracks.items():
+                (out / f"abc.{language}.vtt").write_text(body, encoding="utf-8")
+            return library.Ran(tuple(args), 0, "", "")
+        if args[:2] == ["uv", "run"]:
+            return library.Ran(tuple(args), 0, json.dumps([{"start": 1.0, "text": "from the api"}]), "")
+        raise AssertionError(args)
+
+    return run, calls
+
+
+def transcript_args(store: Path, url: str = "https://www.youtube.com/watch?v=abc"):
+    return library.build_parser().parse_args(["transcript", url, "--root", str(store)])
+
+
+@pytest.mark.parametrize(
+    ("tracks", "manual", "expected", "kind"),
+    [
+        (
+            {"en": "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nwritten\n", "en-orig": ROLLING_VTT},
+            ("en",),
+            "written",
+            "manual",
+        ),
+        (
+            {"en-en": "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\ntranslated\n", "en-orig": ROLLING_VTT},
+            (),
+            "juice",
+            "automatic",
+        ),
+    ],
+    ids=["manual-beats-auto", "orig-beats-translated"],
+)
+def test_transcript_keeps_the_best_track_with_a_header_and_says_which_kind(
+    tmp_path, capsys, tracks, manual, expected, kind
+):
+    store = make_store(tmp_path)
+    run, calls = ytdlp_runner(tracks, manual)
+    payload = library.cmd_transcript(transcript_args(store), run)
+    capsys.readouterr()
+    entry = store / "pages" / "youtube.com--abc"
+    text = (entry / "page.txt").read_text(encoding="utf-8")
+
+    assert "--skip-download" in calls[0]
+    assert not any("impersonate" in a for a in calls[0]), "yt-dlp asks as itself"
+    assert payload["captions"] == kind
+    assert expected in text
+    assert text.startswith("title: A talk\nchannel: Someone\npublished: 20120524\n")
+    assert (entry / "transcript.vtt").is_file()
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+def test_transcript_falls_back_to_youtube_transcript_api_and_fails_loudly_without_one(tmp_path, capsys):
+    store = make_store(tmp_path)
+    run, _ = ytdlp_runner({}, fails=True)
+    payload = library.cmd_transcript(transcript_args(store), run)
+    capsys.readouterr()
+    assert payload["via"] == "youtube-transcript-api"
+    assert "from the api" in (store / "pages" / "youtube.com--abc" / "page.txt").read_text(encoding="utf-8")
+
+    with pytest.raises(library.LibraryError, match="no transcript"):
+        library.cmd_transcript(transcript_args(store, "https://vimeo.com/123"), run)
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

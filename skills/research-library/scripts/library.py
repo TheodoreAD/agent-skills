@@ -66,6 +66,7 @@ import signal
 import stat
 import subprocess
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -76,6 +77,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape as html_escape
+from html import unescape as html_unescape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -2607,6 +2609,200 @@ def wiki_copy(fetch: PageFetcher, api: str, guess: WikiGuess, attempts: list[str
 
 
 # --------------------------------------------------------------------------------------------
+# transcript: what a video says, as text
+#
+# A talk, a devlog video or a GDC postmortem is research material whose words are its whole value,
+# and the captions are text the host already publishes. yt-dlp fetches them without the video
+# (`--skip-download`), from YouTube and the other sites it supports; youtube-transcript-api is the
+# fallback for YouTube alone. Both run through uv as optional extras, never imported here, and
+# yt-dlp is given no `--impersonate` target: it asks as itself.
+
+TRANSCRIPT_VTT = "transcript.vtt"
+YTDLP = ("uvx", "yt-dlp")
+_VTT_TIME = re.compile(r"^(\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->")
+_VTT_TAG = re.compile(r"<[^>]+>")
+
+
+def vtt_text(vtt: str, every: int = 60) -> str:
+    """Caption text with a `[mm:ss]` mark about every `every` seconds. Auto-captions roll: each cue
+    repeats the previous line before adding a word or two, so a line equal to the last one kept is
+    dropped, which is what turns a rolling transcript back into prose."""
+    lines: list[str] = []
+    last = ""
+    next_mark = 0
+    for raw in vtt.splitlines():
+        line = raw.strip()
+        if _VTT_TIME.match(line):
+            start = line.split("-->")[0].strip().replace(",", ".")
+            parts = [float(p) for p in start.split(":")]
+            seconds = int(parts[-1] + 60 * parts[-2] + (3600 * parts[-3] if len(parts) > 2 else 0))
+            if seconds >= next_mark:
+                lines.append(f"\n[{seconds // 60:02d}:{seconds % 60:02d}]")
+                next_mark = seconds + every
+            continue
+        if not line or line == "WEBVTT" or line.startswith(("Kind:", "Language:", "NOTE", "STYLE")) or line.isdigit():
+            continue
+        text = " ".join(html_unescape(_VTT_TAG.sub("", line)).split())
+        if text and text != last:
+            lines.append(text)
+            last = text
+    return "\n".join(lines).strip() + "\n"
+
+
+def _youtube_id(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host.endswith("youtu.be"):
+        return parts.path.strip("/").split("/")[0]
+    if "youtube" in host:
+        found = urllib.parse.parse_qs(parts.query).get("v", [""])[0]
+        if found:
+            return found
+        segments = [s for s in parts.path.split("/") if s]
+        if len(segments) >= 2 and segments[0] in {"shorts", "live", "embed"}:
+            return segments[1]
+    return ""
+
+
+# The fallback, run as `uv run --with youtube-transcript-api python -c` so nothing is imported here.
+_TRANSCRIPT_API = (
+    "import json, sys\n"
+    "from youtube_transcript_api import YouTubeTranscriptApi\n"
+    "got = YouTubeTranscriptApi().fetch(sys.argv[1], languages=[sys.argv[2], 'en'])\n"
+    "print(json.dumps([{'start': s.start, 'text': s.text} for s in got]))\n"
+)
+
+
+def _ytdlp(runner: Runner, url: str, langs: str, work: Path) -> tuple[str, dict[str, Any], str]:
+    """`(vtt, info, kind)` from yt-dlp, or a LibraryError saying what it said."""
+    argv = [
+        *YTDLP,
+        "--skip-download",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        langs,
+        "--sub-format",
+        "vtt",
+        "--write-info-json",
+        "--no-playlist",
+        "-o",
+        str(work / "%(id)s.%(ext)s"),
+        url,
+    ]
+    ran = runner(argv)
+    if ran.code == 127:
+        raise LibraryError("yt-dlp runs through `uvx`, and uv is not on PATH — install uv (https://docs.astral.sh/uv/)")
+    if not ran.ok:
+        raise LibraryError(f"yt-dlp: {(ran.err.strip() or ran.out.strip()).splitlines()[-1:] or ran.code}")
+    infos = sorted(work.glob("*.info.json"))
+    info: dict[str, Any] = json.loads(infos[0].read_text(encoding="utf-8")) if infos else {}
+    subtitles = sorted(work.glob("*.vtt"))
+    if not subtitles:
+        raise LibraryError("yt-dlp found no captions in the languages asked for")
+    # Several tracks can arrive (`en`, `en-orig`, `en-en`...). A track the uploader wrote beats any
+    # automatic one, and among automatic ones `-orig` is the speech recognised as spoken rather than
+    # machine-translated into the same language. The info JSON says which were written by hand.
+    manual = set(info.get("subtitles") or {})
+
+    def language(path: Path) -> str:
+        return path.suffixes[-2].lstrip(".") if len(path.suffixes) >= 2 else ""
+
+    chosen = min(subtitles, key=lambda p: (language(p) not in manual, not language(p).endswith("-orig"), p.name))
+    kind = "manual" if language(chosen) in manual else "automatic"
+    return chosen.read_text(encoding="utf-8", errors="replace"), info, kind
+
+
+def _transcript_api(runner: Runner, video: str, language: str) -> str:
+    ran = runner(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            "--with",
+            "youtube-transcript-api",
+            "python",
+            "-c",
+            _TRANSCRIPT_API,
+            video,
+            language,
+        ]
+    )
+    if not ran.ok:
+        raise LibraryError(f"youtube-transcript-api: {(ran.err.strip() or str(ran.code)).splitlines()[-1]}")
+    lines: list[str] = []
+    for cue in json.loads(ran.out or "[]"):
+        start = int(float(cue.get("start", 0)))
+        stamp = f"{start // 3600:02d}:{start // 60 % 60:02d}:{start % 60:02d}"
+        lines.append(f"{stamp}.000 --> {stamp}.900")
+        lines.append(str(cue.get("text", "")))
+        lines.append("")
+    return "WEBVTT\n\n" + "\n".join(lines)
+
+
+def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """A video's captions into `pages/<host>--<video id>/`: `transcript.vtt` as published,
+    `page.txt` as readable text under a header, and the provenance."""
+    root = store_root(args.root)
+    video = _youtube_id(args.url)
+    host = (urllib.parse.urlsplit(args.url).hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    name = args.name or (f"{'youtube.com' if video else host}--{video}" if video else page_entry_name(args.url))
+    target = root / "pages" / name
+    if target.exists():
+        raise LibraryError(f"{target} already exists — delete it to fetch the transcript again")
+    payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target)}
+    if args.dry_run:
+        if not args.json:
+            print(f"would save the captions of {args.url} into {target}")
+        return payload | {"dry_run": True}
+
+    attempts: list[str] = []
+    info: dict[str, Any] = {}
+    vtt, kind, via = "", "", ""
+    work = Path(tempfile.mkdtemp(prefix="research-transcript-"))
+    try:
+        vtt, info, kind = _ytdlp(runner, args.url, args.lang, work)
+        via = "yt-dlp"
+    except LibraryError as error:
+        attempts.append(str(error))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not vtt and video:
+        try:
+            vtt, kind, via = (
+                _transcript_api(runner, video, args.lang.split(".")[0].split("-")[0] or "en"),
+                "as listed",
+                "youtube-transcript-api",
+            )
+        except (LibraryError, ValueError) as error:
+            attempts.append(str(error))
+    if not vtt:
+        raise LibraryError(f"{args.url}: no transcript — {'; '.join(attempts)}")
+
+    header = [
+        ("title", str(info.get("title", ""))),
+        ("channel", str(info.get("channel") or info.get("uploader") or "")),
+        ("published", str(info.get("upload_date", ""))),
+        ("duration", str(info.get("duration_string", ""))),
+        ("url", str(info.get("webpage_url") or args.url)),
+        ("captions", kind),
+    ]
+    text = "".join(f"{k}: {v}\n" for k, v in header if v) + "---\n" + vtt_text(vtt)
+    target.mkdir(parents=True)
+    (target / TRANSCRIPT_VTT).write_text(vtt, encoding="utf-8", newline="\n")
+    (target / PAGE_TEXT).write_text(text, encoding="utf-8", newline="\n")
+    extra = (("via", via), ("captions", kind), ("title", str(info.get("title", ""))))
+    provenance = render_provenance(args.url, "site-mirror", today(), today(), args.note or "", extra=extra)
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    payload |= {"via": via, "captions": kind, "attempts": attempts, "provenance": provenance}
+    if not args.json:
+        print(f"saved the {kind} captions of {args.url} into {target} via {via}")
+        for line in attempts:
+            print(f"  tried {line}")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
 # assets: files kept for their bytes
 #
 # Everything above keeps what a search reads. Art research is the case where the bytes are the point
@@ -3084,6 +3280,15 @@ def build_parser() -> argparse.ArgumentParser:
     page.add_argument("--note")
     page.add_argument("--dry-run", action="store_true", help="name the entry and print its provenance, fetch nothing")
 
+    transcript = subparsers.add_parser(
+        "transcript", parents=[common], help="a video's captions into pages/: transcript.vtt, page.txt, SOURCE.md"
+    )
+    transcript.add_argument("url", help="a YouTube URL, or any page yt-dlp supports")
+    transcript.add_argument("--lang", default="en.*", help="yt-dlp --sub-langs (default: en.*)")
+    transcript.add_argument("--name", help="the entry under pages/ (default: youtube.com--<video id>)")
+    transcript.add_argument("--note")
+    transcript.add_argument("--dry-run", action="store_true")
+
     asset = subparsers.add_parser(
         "asset", parents=[common], help="download files kept for their bytes (art, tilesets) into assets/, every file"
     )
@@ -3134,6 +3339,7 @@ COMMANDS = {
     "unpack": cmd_unpack,
     "svn": cmd_svn,
     "page": cmd_page,
+    "transcript": cmd_transcript,
     "asset": cmd_asset,
     "manifest": cmd_manifest,
 }

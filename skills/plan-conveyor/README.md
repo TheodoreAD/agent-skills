@@ -131,12 +131,15 @@ It writes plan files in your repo's `plans/` and in its own stores (`~/plans` by
 commits through its own `commit` command, which takes only the plan files it names, so another
 session's staged work never rides along. It uses no network unless you set `sync` to `manual` or
 `auto`, and then only the git remote your store is joined to. It adds that remote only through
-`join`, on a URL you confirmed. The complete list is in
-[`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
+`join`, on a URL you confirmed. A summary is in
+[`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes), and the complete list, command by
+command, in [`references/disclosure.md`](references/disclosure.md).
 
 ## Read more
 
-- [`SKILL.md`](SKILL.md): the full instructions your agent follows.
+- [`SKILL.md`](SKILL.md): the rules your agent follows on every turn, and which guide to read at
+  each moment. The procedures themselves are in `references/`, one file per moment, which the agent
+  reads (or prints with `plans.py guide <moment>`) only when it gets there.
 - [`references/design-rationale.md`](references/design-rationale.md): why the statuses, tags and
   retirement rule look the way they do.
 - [`references/prior-art-task-trackers.md`](references/prior-art-task-trackers.md): the tools it was

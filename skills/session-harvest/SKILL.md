@@ -358,9 +358,9 @@ For what survives the significance test:
   finished landing and verifying the work), invoke the `plan-conveyor` skill directly to apply its
   own status-bump/retirement procedure — don't improvise an `AskUserQuestion` about whether to
   retire it. Confirmed as friction 2026-08-23: asked the user a retirement judgment call that
-  `plan-conveyor`'s own "Retiring a plan" section already answers (default: preserve unless the
-  rationale is already covered elsewhere in the repo); the user's correction was "why isn't the plan
-  docs skill kicking in?"
+  `plan-conveyor`'s own retirement procedure (`plans.py guide retire`) already answers (default:
+  preserve unless the rationale is already covered elsewhere in the repo); the user's correction was
+  "why isn't the plan docs skill kicking in?"
 - **Repo-specific durable knowledge → `AGENTS.md`/`docs/`/`contributing/`, never memory.** Use this
   split, not a flat "put it in AGENTS.md":
   - `AGENTS.md` (or equivalent instructions file) — only operating instructions an agent needs on

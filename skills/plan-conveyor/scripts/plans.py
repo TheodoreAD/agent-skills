@@ -5626,7 +5626,8 @@ def cmd_set_status(args: argparse.Namespace, ws: Workspace) -> int:
             named = " and ".join(f"[{tag}: …]" for tag in gates)
             raise PlanError(
                 f"{len(blocking)} open tag(s) block status {args.status!r} — it gates on {named}; "
-                f"resolve them (or --force, which the convention does not) and re-run"
+                f"resolve them (or --force, which the convention does not) and re-run. "
+                "Tell the user what is open rather than forcing it; plans.py guide tags has the gate"
             )
 
     text = plan_text(plan.path)
@@ -11601,6 +11602,59 @@ def show_config(cfg: Config) -> int:
 
 # --------------------------------------------------------------------------------------------
 
+# The second layer of the skill: SKILL.md keeps the rules for every turn, and each moment's
+# procedure is one reference file, printed here so an agent reads it at the moment it arrives and
+# not before. Measured 2026-12-09: the whole procedure in SKILL.md cost ~44.6k tokens on every model
+# call of a session, and a slim core routing to these files passed the same behaviour evals at 43%
+# less cost (plans/2026-12-09-plan-conveyor-progressive-disclosure-and-behaviour-evals.md).
+GUIDES: dict[str, tuple[str, str]] = {
+    "setup": ("setup-and-machine", "setting a machine up, routing a repo, doctor, after an upgrade"),
+    "stores": ("confidentiality-and-stores", "scanning for private names, pushing or syncing a store"),
+    "cross-repo": ("cross-repo-and-absorb", "something belongs to another repo; absorbing what was filed here"),
+    "plans": ("working-with-plans", "listing, searching, creating, attaching evidence"),
+    "commit": ("committing", "committing, renaming, what is uncommitted"),
+    "tags": ("tags-and-status", "tags, and promoting a plan to planned"),
+    "retire": ("retiring", "retiring a landed or abandoned plan, getting one back"),
+    "consolidate": ("consolidating", "consolidating a session into one plan, migrating a legacy doc"),
+    "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
+}
+GUIDE_ALIASES = {
+    "absorb": "cross-repo",
+    "confidentiality": "stores",
+    "scan": "stores",
+    "push": "stores",
+    "sync": "stores",
+    "doctor": "setup",
+    "install": "setup",
+    "routing": "setup",
+    "migrate": "consolidate",
+    "rename": "commit",
+    "attach": "plans",
+    "promote": "tags",
+    "retiring": "retire",
+}
+REFERENCES = Path(__file__).resolve().parent.parent / "references"
+
+
+def cmd_guide(args: argparse.Namespace, _ws: Workspace) -> int:
+    """Print the procedure for one moment, or the list of moments."""
+    if args.moment is None:
+        if args.json:
+            print(json.dumps([{"moment": k, "file": f"references/{f}.md", "when": w} for k, (f, w) in GUIDES.items()]))
+            return 0
+        print("the moments, each with its procedure — plans.py guide <moment>:\n")
+        for moment, (_, when) in GUIDES.items():
+            print(f"  {moment:<12} {when}")
+        return 0
+    moment = GUIDE_ALIASES.get(args.moment, args.moment)
+    if moment not in GUIDES:
+        raise PlanError(f"no guide named {args.moment!r} — one of: {', '.join(GUIDES)}")
+    path = REFERENCES / f"{GUIDES[moment][0]}.md"
+    if not path.is_file():
+        raise PlanError(f"{path} is missing — this install of plan-conveyor is incomplete; reinstall it")
+    print(path.read_text(encoding="utf-8"), end="")
+    return 0
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -11616,6 +11670,11 @@ def build_parser() -> argparse.ArgumentParser:
     where = add("where", "print the plan directories this repo reads and writes")
     where.add_argument("--json", action="store_true")
     where.set_defaults(func=cmd_where)
+
+    guide = add("guide", "print the procedure for one moment (retire, consolidate, setup, ...); bare lists them")
+    guide.add_argument("moment", nargs="?", help="the moment, e.g. retire; omit to list every one")
+    guide.add_argument("--json", action="store_true")
+    guide.set_defaults(func=cmd_guide)
 
     new = add("new", "create today's plan file in the right directory")
     new.add_argument("topic", help="kebab-case topic, e.g. store-routing")
@@ -11921,9 +11980,10 @@ def main(argv: list[str] | None = None) -> int:
         print("verdict: needs-decision", file=sys.stderr)
         if exc.explained:
             print(exc, file=sys.stderr)
-            return NEEDS_DECISION
-        print(f"reason:  {exc}", file=sys.stderr)
-        print(route_choices(), file=sys.stderr)
+        else:
+            print(f"reason:  {exc}", file=sys.stderr)
+            print(route_choices(), file=sys.stderr)
+        print("guide:   plans.py guide setup — the background; put the choice to the user", file=sys.stderr)
         return NEEDS_DECISION
     except PlanError as exc:
         print(f"error: {exc}", file=sys.stderr)

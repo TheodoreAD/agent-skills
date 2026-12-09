@@ -4,6 +4,15 @@ Every message `plans.py` prints about store links ends with a pointer to a secti
 message already says what happened and what to run. This file says why, for a reader who wants to
 decide rather than follow.
 
+## Contents
+
+- [What a link is](#what-a-link-is)
+- [Which remote](#which-remote)
+- [Renamed, or first push](#renamed-or-first-push)
+- [Shareable and private](#shareable-and-private)
+- [Listed twice](#listed-twice)
+- [Moving onto links, and repairing them](#moving-onto-links-and-repairing-them)
+
 ## What a link is
 
 A store keeps a repository's plans in one folder. Which folder is **recorded**, in a file at the

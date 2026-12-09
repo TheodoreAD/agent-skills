@@ -1,0 +1,68 @@
+# What plan-conveyor reads, runs and writes, command by command
+
+Read when the moment in the title arrives; SKILL.md keeps the rules for every turn.
+
+## What this skill reads, runs and writes
+
+- **Reads**: the session repo's `plans/`, both plans stores (`$PLANS_HOME`, default `~/plans`, and
+  its sensitive sibling), its own config (`$PLAN_CONVEYOR_CONFIG`, else
+  `~/.config/plan-conveyor/config.toml` on every OS — on Windows, the pre-2026-11-08
+  `%APPDATA%\plan-conveyor\` while the new path is absent, with a notice naming the move), the
+  directory names under `projects_root` (to derive the private terms `scan` gates on — names only,
+  never contents), git history of the session repo and the stores, and, on Claude Code, the
+  transcript path named by `$CLAUDE_CODE_SESSION_ID` to anchor the cross-repo guard.
+  `migrate ledger` also reads that transcript's **contents**, or the one `--transcript` names: the
+  user's messages and the paths of files the session edited, nothing else.
+- **Runs**: `git` — read commands everywhere. It commits through `commit`, `rename --commit` and
+  `migrate finish --delete-sources`, each in the repository the named paths are already in — the
+  store for a store-held plan, the session repo for a repo-held one, never any other repository. In
+  a store only, it also commits a store's `repos.toml` link table: on a repository's first write
+  into the store (`new`, `new --for`, `move --to store`, `graduate`), and through `link --remote`,
+  `link --to`, `link --new`, `link --move-to private`, `links fix --yes`, `links merge` and
+  `links claim`, which commit the plan files they move or rewrite with it. `rename` also runs
+  `git mv`. `install` commits the two files it generates in each store, `README.md` and
+  `.gitattributes`, once the store has a git identity. **`git push` runs only through `push` and
+  `sync`, only against a plans store, and only once the scan of that push's own outgoing commits
+  comes back clean.** `sync`, `absorb` with `sync = "auto"`, and `commit` of a store-held plan with
+  `sync = "auto"` also run `git fetch` and `git merge` in a store, then commit the merge;
+  `git merge-file` settles one plan edited on two machines. `join` runs `git ls-remote`,
+  `git fetch`, `git remote add`, `git branch -m` and the same merge in the shareable store, or
+  `git clone` into it when it is absent. `fix --apply` commits the store files it converted, one
+  commit per store. `rehearse` runs `git clone --local` of every store and of every repo holding
+  plans, into a temporary directory it deletes afterwards, and runs the named command there in a
+  child process. The history-purge sequence in "Never let a client's identity reach a repo you
+  publish" is printed for you to run; the script never runs it.
+- **Writes**: its own config, through `install`, `config set`, `config confirm`, `describe` and
+  `uninstall` only — including the onboarding record (`[answered]` and `onboarded`). Plan files in
+  the session repo's `plans/` and in both stores — `new`, `migrate start`, `set-status`, `move`,
+  `absorb --apply`, `graduate`, and the retirement you perform by hand. The store directories, their
+  READMEs and their `.gitattributes`, created `0700`. A merge through `sync` or `join` writes plan
+  files and `repos.toml` in a store, and may write a second copy of a plan with a `-local` suffix or
+  move a folder's plans into the folder the remote links that repository to. Through `attach`: a
+  copy of each file you name, either in a directory beside the plan or in the store's
+  `_attachments/`, the plan's own `## Attachments` rows, and one line in the store's
+  `.git/info/exclude`. Each store's `repos.toml`, and — through `links fix --yes` — the `repo:` line
+  of store-held plans. Through `fix --apply`: plans in this repo's `plans/`, the stores and
+  `_unscoped`, rewritten to the plan standard (encoding, line ends, and the frontmatter values it
+  lists). `rehearse` writes only inside its own temporary directory. `link --move-to private` and
+  `links merge` move a store folder's files, and its local attachments, to another folder or the
+  other store. A conversation ledger per session under `$XDG_STATE_HOME/plan-conveyor/ledgers/`
+  (default `~/.local/state/…` on every OS; the pre-2026-11-08 `%LOCALAPPDATA%\plan-conveyor\` is
+  used while it is the only copy), created `0700`, through `note` and `migrate ledger`;
+  `migrate finish` copies it beside the plan as a committed attachment and then removes that state
+  copy, which is the one file it deletes outside a repository. **Deletes files only through
+  `migrate finish --delete-sources`**, and only the ones it has just listed as deletable, in the
+  session's own repository, after its coverage gate has passed — never on its own initiative and
+  never without that flag. The only other removals are of directories left holding no file: the ones
+  a move or merge empties, and those `links fix --yes --prune-empty` lists. Never a file in any
+  other repo's working tree: `new` refuses and names `--for`, and `migrate` refuses a source outside
+  this repository. `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`,
+  `doctor`, `scan`, `where`, bare `link`, `links`, `links fix` without `--yes` and `fix` without
+  `--apply` write nothing.
+- **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
+  local-only. Otherwise `push` and `sync` reach the remote each store already has; with
+  `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).
+  `join` reaches the URL you give it, and **adds a remote only on a URL the user has confirmed**,
+  only to the shareable store — or, on a work device, to the one store, when `sanctioned_remotes`
+  covers it. It never pushes a repo, and refuses rather than publishing when the scan of its own
+  outgoing commits finds a private name. Every other command is offline.

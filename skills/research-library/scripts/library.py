@@ -1503,6 +1503,86 @@ def cmd_index(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     return payload
 
 
+# --------------------------------------------------------------------------------------------
+# map: what is in one entry, and what reading it costs, before reading any of it
+
+MAP_LANDMARKS = {
+    "readme": re.compile(r"^readme(\.\w+)?$", re.IGNORECASE),
+    "licence": re.compile(r"^(licen[cs]e|copying|unlicense)(\.\w+)?$", re.IGNORECASE),
+    "docs": re.compile(r"^(docs?|documentation|manual)$", re.IGNORECASE),
+    "tests": re.compile(r"^(tests?|spec|specs|__tests__)$", re.IGNORECASE),
+}
+CHARS_PER_TOKEN = 4  # the usual rough rule for English and code; a map is for choosing, not billing
+
+
+def entry_by_name(root: Path, name: str) -> Path:
+    """An entry given as a path, `<bucket>/<name>`, or a bare name found in any bucket."""
+    given = Path(name).expanduser()
+    if given.is_absolute() or (root / given).parent.name in BUCKETS:
+        entry = given if given.is_absolute() else root / given
+        if entry.is_dir():
+            return entry
+    found = [root / bucket / name for bucket in BUCKETS if (root / bucket / name).is_dir()]
+    if len(found) != 1:
+        raise LibraryError(f"{name}: {'no such entry' if not found else 'in several buckets; name the bucket'}")
+    return found[0]
+
+
+def map_tree(entry: Path, depth: int) -> list[dict[str, Any]]:
+    """Each directory down to `depth` below `entry`, with its files, text tokens and unreadable
+    (binary) bytes counted over everything beneath it; `.git` skipped."""
+    rows: dict[Path, dict[str, Any]] = {}
+    for path in sorted(entry.rglob("*")):
+        relative = path.relative_to(entry)
+        if ".git" in relative.parts or not path.is_file():
+            continue
+        parts = relative.parts[:-1][:depth]
+        size = path.stat().st_size
+        binary = is_ungreppable(path)
+        for level in range(len(parts) + 1):
+            key = Path(*parts[:level]) if level else Path()
+            row = rows.setdefault(key, {"path": key.as_posix() if level else ".", "files": 0, "tokens": 0, "binary": 0})
+            row["files"] += 1
+            if binary:
+                row["binary"] += size
+            else:
+                row["tokens"] += size // CHARS_PER_TOKEN
+    return [rows[key] for key in sorted(rows, key=lambda p: p.parts)]
+
+
+def map_landmarks(entry: Path) -> dict[str, list[str]]:
+    """Where an entry keeps its README, licence, docs and tests, at most two levels down."""
+    found: dict[str, list[str]] = {kind: [] for kind in MAP_LANDMARKS}
+    for path in sorted(entry.glob("*")) + sorted(entry.glob("*/*")):
+        if ".git" in path.parts:
+            continue
+        for kind, pattern in MAP_LANDMARKS.items():
+            if pattern.match(path.name) and (kind in ("docs", "tests")) == path.is_dir():
+                found[kind].append(path.relative_to(entry).as_posix())
+    return found
+
+
+def cmd_map(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """`map <entry>`: a tree of the entry with file counts and approximate tokens, and where its
+    README, licence, docs and tests are, so a reader picks files before opening any."""
+    root = store_root(args.root)
+    entry = entry_by_name(root, args.entry)
+    rows = map_tree(entry, args.depth)
+    landmarks = map_landmarks(entry)
+    payload: dict[str, Any] = {"entry": str(entry), "tree": rows, "landmarks": landmarks}
+    if not args.json:
+        print(f"{entry.relative_to(root).as_posix()}  (~tokens = characters / {CHARS_PER_TOKEN})")
+        for row in rows:
+            indent = "  " * (0 if row["path"] == "." else row["path"].count("/") + 1)
+            size = row["binary"]
+            amount = f"{mb(size)} MB" if size >= 1024 * 1024 else f"{max(1, size // 1024)} KB"
+            binary = f", {amount} binary" if size else ""
+            print(f"{indent}{row['path']}/  {row['files']} files, ~{row['tokens']:,} tokens{binary}")
+        for kind, paths in landmarks.items():
+            print(f"{kind}: {', '.join(paths) if paths else '—'}")
+    return payload
+
+
 def cmd_name(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     if args.from_clone:
         path = Path(args.from_clone).expanduser()
@@ -4529,6 +4609,12 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--kind", help="a bucket (repo, page, doc, asset) or a provenance kind")
     index.add_argument("--grep", help="only entries whose name, url or summary contains this (any case)")
 
+    mapping = subparsers.add_parser(
+        "map", parents=[common], help="an entry's tree with file counts and ~tokens, and where README, docs, tests are"
+    )
+    mapping.add_argument("entry", help="a name in any bucket, <bucket>/<name>, or a path")
+    mapping.add_argument("--depth", type=int, default=2, help="directory levels shown (default: 2)")
+
     cite = subparsers.add_parser(
         "cite-check",
         parents=[common],
@@ -4560,6 +4646,7 @@ COMMANDS = {
     "provenance": cmd_provenance,
     "check": cmd_check,
     "index": cmd_index,
+    "map": cmd_map,
     "size": cmd_size,
     "update": cmd_update,
     "deepen": cmd_deepen,

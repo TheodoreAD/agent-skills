@@ -2727,6 +2727,44 @@ def test_a_list_saves_each_page_writes_its_failures_and_resumes(tmp_path, capsys
     assert [p["state"] for p in second["pages"]] == ["skipped", "failed"]
 
 
+def test_map_counts_files_and_tokens_per_directory_and_finds_the_landmarks(tmp_path, capsys):
+    store = make_store(tmp_path)
+    entry = make_clone(store, "github.com--a--game")
+    (entry / "README.md").write_text("x" * 400, encoding="utf-8")
+    (entry / "LICENSE").write_text("MIT", encoding="utf-8")
+    (entry / "src" / "engine").mkdir(parents=True)
+    (entry / "src" / "engine" / "main.c").write_text("y" * 800, encoding="utf-8")
+    (entry / "tests").mkdir()
+    (entry / "tests" / "test_main.c").write_text("z" * 40, encoding="utf-8")
+    (entry / "art").mkdir()
+    (entry / "art" / "ship.png").write_bytes(BINARY)
+    (entry / ".git" / "HEAD").write_text("ref: refs/heads/main", encoding="utf-8")
+
+    args = library.build_parser().parse_args(["map", "github.com--a--game", "--root", str(store)])
+    payload = library.cmd_map(args, FakeGit())
+    capsys.readouterr()
+
+    tree = {row["path"]: row for row in payload["tree"]}
+    assert tree["."]["files"] == 6, "five files and SOURCE.md; .git is never counted"
+    assert tree["src"]["tokens"] == 200
+    assert tree["src/engine"]["tokens"] == 200
+    assert tree["art"]["tokens"] == 0
+    assert tree["art"]["binary"] == len(BINARY)
+    assert payload["landmarks"] == {
+        "readme": ["README.md"],
+        "licence": ["LICENSE"],
+        "docs": [],
+        "tests": ["tests"],
+    }
+
+
+def test_map_needs_one_entry_by_that_name(tmp_path):
+    store = make_store(tmp_path)
+    args = library.build_parser().parse_args(["map", "nothing-here", "--root", str(store)])
+    with pytest.raises(library.LibraryError, match="no such entry"):
+        library.cmd_map(args, FakeGit())
+
+
 def test_page_takes_a_url_or_a_list_never_both(tmp_path):
     parse = library.build_parser().parse_args
     both = parse(["page", "https://example.org/a", "--from-list", "x.txt", "--root", str(tmp_path)])

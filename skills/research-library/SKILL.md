@@ -72,7 +72,9 @@ first** when it exists: one line per entry (name, what it is, kind, date, licenc
 `index` after adding entries; `check` reports an index that no longer lists what the store holds. A
 `summary:` line in an entry's SOURCE.md is what the index shows; without one it takes the page's
 title or the README's first heading. A project's own `AGENTS.md` may already point at the specific
-entry relevant to that project.
+entry relevant to that project. **Before reading inside a big entry, `library.py map <entry>`**: its
+tree two levels down with file counts and approximate tokens (characters / 4) per directory, binary
+bytes apart, and where its README, licence, docs and tests are, so you open the right files first.
 
 **Which route, in what order.** Stop at the first that answers the question:
 

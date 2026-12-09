@@ -207,6 +207,15 @@ never refreshed from the live site**: `update` skips each and says why. A sweep 
 and Wikipedia's disallows its own API (`/w/`) for automated clients (seen 2026-12-09), so a
 Wikipedia page fails a sweep; `update --pages <that one entry>` is a page you named, and refreshes.
 
+**Many pages at once are one list, never a loop of `page` calls**:
+`library.py page --from-list <urls.txt>`. One URL per line (`#` comments), each its own entry so
+every `url:` stays true. Hosts are fetched in parallel (`--workers`, default 4), a host's URLs one
+after another, robots.txt obeyed (a list is a batch even when a person wrote it), one Chrome at a
+time for refused pages. A repeat of the same page is skipped; two URLs wanting the same entry name
+fail the second rather than overwrite the first. Failures go to
+`$RESEARCH_HOME/.batch/<list>-failures.txt`, itself a list: `page --from-list <that file> --resume`
+retries them and skips what was saved.
+
 **`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
 tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never
 the URL, so the entry holds what was extracted from: defuddle through `npx` at a pinned version

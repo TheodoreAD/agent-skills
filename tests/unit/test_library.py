@@ -2680,3 +2680,57 @@ def test_an_asset_pack_without_a_licence_is_a_finding_and_provenance_refuses_one
     )
     with pytest.raises(library.LibraryError, match="--license"):
         library.cmd_provenance(args, FakeGit())
+
+
+# --------------------------------------------------------------------------------------------
+# page --from-list: one entry per URL, hosts in parallel, failures kept for a rerun
+
+
+def test_a_list_plan_skips_repeats_and_refuses_a_second_url_for_one_entry_name():
+    plan = library._plan_list(
+        [
+            "https://example.org/a",
+            "https://example.org/a#section",  # the same page
+            "https://example.org/other/a",  # another page, same last segment, same entry name
+            "not a url",
+        ]
+    )
+    states = [why.partition(":")[0] for _, why in plan]
+    assert states == ["", "skipped", "failed", "failed"]
+
+
+def test_a_url_list_skips_blank_lines_and_comments(tmp_path):
+    listed = tmp_path / "urls.txt"
+    listed.write_text("# games\nhttps://example.org/a\n\n  https://example.org/b  \n", encoding="utf-8")
+    assert library.read_url_list(listed) == ["https://example.org/a", "https://example.org/b"]
+
+
+def test_a_list_saves_each_page_writes_its_failures_and_resumes(tmp_path, capsys):
+    store = make_store(tmp_path)
+    listed = tmp_path / "reading.txt"
+    listed.write_text("https://one.example/post\nhttps://two.example/gone\n", encoding="utf-8")
+    web = FakeWeb({"one.example/post": ARTICLE_HTML.encode()})
+    parse = library.build_parser().parse_args
+    args = parse(["page", "--from-list", str(listed), "--no-render", "--no-archive", "--root", str(store)])
+    payload = library.cmd_page_list(args, FakeGit(), fetch=web)
+    capsys.readouterr()
+
+    assert [p["state"] for p in payload["pages"]] == ["saved", "failed"]
+    assert (store / "pages" / "one.example--post" / "SOURCE.md").is_file()
+    failures = Path(payload["failures_file"])
+    assert "https://two.example/gone" in failures.read_text(encoding="utf-8")
+    assert payload["exit"] == 1
+
+    again = parse(["page", "--from-list", str(listed), "--resume", "--no-render", "--no-archive", "--root", str(store)])
+    second = library.cmd_page_list(again, FakeGit(), fetch=web)
+    capsys.readouterr()
+    assert [p["state"] for p in second["pages"]] == ["skipped", "failed"]
+
+
+def test_page_takes_a_url_or_a_list_never_both(tmp_path):
+    parse = library.build_parser().parse_args
+    both = parse(["page", "https://example.org/a", "--from-list", "x.txt", "--root", str(tmp_path)])
+    with pytest.raises(library.LibraryError, match="takes no URL"):
+        library._page_command(both, FakeGit())
+    with pytest.raises(library.LibraryError, match="pass a URL"):
+        library._page_command(parse(["page", "--root", str(tmp_path)]), FakeGit())

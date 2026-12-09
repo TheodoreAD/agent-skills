@@ -55,6 +55,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"library.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import concurrent.futures
 import email.utils
 import functools
 import gzip
@@ -2641,6 +2642,147 @@ def cmd_page(
     return payload
 
 
+# --------------------------------------------------------------------------------------------
+# page --from-list: many pages, one entry each
+#
+# One entry per URL, never a list in one entry, so every entry's `url` stays true (the reason `page`
+# takes one URL). Hosts run in parallel and each host's URLs one after another, so no site sees more
+# than one request at a time from a run, and robots.txt is obeyed: a list is a batch even when a
+# person wrote it.
+
+BATCH_DIR = ".batch"  # at the store's root; `check` and `index` read only the four buckets
+
+
+def read_url_list(path: Path) -> list[str]:
+    """The URLs in a list file, one per line; blank lines and `#` comments skipped."""
+    if not path.is_file():
+        raise LibraryError(f"--from-list {path}: no such file")
+    lines = (line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def cmd_page_list(
+    args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None, render: Renderer | None = None
+) -> dict[str, Any]:
+    """`page --from-list <file>`: each URL through `cmd_page`, hosts in parallel, a host's URLs in
+    order, and the failures written where `--from-list` can read them again."""
+    root = store_root(args.root)
+    listed = Path(args.from_list)
+    plan = _plan_list(read_url_list(listed))
+    fetch = fetch or polite_fetcher(batch=True).get
+    lock = threading.Lock()
+    base_render = render or live_renderer(args.channel, args.headed)
+
+    def one_browser_at_a_time(url: str) -> RenderedPage:
+        with lock:  # one Chrome at a time, whichever host's thread asks
+            return base_render(url)
+
+    def run_host(batch: list[str]) -> list[tuple[str, str, str]]:
+        return [(url, *_save_listed(root, url, args, runner, fetch, one_browser_at_a_time)) for url in batch]
+
+    by_host: dict[str, list[str]] = {}
+    outcome: dict[str, tuple[str, str]] = {}
+    for url, why in plan:
+        if why:
+            state, _, detail = why.partition(": ")
+            outcome[url] = (state, detail)
+        else:
+            by_host.setdefault(urllib.parse.urlsplit(clean_url(url)).netloc, []).append(url)
+    workers = max(1, min(args.workers, len(by_host)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for results in pool.map(run_host, by_host.values()):
+            outcome |= {url: (state, detail) for url, state, detail in results}
+    return _report_list(root, listed, [(url, *outcome[url]) for url, _ in plan], args.json)
+
+
+def _plan_list(urls: list[str]) -> list[tuple[str, str]]:
+    """Each URL with why it will not be fetched ("state: detail"), or "" when it will: a repeat of
+    an earlier line's page is skipped, and a second URL wanting an entry name already claimed fails
+    rather than overwriting the first."""
+    claimed: dict[str, str] = {}  # entry name -> the URL this run saves under it
+    seen: dict[str, str] = {}  # canonical URL -> the first line naming it
+    plan: list[tuple[str, str]] = []
+    for url in urls:
+        identity = canonical_url(url)
+        try:
+            name = page_entry_name(clean_url(url)) if is_web_url(url) else ""
+        except LibraryError:
+            name = ""
+        if not name:
+            plan.append((url, "failed: not a web URL with a path to name an entry by; save it alone with --name"))
+        elif identity in seen:
+            plan.append((url, f"skipped: the same page as {seen[identity]}"))
+        elif name in claimed:
+            taken = f"entry name {name} is taken by {claimed[name]}; save this one alone with --name"
+            plan.append((url, f"failed: {taken}"))
+        else:
+            seen[identity], claimed[name] = url, url
+            plan.append((url, ""))
+    return plan
+
+
+def _save_listed(
+    root: Path, url: str, args: argparse.Namespace, runner: Runner, fetch: PageFetcher, render: Renderer
+) -> tuple[str, str]:
+    """One listed URL through `cmd_page`, as `(saved|skipped|failed, detail)`."""
+    target = root / "pages" / page_entry_name(clean_url(url))
+    saved = provenance_path(target).is_file()
+    if target.exists() and (saved or not _only_page_files(target)):
+        if saved and args.resume:
+            return "skipped", f"already saved as {target.name}"
+        return "failed", f"{target.name} already exists" + (" — --resume skips saved entries" if saved else "")
+    # Page files and no SOURCE.md is what an interrupted run leaves; anything else was refused above.
+    shutil.rmtree(target, ignore_errors=True)
+    one = argparse.Namespace(**{**vars(args), "url": url, "name": None, "from_list": None, "json": True})
+    try:
+        payload = cmd_page(one, runner, fetch=fetch, render=render)
+    except (LibraryError, OSError) as error:
+        return "failed", str(error)
+    return "saved", f"{payload['name']} via {payload['via']}"
+
+
+def _only_page_files(target: Path) -> bool:
+    return target.is_dir() and all(p.name in PAGE_FILES for p in target.iterdir())
+
+
+def _report_list(root: Path, listed: Path, rows: list[tuple[str, str, str]], quiet: bool) -> dict[str, Any]:
+    """Print each URL's outcome in list order and write the failures as a list `--from-list` reads."""
+    failed = [(url, detail) for url, state, detail in rows if state == "failed"]
+    # Rerunning the failures file itself rewrites it, rather than growing a -failures-failures chain.
+    failures = root / BATCH_DIR / f"{listed.stem.removesuffix('-failures')}-failures.txt"
+    if failed:
+        failures.parent.mkdir(exist_ok=True)
+        body = "".join(f"# {' '.join(detail.split())}\n{url}\n" for url, detail in failed)
+        failures.write_text(f"# page --from-list {listed.name}: {len(failed)} failed\n{body}", encoding="utf-8")
+    else:
+        failures.unlink(missing_ok=True)
+    payload: dict[str, Any] = {
+        "list": str(listed),
+        "pages": [{"url": u, "state": s, "detail": d} for u, s, d in rows],
+        "failed": len(failed),
+        "failures_file": str(failures) if failed else "",
+        "exit": 1 if failed else 0,
+    }
+    if not quiet:
+        for url, state, detail in rows:
+            print(f"  {state:7} {url}  ({detail})")
+        counts = {s: sum(1 for _, state, _ in rows if state == s) for s in ("saved", "skipped", "failed")}
+        print(f"{len(rows)} URL(s): {counts['saved']} saved, {counts['skipped']} skipped, {counts['failed']} failed")
+        if failed:
+            print(f"  failures written to {failures}; rerun with --from-list {failures} --resume")
+    return payload
+
+
+def _page_command(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    if args.from_list:
+        if args.url or args.name or args.from_file:
+            raise LibraryError("--from-list takes no URL, --name or --from-file: each line is its own page")
+        return cmd_page_list(args, runner)
+    if not args.url:
+        raise LibraryError("pass a URL, or --from-list <file>")
+    return cmd_page(args, runner)
+
+
 @dataclass(frozen=True)
 class PageCopy:
     """What one route brought back, and what the provenance file must say about it.
@@ -4287,7 +4429,16 @@ def build_parser() -> argparse.ArgumentParser:
     page = subparsers.add_parser(
         "page", parents=[common], help="mirror one web page into pages/: its HTML, its text and the provenance"
     )
-    page.add_argument("url", help="the page; a MediaWiki ...?title=X&action=raw URL is kept as wikitext")
+    page.add_argument("url", nargs="?", help="the page; a MediaWiki ...?title=X&action=raw URL is kept as wikitext")
+    page.add_argument(
+        "--from-list",
+        metavar="FILE",
+        help="one page entry per URL in FILE (one per line, # comments); hosts in parallel, robots.txt obeyed",
+    )
+    page.add_argument(
+        "--resume", action="store_true", help="with --from-list, skip URLs already saved instead of failing them"
+    )
+    page.add_argument("--workers", type=int, default=4, help="with --from-list, hosts fetched at once (default: 4)")
     page.add_argument("--name", help="the entry under pages/ (default: <host>--<last path segment or title>)")
     page.add_argument("--raw-wiki", action="store_true", help="keep the response as text, unparsed")
     rendering = page.add_mutually_exclusive_group()
@@ -4415,7 +4566,7 @@ COMMANDS = {
     "reshallow": cmd_reshallow,
     "unpack": cmd_unpack,
     "svn": cmd_svn,
-    "page": cmd_page,
+    "page": _page_command,
     "transcript": cmd_transcript,
     "api": cmd_api,
     "asset": cmd_asset,

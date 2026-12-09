@@ -4354,6 +4354,26 @@ def test_a_commit_landing_mid_build_is_kept_and_ours_goes_on_top(ws, monkeypatch
     assert log.startswith("ours"), "ours is rebuilt on top of theirs"
 
 
+def test_absorb_holds_back_a_committed_filing_being_edited(ws, capsys, monkeypatch):
+    """`status --porcelain` through the stripping `git()` lost the leading space of ` M path`, so an
+    unstaged edit to a committed filing read as ready (reproduced 2026-12-09)."""
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.store, check=True)
+    anchor_session_to(ws, ws.personal, monkeypatch)
+    plans.main(["new", "being-edited", "--for", "github.com-personal/agent-skills", "--path", str(ws.client)])
+    filed = next((ws.store / "github.com-personal" / "agent-skills").glob("*-being-edited.md"))
+    subprocess.run(["git", "add", "--", str(filed)], cwd=ws.store, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "filed"], cwd=ws.store, check=True)
+    filed.write_text(filed.read_text(encoding="utf-8") + "\nstill writing\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert plans.main(["absorb", "--apply", "--path", str(ws.personal)]) == 0
+    assert "1 filing(s) not offered" in capsys.readouterr().out
+    assert filed.is_file()
+
+
 def test_head_commit_tells_an_unborn_branch_from_a_broken_repository(tmp_path):
     """`rev-parse HEAD` exits 128 for both, and reading that as "no parent" orphans history.
 

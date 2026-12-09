@@ -5485,10 +5485,14 @@ def split_still_being_written(routing: Routing, pending: list[PlanFile]) -> tupl
     store_root = repo_root_of(routing.store_dir)
     if store_root is None:
         return pending, []
-    status = git(["status", "--porcelain", "--untracked-files=all", "--", str(routing.store_dir)], store_root)
-    dirty = {
-        (store_root / line[3:].strip().strip('"')).resolve() for line in (status or "").splitlines() if len(line) > 3
-    }
+    # Not `status --porcelain`: `git()` strips its output, which ate the leading space of a first
+    # ` M path` line and mis-sliced the path, so a committed filing being edited read as ready
+    # (reproduced 2026-12-09) — the pitfall `pending_in` already names.
+    try:
+        rel = routing.store_dir.resolve().relative_to(store_root.resolve()).as_posix()
+    except ValueError:
+        return pending, []
+    dirty = set(uncommitted_paths(store_root, rel))
     ready = [plan for plan in pending if plan.path.resolve() not in dirty]
     held = [plan for plan in pending if plan.path.resolve() in dirty]
     return ready, held
@@ -7127,6 +7131,26 @@ class Pending(NamedTuple):
     change: Change
 
 
+def uncommitted_paths(repo: Path, rel: str) -> dict[Path, str]:
+    """Every path under `rel` that differs from HEAD, staged or not, or is untracked, with its state.
+
+    `--no-renames` reports a staged rename as the deletion and the addition it is. As `R100\told\tnew`
+    the line was dropped, so `pending` said "nothing pending" with a rename staged (2026-12-09).
+    Paths come unquoted, so a non-ASCII name is the path itself.
+    """
+    states: dict[Path, str] = {}
+    diff = git(["-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", "HEAD", "--", rel], repo)
+    for line in (diff or "").splitlines():
+        code, _, name = line.partition("\t")
+        if name:
+            states[(repo / name.strip()).resolve()] = "deleted" if code.startswith("D") else "modified"
+    others = git(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "--", rel], repo)
+    for name in (others or "").splitlines():
+        if name.strip():
+            states.setdefault((repo / name.strip()).resolve(), "untracked")
+    return states
+
+
 def pending_in(cfg: Config, directory: Path, where: str) -> list[Pending]:
     """Every plan in one directory that git and the working tree disagree about.
 
@@ -7146,15 +7170,7 @@ def pending_in(cfg: Config, directory: Path, where: str) -> list[Pending]:
     except ValueError:
         return []
 
-    states: dict[Path, str] = {}
-    for line in (git(["diff", "--name-status", "HEAD", "--", rel], repo) or "").splitlines():
-        code, _, name = line.partition("\t")
-        if name:
-            states[(repo / name.strip()).resolve()] = "deleted" if code.startswith("D") else "modified"
-    for name in (git(["ls-files", "--others", "--exclude-standard", "--", rel], repo) or "").splitlines():
-        if name.strip():
-            states.setdefault((repo / name.strip()).resolve(), "untracked")
-
+    states = uncommitted_paths(repo, rel)
     return [
         Pending(path, repo, where, state, classify_change(cfg, repo, path))
         for path, state in states.items()

@@ -1734,8 +1734,9 @@ def test_extract_writes_page_md_from_the_saved_html_never_the_url(tmp_path, caps
         ("ia-search", "tyrian", "https://archive.org/advancedsearch.php?q=tyrian&fl[]=identifier"),
         ("ia-item", "tyrian-2000", "https://archive.org/metadata/tyrian-2000"),
         ("steam", "1145360", "https://store.steampowered.com/api/appdetails?appids=1145360"),
+        ("steam-search", "Hyper Light Drifter", "https://store.steampowered.com/api/storesearch/?term=Hyper+Light"),
     ],
-    ids=["hn", "hn-item", "arxiv", "ia-search", "ia-item", "steam"],
+    ids=["hn", "hn-item", "arxiv", "ia-search", "ia-item", "steam", "steam-search"],
 )
 def test_each_api_source_is_one_public_url(source, query, expected):
     assert library.api_url(source, query).startswith(expected)
@@ -1756,6 +1757,44 @@ def test_api_keeps_the_answer_and_the_query_that_produced_it(tmp_path, capsys):
     assert source["url"] == web.calls[0]
     assert source["query"] == "salvage roguelike"
     assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+SHOT = "https://cdn.example.org/steam/apps/257850/ss_one.1920x1080.jpg"
+STORE_SEARCH = (
+    b'{"items": [{"id": 999, "name": "Hyper Light Drifter Soundtrack"}, {"id": 257850, "name": "Hyper Light Drifter"}]}'
+)
+APP_DETAILS = (
+    b'{"257850": {"success": true, "data": {"name": "Hyper Light Drifter", "type": "game",'
+    b' "screenshots": [{"path_full": "' + SHOT.encode() + b'?t=1"},'
+    b' {"path_full": "https://cdn.example.org/steam/apps/257850/ss_two.jpg"}]}}}'
+)
+
+
+def test_screenshots_finds_the_game_by_exact_name_and_keeps_its_shots_as_study_only(tmp_path, capsys):
+    """2026-12-09: a pixel-art study wanted successful games' screens beside ours."""
+    store = make_store(tmp_path)
+    pages = FakeWeb({"storesearch": STORE_SEARCH, "appdetails": APP_DETAILS})
+    files = FakeSvn({SHOT: BINARY, "https://store.steampowered.com/app/257850/": PAGE_HTML})
+    argv = ["screenshots", "Hyper Light Drifter", "--count", "1", "--root", str(store)]
+    payload = library.cmd_screenshots(library.build_parser().parse_args(argv), FakeGit(), pages, files)
+    capsys.readouterr()
+    entry = store / "assets" / "store.steampowered.com--hyper-light-drifter"
+
+    assert payload["appid"] == "257850", "the exact name, not the first hit (its soundtrack)"
+    assert (entry / "ss_one.1920x1080.jpg").read_bytes() == BINARY, "the URL's ?t= cache key dropped"
+    assert not (entry / "ss_two.jpg").exists(), "--count 1"
+    source = (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert "study only" in source
+    assert "url: https://store.steampowered.com/app/257850/" in source
+    assert (store / "pages" / "store.steampowered.com--steam-257850" / "response.json").is_file()
+
+
+def test_screenshots_says_so_when_the_store_knows_no_such_game(tmp_path, capsys):
+    store = make_store(tmp_path)
+    pages = FakeWeb({"storesearch": b'{"items": []}'})
+    args = library.build_parser().parse_args(["screenshots", "No Such Game", "--root", str(store)])
+    with pytest.raises(library.LibraryError, match="found nothing"):
+        library.cmd_screenshots(args, FakeGit(), pages, FakeSvn({}))
 
 
 def test_page_asks_for_markdown_first_and_keeps_it_when_served(tmp_path, capsys):

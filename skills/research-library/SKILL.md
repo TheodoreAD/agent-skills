@@ -82,7 +82,9 @@ bytes apart, and where its README, licence, docs and tests are, so you open the 
 2. **A clone** (`add`) when the question is how something works: code, tests and changelogs answer
    what prose cannot. One clone beats any number of page fetches into the same project.
 3. **A site's own structured source** — `api` for Hacker News, arXiv, the Internet Archive and
-   Steam; `page` on a wiki URL, which goes through the wiki's API by itself.
+   Steam; `page` on a wiki URL, which goes through the wiki's API by itself; `screenshots` for a
+   game's own store screenshots, kept as an asset entry licensed study only (art research compares
+   pictures, and these are the ones the game's makers chose to show).
 4. **`page`** for one article, post or PDF, and **`transcript`** for a video. One call per URL; past
    five pages on one question, stop and ask whether a clone or an `api` query would answer it.
 5. **A web search**, only to find _which_ source to fetch with 1-4, never as the answer itself. When
@@ -140,7 +142,8 @@ python3 $S/scripts/library.py add <url>             # clone, canonical name, SOU
 python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
 python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
 python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
-python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam
+python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam, steam-search
+python3 $S/scripts/library.py screenshots "<game>"  # a game's Steam store screenshots into assets/, study only
 python3 $S/scripts/library.py check                 # every entry against these conventions, duplicates too
 python3 $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```

@@ -3793,6 +3793,10 @@ API_SOURCES: dict[str, tuple[str, str]] = {
     ),
     "ia-item": ("https://archive.org/metadata/{p}", "one Internet Archive item's metadata and file list"),
     "steam": ("https://store.steampowered.com/api/appdetails?appids={p}", "one Steam app's store details"),
+    "steam-search": (
+        "https://store.steampowered.com/api/storesearch/?term={q}&cc=us&l=english",
+        "Steam store search by name",
+    ),
 }
 
 
@@ -3844,6 +3848,64 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     payload["provenance"] = provenance
     if not args.json:
         print(f"saved {args.source} for {args.query!r} into {target} ({len(text):,} characters)")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
+# screenshots: a game's store screenshots, kept as study material
+#
+# Art research compares our pictures with successful games' at the same scale, and a game's store
+# screenshots are the pictures its makers chose to show. This finds the game on Steam (its own
+# store search, by name, an exact match preferred), keeps its store details as an `api steam` page,
+# and its first screenshots as an asset entry whose licence says what they are: copyrighted, kept to
+# look at and measure, never to use. Added 2026-12-09 for a pixel-art study.
+
+STUDY_ONLY = "unknown: copyrighted game screenshots, study only, not for use"
+
+
+def steam_appid(term: str, fetch: PageFetcher) -> tuple[str, str]:
+    """`(appid, store name)` for a game: `term` itself when it is an appid, else the store search's
+    exact name match (case aside), else its first hit."""
+    if term.isdigit():
+        return term, term
+    got = fetch_page(fetch, api_url("steam-search", term))
+    if got.status >= 400:
+        raise LibraryError(f"the Steam store search answered HTTP {got.status} for {term!r}")
+    items = json.loads(got.text).get("items", [])
+    exact = [item for item in items if str(item.get("name", "")).lower() == term.lower()]
+    chosen = (exact or items)[:1]
+    if not chosen:
+        raise LibraryError(f"the Steam store search found nothing called {term!r}")
+    return str(chosen[0]["id"]), str(chosen[0]["name"])
+
+
+def cmd_screenshots(
+    args: argparse.Namespace,
+    runner: Runner,
+    fetch: PageFetcher | None = None,
+    fetch_bytes: Fetcher | None = None,
+) -> dict[str, Any]:
+    """A game's store screenshots into `assets/store.steampowered.com--<slug>/`, study only."""
+    root = store_root(args.root)
+    pages = fetch or polite_fetcher(batch=False).get
+    appid, found = steam_appid(args.game, pages)
+    details = f"store.steampowered.com--steam-{appid}"
+    entry = root / "pages" / details
+    if not entry.exists():
+        api_args = build_parser().parse_args(["api", "steam", appid, "--name", details, "--root", str(root), "--json"])
+        cmd_api(api_args, runner, fetch=pages)
+    data = json.loads((entry / "response.json").read_text(encoding="utf-8")).get(appid, {}).get("data") or {}
+    shots = [str(s["path_full"]).split("?")[0] for s in data.get("screenshots", [])][: args.count]
+    if not shots:
+        raise LibraryError(f"{found} (app {appid}) shows no screenshots on its store page")
+    slug = args.slug or re.sub(r"[^a-z0-9]+", "-", str(data.get("name") or found).lower()).strip("-")
+    argv = ["asset", *shots, "--page", f"https://store.steampowered.com/app/{appid}/"]
+    argv += ["--license", STUDY_ONLY, "--name", f"store.steampowered.com--{slug}", "--root", str(root)]
+    argv += ["--json", *(["--resume"] if args.resume else []), *(["--dry-run"] if args.dry_run else [])]
+    payload = cmd_asset(build_parser().parse_args(argv), runner, fetch=fetch_bytes)
+    payload |= {"appid": appid, "game": data.get("name") or found, "type": data.get("type"), "details": details}
+    if not args.json:
+        print(f"{payload['game']} (app {appid}, {payload['type']}): {len(shots)} screenshot(s) into {payload['path']}")
     return payload
 
 
@@ -4567,6 +4629,15 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--note")
     api.add_argument("--dry-run", action="store_true")
 
+    shots = subparsers.add_parser(
+        "screenshots", parents=[common], help="a game's Steam store screenshots into assets/, study only"
+    )
+    shots.add_argument("game", help="the game's name as the store shows it, or its Steam appid")
+    shots.add_argument("--count", type=int, default=6, help="how many, in the store's order (default: 6)")
+    shots.add_argument("--slug", help="the entry's name after store.steampowered.com-- (default: from the name)")
+    shots.add_argument("--resume", action="store_true", help="continue into an existing entry")
+    shots.add_argument("--dry-run", action="store_true", help="find the game and name the entry, keep nothing")
+
     transcript = subparsers.add_parser(
         "transcript", parents=[common], help="a video's captions into pages/: transcript.vtt, page.txt, SOURCE.md"
     )
@@ -4655,6 +4726,7 @@ COMMANDS = {
     "svn": cmd_svn,
     "page": _page_command,
     "transcript": cmd_transcript,
+    "screenshots": cmd_screenshots,
     "api": cmd_api,
     "asset": cmd_asset,
     "manifest": cmd_manifest,

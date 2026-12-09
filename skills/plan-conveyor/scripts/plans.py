@@ -5317,19 +5317,13 @@ def cmd_list(args: argparse.Namespace, ws: Workspace) -> int:
     cfg = ws.config
     routing = ws.routing
     scope = args.scope if args.scope != "auto" else auto_scope(cfg, routing)
-
-    if scope == "repo":
-        ws.require_routable()
-        entries = repo_scope_plans(cfg, routing)
-    elif scope == "unscoped":
-        entries = [ScopedPlan(UNSCOPED_DIR, plan) for plan in plans_in(cfg.unscoped, "unscoped")]
-    else:
-        entries = ws.family_plans
-
+    entries = _plans_at_scope(ws, scope)
     all_entries = entries
     entries = _select(entries, args)
     if args.ready:
         entries = _ready(entries, ws)
+    if args.count:
+        return _print_counts(entries, scope, as_json=args.json)
     if args.json:
         print(json.dumps([_plan_payload(entry) for entry in entries], indent=2))
         return 0
@@ -5359,7 +5353,7 @@ def cmd_list(args: argparse.Namespace, ws: Workspace) -> int:
     elif scope == "family":
         _print_family_dependencies(entries)
     _print_status_drift(all_entries)
-    _print_footer(cfg, entries, elided)
+    _print_footer(cfg, entries, elided, args)
     _print_retirements_owed(all_entries, args)
     return 0
 
@@ -5582,14 +5576,59 @@ def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-def _print_footer(cfg: Config, entries: list[ScopedPlan], elided: int) -> None:
+def _plans_at_scope(ws: Workspace, scope: str) -> list[ScopedPlan]:
+    if scope == "repo":
+        ws.require_routable()
+        return repo_scope_plans(ws.config, ws.routing)
+    if scope == "unscoped":
+        return [ScopedPlan(UNSCOPED_DIR, plan) for plan in plans_in(ws.config.unscoped, "unscoped")]
+    return ws.family_plans
+
+
+def _print_counts(entries: list[ScopedPlan], scope: str, *, as_json: bool) -> int:
+    """`list --count`: how many, by status group, and no rows — the cheap first look at a big store."""
+    order = {name: index for index, name in enumerate((*STATUS_ORDER, "unknown"))}
+    by_group = Counter(entry.plan.group for entry in entries)
+    groups = {name: by_group[name] for name in sorted(by_group, key=order.__getitem__)}
+    locations = len({entry.repo for entry in entries})
+    if as_json:
+        print(json.dumps({"scope": scope, "total": len(entries), "locations": locations, "by_status": groups}))
+        return 0
+    print(f"scope:   {scope}")
+    for name, count in groups.items():
+        print(f"  {name:<12} {count}")
+    print(f"{len(entries)} plan(s) across {locations} location(s)")
+    return 0
+
+
+def _list_command(args: argparse.Namespace, **override: object) -> str:
+    """The `list` invocation that reproduces this one with some flags changed, for a footer to print
+    verbatim — Backlog.md's paging footer, because "--limit 0" alone loses the scope and filters."""
+    flags = {
+        "--scope": args.scope if args.scope != "auto" else None,
+        "--status": args.status,
+        "--tag": args.tag,
+        "--search": args.search,
+        "--stale": args.stale,
+        "--since": args.since,
+        "--limit": args.limit,
+    } | override
+    parts = ["plans.py list"]
+    for flag, value in flags.items():
+        if value is not None:
+            parts.append(f"{flag} {shlex.quote(str(value))}")
+    parts += [flag for flag in ("--all", "--ready") if getattr(args, flag[2:])]
+    return " ".join(parts)
+
+
+def _print_footer(cfg: Config, entries: list[ScopedPlan], elided: int, args: argparse.Namespace) -> None:
     totals = Counter(name for entry in entries for name in entry.plan.tags.elements())
     # DECISION records an answer rather than something left to do, so counting it as "open" made
     # the footer read 156 open items more than there were (2026-12-09).
     open_tags = "  ".join(f"{totals[name]} {name}" for name in TAG_NAMES if totals[name] and name != "DECISION")
     print(f"\n{len(entries)} plan(s) across {len({entry.repo for entry in entries})} location(s)")
     if elided:
-        print(f"{elided} idea(s) not shown — --limit 0 for all of them")
+        print(f"{elided} idea(s) not shown — {_list_command(args, **{'--limit': 0})}")
     if open_tags:
         print(f"open tags: {open_tags}")
     if totals["DECISION"]:
@@ -12006,6 +12045,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD", help="only plans updated on or after this")
     listing.add_argument("--limit", type=int, help="cap the idea tier (0 = no cap; default: config)")
     listing.add_argument("--all", action="store_true", help="include landed, abandoned and superseded")
+    listing.add_argument("--count", action="store_true", help="only how many, by status — no rows")
     listing.add_argument(
         "--ready",
         action="store_true",

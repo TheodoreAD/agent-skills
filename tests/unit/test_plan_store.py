@@ -1657,6 +1657,27 @@ def test_list_ready_leaves_out_plans_waiting_on_an_open_plan_or_blocked(ws, caps
     assert names == ["2026-12-01-schema", "2026-12-03-ui", "2026-12-06-after-done"]
 
 
+def test_list_count_and_the_elided_footer_print_what_to_run(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    folder = ws.personal / "plans"
+    folder.mkdir()
+    for day in range(1, 5):
+        (folder / f"2026-12-0{day}-idea-{day}.md").write_text(
+            f"---\nstatus: idea\nupdated: 2026-12-0{day}\n---\n\n# Idea {day}\n", encoding="utf-8"
+        )
+    (folder / "2026-12-09-live.md").write_text("---\nstatus: in-progress\nupdated: 2026-12-09\n---\n", encoding="utf-8")
+    at = ["--path", str(ws.personal)]
+
+    assert plans.main(["list", "--count", "--json", *at]) == 0
+    counted = json.loads(capsys.readouterr().out)
+    assert counted["total"] == 5
+    assert counted["by_status"] == {"in-progress": 1, "idea": 4}
+
+    assert plans.main(["list", "--limit", "2", *at]) == 0
+    assert "2 idea(s) not shown — plans.py list --limit 0" in capsys.readouterr().out
+
+
 def test_a_plan_dependency_is_not_reported_as_a_repo():
     plan = plans.PlanFile(
         path=Path("x.md"), where="repo", status="idea", updated="", tags=plans.Counter(),

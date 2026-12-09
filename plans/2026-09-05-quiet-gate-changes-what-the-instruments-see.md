@@ -3,7 +3,7 @@ status: idea
 updated: 2026-09-05
 source_repo: github.com-personal/repo-tasks
 source_session: 92ffb648-b58c-42c8-a813-bc3782a7be4c.jsonl
-source_moment: 2026-09-05T13:39:01+03:00
+source_moment: 2026-09-05T10:39:01Z
 ---
 
 # Layer 2 landed, and it changes what `audit.py` and `claims` can measure

@@ -3,7 +3,7 @@ status: in-progress
 updated: 2026-11-27
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
-source_moment: 2026-11-25T10:08:22.414Z
+source_moment: 2026-11-25T10:08:22Z
 source_plan: plans/2026-11-25-prop-art-pixel-research-and-backlog.md
 ---
 

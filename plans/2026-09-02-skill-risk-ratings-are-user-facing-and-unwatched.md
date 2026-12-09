@@ -3,7 +3,7 @@ status: idea
 updated: 2026-09-15
 source_repo: github.com-personal/power-user-linux-setup
 source_session: cd4f9f9e-379a-4bb2-986c-1a99e0f84ac0.jsonl
-source_moment: 2026-09-02T20:05:00+03:00
+source_moment: 2026-09-02T17:05:00Z
 ---
 
 # Every published skill carries a public risk rating, and nothing here watches them

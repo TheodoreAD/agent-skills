@@ -3,7 +3,7 @@ status: idea
 updated: 2026-09-07
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 9164dacd-2813-4087-a593-14dc24c44782.jsonl
-source_moment: 2026-09-07T19:05:00+03:00
+source_moment: 2026-09-07T16:05:00Z
 ---
 
 # Fetching the web instead of cloning is a 116:1 habit that no instrument counts

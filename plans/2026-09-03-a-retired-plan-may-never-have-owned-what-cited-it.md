@@ -3,7 +3,7 @@ status: idea
 updated: 2026-09-03
 source_repo: github.com-personal/ingesta
 source_session: 7dab6dae-7c67-454f-bba1-981fe3845089.jsonl
-source_moment: 2026-09-03T13:47:32+03:00
+source_moment: 2026-09-03T10:47:32Z
 ---
 
 # A retiring plan may never have owned what another plan says it owns

@@ -3,7 +3,7 @@ status: idea
 updated: 2026-09-05
 source_repo: github.com-personal/repo-tasks
 source_session: 86b6d25d-eb68-4751-b989-ad45931ef62a.jsonl
-source_moment: 2026-09-05T17:25:20+03:00
+source_moment: 2026-09-05T14:25:20Z
 ---
 
 # Layer 2 was replaced hours after it landed, and the parent plan still describes the old one

@@ -842,8 +842,29 @@ def test_config_set_creates_a_missing_table_and_rejects_a_value_toml_cannot_read
     assert plans.load_config().idea_limit == plans.DEFAULT_IDEA_LIMIT
 
 
-def test_config_set_refuses_without_a_config(ws):
-    assert plans.main(["config", "set", "default", "store"]) == 1
+def test_config_set_without_a_config_starts_from_the_skeleton(ws, capsys):
+    """Recording an answer is onboarding's first step, and it refused with "run install", the step
+    after answering (2026-12-09). The skeleton is what `config init` would write."""
+    assert plans.main(["config", "set", "default", "store"]) == 0
+    assert "created:" in capsys.readouterr().out
+    assert plans.load_config().default is not None
+
+
+def test_config_set_finds_a_commented_header_and_a_quoted_key(ws, capsys):
+    """`[answered]  # …` was not found, so a second `[answered]` was appended after a printed
+    success; a key written 'x' got a duplicate "x". Both left a config TOML refuses (2026-12-09)."""
+    plans.main(["config", "init"])
+    text = ws.config.read_text(encoding="utf-8")
+    text = text.replace("\n[answered]\n", "\n[answered]  # when each decision was answered\n", 1)
+    text = text.replace("\n[about]\n", "\n[about]\n'some/repo' = \"old\"\n", 1)
+    ws.config.write_text(text, encoding="utf-8")
+    assert "[answered]  #" in text
+    capsys.readouterr()
+    assert plans.main(["config", "set", "view.idea_limit", "20"]) == 0
+    assert plans.main(["config", "set", "about.some/repo", "new"]) == 0
+    text = ws.config.read_text(encoding="utf-8")
+    assert len(re.findall(r"(?m)^\[answered\]", text)) == 1
+    assert plans.load_config().about["some/repo"] == "new"
 
 
 def test_config_init_writes_a_skeleton_and_never_overwrites(ws):

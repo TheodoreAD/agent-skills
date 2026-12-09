@@ -10748,8 +10748,11 @@ def table_span(lines: list[str], table: str) -> LineSpan | None:
     if not table:
         end = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
         return LineSpan(0, end)
-    header = f"[{table}]"
-    start = next((i for i, line in enumerate(lines) if line.strip() == header), None)
+    # A header may carry a trailing comment. Matched exactly, `[answered]  # when …` was not found,
+    # a second `[answered]` table was appended, and every later command failed to parse the config
+    # after `config set` had printed success (reproduced 2026-12-09).
+    header = re.compile(rf"^\s*\[\s*{re.escape(table)}\s*\]\s*(#.*)?$")
+    start = next((i for i, line in enumerate(lines) if header.match(line)), None)
     if start is None:
         return None
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
@@ -10777,7 +10780,12 @@ def set_config_value(path: Path, key: str, value: str) -> str:
         return "added"
 
     start, end = span
-    pattern = re.compile(rf"^(\s*)(#\s*)?{re.escape(render_toml_key(name))}\s*=")
+    # The key in any spelling TOML allows for it: bare, "double" or 'single' quoted. Matching only
+    # the spelling this file writes added a duplicate of a hand-written 'x' key, which TOML refuses.
+    spellings = {render_toml_key(name), json.dumps(name), f"'{name}'"}
+    if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        spellings.add(name)
+    pattern = re.compile(rf"^(\s*)(#\s*)?(?:{'|'.join(map(re.escape, sorted(spellings)))})\s*=")
     live = [i for i in range(start, end) if pattern.match(lines[i]) and not lines[i].lstrip().startswith("#")]
     commented = [i for i in range(start, end) if pattern.match(lines[i])]
     if live:
@@ -10813,14 +10821,21 @@ def cmd_config(args: argparse.Namespace, ws: Workspace) -> int:
         if args.key is None or args.value is None:
             raise PlanError("config set needs a key and a value, e.g. config set view.idea_limit 20")
         if not path.exists():
-            raise PlanError(f"no config at {path} — run: plans.py install")
+            # Recording an answer is the first thing onboarding does, and it used to fail here with
+            # "run install", which is the step *after* answering (2026-12-09). The skeleton is what
+            # `config init` and `install` would have written, so creating it loses nothing.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(CONFIG_SKELETON, encoding="utf-8", newline="\n")
+            print(f"created: {path}")
         original = path.read_text(encoding="utf-8")
-        action = set_config_value(path, args.key, args.value)
         try:
+            action = set_config_value(path, args.key, args.value)
+            _mark_answered(path, args.key)
             # Re-read so a value the config's own schema rejects fails here, next to the change,
             # rather than on some later command that has nothing to do with it. Restore first: a
             # rejected value left on disk breaks every subsequent command, which is a worse failure
-            # than the one being reported.
+            # than the one being reported. The answered-record is inside the guard too: written
+            # after it, a malformed record was left on disk behind a printed success.
             #
             # `load_config()` and deliberately not `ws.config`: this has to read what was just
             # written, and the workspace caches for the whole invocation. It is the one place that
@@ -10830,7 +10845,6 @@ def cmd_config(args: argparse.Namespace, ws: Workspace) -> int:
             path.write_text(original, encoding="utf-8", newline="\n")
             raise
         print(f"{action}:  {args.key}")
-        _mark_answered(path, args.key)
         print(f"config:  {path}")
         return 0
     if args.action == "confirm":

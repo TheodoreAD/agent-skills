@@ -17,6 +17,7 @@ it.
     library.py check --strict                              # every entry against the convention
     library.py size --min 250 --ungreppable                # what the library costs, biggest first
     library.py update                                      # refresh, each entry at its own depth
+    library.py update --pages --stale 30                   # pages due, asked with If-None-Match
     library.py deepen <entry> --depth 500                  # more history, recorded as deliberate
     library.py reshallow <entry>                           # back to a depth-1 footprint, disk included
     library.py unpack <archive> --name <n> --url <u> --ref <version>   # a release archive, text-only
@@ -1074,7 +1075,10 @@ def repo_entries(root: Path) -> list[Path]:
 
 
 def cmd_update(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
-    """Refresh clones to their remote's latest, preserving whatever depth each one is meant to have."""
+    """Refresh clones to their remote's latest, preserving whatever depth each one is meant to have;
+    with `--pages`, ask each page entry again instead."""
+    if args.pages:
+        return cmd_update_pages(args, runner)
     root = store_root(args.root)
     chosen = [repo_entry(root, name) for name in args.entry] if args.entry else repo_entries(root)
     results = [update_one(runner, root, entry, dry_run=args.dry_run) for entry in chosen]
@@ -1354,18 +1358,24 @@ def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     records = [check_entry(runner, root, entry, remote=args.remote) for entry in iter_entries(root)]
     flagged = [r for r in records if r["findings"]]
     stale = index_staleness(root)
+    due = due_pages(root, args.stale) if getattr(args, "stale", None) is not None else []
     payload = {
         "root": str(root),
         "entries": len(records),
         "flagged": len(flagged) + bool(stale),
         "records": records,
         "index": stale,
+        "due": due,
     }
     if args.json:
         return payload
     print(f"{root}: {len(records)} entries, {len(flagged)} with findings")
     if stale:
         print(f"\n  {INDEX_MD}: {stale}")
+    if args.stale is not None:
+        print(f"\n  {len(due)} page(s) due a refresh (`update --pages --stale {args.stale}` asks them again)")
+        for row in due:
+            print(f"    - {row['entry']}: last looked at {row['age']} day(s) ago, cadence {row['cadence']}")
     for record in flagged:
         print(f"\n  {record['entry']}")
         for finding in record["findings"]:
@@ -1749,22 +1759,24 @@ class LiveFetcher:
         body, _ = self._open(url)
         return body
 
-    def get(self, url: str) -> Fetched:
+    def get(self, url: str, headers: dict[str, str] | None = None) -> Fetched:
         """A page: the transfer encoding undone, and the final URL and content type that say where
         it came from and how to read its text. An HTTP error status still raises `HTTPError`, which
         `fetch_page` turns into an answer. It asks for Markdown first: a docs host that can serve
-        its own Markdown (several do, by content negotiation) beats any extraction of its HTML."""
-        body, response = self._open(url, accept=PAGE_ACCEPT)
-        headers = getattr(response, "headers", None)
+        its own Markdown (several do, by content negotiation) beats any extraction of its HTML.
+        `headers` adds request headers, as a conditional refresh's `If-None-Match` does."""
+        body, response = self._open(url, accept=PAGE_ACCEPT, extra=headers)
+        answer = getattr(response, "headers", None)
         return Fetched(
             str(response.geturl()) if hasattr(response, "geturl") else url,
             int(getattr(response, "status", 200) or 200),
-            decode_body(body, headers.get("Content-Encoding", "") if headers else ""),
-            headers.get("Content-Type", "") if headers else "",
+            decode_body(body, answer.get("Content-Encoding", "") if answer else ""),
+            answer.get("Content-Type", "") if answer else "",
+            header_pairs(answer),
         )
 
-    def _open(self, url: str, accept: str = "") -> tuple[bytes, Any]:
-        headers = {"User-Agent": USER_AGENT} | ({"Accept": accept} if accept else {})
+    def _open(self, url: str, accept: str = "", extra: dict[str, str] | None = None) -> tuple[bytes, Any]:
+        headers = {"User-Agent": USER_AGENT} | ({"Accept": accept} if accept else {}) | (extra or {})
         request = urllib.request.Request(url, headers=headers)
         for attempt in range(1, self.attempts + 1):
             try:
@@ -1789,10 +1801,24 @@ class Fetched:
     status: int
     body: bytes
     content_type: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
 
     @property
     def text(self) -> str:
         return decode_text(self.body, self.content_type)
+
+    def header(self, name: str) -> str:
+        """A response header by name, any case, or ""."""
+        wanted = name.lower()
+        return next((value for key, value in self.headers if key.lower() == wanted), "")
+
+
+def header_pairs(headers: Any) -> tuple[tuple[str, str], ...]:
+    """A response's headers as plain pairs, from an `http.client` message or a dict alike."""
+    if headers is None:
+        return ()
+    items = headers.items() if hasattr(headers, "items") else ()
+    return tuple((str(key), str(value)) for key, value in items)
 
 
 GZIP_MAGIC = b"\x1f\x8b"
@@ -2310,11 +2336,27 @@ class PageFetcher(Protocol):
     def __call__(self, url: str) -> Fetched | bytes: ...
 
 
+class ConditionalFetcher(Protocol):
+    """`LiveFetcher.get` with request headers: what a conditional refresh asks through."""
+
+    def __call__(self, url: str, headers: dict[str, str]) -> Fetched | bytes: ...
+
+
 def fetch_page(fetch: PageFetcher, url: str) -> Fetched:
     """One GET as a `Fetched`, whichever shape the fetcher answers in. An `HTTPError` is an answer
     here, not a failure: the 403's body is what says whether a challenge stood in the way."""
+    return _answer(lambda: fetch(url), url)
+
+
+def fetch_conditional(fetch: ConditionalFetcher, url: str, headers: dict[str, str]) -> Fetched:
+    """`fetch_page` with request headers. A 304 arrives as an `HTTPError` from urllib, and comes
+    back here as a `Fetched` with status 304 and no body."""
+    return _answer(lambda: fetch(url, headers), url)
+
+
+def _answer(call: Any, url: str) -> Fetched:
     try:
-        result = fetch(url)
+        result = call()
     except urllib.error.HTTPError as error:
         headers = error.headers
         try:
@@ -2323,10 +2365,11 @@ def fetch_page(fetch: PageFetcher, url: str) -> Fetched:
             raw = b""
         error.close()
         encoding = headers.get("Content-Encoding", "") if headers else ""
-        return Fetched(url, error.code, decode_body(raw, encoding), headers.get("Content-Type", "") if headers else "")
+        content_type = headers.get("Content-Type", "") if headers else ""
+        return Fetched(url, error.code, decode_body(raw, encoding), content_type, header_pairs(headers))
     if isinstance(result, Fetched):
         # Again, whatever the fetcher did: undoing a gzip twice is a no-op, missing it is noise.
-        return Fetched(result.url, result.status, decode_body(result.body), result.content_type)
+        return Fetched(result.url, result.status, decode_body(result.body), result.content_type, result.headers)
     return Fetched(url, 200, decode_body(result))
 
 
@@ -2377,9 +2420,9 @@ def cmd_page(
                 extra=(*copy.extra, ("extracted-by", args.extract)),
             )
     note = "; ".join(n for n in (args.note, copy.note) if n)
-    provenance = render_provenance(
-        copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=copy.extra
-    )
+    cadence = (REFRESH_FIELD, str(args.refresh)) if getattr(args, "refresh", None) else ("", "")
+    extra = (*copy.extra, (SHA_FIELD, page_sha(target)), cadence)
+    provenance = render_provenance(copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=extra)
     (target / PROVENANCE).write_text(provenance, encoding="utf-8")
     text = (target / PAGE_TEXT).read_text(encoding="utf-8") if (target / PAGE_TEXT).is_file() else ""
     payload |= {
@@ -2419,6 +2462,14 @@ class PageCopy:
 
 PAGE_WIKI = "page.wiki"
 PAGE_PDF = "page.pdf"
+# What a page entry records so a later `update --pages` can ask "has it changed?" cheaply: the
+# server's own validators for a conditional GET, and a hash of the text, for a server that sends
+# neither or answers 200 with the same page.
+ETAG_FIELD = "etag"
+MODIFIED_FIELD = "last-modified"
+SHA_FIELD = "sha256"
+CHECKED_FIELD = "checked"
+REFRESH_FIELD = "refresh"
 
 # PDF text through uv, as optional extras: pypdf (BSD-3) first, pdfplumber (MIT) when pypdf raises.
 # Never PyMuPDF, which is AGPL. Each prints `[page N]` before a page's text, so a hit can be found
@@ -2600,19 +2651,29 @@ def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[Page
     except OSError as error:
         attempts.append(f"direct: {error}")
         return None, False
-    if got.status < 400 and (got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower()):
-        return PageCopy("direct (PDF)", pdf=got.body), False
-    challenge = is_challenge(got.text)
+    is_pdf = got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower()
+    challenge = not is_pdf and is_challenge(got.text)
     if got.status < 400 and not challenge:
-        if "text/markdown" in got.content_type.lower():
-            return PageCopy("direct (Markdown as served)", markdown=got.text), False
-        alternate = markdown_alternate(got.text, got.url or url)
-        if alternate and (md := _try_get(fetch, alternate, "Markdown alternate", attempts)):
-            return PageCopy("direct, with its Markdown alternate", html=got.text, markdown=md.text), False
-        return PageCopy("direct", html=got.text), False
+        return served_copy(fetch, got, url, attempts), False
     reason = f"HTTP {got.status}" + (", a bot-check page" if challenge else "")
     attempts.append(f"direct: {reason}")
     return None, challenge or got.status in REFUSED_STATUSES
+
+
+def served_copy(fetch: PageFetcher, got: Fetched, url: str, attempts: list[str]) -> PageCopy:
+    """A page the site served, as the entry keeps it, with the validators a later refresh asks
+    with: `etag` and `last-modified`, recorded only when the server sent them."""
+    validators = tuple(
+        (k, v) for k, v in ((ETAG_FIELD, got.header("ETag")), (MODIFIED_FIELD, got.header("Last-Modified"))) if v
+    )
+    if got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower():
+        return PageCopy("direct (PDF)", pdf=got.body, extra=validators)
+    if "text/markdown" in got.content_type.lower():
+        return PageCopy("direct (Markdown as served)", markdown=got.text, extra=validators)
+    alternate = markdown_alternate(got.text, got.url or url)
+    if alternate and (md := _try_get(fetch, alternate, "Markdown alternate", attempts)):
+        return PageCopy("direct, with its Markdown alternate", html=got.text, markdown=md.text, extra=validators)
+    return PageCopy("direct", html=got.text, extra=validators)
 
 
 @dataclass(frozen=True)
@@ -2866,6 +2927,221 @@ def wiki_copy(fetch: PageFetcher, api: str, guess: WikiGuess, attempts: list[str
     if raw is None:
         return None
     return PageCopy(f"MediaWiki action=raw ({index})", wikitext=raw.text, extra=(("title", guess.title),))
+
+
+# --------------------------------------------------------------------------------------------
+# refreshing pages: a conditional GET, and the old text kept when the page really changed
+#
+# A page is a snapshot of something that moves. Re-fetching every page on every refresh costs the
+# site a full answer for what is usually the same page, so a refresh asks with the validators the
+# server sent last time (`If-None-Match`, `If-Modified-Since`) and a 304 costs both sides nothing.
+# A server that sends neither is still compared by the hash of `page.txt`, so an unchanged page
+# never becomes a new version. A changed one keeps its old text beside the new as `page-<date>.txt`.
+
+PAGE_FILES = (PAGE_HTML, PAGE_TEXT, PAGE_FULL_TEXT, PAGE_WIKI, PAGE_PDF, PAGE_MARKDOWN)
+
+
+def page_sha(entry: Path) -> str:
+    """The sha256 of the entry's `page.txt`, or "" when it has none."""
+    path = entry / PAGE_TEXT
+    return _sha256(path) if path.is_file() else ""
+
+
+def never_refreshed(entry: Path, fields: dict[str, str]) -> str:
+    """Why this entry is never refreshed from the live site, or "" when it can be."""
+    if fields.get("original-url") or fields.get("captured"):
+        return "a Wayback Machine snapshot: an archived copy is never refreshed from the live site"
+    if fields.get("saved"):
+        return "saved by hand from a browser: the library never fetched it, so it never refreshes it"
+    if fields.get("query"):
+        return "an `api` answer: ask again with `api` under a new name to compare"
+    if fields.get("captions"):
+        return "a transcript: captions are fetched again with `transcript`"
+    if fields.get("rendered-by"):
+        return "read through a browser after the site refused a direct fetch; save it again with `page --render`"
+    if fields.get("kind") != "site-mirror" or not (entry / PAGE_TEXT).is_file():
+        return "not a page saved by `page` (no page.txt, or another kind)"
+    if not is_web_url(fields.get("url", "")):
+        return "its url is not a web URL"
+    return ""
+
+
+def page_age(fields: dict[str, str], on: str) -> int | None:
+    """Days since the entry was last fetched or checked, or None when neither date reads."""
+    last = fields.get(CHECKED_FIELD) or fields.get("fetched") or ""
+    try:
+        then = datetime.strptime(last[:10], "%Y-%m-%d").replace(tzinfo=UTC).date()
+        now = datetime.strptime(on, "%Y-%m-%d").replace(tzinfo=UTC).date()
+    except ValueError:
+        return None
+    return (now - then).days
+
+
+def is_due(fields: dict[str, str], default_days: int, on: str) -> bool:
+    """Due when its own `refresh:` cadence, else `default_days`, has passed since it was last looked
+    at. An unreadable date is due: asking once settles it."""
+    age = page_age(fields, on)
+    cadence = fields.get(REFRESH_FIELD, "")
+    days = int(cadence) if cadence.isdigit() else default_days
+    return age is None or age >= days
+
+
+def _keep_old_text(entry: Path, fields: dict[str, str]) -> str:
+    """Rename the current `page.txt` to `page-<the date it was fetched>.txt`; returns that name."""
+    stamp = (fields.get("fetched") or today())[:10]
+    name, n = f"page-{stamp}.txt", 1
+    while (entry / name).exists():
+        n += 1
+        name = f"page-{stamp}-{n}.txt"
+    (entry / PAGE_TEXT).rename(entry / name)
+    return name
+
+
+def _refetch(entry: Path, fields: dict[str, str], fetch: Any, attempts: list[str]) -> tuple[PageCopy | None, str]:
+    """The page again, or None and why: "unchanged: ..." when the server or the wiki said so, else
+    the failure."""
+    url = fields["url"]
+    guess = wiki_guess(url) if fields.get("revision") else None
+    if guess:
+        api = confirm_wiki_api(fetch, guess, attempts)
+        copy = wiki_copy(fetch, api, guess, attempts) if api else None
+        if copy is None:
+            return None, "; ".join(attempts) or "the wiki's API did not answer"
+        if dict(copy.extra).get("revision") == fields["revision"]:
+            return None, f"unchanged: revision {fields['revision']}"
+        return copy, ""
+    conditional = {
+        name: fields[field]
+        for name, field in (("If-None-Match", ETAG_FIELD), ("If-Modified-Since", MODIFIED_FIELD))
+        if fields.get(field)
+    }
+    try:
+        got = fetch_conditional(fetch, url, conditional)
+    except OSError as error:
+        return None, str(error)
+    if got.status == 304:
+        return None, "unchanged: 304 Not Modified"
+    is_pdf = got.body.startswith(b"%PDF")
+    if got.status >= 400 or (not is_pdf and is_challenge(got.text)):
+        return None, f"HTTP {got.status}" + ("" if got.status >= 400 else ", a bot-check page")
+    return served_copy(lambda u: fetch(u, {}), got, url, attempts), ""
+
+
+def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run: bool = False) -> dict[str, Any]:
+    """One page entry asked again. Unchanged: only `checked:` moves. Changed: the old `page.txt`
+    becomes `page-<date>.txt`, the page's files are replaced, and the record says what it is now."""
+    record: dict[str, Any] = {"entry": entry.relative_to(root).as_posix()}
+    fields = parse_provenance(provenance_path(entry).read_text(encoding="utf-8", errors="replace"))
+    if why := never_refreshed(entry, fields):
+        return record | {"skipped": True, "action": why}
+    if dry_run:
+        return record | {"action": f"would ask {fields['url']}", "dry_run": True}
+    attempts: list[str] = []
+    copy, why = _refetch(entry, fields, fetch, attempts)
+    if copy is None:
+        if why.startswith("unchanged"):
+            set_provenance_field(entry, CHECKED_FIELD, today())
+            return record | {"action": why}
+        return record | {"error": f"{why} — the entry is kept as it was"}
+    work = entry.parent / f".{entry.name}.refresh"
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        write_page(work, copy, runner)
+        new_sha = page_sha(work)
+        if new_sha and new_sha == (fields.get(SHA_FIELD) or page_sha(entry)):
+            # The server's new validators, and a wiki's new revision, still describe the same text.
+            same = (ETAG_FIELD, MODIFIED_FIELD, *(("revision",) if fields.get("revision") else ()))
+            _set_fields(entry, dict(copy.extra), same)
+            set_provenance_field(entry, CHECKED_FIELD, today())
+            return record | {"action": "unchanged: the same text"}
+        kept = _keep_old_text(entry, fields)
+        for name in PAGE_FILES:
+            (entry / name).unlink(missing_ok=True)
+        for path in work.iterdir():
+            path.replace(entry / path.name)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    extractor = fields.get("extracted-by", "")
+    if extractor in EXTRACTORS:
+        # page.md was the old page's; extracted again from the new one, or the record stops claiming it.
+        problem = (
+            extract_markdown(runner, extractor, entry / PAGE_HTML, fields["url"])
+            if (entry / PAGE_HTML).is_file()
+            else "no page.html"
+        )
+        if problem:
+            attempts.append(f"extract: {problem}")
+            extractor = ""
+    values = dict(copy.extra) | {
+        "fetched": today(),
+        "ref": copy.ref or today(),
+        SHA_FIELD: new_sha,
+        CHECKED_FIELD: today(),
+        "extracted-by": extractor,
+    }
+    keys = (ETAG_FIELD, MODIFIED_FIELD, "revision", "title", "fetched", "ref", SHA_FIELD, CHECKED_FIELD, "extracted-by")
+    _set_fields(entry, values, keys)
+    return record | {"action": f"changed: the old text kept as {kept}", "attempts": attempts}
+
+
+def _set_fields(entry: Path, values: dict[str, str], keys: Sequence[str]) -> None:
+    """Each key set to its new value, or dropped when the new answer has none (a server that
+    stopped sending an ETag must not leave the old one to be asked with)."""
+    for key in keys:
+        if values.get(key):
+            set_provenance_field(entry, key, values[key])
+        else:
+            drop_provenance_field(entry, key)
+
+
+def page_entries(root: Path) -> list[Path]:
+    return [e for e in iter_entries(root) if e.parent.name == "pages" and e.is_dir()]
+
+
+def due_pages(root: Path, default_days: int) -> list[dict[str, Any]]:
+    """Refreshable page entries past their cadence, oldest first. Snapshots and hand-saved pages are
+    never due: nothing about the live site changes them."""
+    rows: list[dict[str, Any]] = []
+    on = today()
+    for entry in page_entries(root):
+        fields = _fields(entry)
+        if never_refreshed(entry, fields) or not is_due(fields, default_days, on):
+            continue
+        cadence = fields.get(REFRESH_FIELD, "")
+        rows.append(
+            {
+                "entry": entry.relative_to(root).as_posix(),
+                "age": page_age(fields, on),
+                "cadence": f"{cadence} days (its own)" if cadence.isdigit() else f"{default_days} days",
+            }
+        )
+    return sorted(rows, key=lambda r: -(r["age"] or 0))
+
+
+def cmd_update_pages(args: argparse.Namespace, runner: Runner, fetch: Any = None) -> dict[str, Any]:
+    """`update --pages`: every page entry (or the named ones, or with `--stale` only those due)
+    asked again, conditionally."""
+    root = store_root(args.root)
+    chosen = [root / "pages" / name for name in args.entry] if args.entry else page_entries(root)
+    for entry in chosen:
+        if not provenance_path(entry).is_file():
+            raise LibraryError(f"{entry} is not a page entry with a {PROVENANCE}")
+    if args.stale is not None:
+        chosen = [e for e in chosen if is_due(_fields(e), args.stale, today())]
+    fetch = fetch or LiveFetcher(attempts=3, pause=2.0).get
+    results = [refresh_page(root, entry, fetch, runner, dry_run=args.dry_run) for entry in chosen]
+    payload = {"root": str(root), "updated": results}
+    if not args.json:
+        for record in results:
+            state = "SKIPPED" if record.get("skipped") else "FAILED " if record.get("error") else "ok     "
+            print(f"  {state} {record['entry']}: {record.get('error') or record['action']}")
+        print(f"{len(results)} page(s), {sum(1 for r in results if r.get('action', '').startswith('changed'))} changed")
+    return payload
+
+
+def _fields(entry: Path) -> dict[str, str]:
+    path = provenance_path(entry)
+    return parse_provenance(path.read_text(encoding="utf-8", errors="replace")) if path.is_file() else {}
 
 
 # --------------------------------------------------------------------------------------------
@@ -3542,6 +3818,17 @@ def build_parser() -> argparse.ArgumentParser:
     update = subparsers.add_parser("update", parents=[common], help="refresh clones at their intended depth")
     update.add_argument("entry", nargs="*", help="entry names (default: every clone under repos/)")
     update.add_argument("--dry-run", action="store_true", help="print what each entry would run")
+    update.add_argument(
+        "--pages",
+        action="store_true",
+        help="refresh page entries under pages/ instead, conditionally (ETag, Last-Modified, then the text's hash)",
+    )
+    update.add_argument(
+        "--stale",
+        type=int,
+        metavar="DAYS",
+        help="with --pages, only pages due: past their own refresh: cadence, else DAYS since last checked",
+    )
 
     deepen = subparsers.add_parser("deepen", parents=[common], help="fetch more history for one entry, and record it")
     deepen.add_argument("entry")
@@ -3621,6 +3908,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--channel", help="the browser to render with: chrome (default), msedge, or '' for Playwright's Chromium"
     )
     page.add_argument("--note")
+    page.add_argument(
+        "--refresh",
+        type=int,
+        metavar="DAYS",
+        help="record a refresh cadence: `update --pages --stale` asks again after DAYS",
+    )
     page.add_argument("--dry-run", action="store_true", help="name the entry and print its provenance, fetch nothing")
 
     api = subparsers.add_parser(
@@ -3682,6 +3975,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--remote",
         action="store_true",
         help="also ask each remote for its default branch (network; the only complete refresh check)",
+    )
+    check.add_argument(
+        "--stale",
+        type=int,
+        metavar="DAYS",
+        help="also list page entries due a refresh: past their own refresh: cadence, else DAYS since last checked",
     )
     return parser
 

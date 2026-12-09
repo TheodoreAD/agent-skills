@@ -35,26 +35,29 @@ setting `RESEARCH_HOME` in a shell profile is the only setup step.
 - **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
   the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
   writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
-  `unpack` and `svn` write a new entry under `docs/` and its provenance file, `page` writes one
-  under `pages/` (`page.html`, `page.txt`, `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`),
-  `transcript` one under `pages/` (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch
-  files in a temporary directory it deletes), and `asset` writes one under `assets/` (from URLs or
-  from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for
-  existing asset entries, and `browser_download.py` saves into `.downloads/` in the store, or
-  `--out`, with an `.origin.json` per file and a page snapshot. `index` writes `INDEX.md` and
-  `catalog.jsonl` at the store's root (with a filter, nothing). `mode` rewrites a clone's sparse
-  list and its record, and `api` writes one entry under `pages/`. `name`, `check` and `size` write
-  nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and
-  nothing outside the store is ever touched.
+  `update --pages` replaces a changed page's files (its old text kept as `page-<date>.txt`) and
+  rewrites its SOURCE.md fields, `unpack` and `svn` write a new entry under `docs/` and its
+  provenance file, `page` writes one under `pages/` (`page.html`, `page.txt`, `page-full.txt`,
+  `page.wiki` for a wiki, `SOURCE.md`), `transcript` one under `pages/` (`transcript.vtt`,
+  `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory it deletes), and
+  `asset` writes one under `assets/` (from URLs or from files already downloaded) with its
+  `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
+  `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
+  per file and a page snapshot. `index` writes `INDEX.md` and `catalog.jsonl` at the store's root
+  (with a filter, nothing). `mode` rewrites a clone's sparse list and its record, and `api` writes
+  one entry under `pages/`. `name`, `check` and `size` write nothing, and `--dry-run` prints what
+  would run. Never a symlink or a copy into a project repo, and nothing outside the store is ever
+  touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
   URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
-  archive.org), for `asset` the file URLs you give, and for `browser_download.py` or a rendered
-  `page` the page you give and whatever that page loads, over HTTPS; PyPI, the npm registry,
-  crates.io, Debian's madison API (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and
-  GitHub for `package_health.py`, and GitHub for the pre-clone size question, GitHub through your
-  own `gh` login. Only public read-only endpoints; nothing is uploaded.
+  archive.org), for `update --pages` each page entry's recorded URL, for `asset` the file URLs you
+  give, and for `browser_download.py` or a rendered `page` the page you give and whatever that page
+  loads, over HTTPS; PyPI, the npm registry, crates.io, Debian's madison API
+  (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`,
+  and GitHub for the pre-clone size question, GitHub through your own `gh` login. Only public
+  read-only endpoints; nothing is uploaded.
 
 ## Before fetching anything from the web
 
@@ -159,6 +162,16 @@ challenge did not clear in Chrome, headless or headed, and the page came from a 
 ("Save page as", HTML only) and store that file: `library.py page <url> --from-file <saved.html>`.
 Nothing is fetched; the entry records `url` as the page, the file's own time as `saved:`, and a note
 that it was saved by hand. A PDF works the same way.
+
+**A page is a snapshot of something that moves, so it records what a refresh needs.** SOURCE.md
+keeps the server's `etag:` and `last-modified:` when it sent them and a `sha256:` of `page.txt`;
+`page --refresh <days>` adds a cadence. `update --pages` asks each page again with `If-None-Match`
+and `If-Modified-Since`: a 304, or the same text by hash, only moves `checked:`. A real change keeps
+the old text as `page-<date it was fetched>.txt` beside the new files. A wiki page is compared by
+its revision. `check --stale <days>` lists pages due (past their own `refresh:`, else `<days>` since
+last looked at) and `update --pages --stale <days>` asks only those. **A Wayback snapshot, a page
+saved by hand with `--from-file`, a browser-rendered page, an `api` answer and a transcript are
+never refreshed from the live site**: `update` skips each and says why.
 
 **`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
 tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never
@@ -430,6 +443,7 @@ Depth was not the problem there and no amount of re-shallowing would have moved 
 ```shell
 python3 $S/scripts/library.py update                      # every clone, each at its intended depth
 python3 $S/scripts/library.py update <entry>              # just this one
+python3 $S/scripts/library.py update --pages --stale 30   # pages due, asked conditionally
 python3 $S/scripts/library.py deepen <entry> --depth 500  # more history, recorded as deliberate
 python3 $S/scripts/library.py reshallow <entry>           # back to a depth-1 footprint, disk included
 ```

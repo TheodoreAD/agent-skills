@@ -20,6 +20,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -1846,6 +1847,195 @@ def test_index_lists_every_entry_in_one_line_and_check_notices_when_it_goes_stal
     assert "1 entry not listed" in library.index_staleness(store)
     assert library.main(["check", "--strict", "--root", str(store)], runner=FakeGit()) == 1
     capsys.readouterr()
+
+
+# --------------------------------------------------------------------------------------------
+# refreshing pages: a conditional GET, and the old text kept when the page changed
+
+
+class ConditionalWeb:
+    """A server that answers by the request's own headers: `etag` given, a matching If-None-Match
+    gets a 304. Every request is kept with its headers."""
+
+    def __init__(self, body: bytes, etag: str = "", modified: str = "", status: int = 200):
+        self.body: bytes = body
+        self.etag: str = etag
+        self.modified: str = modified
+        self.status: int = status
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    def __call__(self, url: str, headers: dict[str, str] | None = None):
+        self.calls.append((url, dict(headers or {})))
+        if self.etag and (headers or {}).get("If-None-Match") == self.etag:
+            return library.Fetched(url, 304, b"")
+        sent = tuple((k, v) for k, v in (("ETag", self.etag), ("Last-Modified", self.modified)) if v)
+        return library.Fetched(url, self.status, self.body, "text/html; charset=utf-8", sent)
+
+
+ARTICLE_URL = "https://blog.example.org/posts/salvage-loop"
+ARTICLE_ENTRY = "blog.example.org--salvage-loop"
+
+
+def days_ago(days: int) -> str:
+    return (date.fromisoformat(library.today()) - timedelta(days=days)).isoformat()
+
+
+def saved_page(store: Path, web: ConditionalWeb, *extra: str, age: int = 10) -> Path:
+    library.cmd_page(page_args(store, ARTICLE_URL, "--no-render", "--no-archive", *extra), FakeGit(), fetch=web)
+    entry = store / "pages" / ARTICLE_ENTRY
+    source = (entry / "SOURCE.md").read_text(encoding="utf-8")
+    aged = source.replace(f"fetched: {library.today()}", f"fetched: {days_ago(age)}")
+    (entry / "SOURCE.md").write_text(aged, encoding="utf-8")
+    return entry
+
+
+def test_page_records_the_validators_and_the_texts_hash_for_a_later_refresh(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = ConditionalWeb(b"<p>The salvage loop is the game.</p>", etag='"v1"', modified="Mon, 07 Dec 2026 10:00:00 GMT")
+    library.cmd_page(page_args(store, ARTICLE_URL, "--refresh", "30"), FakeGit(), fetch=web)
+    capsys.readouterr()
+    entry = store / "pages" / ARTICLE_ENTRY
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert source["etag"] == '"v1"'
+    assert source["last-modified"] == "Mon, 07 Dec 2026 10:00:00 GMT"
+    assert source["sha256"] == library._sha256(entry / "page.txt")
+    assert source["refresh"] == "30"
+
+
+def update_pages(store: Path, web, *extra: str):
+    args = library.build_parser().parse_args(["update", "--pages", "--root", str(store), *extra])
+    return library.cmd_update_pages(args, FakeGit(), fetch=web)
+
+
+def test_a_304_only_moves_checked_and_the_request_carried_both_validators(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = ConditionalWeb(b"<p>The salvage loop.</p>", etag='"v1"', modified="Mon, 07 Dec 2026 10:00:00 GMT")
+    entry = saved_page(store, web)
+    before = (entry / "page.txt").read_text(encoding="utf-8")
+    payload = update_pages(store, web)
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert payload["updated"][0]["action"] == "unchanged: 304 Not Modified"
+    assert web.calls[-1][1] == {"If-None-Match": '"v1"', "If-Modified-Since": "Mon, 07 Dec 2026 10:00:00 GMT"}
+    assert source["checked"] == library.today()
+    assert source["fetched"] == days_ago(10), "an unchanged page was not fetched again"
+    assert (entry / "page.txt").read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in entry.iterdir()) == ["SOURCE.md", "page-full.txt", "page.html", "page.txt"]
+
+
+def test_a_server_with_no_validators_is_compared_by_the_texts_hash(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = ConditionalWeb(b"<p>The salvage loop.</p>")
+    entry = saved_page(store, web)
+    payload = update_pages(store, web)
+    capsys.readouterr()
+
+    assert web.calls[-1][1] == {}, "nothing to ask conditionally with"
+    assert payload["updated"][0]["action"] == "unchanged: the same text"
+    assert not list(entry.glob("page-2*.txt"))
+
+
+def test_a_changed_page_keeps_its_old_text_under_the_date_it_was_fetched(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = ConditionalWeb(b"<p>The salvage loop.</p>", etag='"v1"')
+    entry = saved_page(store, web, age=12)
+    web.body, web.etag = b"<p>The salvage loop, rebalanced.</p>", '"v2"'
+    payload = update_pages(store, web)
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    old = entry / f"page-{days_ago(12)}.txt"
+    assert payload["updated"][0]["action"] == f"changed: the old text kept as {old.name}"
+    assert "The salvage loop." in old.read_text(encoding="utf-8")
+    assert "rebalanced" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert "rebalanced" in (entry / "page.html").read_text(encoding="utf-8")
+    assert source["etag"] == '"v2"'
+    assert source["fetched"] == library.today()
+    assert source["sha256"] == library._sha256(entry / "page.txt")
+    assert not list(store.joinpath("pages").glob(".*")), "the work directory is gone"
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ("original-url: https://x.example.org/a\ncaptured: 2022-09-02T22:08:59Z\n", "Wayback Machine snapshot"),
+        ("saved: 2026-12-01T10:00:00Z\n", "saved by hand"),
+        ("source: hn (Hacker News)\nquery: tyrian\n", "`api` answer"),
+        ("captions: manual\nvia: yt-dlp\n", "transcript"),
+        ("rendered-by: chrome, headless\n", "browser"),
+    ],
+    ids=["wayback", "from-file", "api", "transcript", "rendered"],
+)
+def test_pages_the_live_site_cannot_refresh_are_skipped_and_say_why(tmp_path, capsys, fields, reason):
+    store = make_store(tmp_path)
+    entry = store / "pages" / "x.example.org--a"
+    entry.mkdir()
+    (entry / "page.txt").write_text("old\n", encoding="utf-8")
+    source = f"url: https://x.example.org/a\nkind: site-mirror\nref: r\nfetched: 2020-01-01\n{fields}"
+    (entry / "SOURCE.md").write_text(source, encoding="utf-8")
+
+    def never(url: str, headers=None):
+        raise AssertionError(f"fetched {url}")
+
+    payload = update_pages(store, never)
+    capsys.readouterr()
+    assert payload["updated"][0]["skipped"]
+    assert reason in payload["updated"][0]["action"]
+    assert library.due_pages(store, 1) == [], "never due either"
+
+
+def test_a_page_gone_from_the_live_site_is_kept_as_it_was(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = ConditionalWeb(b"<p>The salvage loop.</p>")
+    entry = saved_page(store, web)
+    web.status, web.body = 404, b"gone"
+    payload = update_pages(store, web)
+    capsys.readouterr()
+
+    assert "HTTP 404" in payload["updated"][0]["error"]
+    assert "salvage loop" in (entry / "page.txt").read_text(encoding="utf-8")
+
+
+def test_check_stale_lists_pages_past_their_cadence_and_update_stale_asks_only_those(tmp_path, capsys):
+    store = make_store(tmp_path)
+    for name, fetched, cadence in (("old", 40, ""), ("fresh", 3, ""), ("weekly", 8, "refresh: 7\n")):
+        entry = store / "pages" / f"x.example.org--{name}"
+        entry.mkdir()
+        (entry / "page.txt").write_text("text\n", encoding="utf-8")
+        source = f"url: https://x.example.org/{name}\nkind: site-mirror\nref: r\nfetched: {days_ago(fetched)}\n"
+        (entry / "SOURCE.md").write_text(source + cadence, encoding="utf-8")
+
+    due = library.due_pages(store, 30)
+    assert [row["entry"] for row in due] == ["pages/x.example.org--old", "pages/x.example.org--weekly"]
+    library.main(["check", "--stale", "30", "--root", str(store)], runner=FakeGit())
+    assert "2 page(s) due a refresh" in capsys.readouterr().out
+
+    web = ConditionalWeb(b"text")
+    update_pages(store, web, "--stale", "30")
+    capsys.readouterr()
+    assert sorted(url for url, _ in web.calls) == ["https://x.example.org/old", "https://x.example.org/weekly"]
+
+
+def test_a_wiki_page_is_refreshed_by_its_revision(tmp_path, capsys):
+    store = make_store(tmp_path)
+    url = "https://drifters.fandom.com/wiki/Captain"
+    parse = (FIXTURES / "mediawiki-parse.json").read_bytes()
+    web = FakeWeb({"/api.php?action=parse": parse})
+    library.cmd_page(page_args(store, url), FakeGit(), fetch=web)
+    payload = update_pages(store, lambda u, headers=None: web(u))
+    capsys.readouterr()
+    assert payload["updated"][0]["action"] == "unchanged: revision 987654"
+
+    edited = parse.replace(b"987654", b"987700").replace(b"auction nobody else attended", b"auction everyone attended")
+    newer = FakeWeb({"/api.php?action=parse": edited})
+    payload = update_pages(store, lambda u, headers=None: newer(u))
+    capsys.readouterr()
+    entry = store / "pages" / "drifters.fandom.com--Captain"
+    assert payload["updated"][0]["action"].startswith("changed")
+    assert library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))["revision"] == "987700"
 
 
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):

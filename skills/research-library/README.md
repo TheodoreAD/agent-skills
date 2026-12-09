@@ -39,7 +39,8 @@ Cursor, Copilot, Gemini CLI and others.
   free download for you; it never logs in or pays. Every stored file is listed with its hash and
   exact origin, next to a snapshot of the page as it was, so anything you use can be traced back.
 - Updates that don't destroy anything. One command refreshes every clone, and it leaves alone a
-  clone that someone deliberately deepened to read its history.
+  clone that someone deliberately deepened to read its history. Saved pages are asked again
+  conditionally, and a page that really changed keeps its old text beside the new.
 - A disk report that says which entries are big and why: history, vendored code, or binaries nobody
   can search.
 - Third-party content kept out of your repos. Anything inside a project's working tree gets read as

@@ -16,8 +16,10 @@ link, a guide name or a command it names that does not exist is an instruction n
 import argparse
 import importlib.util
 import re
+import shlex
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,20 @@ def test_skill_md_stays_within_the_spec_budget():
     assert len(body) <= MAX_CHARS, f"SKILL.md body is {len(body)} chars (~{len(body) // 3} tokens); move a moment out"
 
 
+def test_skill_md_repeats_no_sentence_verbatim():
+    """A guard against copy-paste only, and it should not be read as more.
+
+    The old SKILL.md said "only set-status writes the status" three times and "plans/ empties out"
+    four (measured 2026-12-09), every time paraphrased. Run against that file, this check finds
+    nothing, so a reworded repeat still needs a reviewer's eye. What it does stop is a paragraph
+    pasted into a second section, the cheapest way for a file loaded on every call to grow.
+    """
+    sentences = [s.strip(" *`-|\n") for s in re.split(r"(?<=[.!?])\s+|\n\s*\n", _body())]
+    seen = Counter(s.lower() for s in sentences if len(s) >= 40)
+    repeated = [s for s, n in seen.items() if n > 1]
+    assert not repeated, f"stated more than once in SKILL.md: {repeated}"
+
+
 def test_every_link_in_skill_md_resolves_one_level_deep():
     links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", _body())
     assert links
@@ -100,6 +116,23 @@ def test_every_command_skill_md_names_exists():
     words_that_are_not_commands = {"git", "python3", "scan-merges"}
     missing = named - known - set(plans.GUIDES) - words_that_are_not_commands
     assert not missing, f"SKILL.md names commands plans.py does not have: {sorted(missing)}"
+
+
+def test_every_subcommand_names_the_guide_holding_its_procedure():
+    """`<command> --help` is where an agent looks first, so its foot says where the rules are."""
+    unguided = _subcommands() - set(plans.COMMAND_GUIDES) - {"guide"}
+    assert not unguided, f"no guide named for: {sorted(unguided)}"
+    assert set(plans.COMMAND_GUIDES.values()) <= set(plans.GUIDES)
+
+
+@pytest.mark.parametrize(
+    "example",
+    [e for examples in plans.COMMAND_EXAMPLES.values() for e in examples],
+)
+def test_every_help_example_parses(example: str):
+    """An example that does not parse teaches the wrong spelling to every agent that copies it."""
+    argv = shlex.split(example.split("  #", 1)[0])
+    plans.build_parser().parse_args(argv)
 
 
 @pytest.mark.parametrize("reference", sorted((SKILL / "references").glob("*.md")), ids=lambda p: p.name)

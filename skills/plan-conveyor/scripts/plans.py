@@ -11649,6 +11649,72 @@ GUIDE_ALIASES = {
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
 
 
+def tag_name(value: str) -> str:
+    """`needs-clarification` and `NEEDS_CLARIFICATION` both mean the tag spelled with a space, which
+    is the one spelling a shell makes awkward to type."""
+    return value.upper().replace("-", " ").replace("_", " ")
+
+
+# Which guide holds each command's procedure, printed at the foot of `<command> --help` so the flag
+# listing an agent reaches for first also says where the rules for using it are.
+COMMAND_GUIDES = {
+    "where": "setup",
+    "new": "plans",
+    "list": "plans",
+    "search": "plans",
+    "tags": "tags",
+    "set-status": "tags",
+    "absorb": "cross-repo",
+    "link": "setup",
+    "links": "setup",
+    "move": "setup",
+    "rename": "commit",
+    "push": "stores",
+    "sync": "stores",
+    "join": "stores",
+    "attach": "plans",
+    "commit": "commit",
+    "pending": "commit",
+    "migrate": "consolidate",
+    "note": "consolidate",
+    "refs": "retire",
+    "archive": "retire",
+    "scan": "stores",
+    "repos": "cross-repo",
+    "orgs": "setup",
+    "describe": "cross-repo",
+    "graduate": "cross-repo",
+    "install": "setup",
+    "doctor": "setup",
+    "fix": "setup",
+    "rehearse": "setup",
+    "uninstall": "setup",
+    "config": "setup",
+}
+# The commands sessions run most (measured 2026-12-09: scan, commit, new, set-status, list, absorb
+# are almost all the use), each with the spelling a first call gets right.
+COMMAND_EXAMPLES = {
+    "new": (
+        "new store-routing                     # this repo's plan, wherever its routing puts it",
+        "new retry-on-timeout --for tools      # another repo's; a bare name works when one repo has it",
+        "new an-idea --unscoped                # no repo yet",
+    ),
+    "list": ("list", "list --scope family --status in-progress", "list --tag NEEDS-CLARIFICATION --json"),
+    "search": ("search rate limit", "search oauth --scope family --all"),
+    "set-status": ("set-status scan-merges planned", "set-status 2026-12-09-scan-merges.md 'blocked on review'"),
+    "commit": (
+        "commit plans/2026-12-09-topic.md --body 'what it is for, and what it settles'",
+        "commit topic-one topic-two -m 'plans: two related designs'",
+    ),
+    "scan": ("scan --mode outgoing     # before every push", "scan --path draft.md      # before filing it"),
+    "absorb": ("absorb            # what is owed; silent when nothing is", "absorb --apply    # after the user agreed"),
+    "tags": ("tags", "tags --tag DEFERRED --scope family"),
+    "migrate": ("migrate ledger", "migrate start one-plan --from NOTES.md DESIGN.md", "migrate check one-plan"),
+    "refs": ("refs scan-merges     # inbound references, before retiring",),
+    "guide": ("guide", "guide retire"),
+}
+
+
 def cmd_guide(args: argparse.Namespace, _ws: Workspace) -> int:
     """Print the procedure for one moment, or the list of moments."""
     if args.moment is None:
@@ -11676,7 +11742,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add(name: str, help_text: str) -> argparse.ArgumentParser:
-        child = sub.add_parser(name, help=help_text)
+        foot = [f"  plans.py {example}" for example in COMMAND_EXAMPLES.get(name, ())]
+        foot = ["examples:", *foot, ""] if foot else []
+        if name in COMMAND_GUIDES:
+            foot.append(f"procedure: plans.py guide {COMMAND_GUIDES[name]}")
+        child = sub.add_parser(
+            name,
+            help=help_text,
+            description=help_text[:1].upper() + help_text[1:] + ".",
+            epilog="\n".join(foot) or None,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
         child.add_argument("--path", type=Path, default=Path.cwd(), help="a path inside the repo (default: cwd)")
         return child
 
@@ -11706,7 +11782,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing = add("list", "what is open — this repo by default, every repo with --scope family")
     listing.add_argument("--scope", choices=SCOPES, default="auto", help="breadth (default: auto)")
     listing.add_argument("--status", help="only plans whose status starts with this")
-    listing.add_argument("--tag", type=str.upper, choices=TAG_NAMES, help="only plans carrying this open tag")
+    listing.add_argument("--tag", type=tag_name, choices=TAG_NAMES, help="only plans carrying this open tag")
     listing.add_argument("--search", metavar="WORDS", help="only plans containing every one of these words")
     listing.add_argument("--stale", type=int, metavar="DAYS", help="only plans not updated in this many days")
     listing.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD", help="only plans updated on or after this")
@@ -11725,7 +11801,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.set_defaults(func=cmd_search)
 
     tags = add("tags", "anchored search for the five plan-conveyor tags")
-    tags.add_argument("--tag", type=str.upper, choices=TAG_NAMES, help="one tag (default: all five)")
+    tags.add_argument("--tag", type=tag_name, choices=TAG_NAMES, help="one tag (default: all five)")
     tags.add_argument("--file", help="one plan, by path or bare filename (default: all)")
     tags.add_argument("--scope", choices=("repo", "family"), default="repo", help="this repo, or every repo")
     tags.add_argument("--status", help="only plans whose status starts with this")

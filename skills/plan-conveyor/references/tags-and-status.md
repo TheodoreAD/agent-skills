@@ -74,6 +74,15 @@ where the measurement lives. The sections don't change:
 - `landed` — implemented and verified. Transient; see "Retiring a plan".
 - `abandoned` — killed before landing. Also transient.
 - `superseded by plans/<file>.md` — a landed plan whose decision was later reversed by another.
+  `new <topic> --supersedes <old>` writes both links and this status in one step.
+
+**Resolving a question** is `resolve <file> [<line or words>] --answer '<decision>'`: the
+`[NEEDS CLARIFICATION:]` becomes a dated `[DECISION:]` with the question kept underneath, and the
+gate counts one fewer.
+
+**Parking an idea** is `set-status <file> idea --wait YYYY-MM-DD`: `list` hides it until that date
+and counts it in its footer, `--all` shows it, and any terminal status clears the wait. Use it for
+an idea that is deliberately not now, rather than leaving it to age in the listing.
 
 Optional `depends_on: [<repo-name>, ...]` frontmatter names sibling repos this plan can't fully land
 without. Omit it for the ordinary single-repo case.

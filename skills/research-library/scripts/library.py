@@ -23,6 +23,7 @@ it.
     library.py unpack <archive> --name <n> --url <u> --ref <version>   # a release archive, text-only
     library.py svn https://svn.example.org/repo/trunk/     # a Subversion tree over HTTP, text-only
     library.py page https://example.org/blog/a-post        # one web page: page.html, page.txt, SOURCE.md
+    library.py cite-check notes.md                         # each cited URL: library, live, archived, invented
     library.py asset <file url>... --page <url> --license CC0   # art and tilesets, every byte kept
     library.py asset <downloaded file>... --page <url> --license CC0   # after browser_download.py
 
@@ -3145,6 +3146,139 @@ def _fields(entry: Path) -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------------------------
+# canonical URLs: one identity per page, however it was spelled
+
+
+def canonical_url(url: str) -> str:
+    """The URL's identity for comparing two spellings of one page: scheme and host lowercased, a
+    default port, the fragment and a lone root slash dropped. Not a URL to fetch."""
+    parts = urllib.parse.urlsplit(url.strip())
+    scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+    port = f":{parts.port}" if parts.port and (scheme, parts.port) not in (("http", 80), ("https", 443)) else ""
+    path = parts.path if parts.path not in ("", "/") else ""
+    return urllib.parse.urlunsplit((scheme, host + port, path, parts.query, ""))
+
+
+def entry_urls(fields: dict[str, str]) -> list[str]:
+    """Every URL an entry is the copy of: the one fetched, the live page a snapshot stands for, and
+    where a redirect or a render ended up."""
+    return [fields[key] for key in ("url", "original-url", "final-url") if fields.get(key)]
+
+
+# --------------------------------------------------------------------------------------------
+# cite-check: whether the links in a piece of writing lead anywhere
+#
+# A research note or a plan cites URLs, and a model writing one can produce a plausible URL that
+# never existed. Each cited URL is either already in the library, live, dead but archived (it existed
+# once), or dead and never archived, which for a URL nobody can find a trace of is the mark of one
+# that was invented.
+
+_CITED = re.compile(r"""https?://[^\s<>"'`\[\]{}|\\^]+""")
+_EXAMPLE_HOSTS = re.compile(r"(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$|^127\.|^localhost$")
+CITE_CLASSES = ("library", "live", "refused", "archived", "invented", "example")
+
+
+def cited_urls(text: str) -> list[str]:
+    """Every http(s) URL in Markdown or plain text, once each, in order, with the punctuation and
+    the closing bracket a sentence or a Markdown link wraps around it taken off."""
+    found: list[str] = []
+    for match in _CITED.finditer(text):
+        url = match.group(0).rstrip(".,;:!?*_~'")
+        while url.endswith(")") and url.count("(") < url.count(")"):
+            url = url[:-1].rstrip(".,;:!?*_~'")
+        if url not in found:
+            found.append(url)
+    return found
+
+
+def library_copy(root: Path, url: str) -> str:
+    """The entry holding this URL, as a path from the store's root, or "". A repo clone holds every
+    URL below its own (`.../blob/main/x.py`)."""
+    wanted = canonical_url(url)
+    for entry in iter_entries(root):
+        fields = _fields(entry)
+        for known in map(canonical_url, entry_urls(fields)):
+            repo = fields.get("kind") == "repo-clone" and wanted.startswith(known.removesuffix(".git") + "/")
+            if known == wanted or repo:
+                return entry.relative_to(root).as_posix()
+    return ""
+
+
+def classify_citation(fetch: PageFetcher, url: str) -> tuple[str, str]:
+    """`(class, detail)` for a URL not in the library: live, refused (the site answered and would
+    not say), archived (dead now, captured once) or invented (dead and never captured)."""
+    if _EXAMPLE_HOSTS.search((urllib.parse.urlsplit(url).hostname or "").lower()):
+        return "example", "a reserved example host; not checked"
+    try:
+        got = fetch_page(fetch, url)
+        status = f"HTTP {got.status}"
+        refused = got.status in REFUSED_STATUSES or (got.status < 400 and is_challenge(got.text))
+        if got.status < 400 and not refused:
+            # A dead site often redirects everything to its home page; the final URL says so.
+            moved = got.url and canonical_url(got.url) != canonical_url(url)
+            return "live", f"{status}, redirected to {got.url}" if moved else status
+    except OSError as error:
+        status, refused = f"no answer ({error})", False
+    attempts: list[str] = []
+    snapshot = wayback_snapshot(fetch, url, attempts)
+    if refused:
+        archived = f", archived {snapshot[0]}" if snapshot else ""
+        return "refused", f"{status}: the site refused this client, so it cannot say{archived}"
+    if snapshot:
+        return "archived", f"{status} now; the Wayback Machine captured it {snapshot[0]}"
+    return "invented", f"{status} and never archived — likely an invented URL"
+
+
+def cmd_cite_check(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+    """Every URL a file cites, classified; `--save` keeps the live ones as page entries."""
+    root = store_root(args.root)
+    path = Path(args.file)
+    if not path.is_file():
+        raise LibraryError(f"{path}: no such file")
+    cache: dict[str, Fetched] = {}
+    live_fetch = fetch or LiveFetcher(attempts=2, pause=2.0).get
+
+    def cached(url: str) -> Fetched:
+        # The page `--save` stores is the answer already read, never a second request for it.
+        if url not in cache:
+            cache[url] = fetch_page(live_fetch, url)
+        return cache[url]
+
+    rows: list[dict[str, str]] = []
+    for url in cited_urls(path.read_text(encoding="utf-8", errors="replace")):
+        held = library_copy(root, url)
+        kind, detail = ("library", held) if held else classify_citation(cached, url)
+        rows.append({"url": url, "class": kind, "detail": detail})
+    if args.save:
+        for row in rows:
+            if row["class"] == "live":
+                row["saved"] = _save_cited(root, row["url"], cached, runner)
+    invented = [r for r in rows if r["class"] == "invented"]
+    payload: dict[str, Any] = {"file": str(path), "urls": rows, "invented": len(invented), "exit": 1 if invented else 0}
+    if not args.json:
+        _print_citations(rows, path)
+    return payload
+
+
+def _print_citations(rows: list[dict[str, str]], path: Path) -> None:
+    for row in rows:
+        saved = f" -> saved as {row['saved']}" if row.get("saved") else ""
+        print(f"  {row['class'].upper():9} {row['url']}  ({row['detail']}){saved}")
+    counts = ", ".join(f"{sum(1 for r in rows if r['class'] == c)} {c}" for c in CITE_CLASSES)
+    print(f"{len(rows)} URL(s) in {path}: {counts}")
+    if any(r["class"] == "invented" for r in rows):
+        print("  an INVENTED URL was never live as far as anything recorded: find the real source or drop it")
+
+
+def _save_cited(root: Path, url: str, fetch: PageFetcher, runner: Runner) -> str:
+    args = build_parser().parse_args(["page", url, "--root", str(root), "--no-render", "--no-archive", "--json"])
+    try:
+        return str(cmd_page(args, runner, fetch=fetch)["name"])
+    except LibraryError as error:
+        return f"not saved: {error}"
+
+
+# --------------------------------------------------------------------------------------------
 # api: a site's own public read API, kept with the query that produced it
 #
 # Where a site publishes structured data, its API answers what its pages make you scrape for, and
@@ -3969,6 +4103,14 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--kind", help="a bucket (repo, page, doc, asset) or a provenance kind")
     index.add_argument("--grep", help="only entries whose name, url or summary contains this (any case)")
 
+    cite = subparsers.add_parser(
+        "cite-check",
+        parents=[common],
+        help="classify every URL a Markdown or text file cites: in the library, live, archived, or likely invented",
+    )
+    cite.add_argument("file", help="the Markdown or text file whose URLs to check")
+    cite.add_argument("--save", action="store_true", help="save each live URL as a page entry")
+
     check = subparsers.add_parser("check", parents=[common], help="every entry against the store's conventions")
     check.add_argument("--strict", action="store_true", help="exit 1 when any entry has a finding")
     check.add_argument(
@@ -4003,6 +4145,7 @@ COMMANDS = {
     "api": cmd_api,
     "asset": cmd_asset,
     "manifest": cmd_manifest,
+    "cite-check": cmd_cite_check,
 }
 
 
@@ -4017,6 +4160,8 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
         print(json.dumps(payload, indent=1, default=str))
     if payload.get("needs_decision"):
         return NEEDS_DECISION
+    if payload.get("exit"):  # a run that finished and still has a finding to exit on (cite-check)
+        return int(payload["exit"])
     if args.command == "check" and args.strict and payload.get("flagged"):
         return 1
     return 0

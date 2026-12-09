@@ -33,6 +33,9 @@ Cursor, Copilot, Gemini CLI and others.
   wikitext and revision. A site that refuses the tool is read in your installed Chrome, running the
   page's own scripts and nothing more, or else from the Wayback Machine, recorded as a dated
   snapshot. When nothing works it fails loudly rather than guessing.
+- A check for the links in a note or report: each cited URL is already in the library, live, dead
+  but archived, or dead and never archived, which is how an invented URL shows up before anyone
+  relies on it.
 - Assets kept whole when the images are the point: tilesets, sprite sheets, sample art. One command
   downloads them, unpacks any archive with every file kept, and records the page and the licence.
   Where a site only offers a button (Kenney, itch.io), an optional browser script clicks through the

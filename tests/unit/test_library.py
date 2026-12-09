@@ -2038,6 +2038,105 @@ def test_a_wiki_page_is_refreshed_by_its_revision(tmp_path, capsys):
     assert library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))["revision"] == "987700"
 
 
+# --------------------------------------------------------------------------------------------
+# cite-check: whether a note's links lead anywhere
+
+
+def test_cited_urls_come_out_of_markdown_and_prose_whole_and_once():
+    text = (
+        "See [the post](https://drifters-dev.net/posts/loop) and https://en.wikipedia.org/wiki/Rogue_(video_game).\n"
+        "Also <https://drifters-dev.net/posts/loop>, (https://drifters-dev.net/a?b=1&c=2), **https://x.org/y**.\n"
+    )
+    assert library.cited_urls(text) == [
+        "https://drifters-dev.net/posts/loop",
+        "https://en.wikipedia.org/wiki/Rogue_(video_game)",
+        "https://drifters-dev.net/a?b=1&c=2",
+        "https://x.org/y",
+    ]
+
+
+AVAILABLE_OLD = json.dumps(
+    {
+        "archived_snapshots": {
+            "closest": {
+                "available": True,
+                "status": "200",
+                "timestamp": "20190101000000",
+                "url": "http://web.archive.org/web/20190101000000/https://drifters-dev.net/old",
+            }
+        }
+    }
+).encode()
+
+
+def citing_web() -> FakeWeb:
+    return FakeWeb(
+        {
+            "available?url=https%3A%2F%2Fdrifters-dev.net%2Fold": AVAILABLE_OLD,
+            "web.archive.org/cdx": b"[]",
+            "drifters-dev.net/live": b"<html><title>Live</title><p>The salvage loop.</p></html>",
+            "drifters-dev.net/refused": (403, CHALLENGE),
+        }
+    )
+
+
+def test_cite_check_classifies_every_url_and_exits_non_zero_on_an_invented_one(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--a--b", "url: https://github.com/a/b\nkind: repo-clone\nref: r\nfetched: f\n")
+    held = store / "pages" / "drifters-dev.net--held"
+    held.mkdir()
+    (held / "SOURCE.md").write_text(
+        "url: https://web.archive.org/web/2020/https://drifters-dev.net/held\nkind: site-mirror\nref: 2020\n"
+        "fetched: f\noriginal-url: https://drifters-dev.net/held\n",
+        encoding="utf-8",
+    )
+    note = tmp_path / "note.md"
+    note.write_text(
+        "- https://github.com/a/b/blob/main/src/x.py\n- https://DRIFTERS-dev.net/held#top\n"
+        "- https://drifters-dev.net/live\n- https://drifters-dev.net/refused\n- https://drifters-dev.net/old\n"
+        "- https://drifters-dev.net/never\n- https://api.example.com/v1\n",
+        encoding="utf-8",
+    )
+    args = library.build_parser().parse_args(["cite-check", str(note), "--root", str(store)])
+    payload = library.cmd_cite_check(args, FakeGit(), fetch=citing_web())
+    out = capsys.readouterr().out
+    classes = {row["url"]: row["class"] for row in payload["urls"]}
+
+    assert classes == {
+        "https://github.com/a/b/blob/main/src/x.py": "library",
+        "https://DRIFTERS-dev.net/held#top": "library",
+        "https://drifters-dev.net/live": "live",
+        "https://drifters-dev.net/refused": "refused",
+        "https://drifters-dev.net/old": "archived",
+        "https://drifters-dev.net/never": "invented",
+        "https://api.example.com/v1": "example",
+    }
+    assert payload["urls"][1]["detail"] == "pages/drifters-dev.net--held"
+    assert "20190101000000" in payload["urls"][4]["detail"]
+    assert payload["exit"] == 1
+    assert "1 invented" in out
+
+
+def test_cite_check_save_keeps_each_live_url_without_asking_twice(tmp_path, capsys):
+    store = make_store(tmp_path)
+    note = tmp_path / "note.md"
+    note.write_text("Read https://drifters-dev.net/live today.\n", encoding="utf-8")
+    web = citing_web()
+    args = library.build_parser().parse_args(["cite-check", str(note), "--save", "--root", str(store)])
+    payload = library.cmd_cite_check(args, FakeGit(), fetch=web)
+    capsys.readouterr()
+
+    assert payload["urls"][0]["saved"] == "drifters-dev.net--live"
+    assert "salvage loop" in (store / "pages" / "drifters-dev.net--live" / "page.txt").read_text(encoding="utf-8")
+    assert web.calls == ["https://drifters-dev.net/live"]
+    assert payload["exit"] == 0
+
+
+def test_main_exits_with_what_a_finished_run_reports(monkeypatch, capsys):
+    monkeypatch.setitem(library.COMMANDS, "cite-check", lambda args, runner: {"exit": 1})
+    assert library.main(["cite-check", "note.md"]) == 1
+
+
 def test_page_refuses_an_http_error_rather_than_saving_its_body(tmp_path):
     store = make_store(tmp_path)
 

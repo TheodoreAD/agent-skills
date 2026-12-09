@@ -2039,6 +2039,99 @@ def test_a_wiki_page_is_refreshed_by_its_revision(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------------------------
+# canonical URLs: one identity per page
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("https://Blog.Drifters-Dev.net:443/posts/loop#comments", "https://blog.drifters-dev.net/posts/loop"),
+        ("https://drifters-dev.net/p?id=4&utm_source=feed&utm_medium=rss", "https://drifters-dev.net/p?id=4"),
+        ("https://drifters-dev.net/p?fbclid=abc&id=4&gclid=x", "https://drifters-dev.net/p?id=4"),
+        ("https://drifters-dev.net/", "https://drifters-dev.net"),
+        ("https://en.m.wikipedia.org/wiki/Roguelike", "https://en.wikipedia.org/wiki/Roguelike"),
+        (
+            "https://en.wikipedia.org/w/index.php?title=Rogue_(video_game)&action=raw",
+            "https://en.wikipedia.org/wiki/Rogue_(video_game)",
+        ),
+        ("https://drifters.fandom.com/es/index.php?title=Capit%C3%A1n", "https://drifters.fandom.com/es/wiki/Capitán"),
+        (
+            "https://wiki.example.org/index.php?title=Salvage loop&action=render",
+            "https://wiki.example.org/wiki/Salvage_loop",
+        ),
+    ],
+    ids=[
+        "host-port-fragment",
+        "utm",
+        "click-ids",
+        "root-slash",
+        "mobile-wikipedia",
+        "action-raw",
+        "fandom-language",
+        "spaces",
+    ],
+)
+def test_two_spellings_of_one_page_have_one_identity(a, b):
+    assert library.canonical_url(a) == library.canonical_url(b)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("https://en.wikipedia.org/w/index.php?title=Roguelike&oldid=123", "https://en.wikipedia.org/wiki/Roguelike"),
+        ("https://drifters-dev.net/p?id=4", "https://drifters-dev.net/p?id=5"),
+        ("http://drifters-dev.net/p", "https://drifters-dev.net/p"),
+    ],
+    ids=["an-old-revision", "a-real-parameter", "another-scheme"],
+)
+def test_different_pages_stay_different(a, b):
+    assert library.canonical_url(a) != library.canonical_url(b)
+
+
+def test_clean_url_keeps_what_the_server_reads_exactly_as_given():
+    url = "https://web.archive.org/cdx/search/cdx?url=https://x.org/a&flag&utm_campaign=z#top"
+    assert library.clean_url(url) == "https://web.archive.org/cdx/search/cdx?url=https://x.org/a&flag"
+
+
+def test_page_fetches_names_and_records_the_clean_url(tmp_path, capsys):
+    store = make_store(tmp_path)
+    web = FakeWeb({"drifters-dev.net/posts/loop": b"<p>The salvage loop.</p>"})
+    payload = library.cmd_page(
+        page_args(store, "https://Drifters-Dev.net/posts/loop?utm_source=feed#c"), FakeGit(), fetch=web
+    )
+    capsys.readouterr()
+    entry = store / "pages" / "drifters-dev.net--loop"
+    assert web.calls == ["https://drifters-dev.net/posts/loop"]
+    assert payload["given_url"] == "https://Drifters-Dev.net/posts/loop?utm_source=feed#c"
+    assert library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))["url"] == web.calls[0]
+
+
+def test_check_reports_two_entries_of_one_page_by_url_and_by_text(tmp_path, capsys):
+    store = make_store(tmp_path)
+
+    def entry(name: str, url: str, text: str, extra: str = "") -> None:
+        path = store / "pages" / name
+        path.mkdir()
+        (path / "page.txt").write_text(text, encoding="utf-8")
+        (path / "SOURCE.md").write_text(f"url: {url}\nkind: site-mirror\nref: r\nfetched: f\n{extra}", encoding="utf-8")
+
+    entry("a", "https://en.m.wikipedia.org/wiki/Roguelike", "one")
+    entry("b", "https://en.wikipedia.org/w/index.php?title=Roguelike&action=raw", "two")
+    entry("c", "https://drifters-dev.net/x", "same text\n")
+    entry("d", "https://drifters-dev.net/y", "same text\n")
+    snapshot = "original-url: https://en.wikipedia.org/wiki/Roguelike\ncaptured: 2019\n"
+    entry("e", "https://web.archive.org/web/2019/https://en.wikipedia.org/wiki/Roguelike", "three", snapshot)
+    payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), FakeGit())
+    capsys.readouterr()
+    findings = {r["entry"]: r["findings"] for r in payload["records"]}
+
+    assert findings["pages/a"] == ["the same page as pages/b (https://en.wikipedia.org/wiki/Roguelike)"]
+    assert findings["pages/b"] == ["the same page as pages/a (https://en.wikipedia.org/wiki/Roguelike)"]
+    assert findings["pages/c"][0].startswith("the same page.txt as pages/d")
+    assert findings["pages/e"] == [], "a dated snapshot beside the live page is kept on purpose"
+
+
+# --------------------------------------------------------------------------------------------
 # cite-check: whether a note's links lead anywhere
 
 

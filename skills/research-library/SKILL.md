@@ -139,7 +139,7 @@ python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it 
 python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
 python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
 python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam
-python3 $S/scripts/library.py check                 # every entry against these conventions
+python3 $S/scripts/library.py check                 # every entry against these conventions, duplicates too
 python3 $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```
 
@@ -148,13 +148,22 @@ cloning and renames the entry when they disagree; it records `ref` as the branch
 actually got, and it clones **text-only** unless told otherwise — see below for what that leaves out
 and why it costs a search nothing.
 
+**`check` reports two entries that are one page**: the same canonical URL (host case, port, fragment
+and tracking tags aside, a mobile wiki host as its desktop one, and a wiki's
+`index.php?title=X&action=raw` as its `/wiki/X` article), or a byte-identical `page.txt`. A Wayback
+snapshot is compared by its `original-url` and only with other snapshots, since a dated capture
+beside the live page is kept on purpose. Keep one and delete the other.
+
 **One web page — an article, a devlog post, a wiki page — is `library.py page <url>`**, never a
-hand-written fetcher. It writes `pages/<host>--<slug>/` and the `site-mirror` provenance in one
-step: `page.html` as read, `page.txt` (a header of what the page says about itself — title,
-canonical URL, site, description, type, dates, author — then the main content, with menus, consent
-banners, sidebars, related links and comments dropped) and `page-full.txt`, the whole page's text,
-for a grep that must miss nothing. Make one call per page, so every entry's `url` stays true. Added
-2026-11-29, after a research subagent wrote its own fetcher to save eleven pages.
+hand-written fetcher. The URL is cleaned first: its fragment and tracking tags (`utm_*`, `fbclid`,
+`gclid`...) dropped and a Wikimedia mobile host (`en.m.wikipedia.org`) read as its desktop one, so
+the entry is named for, fetched from and records the page rather than the link someone shared. It
+writes `pages/<host>--<slug>/` and the `site-mirror` provenance in one step: `page.html` as read,
+`page.txt` (a header of what the page says about itself — title, canonical URL, site, description,
+type, dates, author — then the main content, with menus, consent banners, sidebars, related links
+and comments dropped) and `page-full.txt`, the whole page's text, for a grep that must miss nothing.
+Make one call per page, so every entry's `url` stays true. Added 2026-11-29, after a research
+subagent wrote its own fetcher to save eleven pages.
 
 It tries four routes in order and stops at the first that works, printing why each earlier one
 failed:

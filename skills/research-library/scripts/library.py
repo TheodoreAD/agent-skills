@@ -1360,6 +1360,9 @@ def _refresh_findings(runner: Runner, entry: Path, remote: bool) -> list[str]:
 def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     root = store_root(args.root)
     records = [check_entry(runner, root, entry, remote=args.remote) for entry in iter_entries(root)]
+    same = duplicates(root)
+    for record in records:
+        record["findings"].extend(same.get(record["entry"], []))
     flagged = [r for r in records if r["findings"]]
     stale = index_staleness(root)
     due = due_pages(root, args.stale) if getattr(args, "stale", None) is not None else []
@@ -2575,10 +2578,16 @@ def cmd_page(
     keeps every entry's `url` true.
     """
     root = store_root(args.root)
+    given = args.url
+    # Fetched, named and recorded without its fragment or tracking tags, a mobile wiki host as its
+    # desktop one: the entry is the page, not the link someone happened to share.
+    args.url = clean_url(given)
     name = args.name or page_entry_name(args.url)
     target = root / "pages" / name
     raw = args.raw_wiki or is_raw_wiki(args.url)
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "raw_wiki": raw}
+    if given != args.url:
+        payload["given_url"] = given
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to fetch the page again")
     if args.dry_run:
@@ -3342,14 +3351,81 @@ def _fields(entry: Path) -> dict[str, str]:
 # canonical URLs: one identity per page, however it was spelled
 
 
-def canonical_url(url: str) -> str:
-    """The URL's identity for comparing two spellings of one page: scheme and host lowercased, a
-    default port, the fragment and a lone root slash dropped. Not a URL to fetch."""
+# Query parameters that say how someone arrived, never which page: campaign tags and click ids.
+_TRACKING = re.compile(r"^(utm_\w+|fbclid|gclid|gclsrc|dclid|msclkid|mc_cid|mc_eid)$", re.IGNORECASE)
+# Wikimedia's mobile hosts serve the same article as the desktop host.
+_MOBILE_WIKI = re.compile(
+    r"^(?P<lang>[a-z0-9-]+)\.m\.(?P<site>wikipedia|wiktionary|wikibooks|wikiquote|wikisource|wikivoyage|"
+    r"wikinews|wikiversity|wikimedia|wikidata)\.org$"
+)
+# What may sit beside `title=` and still mean "the article": reading it, raw or rendered.
+_WIKI_READ_ACTIONS = frozenset({"raw", "view", "render"})
+
+
+def clean_url(url: str) -> str:
+    """The URL worth fetching and recording: the fragment and tracking parameters dropped, the host
+    lowercased with its default port gone, and a Wikimedia mobile host read as its desktop host. It
+    still names the same resource as the URL given, so it is what `page` asks for and records."""
     parts = urllib.parse.urlsplit(url.strip())
     scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+    if mobile := _MOBILE_WIKI.match(host):
+        host = f"{mobile['lang']}.{mobile['site']}.org"
     port = f":{parts.port}" if parts.port and (scheme, parts.port) not in (("http", 80), ("https", 443)) else ""
-    path = parts.path if parts.path not in ("", "/") else ""
-    return urllib.parse.urlunsplit((scheme, host + port, path, parts.query, ""))
+    # Filtered as text, never re-encoded: a server may care about `?flag` against `?flag=`, or `/`
+    # against `%2F`, and the cleaned URL must still be the one it answers.
+    query = "&".join(p for p in parts.query.split("&") if p and not _TRACKING.match(p.split("=", 1)[0]))
+    return urllib.parse.urlunsplit((scheme, host + port, parts.path or "/", query, ""))
+
+
+def canonical_url(url: str) -> str:
+    """The URL's identity, for finding two spellings of one page: `clean_url`, a lone root slash
+    dropped, and a MediaWiki page read through `index.php?title=X` (raw or rendered) written as its
+    `/wiki/X` article, so a wiki page saved both ways is one page. Not a URL to fetch."""
+    cleaned = clean_url(url)
+    parts = urllib.parse.urlsplit(cleaned)
+    query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+    title = query.get("title", [""])[0]
+    reading = set(query) <= {"title", "action"} and set(query.get("action", ["view"])) <= _WIKI_READ_ACTIONS
+    if title and reading and parts.path.endswith("index.php"):
+        base = parts.path.removesuffix("index.php").removesuffix("w/")
+        return f"{parts.scheme}://{parts.netloc}{base}wiki/{_wiki_title(title)}"
+    if (match := _WIKI_PATH.match(parts.path)) and not parts.query:
+        return (
+            f"{parts.scheme}://{parts.netloc}{match['prefix']}/wiki/{_wiki_title(urllib.parse.unquote(match['title']))}"
+        )
+    path = parts.path if parts.path != "/" else ""
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _wiki_title(title: str) -> str:
+    return urllib.parse.quote(title.replace(" ", "_"), safe="/:()_,!'*-.~@$;=&+")
+
+
+def duplicates(root: Path) -> dict[str, list[str]]:
+    """Entries that are copies of one another, as findings keyed by entry path: the same canonical
+    URL (what the entry stands for, so a snapshot by its `original-url`), or a byte-identical
+    `page.txt`. A Wayback snapshot beside a live copy of the same page is two captures on purpose,
+    so only identical text pairs it with one."""
+    by_url: dict[str, list[tuple[str, bool]]] = {}
+    by_text: dict[str, list[str]] = {}
+    for entry in iter_entries(root):
+        fields, path = _fields(entry), entry.relative_to(root).as_posix()
+        identity = fields.get("original-url") or fields.get("url") or ""
+        if is_web_url(identity):
+            by_url.setdefault(canonical_url(identity), []).append((path, bool(fields.get("original-url"))))
+        if entry.is_dir() and (sha := page_sha(entry)):
+            by_text.setdefault(sha, []).append(path)
+    findings: dict[str, list[str]] = {}
+    for url, holders in by_url.items():
+        for path, snapshot in holders:
+            others = [p for p, other_snapshot in holders if p != path and other_snapshot == snapshot]
+            if others:
+                findings.setdefault(path, []).append(f"the same page as {', '.join(others)} ({url})")
+    for sha, paths in by_text.items():
+        for path in paths:
+            if others := [p for p in paths if p != path]:
+                findings.setdefault(path, []).append(f"the same page.txt as {', '.join(others)} (sha256 {sha[:12]}...)")
+    return findings
 
 
 def entry_urls(fields: dict[str, str]) -> list[str]:

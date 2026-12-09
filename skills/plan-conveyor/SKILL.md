@@ -95,7 +95,8 @@ command takes `--json`. `<command> --help` gives each one's flags.
    or work email in any plan, file or commit message there. Before every push to a public repo run
    `scan --mode outgoing` and push only on 0 hits. Push a store with `push`, never `git push`.
 7. **Anything turned up incidentally gets a plan** — a bug for later, a risk, an idea. Never leave
-   it as future-work prose in a README, AGENTS.md, a doc or a code comment.
+   it as future-work prose in a README, AGENTS.md, a doc or a code comment. A typo, a read-only
+   question, or a change finished in the same turn needs no plan.
 8. **Tag the claims that matter, one per line**, each opening its own line or list item:
    `[NEEDS CLARIFICATION: …]`, `[DECISION: …]`, `[PITFALL: …]`, `[DEFERRED: …]`, `[UNVERIFIED: …]`.
    Five is the whole vocabulary. A tag inside a code fence is an example, not an open item.

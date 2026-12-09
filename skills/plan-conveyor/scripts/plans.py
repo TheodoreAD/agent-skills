@@ -5943,7 +5943,10 @@ def cmd_rename(args: argparse.Namespace, ws: Workspace) -> int:
     elif args.commit:
         print("\nnot committed: this plan is not inside a git repository")
     else:
-        print(f"\ncommit:    plans.py commit {new.name}")
+        # Both names: the old one carries the deletion `git mv` staged. Naming only the new one left
+        # both files in HEAD, under a subject that called the rename an addition (2026-12-09).
+        print(f"\ncommit:    plans.py commit {old} {new} --body '<why the new name>'")
+        print("           (or re-run with --commit next time)")
     return 0
 
 
@@ -7090,7 +7093,10 @@ def merge_rename(repo: Path, changes: list[Change]) -> list[Change]:
     before = head_blob(repo, gone.path)
     if before is None or not fresh.path.is_file():
         return changes
-    if before != fresh.path.read_text(encoding="utf-8"):
+    # Both sides normalised: `head_blob` comes through the stripping `git()`, and the file on disk
+    # ends in a newline, so an exact comparison never matched and a rename committed as `rename`
+    # instructs was refused as a mixed set (2026-12-09).
+    if before.replace("\r\n", "\n").strip() != plan_text(fresh.path, strict=False).replace("\r\n", "\n").strip():
         return changes
     return [Change(fresh.path, "renamed", gone.topic)]
 

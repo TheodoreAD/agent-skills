@@ -4374,6 +4374,26 @@ def test_absorb_holds_back_a_committed_filing_being_edited(ws, capsys, monkeypat
     assert filed.is_file()
 
 
+def test_the_commit_rename_prints_leaves_only_the_new_file_in_head(ws, capsys, monkeypatch):
+    """`rename` said `commit <new>`, which left the old file in HEAD beside the new one (2026-12-09)."""
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    monkeypatch.chdir(ws.personal)
+    plans.main(["new", "before", "--path", str(ws.personal)])
+    plan = next((ws.personal / "plans").glob("*-before.md"))
+    plans.main(["commit", str(plan), "--body", "filed", "--path", str(ws.personal)])
+    capsys.readouterr()
+
+    assert plans.main(["rename", str(plan), "after", "--path", str(ws.personal)]) == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("commit:"))
+    argv = shlex.split(line.partition("plans.py ")[2], posix=os.name != "nt")
+    assert plans.main([*(arg.strip("'") for arg in argv), "--path", str(ws.personal)]) == 0
+    tree = subprocess.run(
+        ["git", "ls-tree", "--name-only", "HEAD", "plans/"], cwd=ws.personal, capture_output=True, text=True, check=True
+    ).stdout
+    assert "-after.md" in tree
+    assert "-before.md" not in tree
+
+
 def test_head_commit_tells_an_unborn_branch_from_a_broken_repository(tmp_path):
     """`rev-parse HEAD` exits 128 for both, and reading that as "no parent" orphans history.
 

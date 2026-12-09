@@ -850,6 +850,30 @@ def test_config_set_without_a_config_starts_from_the_skeleton(ws, capsys):
     assert plans.load_config().default is not None
 
 
+def test_a_bare_machine_points_every_command_at_onboarding(ws, capsys):
+    """`absorb` said `config init`, `doctor` said `install`, and both offered "repo | store | both"
+    as though one repo's route were the question on a machine nobody had set up (2026-12-09)."""
+    assert plans.main(["absorb", "--path", str(ws.personal)]) != 0
+    err = capsys.readouterr().err
+    assert "install --explain" in err
+    assert "repo | store | both" not in err
+
+
+def test_install_explain_json_lists_open_decisions_with_the_command_recording_each(ws, capsys):
+    assert plans.main(["install", "--explain", "--json", "--path", str(ws.personal)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["open"] == len(payload["decisions"]) > 0
+    first = payload["decisions"][0]
+    assert first["record"] == f"plans.py config set {first['key']} <value>"
+
+
+def test_a_list_key_takes_a_comma_separated_value(ws, capsys):
+    """Only `'["a","b"]'` worked, which PowerShell's quoting makes hard to type (2026-12-09)."""
+    plans.main(["config", "init"])
+    assert plans.main(["config", "set", "activities", "public, private"]) == 0
+    assert plans.load_config().activities == ("public", "private")
+
+
 def test_config_set_finds_a_commented_header_and_a_quoted_key(ws, capsys):
     """`[answered]  # …` was not found, so a second `[answered]` was appended after a printed
     success; a key written 'x' got a duplicate "x". Both left a config TOML refuses (2026-12-09)."""

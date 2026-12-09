@@ -3128,7 +3128,23 @@ def resolve(start: Path, cfg: Config) -> Routing:
 
 
 def no_config(cfg: Config) -> str:
-    return f"no config file at {cfg.path} (write one with: plans.py config init)"
+    return f"this machine is not set up: no config file at {cfg.path}"
+
+
+# What every command says on a machine with no config. It used to say `config init` in one place,
+# `install` in another, and offer "repo | store | both" as though one repo's route were the question,
+# when the question is the whole machine's onboarding (measured from zero, 2026-12-09).
+ONBOARDING_NEXT = (
+    "next:    plans.py install --explain — put each decision to the user, record each answer with "
+    "config set, then plans.py install"
+)
+
+
+def route_choices() -> str:
+    """The line after an undecided route: onboarding first on a bare machine, the route otherwise."""
+    if not config_path().exists():
+        return ONBOARDING_NEXT
+    return "choices: repo | store | both — ask the user, then record it with plans.py config set repos.<path> <choice>"
 
 
 def require_ok(routing: Routing) -> Routing:
@@ -4697,7 +4713,7 @@ def cmd_where(args: argparse.Namespace, ws: Workspace) -> int:
     print(f"verdict: {routing.verdict}")
     if routing.verdict != "ok":
         print(f"reason:  {routing.reason}")
-        print("choices: repo | store | both — ask the user, then record it in the config")
+        print(route_choices())
     print(f"repo:    {routing.repo_root or '(none)'}")
     worktree_main = linked_worktree_of(routing.repo_root) if routing.repo_root else None
     if worktree_main:
@@ -10110,13 +10126,42 @@ def _no_default_description(cfg: Config) -> str:
 
 def cmd_install(args: argparse.Namespace, ws: Workspace) -> int:
     if args.explain:
-        return explain_install(ws)
+        return explain_install(ws, as_json=args.json, everything=args.all)
     return run_install(args, ws)
 
 
-def explain_install(ws: Workspace) -> int:
-    """What `install` will do, and what only the user can settle. Writes nothing."""
+def explain_install(ws: Workspace, *, as_json: bool = False, everything: bool = False) -> int:
+    """What `install` will do, and what only the user can settle. Writes nothing.
+
+    On an onboarded machine only the open decisions are shown unless `everything`: printing all of
+    them, answered ones included, was 65 lines ending "run install once every decision is
+    answered" with every decision answered (2026-12-09). `--json` gives an agent each open decision
+    and the exact command recording it, so the questions are built from data rather than prose.
+    """
     cfg = ws.config
+    if as_json:
+        decisions = install_decisions(ws)
+        payload = [
+            {
+                "key": d.key,
+                "answered": d.answered,
+                "what": d.what,
+                "current": d.current,
+                "suggest": d.suggest,
+                "cost": d.cost,
+                "record": f"plans.py config set {d.key} <value>",
+                "keep": f"plans.py config confirm {d.key}",
+            }
+            for d in decisions
+            if everything or d.answered is None
+        ]
+        print(
+            json.dumps(
+                {"onboarded": cfg.onboarded, "open": sum(d.answered is None for d in decisions), "decisions": payload},
+                indent=2,
+            )
+        )
+        return 0
     print("install would:")
     planned: list[tuple[str, Path, str]] = [("write" if not cfg.path.is_file() else "keep", cfg.path, "")]
     for store in cfg.stores():
@@ -10141,15 +10186,23 @@ def explain_install(ws: Workspace) -> int:
         f"\n{len(decisions)} decision(s), {len(pending)} open — put each open one to the user, then record "
         "the answer with `config set <key> <value>`, or `config confirm <key>` when they keep the current value:"
     )
-    for decision in decisions:
+    shown = decisions if everything or not cfg.onboarded else pending
+    for decision in shown:
         print(f"\ndecision: {decision.key}")
         print(f"  answered: {decision.answered or 'no — ask'}")
         print(f"  what:    {decision.what}")
         print(f"  current: {decision.current}")
         print(f"  suggest: {decision.suggest}")
         print(f"  cost:    {decision.cost}")
+        if decision.answered is None:
+            print(f"  record:  plans.py config set {decision.key} <value>   (or config confirm {decision.key})")
+    if len(shown) < len(decisions):
+        print(f"\n{len(decisions) - len(shown)} answered decision(s) not shown — --all to see them")
     state = f"onboarded {cfg.onboarded}" if cfg.onboarded else "not onboarded"
-    print(f"\nnothing was written. This machine is {state}; run `install` once every decision is answered.")
+    if pending:
+        print(f"\nnothing was written. This machine is {state}; run `install` once every decision is answered.")
+    else:
+        print(f"\nnothing was written. This machine is {state}, and every decision is answered.")
     if any(key.startswith("roots.") for key in (d.key for d in decisions)):
         print("Root names above that are not under a public root are not yours to disclose.")
     return 0
@@ -11274,6 +11327,28 @@ def split_config_key(key: str) -> ConfigKey:
     return ConfigKey("", key)
 
 
+# Keys whose value is a list of strings. For these `config set` also takes `a,b` or `a, b`: the TOML
+# literal `'["a","b"]'` was the only spelling that worked, and PowerShell splits an unquoted `a,b`
+# into two arguments while `'a, b'` failed as "must be a list of strings" (2026-12-09).
+LIST_KEYS = (
+    "activities",
+    "own_accounts",
+    "public_roots",
+    "shareable_roots",
+    "sanctioned_remotes",
+    "archive_stores",
+    "private.extra",
+    "private.ignore",
+)
+
+
+def list_value(key: str, raw: str) -> str:
+    """`raw` as a TOML array when `key` takes a list and `raw` is not already TOML; else `raw`."""
+    if (key not in LIST_KEYS and not key.startswith("private_terms.")) or raw.lstrip().startswith("["):
+        return raw
+    return json.dumps([item.strip() for item in raw.split(",") if item.strip()])
+
+
 def render_toml_value(raw: str) -> str:
     """Encode a CLI string as a TOML value, letting TOML itself decide whether it already is one.
 
@@ -11385,7 +11460,7 @@ def cmd_config(args: argparse.Namespace, ws: Workspace) -> int:
             print(f"created: {path}")
         original = path.read_text(encoding="utf-8")
         try:
-            action = set_config_value(path, args.key, args.value)
+            action = set_config_value(path, args.key, list_value(args.key, args.value))
             _mark_answered(path, args.key)
             # Re-read so a value the config's own schema rejects fails here, next to the change,
             # rather than on some later command that has nothing to do with it. Restore first: a
@@ -11744,6 +11819,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument(
         "--explain", action="store_true", help="what it would do and what you must decide; writes nothing"
     )
+    install.add_argument("--json", action="store_true", help="with --explain: the decisions as data")
+    install.add_argument("--all", action="store_true", help="with --explain: answered decisions too")
     install.set_defaults(func=cmd_install)
 
     doctor = add("doctor", "where plans live, which repos are enrolled, the tally, and what is broken")
@@ -11794,7 +11871,7 @@ def main(argv: list[str] | None = None) -> int:
             print(exc, file=sys.stderr)
             return NEEDS_DECISION
         print(f"reason:  {exc}", file=sys.stderr)
-        print("choices: repo | store | both — ask the user, then record it in the config", file=sys.stderr)
+        print(route_choices(), file=sys.stderr)
         return NEEDS_DECISION
     except PlanError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -62,6 +62,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 import argparse
 import codecs
 import contextlib
+import difflib
 import getpass
 import hashlib
 import json
@@ -1628,6 +1629,7 @@ def remote_of(repo: Path) -> Remote | None:
 
 def _path_covers(entry: str, url: str) -> bool:
     """Whether a local-path remote lies at or under a sanctioned path entry, case-folded on Windows."""
+
     def norm(value: str) -> list[str]:
         parts = [part for part in re.split(r"[\\/]+", str(Path(value).expanduser())) if part]
         return [part.lower() for part in parts] if WINDOWS else parts
@@ -10445,7 +10447,232 @@ def _all_problems(ws: Workspace, unrouted: list[str], *, strict: bool = False) -
         + org_problems(ws.config, ws.known_orgs)
         + routing
         + link_problems(ws.config)
+        + standard_problems(ws)
     )
+
+
+# --------------------------------------------------------------------------------------------
+# the plan standard, and bringing plans written by older versions up to it
+#
+# What a plan file is, as of 2026-12-09: UTF-8 without a byte-order mark, LF line ends, a closed
+# frontmatter block whose keys are the ones below, a status in the vocabulary, `repo:` an identity
+# rather than a URL, and `source_moment` an ISO 8601 date or UTC instant. Every writer here produces
+# that; a plan from an older version, another tool or a hand edit may not. `doctor` counts what
+# does not conform, and `fix` converts what can be converted mechanically. It reports the rest,
+# because what a missing status *should* be is a judgement, not a rewrite.
+
+KNOWN_FRONTMATTER_KEYS = (
+    "status",
+    "updated",
+    "repo",
+    "depends_on",
+    "source_repo",
+    "source_session",
+    "source_moment",
+    "source_plan",
+    "migrated_from",
+    "ledger",
+)
+MOMENT_SHAPE = re.compile(r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?Z)?")
+
+
+class Conformance(NamedTuple):
+    """One way a plan file falls short of the plan standard."""
+
+    path: Path
+    code: str
+    detail: str
+    fixable: bool
+
+
+def conformance(cfg: Config, path: Path) -> tuple[list[Conformance], str | None]:
+    """What is wrong with one plan file, and its text brought to the standard (None if unchanged).
+
+    The fixed text is computed here, from the same reading that found the faults, so `fix` writes
+    exactly what `doctor` described and nothing it did not.
+    """
+    text, encoding = decode_plan(path.read_bytes())
+    found = [Conformance(path, code, detail, True) for code, detail in _byte_faults(text, encoding)]
+    put: dict[str, str] = {}
+    if _frontmatter_end(text.splitlines()) is None:
+        found.append(Conformance(path, "frontmatter", "no closed frontmatter block", False))
+    else:
+        field_faults, put = _field_faults(cfg, parse_frontmatter(text))
+        found += [Conformance(path, code, detail, fixable) for code, detail, fixable in field_faults]
+    if not any(fault.fixable for fault in found):
+        return found, None
+    return found, rewrite_frontmatter(text, put) if put else text.replace("\r\n", "\n").lstrip(BOM)
+
+
+def _byte_faults(text: str, encoding: str) -> list[tuple[str, str]]:
+    """The two faults in how a plan is stored rather than what it says; both always convertible."""
+    faults = [("encoding", f"{encoding}, not UTF-8")] if encoding != PLAN_ENCODING else []
+    return faults + ([("line-ends", "CRLF line ends")] if "\r" in text else [])
+
+
+def _field_faults(cfg: Config, fields: dict[str, str]) -> tuple[list[tuple[str, str, bool]], dict[str, str]]:
+    """What is wrong with a plan's frontmatter values, and the values `fix` would write instead."""
+    faults: list[tuple[str, str, bool]] = [
+        ("missing", f"no `{key}:`", False) for key in ("status", "updated") if not fields.get(key)
+    ]
+    put: dict[str, str] = {}
+    if status := fields.get("status", ""):
+        try:
+            normal = normalized_status(status)
+        except PlanError:
+            faults.append(("status", f"`{status}` is not in the vocabulary", False))
+        else:
+            if normal != status:
+                faults.append(("status", f"`{status}` -> `{normal}`", True))
+                put["status"] = normal
+    repo = fields.get("repo", "")
+    if "://" in repo or repo.startswith("git@"):
+        identity = repo_value_identity(cfg, repo)
+        faults.append(
+            ("repo", f"a remote URL rather than an identity{f' -> `{identity}`' if identity else ''}", bool(identity))
+        )
+        if identity:
+            put["repo"] = identity
+    moment = fields.get("source_moment", "")
+    if moment and not MOMENT_SHAPE.fullmatch(moment):
+        utc = _as_utc_moment(moment)
+        faults.append(("moment", f"source_moment `{moment}`{f' -> `{utc}`' if utc else ' is not ISO 8601'}", bool(utc)))
+        if utc:
+            put["source_moment"] = utc
+    faults += [
+        ("key", f"unknown frontmatter key `{key}`", False) for key in fields if key not in KNOWN_FRONTMATTER_KEYS
+    ]
+    return faults, put
+
+
+def _as_utc_moment(value: str) -> str | None:
+    """An ISO 8601 instant with an offset, as the same instant in UTC; None for anything else.
+
+    Seconds are kept: a moment is how a reader finds the turn in a transcript, whose own timestamps
+    are UTC to the millisecond, so converting to Z makes it greppable there and dropping the
+    seconds would throw away the precision the writer had.
+    """
+    with contextlib.suppress(ValueError):
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def standard_problems(ws: Workspace) -> list[str]:
+    """One `doctor` line counting the plans below the standard, by kind, and what to run."""
+    counts: Counter[str] = Counter()
+    plans_hit: set[Path] = set()
+    for scoped in ws.family_plans:
+        faults, _ = conformance(ws.config, scoped.plan.path)
+        for fault in faults:
+            counts[fault.code] += 1
+            plans_hit.add(fault.path)
+    if not plans_hit:
+        return []
+    kinds = ", ".join(f"{count} {code}" for code, count in counts.most_common())
+    return [
+        f"{len(plans_hit)} plan(s) below the plan standard ({kinds}) — plans.py fix --scope family to "
+        "see each, --apply to convert what can be"
+    ]
+
+
+def cmd_fix(args: argparse.Namespace, ws: Workspace) -> int:
+    """Bring plans written by an older version, another tool or a hand edit up to the plan standard.
+
+    A dry run unless `--apply`, and `--diff` prints each change in full first, so the whole upgrade
+    can be read before anything is written. `--apply` writes only where this session may: its own
+    repo's `plans/` and the stores, never another repo's working tree. A plan there is listed with
+    the session it needs. The store files it changed are committed in each store, one commit each.
+    """
+    cfg = ws.config
+    routing = ws.require_routable()
+    if args.scope == "family":
+        paths = [scoped.plan.path for scoped in ws.family_plans]
+    else:
+        paths = [plan.path for _, directory in visible_dirs(cfg, routing) for plan in plans_in(directory, "")]
+    writable = [d for d in (routing.repo_root, *(s.path.expanduser() for s in cfg.stores()), cfg.unscoped) if d]
+    writable += [cfg.client_store(root).path.expanduser() for root in cfg.client_roots()]
+
+    report: list[list[Conformance]] = []
+    changed: list[Path] = []
+    elsewhere: list[Path] = []
+    for path in sorted(set(paths)):
+        faults, fixed = conformance(cfg, path)
+        if not faults:
+            continue
+        report.append(faults)
+        if fixed is None:
+            continue
+        if args.diff and not args.json:
+            before = decode_plan(path.read_bytes())[0].replace("\r\n", "\n").lstrip(BOM)
+            diff = difflib.unified_diff(
+                before.splitlines(), fixed.splitlines(), str(path), f"{path} (fixed)", lineterm="", n=1
+            )
+            print("\n".join(diff) or f"--- {path}: bytes only (encoding or line ends)")
+        if not args.apply:
+            continue
+        if not any(_inside(directory, path) for directory in writable):
+            elsewhere.append(path)
+            continue
+        path.write_text(fixed, encoding="utf-8", newline="\n")
+        changed.append(path)
+
+    stores = [s.path.expanduser() for s in cfg.stores()]
+    stores += [cfg.client_store(root).path.expanduser() for root in cfg.client_roots()]
+    committed = _commit_fixed_store_plans(stores, changed) if args.apply else []
+    in_repo = [path for path in changed if not any(_inside(store, path) for store in stores)]
+    if args.json:
+        plans_out = [
+            {"path": str(faults[0].path), "faults": [f._asdict() | {"path": str(f.path)} for f in faults]}
+            for faults in report
+        ]
+        payload = {"plans": plans_out, "applied": [str(p) for p in changed], "elsewhere": [str(p) for p in elsewhere]}
+        print(json.dumps({**payload, "committed": committed, "uncommitted": [str(p) for p in in_repo]}, indent=2))
+        return 0
+    _print_fix_report(report, len(changed), committed, in_repo, elsewhere, applied=args.apply)
+    return 0
+
+
+def _commit_fixed_store_plans(stores: list[Path], changed: list[Path]) -> list[str]:
+    """One commit per store holding a plan `fix` changed; a repo's own plans are left for its gate."""
+    done: list[str] = []
+    for store in stores:
+        mine = [path for path in changed if _inside(store, path)]
+        if mine and is_git_repo(store):
+            sha = commit_paths(store, mine, f"plans: bring {len(mine)} plan(s) to the plan standard")
+            done.append(f"{sha[:12]} in {store}")
+    return done
+
+
+def _print_fix_report(
+    report: list[list[Conformance]],
+    converted: int,
+    committed: list[str],
+    in_repo: list[Path],
+    elsewhere: list[Path],
+    *,
+    applied: bool,
+) -> None:
+    for faults in report:
+        print(display_path(faults[0].path))
+        for fault in faults:
+            print(f"  {'fix ' if fault.fixable else 'read'}  {fault.code:<11} {fault.detail}")
+    fixable = sum(fault.fixable for faults in report for fault in faults)
+    print(f"\n{len(report)} plan(s) below the standard; {fixable} fault(s) `fix` converts, the rest marked `read`")
+    if not applied:
+        if fixable:
+            print("dry run: nothing written. --diff shows each change; --apply writes them.")
+        return
+    print(f"converted: {converted} plan(s)")
+    for line in committed:
+        print(f"committed: {line}")
+    if in_repo:
+        print(f"uncommitted: {len(in_repo)} plan(s) in this repo's working tree, for its own gate and commit")
+    if elsewhere:
+        print(f"\n{len(elsewhere)} plan(s) in another repo's working tree were left alone; run fix there:")
+        for path in elsewhere[:10]:
+            print(f"  {display_path(path)}")
 
 
 def onboarding_problems(ws: Workspace) -> list[str]:
@@ -11263,6 +11490,13 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--strict", action="store_true", help="also list directories that hold no repos")
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(func=cmd_doctor)
+
+    fix = add("fix", "bring plans up to the plan standard: a dry run unless --apply")
+    fix.add_argument("--scope", choices=("repo", "family"), default="repo", help="this repo's plans, or every plan")
+    fix.add_argument("--diff", action="store_true", help="print each change in full")
+    fix.add_argument("--apply", action="store_true", help="write the changes, and commit the store files changed")
+    fix.add_argument("--json", action="store_true")
+    fix.set_defaults(func=cmd_fix)
 
     uninstall = add("uninstall", "undo install; never deletes plans without being told twice")
     uninstall.add_argument("--keep-config", action="store_true", help="leave the config file in place")

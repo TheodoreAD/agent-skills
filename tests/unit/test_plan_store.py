@@ -3224,6 +3224,100 @@ def tiered(extra: str = "") -> str:
 TIERED = tiered()
 
 
+def _old_style_plans(ws: Workspace) -> dict[str, Path]:
+    """One plan per way an older version, another tool or a hand edit falls short of the standard."""
+    (ws.personal / "plans").mkdir(exist_ok=True)
+    folder = ws.store / "github.com-personal" / "agent-skills"
+    folder.mkdir(parents=True, exist_ok=True)
+    other = make_repo(ws.projects / "github.com-personal" / "other")
+    (other / "plans").mkdir()
+    plan = "---\nstatus: {status}\nupdated: 2026-01-02\n{extra}---\n\n# A plan\n\nCafé.\n"
+    paths = {
+        "bom-crlf": ws.personal / "plans" / "2026-01-01-bom.md",
+        "cp1252": ws.personal / "plans" / "2026-01-01-cp1252.md",
+        "status": ws.personal / "plans" / "2026-01-01-status.md",
+        "unknown": ws.personal / "plans" / "2026-01-01-unknown.md",
+        "store": folder / "2026-01-01-store.md",
+        "elsewhere": other / "plans" / "2026-01-01-elsewhere.md",
+    }
+    paths["bom-crlf"].write_bytes(b"\xef\xbb\xbf" + plan.format(status="idea", extra="").replace("\n", "\r\n").encode())
+    paths["cp1252"].write_bytes(plan.format(status="idea", extra="").encode("cp1252"))
+    paths["status"].write_text(plan.format(status="Planned", extra="scheduled: soon\n"), encoding="utf-8")
+    paths["unknown"].write_text(plan.format(status="ready", extra=""), encoding="utf-8")
+    extra = "repo: git@github.com:me/agent-skills.git\nsource_moment: 2026-01-02T03:04:05+02:00\n"
+    paths["store"].write_text(plan.format(status="idea", extra=extra), encoding="utf-8")
+    paths["elsewhere"].write_bytes(plan.format(status="idea", extra="").encode("cp1252"))
+    return paths
+
+
+def test_fix_reports_every_fault_and_writes_nothing_without_apply(ws, capsys, monkeypatch):
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    paths = _old_style_plans(ws)
+    before = {name: path.read_bytes() for name, path in paths.items()}
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+
+    assert plans.main(["fix", "--scope", "family", "--diff", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    for expected in (
+        "utf-8-bom, not UTF-8",
+        "cp1252, not UTF-8",
+        "CRLF",
+        "`Planned` -> `planned`",
+        "`ready` is not in the vocabulary",
+        "unknown frontmatter key `scheduled`",
+        "-> `github.com/me/agent-skills`",
+        "-> `2026-01-02T01:04:05Z`",
+        "dry run",
+    ):
+        assert expected in out, expected
+    assert {name: path.read_bytes() for name, path in paths.items()} == before, "a dry run writes nothing"
+
+
+def test_fix_apply_converts_what_it_may_and_commits_the_store(ws, capsys, monkeypatch):
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.store, check=True)
+    paths = _old_style_plans(ws)
+    elsewhere = paths["elsewhere"].read_bytes()
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+
+    assert plans.main(["fix", "--scope", "family", "--apply", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    for name in ("bom-crlf", "cp1252", "status", "store"):
+        raw = paths[name].read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), name
+        assert b"\r" not in raw, name
+        assert "Café" in raw.decode("utf-8"), name
+    assert plans.parse_frontmatter(paths["status"].read_text(encoding="utf-8"))["status"] == "planned"
+    store = plans.parse_frontmatter(paths["store"].read_text(encoding="utf-8"))
+    assert store["repo"] == "github.com/me/agent-skills"
+    assert store["source_moment"] == "2026-01-02T01:04:05Z"
+    unknown = plans.parse_frontmatter(paths["unknown"].read_text(encoding="utf-8"))
+    assert unknown["status"] == "ready", "an unknown status is read, not guessed"
+    assert paths["elsewhere"].read_bytes() == elsewhere, "another repo's working tree is never written"
+    assert "1 plan(s) in another repo's working tree were left alone" in out
+    log = subprocess.run(["git", "log", "-1", "--format=%s"], cwd=ws.store, capture_output=True, text=True, check=True)
+    assert log.stdout.strip() == "plans: bring 1 plan(s) to the plan standard"
+
+    capsys.readouterr()
+    assert plans.main(["fix", "--path", str(ws.personal)]) == 0
+    assert "convert" not in capsys.readouterr().out.split("plan(s) below")[0], "a second run finds only `read` faults"
+
+
+def test_doctor_counts_plans_below_the_standard(ws, capsys, monkeypatch):
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    _old_style_plans(ws)
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+    assert plans.main(["doctor", "--path", str(ws.personal)]) == 0
+    assert "plan(s) below the plan standard" in capsys.readouterr().out
+
+
 def test_refs_finds_a_citation_in_another_repo_and_never_in_a_clients(ws, capsys, monkeypatch):
     """`refs` reported 0 for a plan cited three times from another repo's folder (2026-12-09), and
     retirement deletes on that answer. A client's plans stay out of every other session's view."""

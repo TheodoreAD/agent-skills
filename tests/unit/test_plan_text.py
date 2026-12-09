@@ -12,6 +12,8 @@ outside `tmp_path`.
 
 import codecs
 import importlib.util
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -141,6 +143,49 @@ def test_a_rewrite_produces_the_plan_standard():
     written = plans.rewrite_frontmatter("﻿" + PLAN.replace("\n", "\r\n"), {"status": "planned"})
     assert not written.startswith("﻿")
     assert "\r" not in written
+
+
+# --------------------------------------------------------------------------------------------
+# small correctness cases from the same audit
+
+
+@pytest.mark.parametrize(
+    ("entry", "url", "covered"),
+    [
+        ("/media/backup", "/media/backup/plans.git", True),
+        ("/media/backup", "/media/backup-evil/plans.git", False),
+        ("/media/backup", "file:///media/backup/plans", True),
+        ("github.com/me", "git@github.com:me/plans.git", True),
+        ("github.com/me", "git@github.com:someone/plans.git", False),
+    ],
+)
+def test_a_sanctioned_path_covers_what_lies_under_it_and_nothing_beside_it(entry, url, covered):
+    assert plans.remote_is_sanctioned(url, [entry]) is covered
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters are a Windows path")
+def test_a_sanctioned_drive_letter_entry_is_a_path_not_a_host():
+    """On Windows `Path()` turned the entry's `/` into `\\`, and `D:/...` was read as a host."""
+    assert plans.remote_is_sanctioned("D:/backup/plans.git", ["D:/backup"])
+    assert plans.remote_is_sanctioned("d:\\Backup\\plans.git", ["D:/backup"])
+
+
+def test_a_detached_store_is_not_reported_as_having_no_remote(tmp_path):
+    def git(*args, cwd=tmp_path / "store"):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    (tmp_path / "store").mkdir()
+    git("init", "-q", "-b", "main")
+    git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    git("remote", "add", "origin", str(tmp_path / "remote.git"))
+    git("checkout", "-q", "--detach")
+    pulled = plans.pull_store(tmp_path / "store")
+    assert pulled.state == "failed"
+    assert "detached" in pulled.detail
+
+
+def test_a_stamped_moment_has_one_shape():
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:00Z", plans.now_utc())
 
 
 # --------------------------------------------------------------------------------------------

@@ -1626,6 +1626,16 @@ def remote_of(repo: Path) -> Remote | None:
     return parse_remote(chosen) if chosen else None
 
 
+def _path_covers(entry: str, url: str) -> bool:
+    """Whether a local-path remote lies at or under a sanctioned path entry, case-folded on Windows."""
+    def norm(value: str) -> list[str]:
+        parts = [part for part in re.split(r"[\\/]+", str(Path(value).expanduser())) if part]
+        return [part.lower() for part in parts] if WINDOWS else parts
+
+    wanted, got = norm(entry), norm(url)
+    return bool(wanted) and got[: len(wanted)] == wanted
+
+
 def remote_is_sanctioned(url: str, entries: Sequence[str]) -> bool:
     """Whether a remote URL is one of the destinations this machine has recorded as sanctioned.
 
@@ -1643,9 +1653,11 @@ def remote_is_sanctioned(url: str, entries: Sequence[str]) -> bool:
     remote = parse_remote(url)
     identity = [remote.host, *(seg for seg in remote.owner.split("/") if seg), remote.name] if remote else []
     for entry in entries:
-        if entry.startswith(("/", "~", ".")):
-            target = str(Path(entry).expanduser()).rstrip("/")
-            if url.removeprefix("file://").rstrip("/").startswith(target):
+        if entry.startswith(("/", "~", ".")) or re.match(r"^[A-Za-z]:[\\/]", entry):
+            # Compared as paths, segment by segment. As strings, `/media/backup` also sanctioned
+            # `/media/backup-evil`, and on Windows `Path()` turned the entry's `/` into `\` so no
+            # URL ever matched; a drive-letter entry was taken for a host (2026-12-09).
+            if _path_covers(entry, url.removeprefix("file://")):
                 return True
             continue
         wanted = [segment.lower() for segment in entry.split("/") if segment]
@@ -3153,6 +3165,11 @@ def status_is_known(status: str) -> bool:
     return status in STATUS_EXACT or status.startswith(STATUS_PREFIXES)
 
 
+def now_utc() -> str:
+    """This minute as ISO 8601 in UTC, `2026-12-09T14:05:00Z` — the one shape a stamped moment takes."""
+    return datetime.now(UTC).replace(second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def normalized_status(status: str, *, force: bool = False) -> str:
     """The status `set-status` writes: in the vocabulary, with its keyword lowercased, on one line.
 
@@ -3703,7 +3720,9 @@ class _Walk:
     def worth_visiting(self, child: Path) -> bool:
         if child.name.startswith(".") or not child.is_dir():
             return False
-        if child.is_symlink():
+        # A Windows junction is not a symlink to `is_symlink()`, so one pointing at a repo enrolled it
+        # a second time (reproduced 2026-12-09). `is_junction` exists from Python 3.12.
+        if child.is_symlink() or getattr(child, "is_junction", lambda: False)():
             # Never followed. Git resolves symlinks, so a link to a repo inside the root just
             # enrolls the same repo a second time under a different path — measured 2026-08-29, one
             # plan file listed twice as two plans. A link to a repo outside the root is worse:
@@ -5002,7 +5021,9 @@ def write_plan(
         lines += [
             f"source_repo: {source_repo}",
             f"source_session: {transcript.name}" if transcript else "source_session: # transcript filename, or blank",
-            "source_moment: # ISO timestamp of the turn",
+            # Stamped, not asked: the filing *is* the moment, to the minute, and a hand-typed value
+            # came in four shapes across 57 plans (2026-12-09). ISO 8601 in UTC, one shape.
+            f"source_moment: {now_utc()}",
             "source_plan: # the filing repo's plan that owns this decision, or blank if it reports a fact",
         ]
     # The `# ` title, scaffolded rather than left to habit. 39 of this corpus's 48 plans had grown
@@ -5026,7 +5047,13 @@ def write_plan(
     lines += ["## Open questions", "", "## Recommended direction", ""]
 
     target.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    # Exclusive create: the exists() check above and this write are two steps, and two sessions
+    # filing one topic on one day would otherwise both write, the second silently replacing the first.
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(lines))
+    except FileExistsError:
+        raise PlanError(f"{path} already exists — update it in place rather than opening a second file") from None
     print(f"created: {path}")
     print(f"where:   {where}")
     if belongs_to:
@@ -8456,7 +8483,7 @@ class Upstream(NamedTuple):
 
 def store_upstream(root: Path) -> Upstream | None:
     """The remote branch this store syncs with: its tracking branch, else its one remote's same name."""
-    local = git(["symbolic-ref", "--short", "HEAD"], root)
+    local = git(["symbolic-ref", "--short", "-q", "HEAD"], root)
     if not local:
         return None
     remote = git(["config", f"branch.{local}.remote"], root)
@@ -8491,6 +8518,10 @@ def pull_store(root: Path) -> Pulled:
     """Fetch the store's remote and merge it in, resolving the conflicts that are known to be safe."""
     upstream = store_upstream(root)
     if upstream is None:
+        # A detached HEAD has no branch to sync, which is not having no remote: it was reported as
+        # "no remote — nothing to bring in" (2026-12-09). Failed, so nothing is pushed from it either.
+        if remote_urls(root) and git(["symbolic-ref", "-q", "HEAD"], root) is None:
+            return Pulled("failed", f"{root} has a detached HEAD — check out its branch, then sync again")
         return Pulled("no-remote")
     fetched = run_git(["fetch", "--quiet", upstream.remote], root, FETCH_TIMEOUT)
     if not fetched.ok:

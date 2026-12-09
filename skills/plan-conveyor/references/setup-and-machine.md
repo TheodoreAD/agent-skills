@@ -194,12 +194,12 @@ name work that is not yours to disclose. So the shareable tier is gated on conte
 you publish:
 
 ```shell
-python3 <path> scan --mode history --path <the shareable store>   # before the FIRST push
-python3 <path> scan --mode staged  --path <the shareable store>   # before each commit after that
+python3 <path> scan --mode history  --path <the shareable store>   # before the FIRST push
+python3 <path> scan --mode outgoing --path <the shareable store>   # before every push after that
 ```
 
-Both exit non-zero on a hit. The tier boundary is only what keeps the whole of a client root off a
-remote in the first place.
+Both exit non-zero on a hit, and `push` and `sync` run the outgoing scan themselves. The tier
+boundary is only what keeps the whole of a client root off a remote in the first place.
 
 **`--mode tree` is not the pre-push gate, and using it as one is the mistake to avoid.** A push
 ships **history**, not the working tree, and the two diverge exactly where it matters: a plan that
@@ -209,7 +209,7 @@ the push publishes the history. Confirmed 2026-08-29 while wiring this store's o
 showed it was the wrong question.
 
 The first push is the one moment history mode is cheap to act on: nothing is published, so a hit is
-still an edit rather than a purge decision. After that, `--mode staged` on every commit is what
+still an edit rather than a purge decision. After that, `--mode outgoing` before every push is what
 keeps history clean going forward, and `--mode history` becomes the periodic audit rather than a
 gate.
 

@@ -155,11 +155,12 @@ when adding to a store plan somebody else may be absorbing, and read a failure a
 as something to route around with `Write`.]
 
 **Pushing is a separate, gated step, and only the shareable tier has anywhere to push to.** Scan
-before pushing and push only on a clean result — `--mode staged` on the commit you are about to
-make, and `--mode history` before the store's very first push, since that is what a push actually
-ships and the last moment a hit is an edit rather than a purge decision. The tier boundary keeps
-whole client roots off the remote, but a client's name inside a personal repo's plan or an unscoped
-idea is exactly what it cannot catch. The sensitive tier has no remote, so there is nothing to push.
+before pushing and push only on a clean result — `--mode outgoing` on what the push would publish,
+which `push` and `sync` run themselves, and `--mode history` before the store's very first push,
+since that is what a push actually ships and the last moment a hit is an edit rather than a purge
+decision. The tier boundary keeps whole client roots off the remote, but a client's name inside a
+personal repo's plan or an unscoped idea is exactly what it cannot catch. The sensitive tier has no
+remote, so there is nothing to push.
 
 ### Absorbing what was filed for this repo
 

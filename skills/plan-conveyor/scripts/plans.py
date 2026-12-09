@@ -3216,6 +3216,9 @@ class PlanFile:
     # The plan's own `# ` heading, so a listing can say what a plan is about without a Read: before
     # 2026-12-09 every "what is this one?" cost a second command per plan.
     title: str = ""
+    # `wait: YYYY-MM-DD`, a snooze written by `set-status --wait`: `list` hides the plan until then
+    # and counts it, so a deliberately parked idea stops costing a row without vanishing.
+    wait: str = ""
     # The whole text, kept for `search`, which would otherwise read every file a second time.
     text: str = field(default="", repr=False, compare=False)
 
@@ -3488,6 +3491,7 @@ def read_plan(path: Path, where: str) -> PlanFile:
         updated=fields.get("updated", ""),
         tags=count_tags(text),
         depends_on=parse_depends_on(fields.get("depends_on", "")),
+        wait=fields.get("wait", ""),
         migrated=bool(MIGRATED_RE.search(text)),
         # The emitted template leaves this as a `#` comment when nobody filled it in, and a comment
         # is not an answer — strip it back to blank so "unfilled" and "deliberately empty" read the
@@ -5356,6 +5360,10 @@ def _print_retirements_owed(entries: list[ScopedPlan], args: argparse.Namespace)
     owed = [pair for pair in entries if pair.plan.group in TERMINAL_STATUSES]
     if owed:
         print(f"{len(owed)} plan(s) at a terminal status await retirement — --all to see them")
+    waiting = [pair.plan for pair in entries if pair.plan.group not in TERMINAL_STATUSES and is_waiting(pair.plan)]
+    if waiting:
+        soonest = min(plan.wait for plan in waiting)
+        print(f"{len(waiting)} plan(s) snoozed with wait:, the soonest back on {soonest} — --all to see them")
 
 
 def _idea_limit(args: argparse.Namespace, cfg: Config) -> int:
@@ -5368,7 +5376,7 @@ def _select(entries: list[ScopedPlan], args: argparse.Namespace) -> list[ScopedP
     if args.status:
         entries = [pair for pair in entries if pair.plan.status.startswith(args.status)]
     elif not args.all:
-        entries = [pair for pair in entries if pair.plan.group not in TERMINAL_STATUSES]
+        entries = [pair for pair in entries if pair.plan.group not in TERMINAL_STATUSES and not is_waiting(pair.plan)]
     if args.tag:
         entries = [pair for pair in entries if pair.plan.tags.get(args.tag)]
     if getattr(args, "search", None):
@@ -5486,6 +5494,7 @@ def _plan_payload(entry: ScopedPlan) -> dict[str, object]:
         "updated": plan.updated,
         "tags": dict(plan.tags),
         "depends_on": list(plan.depends_on),
+        "wait": plan.wait,
     }
 
 
@@ -5718,15 +5727,37 @@ def cmd_set_status(args: argparse.Namespace, ws: Workspace) -> int:
     text = plan_text(plan.path)
     if _frontmatter_end(text.splitlines()) is None:
         raise PlanError(f"{plan.path} has no frontmatter block (an opening and a closing `---`) to update")
-    updated = rewrite_frontmatter(text, {"status": args.status, "updated": today()}, lead=("status", "updated"))
+    put = {"status": args.status, "updated": today()}
+    drop: tuple[str, ...] = ()
+    if args.wait == "none" or (args.wait is None and args.status.startswith(TERMINAL_STATUSES)):
+        drop = ("wait",)  # a finished plan has nothing to wait for
+    elif args.wait is not None:
+        put["wait"] = args.wait
+    updated = rewrite_frontmatter(text, put, drop, lead=("status", "updated"), after="updated")
     plan.path.write_text(updated, encoding="utf-8", newline="\n")
     if args.json:
         payload = {"path": str(plan.path), "from": plan.status, "to": args.status, "updated": today()}
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(payload | ({"wait": put["wait"]} if "wait" in put else {}), indent=2))
         return 0
     print(f"updated: {plan.path}")
     print(f"status:  {plan.status} -> {args.status}")
+    if "wait" in put:
+        print(f"wait:    hidden from `list` until {put['wait']} (--all shows it)")
     return 0
+
+
+def wait_date(value: str) -> str:
+    """`--wait`: a future YYYY-MM-DD, or `none` to clear it."""
+    if value == "none":
+        return value
+    value = iso_date(value)
+    if value <= today():
+        raise argparse.ArgumentTypeError(f"{value} is not in the future; a wait that has passed hides nothing")
+    return value
+
+
+def is_waiting(plan: PlanFile) -> bool:
+    return bool(plan.wait) and plan.wait > today()
 
 
 def _tag_span(text: str, line_number: int) -> tuple[int, int, int]:
@@ -10857,6 +10888,7 @@ KNOWN_FRONTMATTER_KEYS = (
     "source_plan",
     "migrated_from",
     "ledger",
+    "wait",
 )
 MOMENT_SHAPE = re.compile(r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?Z)?")
 
@@ -11842,7 +11874,11 @@ COMMAND_EXAMPLES = {
     ),
     "list": ("list", "list --scope family --status in-progress", "list --tag NEEDS-CLARIFICATION --json"),
     "search": ("search rate limit", "search oauth --scope family --all"),
-    "set-status": ("set-status scan-merges planned", "set-status 2026-12-09-scan-merges.md 'blocked on review'"),
+    "set-status": (
+        "set-status scan-merges planned",
+        "set-status 2026-12-09-scan-merges.md 'blocked on review'",
+        "set-status scan-merges idea --wait 2027-03-01   # snooze it out of `list` until then",
+    ),
     "commit": (
         "commit plans/2026-12-09-topic.md --body 'what it is for, and what it settles'",
         "commit topic-one topic-two -m 'plans: two related designs'",
@@ -11964,6 +12000,12 @@ def build_parser() -> argparse.ArgumentParser:
         "status", help="idea | planned | in-progress | blocked on … | landed | abandoned | superseded by …"
     )
     status.add_argument("--force", action="store_true", help="write the status even if its gate fails")
+    status.add_argument(
+        "--wait",
+        type=wait_date,
+        metavar="YYYY-MM-DD",
+        help="snooze: hide the plan from `list` until this date; `none` clears it (a terminal status clears it too)",
+    )
     status.add_argument("--json", action="store_true")
     status.set_defaults(func=cmd_set_status)
 

@@ -1612,6 +1612,34 @@ def test_new_names_an_open_plan_on_the_same_subject(ws, capsys, monkeypatch):
     assert (ws.personal / "plans" / f"{plans.today()}-retry-uploads-on-failure.md").is_file()
 
 
+def test_a_snoozed_plan_leaves_list_until_its_date_and_is_counted(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    plan = ws.personal / "plans" / "2026-11-01-park-me.md"
+    plan.parent.mkdir()
+    plan.write_text("---\nstatus: idea\nupdated: 2026-11-01\n---\n\n# Park me\n", encoding="utf-8")
+    at = ["--path", str(ws.personal)]
+    assert plans.main(["set-status", "park-me", "idea", "--wait", "2999-01-01", *at]) == 0
+    assert "wait: 2999-01-01" in plan.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+    assert plans.main(["list", *at]) == 0
+    out = capsys.readouterr().out
+    assert "park-me" not in out
+    assert "1 plan(s) snoozed with wait:, the soonest back on 2999-01-01" in out
+    assert plans.main(["list", "--all", *at]) == 0
+    assert "park-me" in capsys.readouterr().out
+
+    assert plans.main(["set-status", "park-me", "landed", *at]) == 0
+    assert "wait:" not in plan.read_text(encoding="utf-8")
+
+
+def test_a_wait_in_the_past_is_refused(ws, capsys):
+    with pytest.raises(SystemExit):
+        plans.main(["set-status", "x", "idea", "--wait", "2000-01-01", "--path", str(ws.personal)])
+    assert "not in the future" in capsys.readouterr().err
+
+
 def test_new_supersedes_a_missing_plan_writes_nothing(ws, capsys, monkeypatch):
     monkeypatch.chdir(ws.personal)
     write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')

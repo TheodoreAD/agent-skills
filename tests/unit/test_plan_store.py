@@ -1584,6 +1584,31 @@ def test_resolve_names_a_question_by_its_words_and_lifts_the_gate_when_none_is_l
     assert "The question as it stood: cache 404s?" in text
 
 
+def test_new_supersedes_links_both_ways_and_retires_the_old_status(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)  # a repo-routed create is only allowed from inside that repo
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    old = ws.personal / "plans" / "2026-11-01-first-try.md"
+    old.parent.mkdir()
+    old.write_text("---\nstatus: planned\nupdated: 2026-11-01\n---\n\n# First try\n", encoding="utf-8")
+    at = ["--path", str(ws.personal)]
+    assert plans.main(["new", "second-try", "--supersedes", "first-try", *at]) == 0
+    new = ws.personal / "plans" / f"{plans.today()}-second-try.md"
+    assert "Supersedes `2026-11-01-first-try.md`." in new.read_text(encoding="utf-8")
+    old_text = old.read_text(encoding="utf-8")
+    assert f"status: superseded by {new.name}" in old_text
+    assert f"## Superseded by\n\n`{new.name}`" in old_text
+    assert "commit both" in capsys.readouterr().out
+
+
+def test_new_supersedes_a_missing_plan_writes_nothing(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    (ws.personal / "plans").mkdir()
+    assert plans.main(["new", "orphan", "--supersedes", "no-such-plan", "--path", str(ws.personal)]) == 1
+    capsys.readouterr()
+    assert not list((ws.personal / "plans").glob("*.md"))
+
+
 @pytest.mark.parametrize("name", ["api", "team/api", "client.com-bitbucket/team/api"])
 def test_filing_accepts_a_bare_name_or_the_tail_of_a_path(ws, capsys, name):
     """6 of 37 failed plans.py calls measured 2026-12-09 were `--for` with a name an agent had read

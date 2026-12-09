@@ -4995,6 +4995,7 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
     if not TOPIC_RE.match(args.topic):
         raise PlanError(f"topic {args.topic!r} must be kebab-case: lowercase letters, digits and single hyphens")
     cfg = ws.require_config()
+    _refuse_supersedes_elsewhere(args)
     if args.unscoped:
         return _new_unscoped(args, ws, cfg)
     if args.for_repo:
@@ -5020,10 +5021,36 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
         identity = routing.identity or routing.rel
     belongs = routing.rel or (str(routing.repo_root) if routing.repo_root else None)
     tier_store = routing.store.path if where == "store" and routing.store else None
+    # Found before anything is written, so a mistyped name refuses with nothing half-done.
+    old = locate(cfg, routing, args.supersedes) if args.supersedes else None
     code = write_plan(target, args.topic, args.status, where, identity, cfg, belongs_to=belongs, store=tier_store)
     if where == "store" and (linked := record_link(routing)):
         print(linked)
+    if old is not None:
+        supersede(old.path, target / f"{today()}-{args.topic}.md")
     return code
+
+
+def _refuse_supersedes_elsewhere(args: argparse.Namespace) -> None:
+    if args.supersedes and (args.unscoped or args.for_repo):
+        raise PlanError("--supersedes replaces a plan of this repo; it cannot be combined with --unscoped or --for")
+
+
+def supersede(old: Path, new: Path) -> None:
+    """Both directions of a replacement, written by the tool: the new plan says what it replaces,
+    and the old one's status and a closing section say what replaced it. By hand, one of the three
+    edits gets forgotten, and a `superseded by` status naming nothing is a dead end (adr-tools
+    writes both links for the same reason)."""
+    text = new.read_text(encoding="utf-8")
+    new.write_text(
+        text.replace("## Context\n\n", f"## Context\n\nSupersedes `{old.name}`.\n\n", 1), encoding="utf-8", newline="\n"
+    )
+    status = f"superseded by {new.name}"
+    old_text = rewrite_frontmatter(plan_text(old), {"status": status, "updated": today()}, lead=("status", "updated"))
+    old_text = old_text.rstrip("\n") + f"\n\n## Superseded by\n\n`{new.name}`, {today()}.\n"
+    old.write_text(old_text, encoding="utf-8", newline="\n")
+    print(f"supersedes: {old}")
+    print(f"            status -> {status}; commit both: plans.py commit {new.name} {old.name} --body '<why>'")
 
 
 def file_for_repo(args: argparse.Namespace, ws: Workspace) -> int:
@@ -11850,6 +11877,11 @@ def build_parser() -> argparse.ArgumentParser:
         "or a repo's name or the tail of its path when only one repo ends with it",
     )
     new.add_argument("--unscoped", action="store_true", help="an idea with no repo yet; needs no repo at all")
+    new.add_argument(
+        "--supersedes",
+        metavar="PLAN",
+        help="this plan replaces PLAN: links both ways and sets PLAN's status to 'superseded by <new>'",
+    )
     new.set_defaults(func=cmd_new)
 
     listing = add("list", "what is open — this repo by default, every repo with --scope family")

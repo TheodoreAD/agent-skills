@@ -20,12 +20,21 @@ README can advertise a feature that was never implemented — so if any of them 
 
 | project                                                     | store                                                            | maturity (2026-08-28)                     | cross-repo                               |
 | ----------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------- |
-| [Backlog.md](https://github.com/MrLesk/Backlog.md)          | `backlog/` md files, YAML frontmatter                            | 6.5k★, MIT, TS, created 2025-06, active   | none — asked about on HN, unanswered     |
+| [Backlog.md](https://github.com/MrLesk/Backlog.md)          | `backlog/` md files, YAML frontmatter                            | 6.5k★, MIT, TS, created 2025-06, active   | a workspace mode since (see below)       |
 | [Markdown Projects](https://www.markdownprojects.com/)      | `.mdp/` folder-per-issue + milestones                            | MIT, published 2026-02, very new          | none stated                              |
 | [git-issues](https://news.ycombinator.com/item?id=47973644) | `.issues/` YAML-frontmatter md, autocommit                       | Show HN, single Go binary                 | none                                     |
 | [TrackDown](https://github.com/mgoellnitz/trackdown)        | `issues.md` on a dedicated `trackdown` branch, symlinked at root | 38★, GPL-3.0, 367 commits                 | mirrors from GitHub/GitLab/Gitea/Redmine |
 | [TODO.md](https://github.com/todomd/todo.md) spec           | one `TODO.md`, GFM task lists as columns                         | 284★, 8 commits, effectively dormant      | pitched at multi-repo, no implementation |
 | [tasks.md](https://github.com/tasksmd/tasks.md)             | `TASKS.md`, P0–P3 sections, per-task metadata                    | **7★**, created 2026-03, 333 commits, MIT | **yes — the only real one**              |
+
+**Backlog.md gained cross-repo support after this table was written.** Re-read from its source
+2026-12-09: `backlog workspace add`, a `projects` list in its config, `--project <id>`, and search
+and statistics across every project (`src/core/workspace.ts`,
+`src/guidelines/cli-instructions/workspace.md`). It works on a tree of repos it can see, not on a
+store outside every working tree, so the case the store exists for (a repo that cannot hold plans at
+all) is still not covered. The same pass found three ideas worth taking from it: per-moment agent
+guides instead of one long instructions file, readiness computed at read time from dependencies, and
+a paging footer that prints the next command.
 
 ## Git-native, no files in the tree
 

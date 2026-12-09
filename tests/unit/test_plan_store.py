@@ -4326,6 +4326,34 @@ def test_commit_leaves_the_shared_index_agreeing_with_head(ws, capsys):
     assert status == "", f"the plan should be clean after its own commit, got {status!r}"
 
 
+def test_a_commit_landing_mid_build_is_kept_and_ours_goes_on_top(ws, monkeypatch):
+    """`update-ref` ran without the expected old value, so another session's commit landing between
+    reading HEAD and moving it was dropped from the branch (reproduced 2026-12-09)."""
+    repo = ws.personal
+    commit(repo, "base.md", "base\n")
+    ours = repo / "ours.md"
+    ours.write_text("ours\n", encoding="utf-8")
+    real = plans._commit_on
+    raced = []
+
+    def racing(repo_path, head, rels, message):
+        built = real(repo_path, head, rels, message)
+        if not raced:  # another session commits once, by pathspec, after ours was built on the old HEAD
+            (repo / "theirs.md").write_text("theirs\n", encoding="utf-8")
+            subprocess.run(["git", "add", "theirs.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "theirs", "--", "theirs.md"], cwd=repo, check=True)
+            raced.append(True)
+        return built
+
+    monkeypatch.setattr(plans, "_commit_on", racing)
+    plans.commit_paths(repo, [ours], "ours")
+    log = subprocess.run(
+        ["git", "log", "--format=%s", "--name-only"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout
+    assert "theirs.md" in log, "the other session's commit must stay on the branch"
+    assert log.startswith("ours"), "ours is rebuilt on top of theirs"
+
+
 def test_head_commit_tells_an_unborn_branch_from_a_broken_repository(tmp_path):
     """`rev-parse HEAD` exits 128 for both, and reading that as "no parent" orphans history.
 

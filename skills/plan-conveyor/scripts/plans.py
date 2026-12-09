@@ -1487,9 +1487,28 @@ def commit_paths(repo: Path, paths: Sequence[Path], message: str) -> str:
         if not already_removed and git(["add", "--", rel], repo) is None:
             raise PlanError(f"could not stage {rel} in {repo}")
 
+    # HEAD is moved only from the value the commit was built on. Until 2026-12-09 `update-ref` ran
+    # without an expected old value, so a parallel session's commit landing between reading HEAD and
+    # moving it was dropped from the branch, reachable only through the reflog (reproduced). Now git
+    # refuses that move, and the commit is rebuilt on the new HEAD, a few times at most.
+    for _ in range(COMMIT_RETRIES):
+        head = head_commit(repo)
+        commit = _commit_on(repo, head, rels, message)
+        if git(["update-ref", "HEAD", commit, head or ""], repo) is not None:
+            return commit
+    raise PlanError(
+        f"HEAD in {repo} kept moving while committing {', '.join(rels)}: another session is committing "
+        "there. Nothing was lost; run the same command again."
+    )
+
+
+COMMIT_RETRIES = 3
+
+
+def _commit_on(repo: Path, head: str | None, rels: list[str], message: str) -> str:
+    """A commit of HEAD plus `rels`, built through a private index, not yet on any branch."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        head = head_commit(repo)
         if head and git(["read-tree", head], repo, env) is None:
             raise PlanError(f"could not read HEAD into a private index in {repo}")
         # One `add` for the whole set rather than one per path: git applies them to the private index
@@ -1509,13 +1528,10 @@ def commit_paths(repo: Path, paths: Sequence[Path], message: str) -> str:
             f"nothing to commit: {', '.join(rels)} already match HEAD in {repo}.\n"
             "  If you meant a change elsewhere — an absorption's removal is in the store — name that path."
         )
-
     parents = ["-p", head] if head else []
     commit = git(["commit-tree", tree, *parents, "-m", message], repo)
     if not commit:
         raise PlanError(f"could not create a commit for {', '.join(rels)} in {repo}")
-    if git(["update-ref", "HEAD", commit], repo) is None:
-        raise PlanError(f"could not move HEAD to {commit} in {repo}")
     return commit
 
 

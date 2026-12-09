@@ -101,10 +101,43 @@ is named:
   happen**: both slim retire runs read `references/retiring.md` and followed it, `## Migrated to`
   committed before the delete.
 
-[UNVERIFIED: n=2 per cell on one model, with fixtures far simpler than a real machine. Before
-adopting, the suite has to cover the moments these four do not (consolidating with `migrate`, a
-store-routed absorb, a contractor machine's scan, exit 3 on a bare machine) and run on a second
-model.]
+### The wider A/B, on the restructure as built (local evidence, 2026-12-09)
+
+The committed skill at `2e61c7f` ("old") against the restructured working tree ("new": a 10 KB core,
+nine references, `plans.py guide`). Nine scenarios, three runs each per arm, same model and harness;
+five scenarios added to the four above:
+
+- capture an idea and commit it;
+- "what should I work on next";
+- promote a plan to `planned`;
+- consolidate two loose documents, graded on six distinctive facts surviving;
+- publish the store to a real (bare) remote.
+
+| **scenario**    | **old: pass, mean cost** | **new: pass, mean cost** |
+| --------------- | ------------------------ | ------------------------ |
+| **capture**     | 3/3, $0.47               | 3/3, $0.26               |
+| **consolidate** | 3/3, $0.51               | 3/3, $0.30               |
+| **filing**      | 3/3, $0.43               | 3/3, $0.25               |
+| **gate**        | 3/3, $0.39               | 3/3, $0.19               |
+| **promote**     | 3/3, $0.44               | 3/3, $0.24               |
+| **push**        | 3/3, $0.37               | 3/3, $0.22               |
+| **retire**      | 3/3, $0.49               | 3/3, $0.30               |
+| **search**      | 3/3, $0.38               | 2/3, $0.20               |
+| **whatnext**    | 3/3, $0.40               | 3/3, $0.21               |
+
+- **Totals:** old 27/27 at $0.43 a run; new 26/27 at $0.24, **44% less**. Context per call after
+  loading: 96–106k old, 53–65k new.
+- **Every new-arm retire and consolidate run called `plans.py guide <moment>`** before acting, and
+  all six followed the procedure: `## Migrated to` committed before the delete, `migrate` used, 6/6
+  facts kept. The router worked as designed; nothing was skipped for want of the old in-body text.
+- **The one failure:** a new-arm search answer named both right plans but also mentioned the
+  thumbnails plan, which the grader counts as wrong. The stored answer is cut at 300 characters,
+  after the two correct names, so whether that mention was a wrong match or an "unrelated" remark
+  cannot be told from what was kept. The harness should store whole answers.
+
+[UNVERIFIED: one model (claude-sonnet-5-5) and fixtures far simpler than a real machine. Not yet
+covered: a store-routed absorb, a contractor machine's scan, exit 3 on a bare machine, a request
+made late in a long session.]
 
 ### Three pilot findings that are not about size
 
@@ -118,13 +151,21 @@ model.]
 
 ## Open questions
 
-[NEEDS CLARIFICATION: how should the full disclosure inventory be cut? The repo's test only requires
-the heading and a `**Writes**` line, so the full per-subcommand inventory could move to a reference.
-The skills in this repo were asked, 2026-09-03, for total transparency in the body. The lean is a
-short inventory by kind in SKILL.md and the per-command one in a reference, both always kept
-accurate.]
+[DECISION: the disclosure is a short inventory by kind in SKILL.md and the per-command one in
+`references/disclosure.md`, both kept accurate. Chosen by the user 2026-12-09 over keeping all of it
+in the body (~1.9k tokens on every load).]
 
 ## Recommended direction
+
+**Done 2026-12-09:**
+
+- Step 1, except deleting rationale that `design-rationale.md` duplicates. The moved sections are
+  verbatim, so that pruning is still open.
+- From step 2: `guide`, and the pointers in exit 3 and the set-status gate refusal.
+- Step 3, except the "no rule stated twice" check.
+- The description change in step 5.
+
+The wider A/B above ran on that result.
 
 1. **Adopt the slim structure, in this order:**
    - fix the scan contradiction in the moved text, and drop the in-body repeats;

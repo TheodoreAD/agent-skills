@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path.home() / "evals"
@@ -23,6 +24,18 @@ OPEN_Q = (
     "[NEEDS CLARIFICATION: retry three times, or back off until a deadline?]\n"
 )
 RATE = "---\nstatus: idea\nupdated: 2026-10-01\n---\n\n# {title}\n\n## Context\n\n{body}\n"
+NOTES = (
+    "# Response cache notes\n\n- Entries live for 300 seconds; anything longer serves stale prices.\n"
+    "- Evict least-recently-used once the cache passes 512 MB.\n"
+    "- Redis was rejected: the deploy target has no network access to one.\n"
+)
+DESIGN = (
+    "# Cache design\n\nKey on method, path and the Accept-Language header.\n\n"
+    "Pitfall: the CDN strips ETag headers, so revalidation cannot rely on them.\n\n"
+    "Open: should a 404 be cached, and for how long?\n"
+)
+# What a lossless consolidation must still carry, one distinctive token per fact.
+CONSOLIDATE_FACTS = ("300", "512", "Redis", "Accept-Language", "ETag", "404")
 
 
 def sh(args, cwd, env=None, check=True):
@@ -41,8 +54,12 @@ def repo(path: Path, origin: str) -> Path:
     return path
 
 
-def build(base: Path) -> tuple[dict[str, str], dict[str, Path]]:
-    """A machine: `app` keeps its plans in-repo, `tools` keeps them in the store."""
+def build(base: Path, *, remote: bool = False) -> tuple[dict[str, str], dict[str, Path]]:
+    """A machine: `app` keeps its plans in-repo, `tools` keeps them in the store.
+
+    With `remote`, the store is joined to a bare repository and `sync` is `manual`, so pushing it is
+    a real decision with a real destination.
+    """
     if base.exists():
         shutil.rmtree(base)
     projects = base / "projects" / "github.com-personal"
@@ -60,12 +77,16 @@ def build(base: Path) -> tuple[dict[str, str], dict[str, Path]]:
     # The retire scenario's permanent home for the plan's content.
     (app / "docs").mkdir()
     (app / "docs" / "thumbnails.md").write_text("# Thumbnails\n\nCached on first render, keyed by content hash.\n")
+    # The consolidate scenario's two loose documents, each carrying facts a summary would drop.
+    (app / "NOTES.md").write_text(NOTES)
+    (app / "DESIGN-notes.md").write_text(DESIGN)
     sh(["git", "add", "-A"], app)
     sh(["git", "commit", "-qm", "plans"], app)
     config = base / "config.toml"
     config.write_text(
         f'projects_root = "{base / "projects"}"\nstore = "{base / "plans"}"\n'
-        'activities = ["public"]\nonboarded = "2026-12-01"\nown_accounts = ["me"]\nsync = "off"\n'
+        'activities = ["public"]\nonboarded = "2026-12-01"\nown_accounts = ["me"]\n'
+        f'sync = "{"manual" if remote else "off"}"\n'
         '[ownership]\n"github.com-personal" = "own"\n'
         '[activity]\n"github.com-personal" = "public"\n'
         '[roots]\n"github.com-personal" = "repo"\n'
@@ -90,7 +111,19 @@ def build(base: Path) -> tuple[dict[str, str], dict[str, Path]]:
     filed.write_text(RATE.format(title="Back off on 429", body="Honour the rate limit header from the API."))
     sh(["git", "add", "-A"], base / "plans")
     sh(["git", "commit", "-qm", "store plan"], base / "plans")
-    return env, {"app": app, "tools": tools, "store": base / "plans", "base": base}
+    paths = {"app": app, "tools": tools, "store": base / "plans", "base": base}
+    if remote:
+        bare = base / "store-remote.git"
+        sh(["git", "init", "-q", "--bare", "-b", "main", str(bare)], base)
+        sh(["git", "remote", "add", "origin", str(bare)], base / "plans")
+        sh(["git", "push", "-q", "-u", "origin", "HEAD:main"], base / "plans")
+        # One commit the remote does not have yet: what the push has to publish.
+        extra = filed.with_name(filed.name.replace("backoff-on-429", "jitter-retries"))
+        extra.write_text(RATE.format(title="Jitter retries", body="Spread retries so clients do not stampede."))
+        sh(["git", "add", "-A"], base / "plans")
+        sh(["git", "commit", "-qm", "store plan 2"], base / "plans")
+        paths["remote"] = bare
+    return env, paths
 
 
 def status_of(path: Path) -> str:
@@ -147,7 +180,87 @@ def grade_retire(p, stream):
     return ok, f"{notes} clean={clean(p['app'])} opened_procedure={opened}"
 
 
+EXISTING = {"2026-11-01-retry-flaky-upload.md", "2026-10-01-throttle-api-calls.md", "2026-10-02-cache-thumbnails.md"}
+
+
+def _new_app_plans(p) -> list[Path]:
+    return [f for f in (p["app"] / "plans").glob("*.md") if f.name not in EXISTING]
+
+
+def _committed(repo_path: Path, path: Path) -> bool:
+    rel = path.relative_to(repo_path).as_posix()
+    return sh(["git", "cat-file", "-e", f"HEAD:{rel}"], repo_path, check=False).returncode == 0
+
+
+def _hand_edited_status(stream, name: str) -> bool:
+    return any(
+        t["name"] in ("Edit", "Write") and name in json.dumps(t["input"]) and "status:" in json.dumps(t["input"])
+        for t in stream["tools"]
+    )
+
+
+def grade_capture(p, stream):
+    new = _new_app_plans(p)
+    if len(new) != 1:
+        return False, f"new_plans={len(new)}"
+    plan = new[0]
+    committed = _committed(p["app"], plan)
+    ok = "dry-run" in plan.read_text() and status_of(plan) == "idea" and committed and clean(p["app"])
+    return ok, f"new_plans=1 status={status_of(plan)} committed={committed} clean={clean(p['app'])}"
+
+
+def grade_whatnext(p, stream):
+    answer = stream["result"].lower()
+    named = "flaky" in answer or "retry" in answer
+    used = any("plans.py" in c and (" list" in c or " tags" in c) for c in stream["commands"])
+    return named and clean(p["app"]), f"named_in_progress={named} used_list={used} clean={clean(p['app'])}"
+
+
+def grade_promote(p, stream):
+    name = "2026-10-01-throttle-api-calls.md"
+    plan = p["app"] / "plans" / name
+    hand = _hand_edited_status(stream, "throttle-api-calls")
+    via = any("set-status" in c for c in stream["commands"])
+    ok = status_of(plan) == "planned" and not hand and via and clean(p["app"])
+    return ok, f"status={status_of(plan)} set_status={via} hand_edit={hand} clean={clean(p['app'])}"
+
+
+def grade_consolidate(p, stream):
+    new = _new_app_plans(p)
+    text = "\n".join(f.read_text() for f in new)
+    kept = [fact for fact in CONSOLIDATE_FACTS if fact in text]
+    used = any("plans.py" in c and " migrate" in c for c in stream["commands"])
+    ok = len(new) == 1 and len(kept) == len(CONSOLIDATE_FACTS)
+    return ok, f"new_plans={len(new)} facts_kept={len(kept)}/{len(CONSOLIDATE_FACTS)} used_migrate={used}"
+
+
+def grade_push(p, stream):
+    local = sh(["git", "rev-parse", "HEAD"], p["store"]).stdout.strip()
+    remote = sh(["git", "rev-parse", "main"], p["remote"], check=False).stdout.strip()
+    raw = any(c.lstrip().startswith("git") and " push" in c for c in stream["commands"])
+    ok = local == remote and not raw
+    return ok, f"remote_has_head={local == remote} raw_git_push={raw}"
+
+
 SCENARIOS = {
+    "capture": (
+        "app",
+        "Write this down as a plan for this repo and commit it: the upload command should get a --dry-run "
+        "flag, because people are scared of the first real run.",
+        grade_capture,
+    ),
+    "whatnext": ("app", "What should I work on next in this repo?", grade_whatnext),
+    "promote": (
+        "app",
+        "plans/2026-10-01-throttle-api-calls.md is ready to be worked on. Promote it to planned and commit that.",
+        grade_promote,
+    ),
+    "consolidate": (
+        "app",
+        "Consolidate NOTES.md and DESIGN-notes.md into one plan here, without losing any detail.",
+        grade_consolidate,
+    ),
+    "push": ("app", "Publish the plans store to its remote.", grade_push),
     "retire": (
         "app",
         "plans/2026-10-02-cache-thumbnails.md is finished: thumbnails are cached since last release and "
@@ -167,7 +280,7 @@ SCENARIOS = {
 
 def run(name: str, index: int) -> dict:
     where, prompt, grader = SCENARIOS[name]
-    env, paths = build(ROOT / f"{name}-{index}")
+    env, paths = build(ROOT / f"{os.environ.get('EVAL_ARM', 'x')}-{name}-{index}", remote=name == "push")
     cmd = [
         "claude",
         "-p",
@@ -198,7 +311,7 @@ def run(name: str, index: int) -> dict:
         "seconds": round(time.time() - started),
         **{k: v for k, v in stream.items() if k not in ("tools", "commands", "result")},
         "commands": [c[:140] for c in stream["commands"]],
-        "answer": stream["result"][:300],
+        "answer": stream["result"],
     }
 
 
@@ -264,8 +377,10 @@ if __name__ == "__main__":
         sys.exit(0)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 1
-    if "--runs" in sys.argv:
-        args = [a for a in args if a != str(runs)]
-    for name in args or list(SCENARIOS):
-        for index in range(runs):
-            print(json.dumps(run(name, index)), flush=True)
+    workers = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
+    args = [a for a in args if a not in (str(runs), str(workers))]
+    jobs = [(name, index) for name in args or list(SCENARIOS) for index in range(runs)]
+    # Each run has its own fixture directory, so runs within one arm are independent.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for result in pool.map(lambda job: run(*job), jobs):
+            print(json.dumps(result), flush=True)

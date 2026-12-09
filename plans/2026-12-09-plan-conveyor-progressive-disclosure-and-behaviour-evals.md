@@ -167,6 +167,27 @@ in the body (~1.9k tokens on every load).]
 
 The wider A/B above ran on that result.
 
+**Done 2026-12-10:**
+
+- **Step 4, the behaviour tier:** `tests/behaviour/test_plan_conveyor_behaviour.py`, opt-in. Eleven
+  scenarios: the nine above, plus absorb (offered, named, not taken without the user) and a repo the
+  config never routed (no plan written, no `config set` chosen for the user). Every run also has to
+  leave the other repo and the real store untouched. On the restructured skill in WSL, 3 runs each:
+  33/33 at a mean $0.24 a run, and every procedural scenario printed its guide first.
+- **Step 5, the triggers:** `evals/search-and-neighbours.json`. The new description scored precision
+  and recall 1.0 for plan-conveyor on it and on `consolidation-reachability.json`, and won 12 of 12
+  search fires against the old wording.
+
+**Still open:**
+
+- pruning rationale the references duplicate;
+- subcommand `--help` epilogs;
+- `new --for` resolving a bare repo name;
+- the "no rule stated twice" check;
+- a scenario for a request made late in a long session;
+- a contractor machine's scan;
+- a second model.
+
 1. **Adopt the slim structure, in this order:**
    - fix the scan contradiction in the moved text, and drop the in-body repeats;
    - move each moment into `references/<moment>.md` with a table of contents;

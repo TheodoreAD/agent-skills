@@ -1558,6 +1558,33 @@ def test_filing_accepts_an_absolute_path_and_refuses_the_current_repo(ws, capsys
     assert plans.main(["new", "here", "--for", str(ws.personal), "--to", "store", "--path", str(ws.client)]) == 1
 
 
+@pytest.mark.parametrize("name", ["api", "team/api", "client.com-bitbucket/team/api"])
+def test_filing_accepts_a_bare_name_or_the_tail_of_a_path(ws, capsys, name):
+    """6 of 37 failed plans.py calls measured 2026-12-09 were `--for` with a name an agent had read
+    somewhere, followed by a hunt for the full path. One repo under the root ends with it, so it is
+    that repo."""
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    assert plans.main(["new", "by-name", "--for", name, "--path", str(ws.personal)]) == 0
+    capsys.readouterr()
+    assert (ws.sensitive / "client.com-bitbucket" / "team" / "api" / f"{plans.today()}-by-name.md").is_file()
+
+
+def test_filing_by_a_name_two_repos_share_lists_both(ws, capsys):
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    make_repo(ws.projects / "github.com-acme" / "api")
+    assert plans.main(["new", "ambiguous", "--for", "api", "--path", str(ws.personal)]) == 1
+    err = capsys.readouterr().err
+    assert "names 2 repos" in err
+    assert "--for client.com-bitbucket/team/api" in err
+    assert "--for github.com-acme/api" in err
+
+
+def test_filing_for_a_name_no_repo_has_suggests_the_close_ones(ws, capsys):
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    assert plans.main(["new", "typo", "--for", "apy", "--path", str(ws.personal)]) == 1
+    assert "did you mean: client.com-bitbucket/team/api" in capsys.readouterr().err
+
+
 def test_refusing_for_on_the_current_repo_names_the_store_route_too(ws, capsys):
     """`--for` is reached for two reasons, and plain `new` answers only the first. Confirmed
     2026-09-13: a session asked to keep a plan out of a tree another session was writing tried `--for`,

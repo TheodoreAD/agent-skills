@@ -4946,7 +4946,20 @@ def resolve_repo_argument(value: str, cfg: Config) -> Path:
     candidate = cfg.projects_root / value
     if candidate.is_dir():
         return candidate
-    raise PlanError(f"no repo at {value!r}: tried {direct} and {candidate}")
+    # A bare name (`tools`) or the tail of a path (`acme/tools`): what an agent has in hand after
+    # reading a README or a remote. Measured 2026-12-09: 6 of 37 failed plans.py calls on this
+    # machine were `--for` with such a name, each followed by a hunt for the full path.
+    tail = value.strip("/").replace("\\", "/")
+    matches = sorted(rel for rel in repo_paths(cfg) if rel == tail or rel.endswith(f"/{tail}"))
+    if len(matches) == 1:
+        return cfg.projects_root / matches[0]
+    if matches:
+        listed = "\n".join(f"  new <topic> --for {rel}" for rel in matches)
+        raise PlanError(f"{value!r} names {len(matches)} repos under {cfg.projects_root}; say which:\n{listed}")
+    names = {rel.rsplit("/", 1)[-1]: rel for rel in repo_paths(cfg)}
+    close = [names[n] for n in difflib.get_close_matches(tail.rsplit("/", 1)[-1], list(names), n=3)]
+    hint = f"\n  did you mean: {', '.join(close)}" if close else ""
+    raise PlanError(f"no repo at {value!r}: tried {direct}, {candidate} and every repo named so under the root{hint}")
 
 
 def _refuse_a_foreign_tree(topic: str, cfg: Config, routing: Routing) -> None:
@@ -11684,7 +11697,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--for",
         dest="for_repo",
         metavar="REPO",
-        help="file against another repo (path, or path under projects_root) without touching its tree",
+        help="file against another repo without touching its tree: a path, a path under projects_root, "
+        "or a repo's name or the tail of its path when only one repo ends with it",
     )
     new.add_argument("--unscoped", action="store_true", help="an idea with no repo yet; needs no repo at all")
     new.set_defaults(func=cmd_new)

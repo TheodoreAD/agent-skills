@@ -234,16 +234,67 @@ beyond the following.
    - Make `list`'s `waiting on this repo` section lazy. It walks the whole family on every repo
      `list`, costing 0.59 of 0.88 s.
 
+## Done 2026-12-09
+
+The user, the same day: "can't we keep everything utf8? i mean for the plans, attachements are as
+they come. make sure we have a way to test this without touching what we have. fix and improve
+everything you can without my input first. it's ok to add doctor and status and fix commands for
+bringing everything up to the latest skill standard when upgrading the skill." Landed, each
+reproduction turned into a test:
+
+- **Tier 1 fixes and their commits:**
+  - item 1, the scan's blind spots: `c5c8042`;
+  - item 2, the commit race: `245983a`;
+  - item 3, the absorb guard and `pending` renames: `dce1e4f`;
+  - item 4, the rename commit: `964cbc1`;
+  - items 5, 6, 7 and 9, the plan file layer, statuses and tags: `6a383bd`;
+  - item 8, `config set`: `beb8065`;
+  - item 10, `refs` across the family, inside one compartment: `8d6e433`;
+  - item 11, the small ones: `aa9f6a2`.
+- **UTF-8 standard and upgrade commands:**
+  - plans are held to UTF-8 and attachments read as they come (`6a383bd`, `c5c8042`);
+  - `fix` and the `doctor` line bring old plans up to the standard (`d723b3c`);
+  - `rehearse` runs any command against a throwaway copy (`b611d71`).
+
+  A rehearsal of `fix --scope family --apply` on this machine converted 21 plans in the copy and
+  left the real ones untouched. A `status` command was not added: `doctor` already reports state and
+  deliberately is not called `status` (its docstring says why).
+- **Tier 2 and 3:**
+  - Tier 2 items 1–5, titles, `search`, partial names, flag consistency and `tags`: `c2fc8db`;
+  - Tier 3 items 1, 3 and 5, onboarding: `657c523`.
+- **Tier 4 and 5:**
+  - Tier 4 item 1, `source_moment` stamped as UTC and normalised by `fix`: `aa9f6a2`, `d723b3c`;
+  - Tier 4 item 2's report half, the `doctor` line: `d723b3c`;
+  - Tier 5 item 5's first two parts, remotes from `.git/config` and skipping `rev-parse`: `114ea1f`.
+    `doctor` went from 1.47 s to 0.93 s on this machine, and `list` from 0.80 s to 0.46 s.
+- **Docs:** `afb3612`.
+
+**Still open:**
+
+- **Tier 2:** item 6's JSON envelope and paging footer, item 7's per-tier caps, and item 8's
+  SKILL.md split.
+- **Tier 3:** item 2, deriving ownership and bulk confirm, and item 4, creating stores only when
+  needed.
+- **Tier 4:** items 3 and 4, plan-to-plan `depends_on` and `wait:`.
+- **Tier 5:** items 1–4 (drift from trailers, `resolve`, `--supersedes`, near-duplicates) and the
+  rest of item 5.
+
 ## Open questions
 
-[NEEDS CLARIFICATION: in what order should the tiers land? The lean is Tier 1 first, since two of
-its items defeat the confidentiality gate or lose another session's commit. Then Tier 2's three
-cheapest items (titles, `search`, topic resolution), then onboarding. The SKILL.md split (Tier 2,
-item 8) is the largest single token saving but touches every reader, so it deserves its own
-session.]
+Settled 2026-12-09 by the user's instruction above: Tier 1 first, then what needs no input. The
+SKILL.md split is still left for its own session, because it touches every reader.
 
-[NEEDS CLARIFICATION: is a `fields` schema worth it, given agents go through the CLI? The lean is a
-`doctor` report without a schema file first. Add the schema only if unknown keys keep appearing.]
+The question as it stood: in what order should the tiers land? The lean is Tier 1 first, since two
+of its items defeat the confidentiality gate or lose another session's commit. Then Tier 2's three
+cheapest items (titles, `search`, topic resolution), then onboarding. The SKILL.md split (Tier 2,
+item 8) is the largest single token saving but touches every reader, so it deserves its own session.
+
+Settled 2026-12-09 by taking the lean: `doctor` reports unknown keys through `fix`'s conformance
+check, and there is no schema file. `scheduled` is the only unknown key on this machine.
+
+The question as it stood: is a `fields` schema worth it, given agents go through the CLI? The lean
+is a `doctor` report without a schema file first. Add the schema only if unknown keys keep
+appearing.
 
 ## Recommended direction
 

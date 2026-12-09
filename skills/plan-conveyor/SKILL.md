@@ -41,8 +41,11 @@ case none of them solves cheaply — is
   `sync = "auto"` also run `git fetch` and `git merge` in a store, then commit the merge;
   `git merge-file` settles one plan edited on two machines. `join` runs `git ls-remote`,
   `git fetch`, `git remote add`, `git branch -m` and the same merge in the shareable store, or
-  `git clone` into it when it is absent. The history-purge sequence in "Never let a client's
-  identity reach a repo you publish" is printed for you to run; the script never runs it.
+  `git clone` into it when it is absent. `fix --apply` commits the store files it converted, one
+  commit per store. `rehearse` runs `git clone --local` of every store and of every repo holding
+  plans, into a temporary directory it deletes afterwards, and runs the named command there in a
+  child process. The history-purge sequence in "Never let a client's identity reach a repo you
+  publish" is printed for you to run; the script never runs it.
 - **Writes**: its own config, through `install`, `config set`, `config confirm`, `describe` and
   `uninstall` only — including the onboarding record (`[answered]` and `onboarded`). Plan files in
   the session repo's `plans/` and in both stores — `new`, `migrate start`, `set-status`, `move`,
@@ -53,20 +56,23 @@ case none of them solves cheaply — is
   copy of each file you name, either in a directory beside the plan or in the store's
   `_attachments/`, the plan's own `## Attachments` rows, and one line in the store's
   `.git/info/exclude`. Each store's `repos.toml`, and — through `links fix --yes` — the `repo:` line
-  of store-held plans. `link --move-to private` and `links merge` move a store folder's files, and
-  its local attachments, to another folder or the other store. A conversation ledger per session
-  under `$XDG_STATE_HOME/plan-conveyor/ledgers/` (default `~/.local/state/…` on every OS; the
-  pre-2026-11-08 `%LOCALAPPDATA%\plan-conveyor\` is used while it is the only copy), created `0700`,
-  through `note` and `migrate ledger`; `migrate finish` copies it beside the plan as a committed
-  attachment and then removes that state copy, which is the one file it deletes outside a
-  repository. **Deletes files only through `migrate finish --delete-sources`**, and only the ones it
-  has just listed as deletable, in the session's own repository, after its coverage gate has passed
-  — never on its own initiative and never without that flag. The only other removals are of
-  directories left holding no file: the ones a move or merge empties, and those
-  `links fix --yes --prune-empty` lists. Never a file in any other repo's working tree: `new`
-  refuses and names `--for`, and `migrate` refuses a source outside this repository. `archive`,
-  `list`, `tags`, `refs`, `pending`, `migrate check`, `doctor`, `scan`, `where`, bare `link`,
-  `links` and `links fix` without `--yes` write nothing.
+  of store-held plans. Through `fix --apply`: plans in this repo's `plans/`, the stores and
+  `_unscoped`, rewritten to the plan standard (encoding, line ends, and the frontmatter values it
+  lists). `rehearse` writes only inside its own temporary directory. `link --move-to private` and
+  `links merge` move a store folder's files, and its local attachments, to another folder or the
+  other store. A conversation ledger per session under `$XDG_STATE_HOME/plan-conveyor/ledgers/`
+  (default `~/.local/state/…` on every OS; the pre-2026-11-08 `%LOCALAPPDATA%\plan-conveyor\` is
+  used while it is the only copy), created `0700`, through `note` and `migrate ledger`;
+  `migrate finish` copies it beside the plan as a committed attachment and then removes that state
+  copy, which is the one file it deletes outside a repository. **Deletes files only through
+  `migrate finish --delete-sources`**, and only the ones it has just listed as deletable, in the
+  session's own repository, after its coverage gate has passed — never on its own initiative and
+  never without that flag. The only other removals are of directories left holding no file: the ones
+  a move or merge empties, and those `links fix --yes --prune-empty` lists. Never a file in any
+  other repo's working tree: `new` refuses and names `--for`, and `migrate` refuses a source outside
+  this repository. `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`,
+  `doctor`, `scan`, `where`, bare `link`, `links`, `links fix` without `--yes` and `fix` without
+  `--apply` write nothing.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).
@@ -117,6 +123,7 @@ it:
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | **first call of a session, in any repo**                | `absorb` — silent unless something is owed                                                                                 |
 | what is open? what should I work on?                    | `list` — see "Asking what is open"                                                                                         |
+| which plans mention X?                                  | `search <words>` — every word, open plans, `--scope family` for every repo                                                 |
 | where does a new plan go, and write it                  | `new <topic>`, or `new … --for <repo>`                                                                                     |
 | **write up a session, its notes and docs, as one plan** | `migrate ledger`, then `migrate start <topic> --from <file>…` — **never a summary**; see "Consolidating a session's plans" |
 | record a decision, pitfall or question as it happens    | `note <kind> "<one line>"` — the session's ledger, which `migrate` carries and gates                                       |
@@ -139,6 +146,8 @@ python3 <path> graduate <file> --to <repo>  # …once it has one
 # working on it
 python3 <path> set-status <file> planned    # refuses if the gate for that status fails
 python3 <path> tags --tag DEFERRED          # anchored, across every plan this repo can see
+python3 <path> tags --scope family --status in-progress   # …or every repo's, narrowed by status
+python3 <path> search <words>...            # open plans containing every word, with the lines
 python3 <path> move <file> --to store       # a repo switching where it keeps plans
 python3 <path> rename <file> <new-topic>    # takes its attachments and citations with it
 python3 <path> attach <plan> <file>...      # copy evidence somewhere stable, and record it
@@ -158,12 +167,21 @@ python3 <path> join <url> --dry-run         # what joining this machine's store 
 python3 <path> orgs                         # whose repo each directory is, from its own remote
 python3 <path> link                         # which repository this clone is, and its store folder
 python3 <path> links fix                    # move a store onto links, or repair them; --yes applies
-python3 <path> install --explain            # set the machine up, one decision at a time
+python3 <path> install --explain            # set the machine up, one decision at a time; --json
+python3 <path> fix --scope family           # plans below the plan standard; --diff, then --apply
+python3 <path> rehearse -- <command>        # run any command against a throwaway copy first
 ```
 
 </details>
 
-Every command that reads takes `--json`, so nothing here has to be parsed out of its text output.
+Every command that lists plans or tags takes `--json` — `list`, `search`, `tags`, `refs`, `absorb`,
+`pending`, `fix`, `doctor`, `install --explain` among them — so nothing there has to be parsed out
+of its text output.
+
+**A plan argument may be a unique part of its filename**, four characters or more:
+`set-status
+scan-merges planned` finds `2026-01-02-scan-merges.md`, and several matches are listed
+rather than guessed between.
 
 **The file argument is positional where a command requires one** — `set-status`, `move`, `refs`,
 `graduate` — **and `--file` where it narrows a default of every plan**: `tags`, `archive`. Measured
@@ -541,7 +559,10 @@ surface:
    which on a corporate box is the employer — recording that answer would mark their organisation as
    the user's own and make every ownership check downstream pass silently.
 3. Record each answer with `config set <key> <value>`, or `config confirm <key>` when the user keeps
-   the value shown. Both note the answer under `[answered]`. Never edit the TOML by hand.
+   the value shown. Both note the answer under `[answered]`. Never edit the TOML by hand. On a
+   machine with no config yet, the first `config set` writes the skeleton, so answers can be
+   recorded before `install`. A list-valued key takes `a, b` as well as `'["a", "b"]'`.
+   `install --explain --json` gives each open decision with the exact command recording it.
 4. `python3 <path> install` — idempotent: writes the config skeleton if there isn't one (never over
    an existing one), creates **both stores** as git repositories, adds neither a remote, creates the
    repo-less area, and **writes `onboarded` once no decision is open**.
@@ -641,6 +662,38 @@ several clients' internal architecture is the outcome to avoid. Recording a dest
 decision against that employer's actual policy, never a convenience, and until one is recorded treat
 that store as unbacked-up. Never symlink either store, or a subtree of it, into a work repo — that
 puts the content back inside the tree repo-scoped agent reads walk.
+
+### After upgrading this skill: bring the plans up to the standard
+
+**A plan file is UTF-8 with no byte-order mark, LF line ends, and a closed frontmatter block** of
+the keys this skill reads (`status`, `updated`, `repo`, `depends_on`, the four `source_*` keys,
+`migrated_from`, `ledger`). Its status is in the vocabulary, `repo:` is an identity
+(`<host>/<owner>/<repo>`) rather than a remote URL, and `source_moment` is an ISO 8601 date or a UTC
+instant. Every command here writes that. A plan from an older version, another tool or a hand edit
+may not, and `doctor` counts those in one line.
+
+```shell
+python3 <path> fix --scope family                  # each plan below the standard, and why
+python3 <path> fix --scope family --diff           # …with each change it would make, in full
+python3 <path> rehearse -- fix --scope family --apply   # do it to a throwaway copy, and see what changed
+python3 <path> fix --scope family --apply          # do it for real
+```
+
+- **What `fix` converts, and what it reports:** it converts what is mechanical (encoding, line ends,
+  a status needing only its case, a URL-shaped `repo:`, an offset `source_moment`). It marks the
+  rest `read` and leaves it alone: an unknown status, a missing key, an unknown key. What those
+  should say is a judgement.
+- **What `--apply` may write:** this repo's `plans/`, the stores and `_unscoped`. It commits the
+  store files it changed, one commit per store. This repo's plans it leaves for its own gate and
+  commit, and a plan in another repo's working tree it lists for a session there to fix.
+- **What a rehearsal is:** **`rehearse` runs any command against a copy**, so an upgrade, a
+  `links fix --yes` or a `migrate` can be watched before it touches anything real. Each store and
+  each repo holding plans is cloned, uncommitted plans included, and the config is pointed at the
+  copies with sync off. The copy reports what the command changed and committed, then is deleted
+  (`--keep` leaves it).
+
+Plans are held to UTF-8; attachments are not, and are kept exactly as they arrived. `scan` reads an
+attachment in whatever encoding it is in, UTF-16 included.
 
 ## Never let a client's identity reach a repo you publish
 
@@ -1461,10 +1514,12 @@ right for a link and wrong for a sentence: a reference that quoted a section tit
 the old wording, and some hits are prose _about_ the plan rather than a pointer to it. Same
 judgement the retirement procedure asks for, and the same reason it is not automatic there either.
 
-`commit` reads a rename as one change rather than a mixed set, so `plans.py commit <new-name>` works
-afterwards without `-m` — it compares the removed path's blob in `HEAD` against the added path's
-bytes. An edit made in the same breath as the rename does not match and stays a mixed set, which is
-honest: that is two changes, and no one sentence covers both.
+**Commit a rename by both paths, `plans.py commit <old path> <new path> --body '<why>'`**, which is
+what `rename` prints; or pass `--commit` to `rename` itself. Naming only the new file left the
+deletion `git mv` staged out of the commit, and HEAD held both files (2026-12-09). `commit` reads
+the pair as one rename rather than a mixed set by comparing the removed path's blob in `HEAD` with
+the added path's bytes. An edit made in the same breath as the rename does not match and stays a
+mixed set, which is honest: that is two changes, and no one sentence covers both.
 
 ## Attaching evidence to a plan
 
@@ -1544,20 +1599,27 @@ ending in a one-way door was the one nothing checked, and a plan carrying two op
 straight to `landed` printing nothing but its status line. `DEFERRED` blocking deletion is still
 prose in the retirement procedure rather than a gate — see step 2 there.
 
+**`set-status` also refuses a status outside the vocabulary** (`ready`, `done`) unless `--force`,
+and lowercases a known one (`Planned` becomes `planned`, which also keeps it from slipping past a
+gate that compares exactly). A status is one line; a line break is refused even with `--force`.
+
 Not bare `TODO`/`FIXME` — those collide with code comments, making `rg TODO` useless in a repo that
 also contains source.
 
 **Tag the claim, not the section.** One tag per discrete, individually-extractable fact. A tag
 scoped to "everything below this heading" can't be migrated mechanically, which is the whole point.
 
-**A tag opens its own line**, starting a paragraph or immediately following a list marker. Searches
-for it must be anchored the same way — a bare `rg '\[DEFERRED:'` matches every prose _mention_ of a
-tag, so any document discussing this convention reports a false backlog. `plans.py tags` is the
-anchoring, applied across every directory the repo's route reads:
+**A tag opens its own line**, starting a paragraph or immediately following a list marker of any
+kind (`-`, `*`, `+`, `1.`, `1)`), a blockquote `>` or a task box `- [ ]`. Searches for it must be
+anchored the same way — a bare `rg '\[DEFERRED:'` matches every prose _mention_ of a tag, so any
+document discussing this convention reports a false backlog. **A tag inside a fenced code block is
+an example, not an open item**, and is never counted or gated on. `plans.py tags` is the anchoring,
+applied across what `list` reads at the same scope:
 
 ```shell
 python3 <path> tags --tag DEFERRED               # the whole backlog, no file opened
 python3 <path> tags --file <file>.md             # one plan, all five tags
+python3 <path> tags --scope family --tag deferred --status in-progress   # every repo, any case
 ```
 
 Tag at status transitions, not while drafting — those are the moments someone is already reading

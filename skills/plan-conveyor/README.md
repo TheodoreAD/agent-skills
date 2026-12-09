@@ -36,11 +36,15 @@ Cursor, Copilot, Gemini CLI and others.
   already holds plans is merged in, never replaced. After that, `sync` (or every store commit, if
   you choose `auto`) fetches, merges and pushes. It settles the conflicts that are safe to settle
   and stops on the rest without changing anything.
-- A check against leaking client names. Before a commit to a public repo, `scan` looks for employer
-  and client names, derived from your own project directories. There is no list of clients to
-  maintain, which also means there is no such list to leak.
+- A check against leaking client names. Before a push to a public repo, `scan --mode outgoing` looks
+  for employer and client names in exactly what the push publishes, derived from your own project
+  directories. There is no list of clients to maintain, which also means there is no such list to
+  leak.
 - Nothing is lost at deletion. A retired plan stays in git history, and `archive --search` brings it
   back.
+- Upgrades that can be watched first. `fix` brings plans written by an older version or another tool
+  up to the current standard, and `rehearse -- <command>` runs any command against a throwaway copy
+  of your plans and stores, so you see what it changes before it touches anything real.
 
 ## What it looks like
 
@@ -48,25 +52,29 @@ Ask your agent "what's open here?" and it runs `list`. This is this repository's
 trimmed:
 
 ```
-in-progress (5)
-  2026-09-07-research-library-clone-size.md       updated 2026-09-07  5 DECISION  2 NEEDS CLARIFICATION
-  2026-09-28-store-mirror-keyed-by-repository.md  updated 2026-09-28  6 DECISION  1 UNVERIFIED
+in-progress (10)
+  repo  2026-09-07-research-library-clone-size.md        updated 2026-09-07  5 DECISION  1 NEEDS CLARIFICATION
+    The research library should own its clones' whole lifecycle in code, size included
+  repo  2026-09-27-package-health-release-files.md       updated 2026-09-27  10 DECISION  1 UNVERIFIED
+    Package health: report what a release actually ships
   …
 blocked on repo-tasks adding a consumer pyright tier (1)
-  2026-09-13-repo-tasks-consumer-sweep.md         updated 2026-09-29  3 DECISION  3 PITFALL
+  repo  2026-09-13-repo-tasks-consumer-sweep.md          updated 2026-09-29  3 DECISION  3 PITFALL
+    This repo is as far behind on the shipped configs as the worst consumer, and nobody had looked
 
 planned (2)
-  2026-09-05-a-piped-gate-that-cannot-lie.md      updated 2026-09-05  5 DECISION  2 PITFALL  1 UNVERIFIED
+  repo  2026-09-05-a-piped-gate-that-cannot-lie.md       updated 2026-09-05  5 DECISION  2 PITFALL  1 UNVERIFIED
+    A piped gate that cannot lie: fix the shell, the gate and the scripts, not the sentence
 
-idea (61, showing 10)
+idea (65, showing 10)
   …
 waiting on this repo (4)
-  github.com-personal/power-user-linux-setup/2026-08-29-harvest-blind-to-history-rewrite.md
   …
 ```
 
-The last group is plans in other repos that are blocked on this one. A plan file itself is ordinary
-markdown:
+Each row carries the plan's own title, so what it is about needs no second command. The last group
+is plans in other repos that are blocked on this one. "Which plans mention X?" is `search <words>`,
+for this repo or every repo. A plan file itself is ordinary markdown:
 
 ```markdown
 ---

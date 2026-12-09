@@ -72,12 +72,13 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tempfile
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -10634,6 +10635,128 @@ def cmd_fix(args: argparse.Namespace, ws: Workspace) -> int:
     return 0
 
 
+def cmd_rehearse(args: argparse.Namespace, ws: Workspace) -> int:
+    """Run any plans.py command against a throwaway copy of this machine's plans, then show the result.
+
+    For trying an upgrade (`rehearse -- fix --scope family --apply`), a `links fix --yes` or a
+    `migrate` without touching a real plan, store or repo. The copy:
+
+    - each store, by `git clone --local`, with its remote pointed back at the real one's URL so
+      identities match. Sync is off in the copy's config, so nothing is fetched or pushed;
+    - each repo holding plans, cloned the same way at its relative path, with its working-tree
+      `plans/` copied over so uncommitted plans are rehearsed too;
+    - the config, with every path pointing into the copy.
+
+    The command runs in a child process with the environment pointed at the copy. The copy is
+    deleted afterwards unless --keep, and its path is printed either way.
+    """
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        raise PlanError("rehearse needs a command: plans.py rehearse -- fix --scope family --apply")
+    args.command = command
+    cfg = ws.config
+    sandbox = Path(tempfile.mkdtemp(prefix="plan-conveyor-rehearsal-"))
+    try:
+        env, here = _build_rehearsal(ws, cfg, sandbox)
+        copies = sorted(p.parent for p in sandbox.rglob(".git") if p.is_dir())
+        heads = {repo: git(["rev-parse", "HEAD"], repo) for repo in copies}
+        print(f"rehearsal: {sandbox}")
+        argv = [sys.executable, str(Path(__file__).resolve()), *args.command]
+        done = subprocess.run(argv, cwd=here, env=env, check=False)
+        print(f"\nrehearsal: the command exited {done.returncode}. What it changed in the copy:")
+        quiet = True
+        for repo in copies:
+            changed = [line.strip() for line in (git(["status", "--short"], repo) or "").splitlines()]
+            made = (git(["log", "--oneline", f"{heads[repo]}..HEAD"], repo) or "").splitlines() if heads[repo] else []
+            if changed or made:
+                quiet = False
+                print(f"  {repo.relative_to(sandbox).as_posix()}:")
+                print(
+                    "".join(f"    committed: {line}\n" for line in made) + "".join(f"    {line}\n" for line in changed),
+                    end="",
+                )
+        if quiet:
+            print("  nothing")
+        return done.returncode
+    finally:
+        if args.keep:
+            print(f"kept: {sandbox}")
+        else:
+            remove_tree(sandbox)
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a directory tree that holds git repositories, on Windows too.
+
+    Git marks its object files read-only, and on Windows a read-only file cannot be deleted, so
+    `rmtree(ignore_errors=True)` left a rehearsal's copies behind without a word (2026-12-09).
+    """
+
+    def writable_then_retry(func: Callable[[str], object], name: str, _exc: object) -> None:
+        Path(name).chmod(stat.S_IWRITE)
+        func(name)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable_then_retry)
+    else:  # pragma: no cover - the 3.11 floor's spelling of the same hook
+        shutil.rmtree(path, onerror=writable_then_retry)
+
+
+def _build_rehearsal(ws: Workspace, cfg: Config, sandbox: Path) -> tuple[dict[str, str], Path]:
+    """Lay the copy out under `sandbox` and return the environment that points at it, and the cwd."""
+    projects = sandbox / "projects"
+    stores = {store.path.expanduser(): sandbox / "stores" / store.path.expanduser().name for store in cfg.stores()}
+    stores |= {cfg.client_store(r).path.expanduser(): sandbox / "clients" / r for r in cfg.client_roots()}
+    for real, copy in stores.items():
+        if is_git_repo(real):
+            _clone_for_rehearsal(real, copy)
+    held = sorted({rel for rel in ws.repos if (cfg.projects_root / rel / "plans").is_dir()})
+    for rel in held:
+        real = cfg.projects_root / rel
+        _clone_for_rehearsal(real, projects / rel)
+        shutil.copytree(real / "plans", projects / rel / "plans", dirs_exist_ok=True)
+
+    config = sandbox / "config.toml"
+    shutil.copyfile(config_path(), config)
+    set_config_value(config, "projects_root", projects.as_posix())
+    set_config_value(config, "store", stores.get(cfg.store.path.expanduser(), sandbox / "stores" / "plans").as_posix())
+    sensitive = stores.get(cfg.sensitive_store.path.expanduser(), sandbox / "stores" / "plans-sensitive")
+    set_config_value(config, "sensitive_store", sensitive.as_posix())
+    set_config_value(config, "client_stores", (sandbox / "clients").as_posix())
+    set_config_value(config, "sync", "off")
+
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "PLANS_HOME", "PLANS_SENSITIVE_HOME")
+    }
+    env |= {CONFIG_VAR: str(config), "XDG_STATE_HOME": str(sandbox / "state"), "PYTHONUTF8": "1"}
+    here = Path.cwd()
+    try:
+        rel = here.resolve().relative_to(cfg.projects_root.resolve()).as_posix()
+        here = projects / rel if (projects / rel).is_dir() else sandbox
+    except ValueError:
+        here = sandbox
+    env["PLAN_CONVEYOR_SESSION_REPO"] = str(here)
+    return env, here
+
+
+def _clone_for_rehearsal(real: Path, copy: Path) -> None:
+    """A local clone of `real` at `copy`, its remote pointing where the real one's does."""
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        git(["clone", "--quiet", "--local", "--no-hardlinks", str(real), str(copy)], copy.parent, timeout=PUSH_TIMEOUT)
+        is None
+    ):
+        raise PlanError(f"could not clone {real} for the rehearsal")
+    origin = git(["remote", "get-url", "origin"], real)
+    if origin:
+        git(["remote", "set-url", "origin", origin], copy)
+    else:
+        git(["remote", "remove", "origin"], copy)
+    for key in ("user.name", "user.email"):
+        if value := git(["config", key], real):
+            git(["config", key, value], copy)
+
+
 def _commit_fixed_store_plans(stores: list[Path], changed: list[Path]) -> list[str]:
     """One commit per store holding a plan `fix` changed; a repo's own plans are left for its gate."""
     done: list[str] = []
@@ -11497,6 +11620,11 @@ def build_parser() -> argparse.ArgumentParser:
     fix.add_argument("--apply", action="store_true", help="write the changes, and commit the store files changed")
     fix.add_argument("--json", action="store_true")
     fix.set_defaults(func=cmd_fix)
+
+    rehearse = add("rehearse", "run a plans.py command against a throwaway copy of this machine's plans")
+    rehearse.add_argument("--keep", action="store_true", help="leave the copy for inspection")
+    rehearse.add_argument("command", nargs=argparse.REMAINDER, help="the command, after --")
+    rehearse.set_defaults(func=cmd_rehearse)
 
     uninstall = add("uninstall", "undo install; never deletes plans without being told twice")
     uninstall.add_argument("--keep-config", action="store_true", help="leave the config file in place")

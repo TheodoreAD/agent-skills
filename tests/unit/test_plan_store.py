@@ -3308,6 +3308,32 @@ def test_fix_apply_converts_what_it_may_and_commits_the_store(ws, capsys, monkey
     assert "convert" not in capsys.readouterr().out.split("plan(s) below")[0], "a second run finds only `read` faults"
 
 
+def test_a_rehearsal_runs_fix_apply_on_a_copy_and_touches_nothing_real(ws, capfd, monkeypatch, tmp_path):
+    """The way to try an upgrade without touching what you have: the command runs against clones."""
+    write_config(ws, TIERED)
+    plans.main(["install", "--path", str(ws.personal)])
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        subprocess.run(["git", "config", key, value], cwd=ws.store, check=True)
+    commit(ws.personal, "README.md", "x\n")
+    paths = _old_style_plans(ws)
+    subprocess.run(["git", "add", "-A"], cwd=ws.store, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "store"], cwd=ws.store, check=True)
+    before = {name: path.read_bytes() for name, path in paths.items()}
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws.store, capture_output=True, text=True, check=True)
+    monkeypatch.chdir(ws.personal)
+    monkeypatch.setattr(plans.tempfile, "tempdir", str(tmp_path))
+    capfd.readouterr()
+
+    assert plans.main(["rehearse", "--", "fix", "--scope", "family", "--apply"]) == 0
+    out = capfd.readouterr().out
+    assert "committed:" in out
+    assert "plans: bring 1 plan(s) to the plan standard" in out
+    assert {name: path.read_bytes() for name, path in paths.items()} == before
+    after = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws.store, capture_output=True, text=True, check=True)
+    assert after.stdout == head.stdout, "the real store gains no commit"
+    assert not list(tmp_path.glob("plan-conveyor-rehearsal-*")), "the copy is removed afterwards"
+
+
 def test_doctor_counts_plans_below_the_standard(ws, capsys, monkeypatch):
     write_config(ws, TIERED)
     plans.main(["install", "--path", str(ws.personal)])

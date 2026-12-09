@@ -5026,9 +5026,54 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
     code = write_plan(target, args.topic, args.status, where, identity, cfg, belongs_to=belongs, store=tier_store)
     if where == "store" and (linked := record_link(routing)):
         print(linked)
-    if old is not None:
-        supersede(old.path, target / f"{today()}-{args.topic}.md")
+    _after_new(args.topic, target, routing, old)
     return code
+
+
+def _after_new(topic: str, target: Path, routing: Routing, old: PlanFile | None) -> None:
+    """What a new plan settles about the ones already there: what it replaces, and what it resembles."""
+    written = target / f"{today()}-{topic}.md"
+    if old is not None:
+        supersede(old.path, written)
+    similar = near_duplicates(topic, plan_files(routing), exclude=written.name)
+    for plan in similar:
+        print(f"similar:  {plan.path.name} ({plan.status}) — {plan.title or '(no title)'}")
+    if similar:
+        print("          if this is the same work, delete the new file and update that plan in place")
+
+
+# Words that say nothing about what a plan is for, dropped before comparing topics.
+PLAN_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+DUPLICATE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "into", "onto", "plan", "plans", "add", "fix", "make",
+    "use", "when", "what", "how", "why", "new", "old", "one", "two", "not",
+})  # fmt: skip
+
+
+def _topic_words(text: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) >= 3 and w not in DUPLICATE_STOPWORDS}
+
+
+def near_duplicates(topic: str, plans: list[PlanFile], *, exclude: str = "") -> list[PlanFile]:
+    """Open plans whose topic and title share most of a new topic's words.
+
+    A warning, never a refusal: two plans on one subject is the failure the convention says to avoid
+    ("promote in place, never split one topic into two"), but only the author knows whether this is
+    that or a genuinely separate piece of work. Stdlib word overlap, as beads' `find-duplicates`
+    does: at least two shared words, and at least 60% of the new topic's.
+    """
+    wanted = _topic_words(topic)
+    if len(wanted) < 2:
+        return []
+    found = []
+    for plan in plans:
+        if plan.path.name == exclude or plan.status.startswith(TERMINAL_STATUSES):
+            continue
+        theirs = _topic_words(PLAN_DATE_RE.sub("", plan.path.stem) + " " + (plan.title or ""))
+        shared = wanted & theirs
+        if len(shared) >= 2 and len(shared) / len(wanted) >= 0.6:
+            found.append(plan)
+    return found
 
 
 def _refuse_supersedes_elsewhere(args: argparse.Namespace) -> None:

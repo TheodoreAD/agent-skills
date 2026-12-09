@@ -296,6 +296,28 @@ def test_resolving_a_wrapped_question_keeps_the_question_and_the_list_marker():
     assert plans.count_tags(out) == {"DECISION": 1, "DEFERRED": 1}
 
 
+def _plan(name: str, status: str = "idea", title: str = "") -> object:
+    return plans.PlanFile(
+        path=Path(name), where="repo", status=status, updated="2026-12-01", tags=plans.Counter(), title=title
+    )
+
+
+def test_a_new_topic_sharing_most_words_with_an_open_plan_is_flagged():
+    existing = [
+        _plan("2026-11-01-retry-flaky-uploads.md", title="Retry the flaky upload"),
+        _plan("2026-11-02-cache-thumbnails.md"),
+        _plan("2026-11-03-retry-upload-timeouts.md", status="landed"),
+    ]
+    found = plans.near_duplicates("retry-uploads-on-failure", existing)
+    assert [p.path.name for p in found] == ["2026-11-01-retry-flaky-uploads.md"]
+
+
+def test_one_shared_word_or_a_stopword_topic_is_not_a_duplicate():
+    existing = [_plan("2026-11-01-cache-thumbnails.md")]
+    assert plans.near_duplicates("cache-invalidation-policy", existing) == []
+    assert plans.near_duplicates("fix-the-plan", existing) == []
+
+
 def test_resolving_an_unclosed_tag_is_refused_rather_than_guessed():
     with pytest.raises(plans.PlanError, match="never closed"):
         plans.resolve_question("[NEEDS CLARIFICATION: open forever\n", 1, "x", "2026-12-10")

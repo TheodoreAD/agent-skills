@@ -1600,6 +1600,18 @@ def test_new_supersedes_links_both_ways_and_retires_the_old_status(ws, capsys, m
     assert "commit both" in capsys.readouterr().out
 
 
+def test_new_names_an_open_plan_on_the_same_subject(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    existing = ws.personal / "plans" / "2026-11-01-retry-flaky-uploads.md"
+    existing.parent.mkdir()
+    existing.write_text("---\nstatus: idea\nupdated: 2026-11-01\n---\n\n# Retry flaky uploads\n", encoding="utf-8")
+    assert plans.main(["new", "retry-uploads-on-failure", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    assert "similar:  2026-11-01-retry-flaky-uploads.md (idea) — Retry flaky uploads" in out
+    assert (ws.personal / "plans" / f"{plans.today()}-retry-uploads-on-failure.md").is_file()
+
+
 def test_new_supersedes_a_missing_plan_writes_nothing(ws, capsys, monkeypatch):
     monkeypatch.chdir(ws.personal)
     write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')

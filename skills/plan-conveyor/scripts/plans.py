@@ -60,6 +60,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"plans.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import codecs
 import contextlib
 import getpass
 import hashlib
@@ -221,10 +222,20 @@ WORK_OWN_SOURCE = "work device, your own account"
 UNDECIDED_SOURCES = ("default", WORK_DEFAULT_SOURCE, WORK_OWN_SOURCE)
 
 MODES = ("repo", "store", "both")
+# The plan file standard: UTF-8 with no byte-order mark and LF line ends. See `decode_plan`.
+BOM = "﻿"
+PLAN_ENCODING = "utf-8"
 TAG_NAMES = ("NEEDS CLARIFICATION", "DECISION", "PITFALL", "DEFERRED", "UNVERIFIED")
-# Anchored exactly as SKILL.md specifies: a tag opens its own line, optionally after a list marker.
-# An unanchored search matches every prose *mention* of a tag and reports a false backlog.
-TAG_RE = re.compile(rf"^\s*[-*]?\s*\[({'|'.join(TAG_NAMES)}): ", re.MULTILINE)
+# Anchored as SKILL.md specifies: a tag opens its own line, optionally after a blockquote, a list
+# marker of any Markdown kind (`-`, `*`, `+`, `1.`, `1)`) or a task box. An unanchored search
+# matches every prose *mention* of a tag and reports a false backlog. Until 2026-12-09 only `-` and
+# `*` were accepted, so a question written as `1. [NEEDS CLARIFICATION: …]` or `> [UNVERIFIED: …]`
+# passed the `set-status` gate (reproduced). A tag inside a code fence is an example of the syntax,
+# not an open item, and is skipped by `tag_lines`.
+TAG_RE = re.compile(
+    rf"^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s*(?:\[[ xX]\]\s+)?)?\[({'|'.join(TAG_NAMES)}):\s?", re.MULTILINE
+)
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
 TOPIC_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 # A plan filename as it appears cited inside another plan's prose. Used to find the pairs that a
 # dirty-store harvest deliberately created instead of editing one file.
@@ -2561,7 +2572,7 @@ def _folder_identities(cfg: Config, folder: str, files: list[Path]) -> tuple[dic
     rewrite: list[Path] = []
     unresolved = 0
     for path in files:
-        value = str(parse_frontmatter(path.read_text(encoding="utf-8")).get("repo", ""))
+        value = str(parse_frontmatter(plan_text(path, strict=False)).get("repo", ""))
         identity = repo_value_identity(cfg, value) if value else None
         if not value:
             rewrite.append(path)
@@ -2579,18 +2590,19 @@ def _folder_identities(cfg: Config, folder: str, files: list[Path]) -> tuple[dic
 
 
 def with_repo_field(text: str, identity: str) -> str:
-    """A plan's text with `repo:` set to this identity, where the store's convention puts it."""
-    text = strip_frontmatter_key(text, "repo")
-    if "\nupdated:" in text:
-        return text.replace("\nupdated:", f"\nrepo: {identity}\nupdated:", 1)
-    return text.replace("---\n", f"---\nrepo: {identity}\n", 1)
+    """A plan's text with `repo:` set to this identity, after `status:`, inside the frontmatter.
+
+    Placing it by text substitution put it into the body when only the body had an `updated:` line,
+    and added nothing when the frontmatter had none.
+    """
+    return rewrite_frontmatter(text, {"repo": identity}, after="status")
 
 
 def _survey_linked(cfg: Config, survey: LinkSurvey, folder: str, files: list[Path]) -> None:
     names = survey.links.identities_of(folder)
     keys = {identity_key(name): name for name in names}
     for path in files:
-        value = str(parse_frontmatter(path.read_text(encoding="utf-8")).get("repo", ""))
+        value = str(parse_frontmatter(plan_text(path, strict=False)).get("repo", ""))
         identity = repo_value_identity(cfg, value) if value else None
         if identity is None:
             continue
@@ -2745,7 +2757,7 @@ def _apply_survey(survey: LinkSurvey, *, prune: bool) -> None:
     for identity, folder in survey.to_link.items():
         links = links.linked(identity, folder)
     for path, identity in survey.rewrites.items():
-        path.write_text(with_repo_field(path.read_text(encoding="utf-8"), identity), encoding="utf-8", newline="\n")
+        path.write_text(with_repo_field(plan_text(path), identity), encoding="utf-8", newline="\n")
     if prune:
         for path in survey.empty:
             shutil.rmtree(path)
@@ -3108,6 +3120,8 @@ class PlanFile:
     depends_on: tuple[str, ...] = ()
     migrated: bool = False
     source_plan: str = ""
+    # What `decode_plan` found the file in; anything but `utf-8` is for `fix` to convert.
+    encoding: str = PLAN_ENCODING
 
     @property
     def group(self) -> str:
@@ -3123,26 +3137,164 @@ def status_is_known(status: str) -> bool:
     return status in STATUS_EXACT or status.startswith(STATUS_PREFIXES)
 
 
+def normalized_status(status: str, *, force: bool = False) -> str:
+    """The status `set-status` writes: in the vocabulary, with its keyword lowercased, on one line.
+
+    `set-status` is the only command that runs the gate, and it accepted anything: `ready` and
+    `done` exited 0, and a real plan carried `ready` as drift (2026-12-09). `Planned` slipped past
+    a gate that compared case-sensitively. `--force` still writes an unknown status, as drift that
+    `list` and `doctor` report, but never one spanning lines.
+    """
+    status = status.strip()
+    if any(ord(char) < 0x20 for char in status):
+        raise PlanError("a status is one line: drop the line break and re-run")
+    lowered = status.lower()
+    if lowered in STATUS_EXACT:
+        return lowered
+    for prefix in STATUS_PREFIXES:
+        if lowered.startswith(prefix):
+            return prefix + status[len(prefix) :]
+    if force:
+        return status
+    known = ", ".join(STATUS_EXACT)
+    raise PlanError(
+        f"{status!r} is not a status. Use one of {known}, or 'blocked on <reason>' or "
+        "'superseded by <plan>'. (--force writes it anyway, as drift that list and doctor report)"
+    )
+
+
 def today() -> str:
     # tz-aware on purpose (ruff DTZ), then converted back to the machine's local calendar date,
     # which is the date a person reading the filename means.
     return datetime.now(UTC).astimezone().date().isoformat()
 
 
+# --------------------------------------------------------------------------------------------
+# reading plan text, and the frontmatter block
+#
+# A plan is UTF-8, without a byte-order mark, with LF line ends: every writer here produces that,
+# and `fix` converts a plan that arrived otherwise. Readers still accept a BOM, UTF-16 and cp1252,
+# because the failure they replace was a crash: one cp1252 plan in a sibling repo raised
+# UnicodeDecodeError out of `list` and `doctor` in every repo on the machine (reproduced 2026-12-09).
+
+
+def decode_plan(raw: bytes) -> tuple[str, str]:
+    """`raw` as text, and the encoding it was in: `utf-8`, `utf-8-bom`, `utf-16` or `cp1252`.
+
+    The last is the fallback for bytes that are not UTF-8 at all, which is what a Windows editor or
+    PowerShell 5's `Out-File` writes. cp1252 decodes every byte, so this never raises.
+    """
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16", errors="replace"), "utf-16"
+    if raw.startswith(codecs.BOM_UTF8):
+        try:
+            return raw[len(codecs.BOM_UTF8) :].decode("utf-8"), "utf-8-bom"
+        except UnicodeDecodeError:
+            return raw[len(codecs.BOM_UTF8) :].decode("cp1252", errors="replace"), "cp1252"
+    try:
+        return raw.decode("utf-8"), PLAN_ENCODING
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace"), "cp1252"
+
+
+def plan_text(path: Path, *, strict: bool = True) -> str:
+    """A plan's text. `strict` refuses one that is not UTF-8 rather than guess at what it says.
+
+    Strict is for a command acting on one named plan, which would otherwise write a guess back.
+    Lenient is for a command reading many, where one odd file must not stop the rest.
+    """
+    text, encoding = decode_plan(path.read_bytes())
+    if strict and encoding not in (PLAN_ENCODING, "utf-8-bom"):
+        raise PlanError(f"{path} is {encoding}, not UTF-8 — `plans.py fix` converts it, then re-run")
+    return text
+
+
+def _frontmatter_end(lines: list[str]) -> int | None:
+    """The index of the closing `---`, or None when the file has no complete frontmatter block.
+
+    An opening fence with no closing one is not frontmatter. Read as one, `set-status` raised
+    StopIteration on it and the parser took the whole file for keys (reproduced 2026-12-09).
+    """
+    if not lines or lines[0].lstrip(BOM).strip() != "---":
+        return None
+    return next((index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+
+
+def _frontmatter_entries(lines: list[str], end: int) -> list[tuple[str, list[str]]]:
+    """Each top-level entry as `(key, its lines)`, an indented line belonging to the entry above.
+
+    Grouping is what lets a key be dropped whole. A folded `status: >-` dropped line by line left its
+    continuation lines under `updated:`, which YAML then read as part of that value.
+    """
+    entries: list[tuple[str, list[str]]] = []
+    for line in lines[1:end]:
+        if line[:1] in (" ", "\t") and entries:
+            entries[-1][1].append(line)
+            continue
+        key = line.partition(":")[0].strip() if ":" in line and not line.lstrip().startswith("#") else ""
+        entries.append((key, [line]))
+    return entries
+
+
+def _entry_value(raw: list[str]) -> str:
+    """One entry's value: a plain or quoted scalar, a folded or literal block, or a block list."""
+    value = raw[0].partition(":")[2].strip()
+    rest = [line.strip() for line in raw[1:] if line.strip()]
+    if value in (">", ">-", ">+", "|", "|-", "|+"):
+        return ("\n" if value.startswith("|") else " ").join(rest)
+    if not value and rest and all(item.startswith("- ") for item in rest):
+        # A YAML block list, which is what Obsidian's Properties writes. Read in the inline shape the
+        # rest of this file already parses, `[a, b]`, so neither spelling is the wrong one.
+        return "[" + ", ".join(unquote_scalar(item[2:].strip()) for item in rest) + "]"
+    return unquote_scalar(value)
+
+
 def parse_frontmatter(text: str) -> dict[str, str]:
     """The flat `key: value` block between the opening and closing `---`, values unquoted."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    end = _frontmatter_end(lines)
+    if end is None:
         return {}
-    fields: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if line.startswith((" ", "\t")) or ":" not in line:
+    return {key: _entry_value(raw) for key, raw in _frontmatter_entries(lines, end) if key}
+
+
+def rewrite_frontmatter(
+    text: str,
+    put: dict[str, str] | None = None,
+    drop: Iterable[str] = (),
+    *,
+    lead: tuple[str, ...] = (),
+    after: str | None = None,
+) -> str:
+    """`text` with keys set (values rendered by `yaml_scalar`) and keys dropped, the body untouched.
+
+    `lead` keys open the block in that order; any other key in `put` replaces its own entry in
+    place, or when new goes after `after` (else at the end). Every key is matched by its parsed name,
+    so `repo_alias` survives dropping `repo`, and a key's continuation lines go with it. The result
+    is UTF-8 text with LF line ends and no BOM, which is the plan standard. A file with no complete
+    frontmatter block is returned unchanged; callers that need one check first.
+    """
+    put = dict(put or {})
+    lines = text.splitlines()
+    end = _frontmatter_end(lines)
+    if end is None:
+        return text
+    gone = set(drop) | set(put)
+    rendered = {key: f"{key}: {yaml_scalar(value)}" for key, value in put.items()}
+    front = [rendered[key] for key in lead if key in rendered]
+    placed = set(lead) & set(rendered)
+    for key, raw in _frontmatter_entries(lines, end):
+        if key in gone:
+            if key in rendered and key not in placed:
+                front.append(rendered[key])
+                placed.add(key)
             continue
-        key, _, value = line.partition(":")
-        fields[key.strip()] = unquote_scalar(value.strip())
-    return fields
+        front.extend(raw)
+        if key and key == after:
+            front.extend(rendered[k] for k in rendered if k not in placed)
+            placed.update(rendered)
+    front.extend(rendered[k] for k in rendered if k not in placed)
+    return "\n".join(["---", *front, *lines[end:], ""])
 
 
 # A YAML plain scalar cannot open with one of these, and cannot contain `: ` or ` #` anywhere.
@@ -3158,6 +3310,14 @@ def yaml_scalar(value: str) -> str:
     `set-status` had accepted it and printed the transition. Quoting keeps the reason as written;
     single quotes because their only escape is a doubled `'`, which `unquote_scalar` reverses.
     """
+    if any(ord(char) < 0x20 for char in value):
+        # A newline written plain injected a second key: `set-status` given "blocked on a\nstatus:
+        # landed" wrote a block the parser read as `landed`, past the gate (reproduced 2026-12-09).
+        # Double quotes are the only YAML style that can carry a control character as an escape.
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        for char, escape in (("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t")):
+            escaped = escaped.replace(char, escape)
+        return '"' + "".join(c if ord(c) >= 0x20 else f"\\x{ord(c):02x}" for c in escaped) + '"'
     needs_quotes = (
         not value or value != value.strip() or value.startswith(YAML_INDICATORS) or ":" in value or "#" in value
     )
@@ -3166,35 +3326,38 @@ def yaml_scalar(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def unquote_scalar(value: str) -> str:
-    """The inverse of `yaml_scalar`, and lenient about everything else a hand-written file holds.
+_DOUBLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "/": "/", "0": "\0"}
 
-    A properly single-quoted value has its doubled quotes collapsed. Anything else keeps the old
-    behaviour, stripping stray quote characters from both ends, so no file readable before reads
-    differently now.
+
+def unquote_scalar(value: str) -> str:
+    """The inverse of `yaml_scalar`, and YAML's reading of a hand-written value.
+
+    Quotes come off only when they wrap the whole value: `blocked on 'upstream'` is a plain scalar
+    that happens to end in a quote, and stripping from both ends read it back as
+    `blocked on 'upstream`. A plain value ends at ` #`, where YAML's comment begins, which is also
+    what turns the template's `source_plan: # …` placeholder into the empty value it means.
     """
     if len(value) >= 2 and value[0] == value[-1] == "'":
         return value[1:-1].replace("''", "'")
-    return value.strip('"').strip("'")
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return re.sub(
+            r"\\x([0-9a-fA-F]{2})|\\(.)",
+            lambda m: chr(int(m.group(1), 16)) if m.group(1) else _DOUBLE_ESCAPES.get(m.group(2), m.group(0)),
+            value[1:-1],
+        )
+    if value.startswith("#"):
+        return ""
+    return re.split(r"\s#", value, maxsplit=1)[0].rstrip()
 
 
 def strip_frontmatter_key(text: str, key: str) -> str:
     """Drop `key:` from the frontmatter block, leaving the body untouched.
 
-    The counterpart to the insertion `move --to store` makes. Scoped to the block between the
-    opening and closing `---`, so a body line that happens to begin with the key is never touched,
-    and a file with no closing fence is returned unchanged rather than truncated.
+    The counterpart to the insertion `move --to store` makes. Scoped to the frontmatter block, so a
+    body line that happens to begin with the key is never touched, and a file with no closing fence
+    is returned unchanged rather than truncated.
     """
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return text
-    kept = [lines[0]]
-    for index, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            return "".join(kept) + "".join(lines[index:])
-        if not line.startswith(f"{key}:"):
-            kept.append(line)
-    return text
+    return rewrite_frontmatter(text, drop=(key,))
 
 
 def parse_depends_on(value: str) -> tuple[str, ...]:
@@ -3203,14 +3366,15 @@ def parse_depends_on(value: str) -> tuple[str, ...]:
 
 
 def read_plan(path: Path, where: str) -> PlanFile:
-    text = path.read_text(encoding="utf-8")
+    text, encoding = decode_plan(path.read_bytes())
     fields = parse_frontmatter(text)
     return PlanFile(
+        encoding=encoding,
         path=path,
         where=where,
         status=fields.get("status", "(no status)"),
         updated=fields.get("updated", ""),
-        tags=Counter(match.group(1) for match in TAG_RE.finditer(text)),
+        tags=count_tags(text),
         depends_on=parse_depends_on(fields.get("depends_on", "")),
         migrated=bool(MIGRATED_RE.search(text)),
         # The emitted template leaves this as a `#` comment when nobody filled it in, and a comment
@@ -3352,13 +3516,30 @@ class TagHit(NamedTuple):
     text: str
 
 
+def tag_lines(text: str) -> Iterator[tuple[int, str, str]]:
+    """`(line number, tag name, line)` for every anchored tag outside a fenced code block.
+
+    A fence is skipped because an example of the syntax inside one is not an open item, and it
+    blocked `planned` with `--force`, which the convention forbids, as the only way past.
+    """
+    fence: str | None = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        opened = FENCE_RE.match(line)
+        if opened:
+            marker = opened.group(1)
+            fence = None if fence == marker else (fence or marker)
+            continue
+        if fence is None and (match := TAG_RE.match(line)):
+            yield number, match.group(1), line
+
+
+def count_tags(text: str) -> Counter[str]:
+    return Counter(tag for _, tag, _ in tag_lines(text))
+
+
 def open_tags(path: Path, tag: str) -> list[TagHit]:
-    hits: list[TagHit] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        match = TAG_RE.match(line)
-        if match and match.group(1) == tag:
-            hits.append(TagHit(number, line.strip()))
-    return hits
+    lines = tag_lines(plan_text(path, strict=False))
+    return [TagHit(number, line.strip()) for number, name, line in lines if name == tag]
 
 
 # --------------------------------------------------------------------------------------------
@@ -5178,6 +5359,7 @@ def cmd_set_status(args: argparse.Namespace, ws: Workspace) -> int:
     cfg = ws.config
     routing = ws.require_routable()
     plan = locate(cfg, routing, args.file)
+    args.status = normalized_status(args.status, force=args.force)
     _require_absorbed_before_retiring(plan, routing, args.status)
 
     gates = next((tags for prefix, tags in STATUS_GATES.items() if args.status.startswith(prefix)), ())
@@ -5193,15 +5375,11 @@ def cmd_set_status(args: argparse.Namespace, ws: Workspace) -> int:
                 f"resolve them (or --force, which the convention does not) and re-run"
             )
 
-    text = plan.path.read_text(encoding="utf-8")
-    if not parse_frontmatter(text):
-        raise PlanError(f"{plan.path} has no frontmatter block to update")
-    lines = text.splitlines()
-    end = next(index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---")
-    body = lines[1:end]
-    kept = [line for line in body if not line.startswith(("status:", "updated:"))]
-    front = [f"status: {yaml_scalar(args.status)}", f"updated: {today()}", *kept]
-    plan.path.write_text("\n".join(["---", *front, "---", *lines[end + 1 :], ""]), encoding="utf-8", newline="\n")
+    text = plan_text(plan.path)
+    if _frontmatter_end(text.splitlines()) is None:
+        raise PlanError(f"{plan.path} has no frontmatter block (an opening and a closing `---`) to update")
+    updated = rewrite_frontmatter(text, {"status": args.status, "updated": today()}, lead=("status", "updated"))
+    plan.path.write_text(updated, encoding="utf-8", newline="\n")
     if args.json:
         payload = {"path": str(plan.path), "from": plan.status, "to": args.status, "updated": today()}
         print(json.dumps(payload, indent=2))
@@ -5232,7 +5410,7 @@ def consolidation_pairs(routing: Routing, pending: list[PlanFile]) -> dict[str, 
     known |= {path.name for path in repo_dir.glob("*.md")} if repo_dir and repo_dir.is_dir() else set()
     pairs: dict[str, list[str]] = {}
     for plan in pending:
-        cited = plan_references(plan.path.read_text(encoding="utf-8"), plan.path.name)
+        cited = plan_references(plan_text(plan.path, strict=False), plan.path.name)
         related = [name for name in cited if name in known]
         if related:
             pairs[plan.path.name] = related
@@ -5306,7 +5484,7 @@ def unannounced_filings(routing: Routing) -> list[tuple[PlanFile, str]]:
         return []
     found: list[tuple[PlanFile, str]] = []
     for plan in plans_in(routing.store_dir, "store"):
-        source = parse_frontmatter(plan.path.read_text(encoding="utf-8")).get("source_repo", "").strip()
+        source = parse_frontmatter(plan_text(plan.path, strict=False)).get("source_repo", "").strip()
         if not source or source in (routing.rel, routing.identity):
             continue
         touched = git(["log", "--format=%H", "--", str(plan.path)], store_root)
@@ -5607,7 +5785,7 @@ def _take_plans(chosen: list[PlanFile], target: Path) -> TakenPlans:
             blocked.append(plan)
             continue
         target.mkdir(parents=True, exist_ok=True)
-        text = strip_frontmatter_key(plan.path.read_text(encoding="utf-8"), "repo")
+        text = strip_frontmatter_key(plan_text(plan.path), "repo")
         destination.write_text(text, encoding="utf-8", newline="\n")
         move_attachments(plan.path, target)
         plan.path.unlink()
@@ -5647,11 +5825,11 @@ def cmd_move(args: argparse.Namespace, ws: Workspace) -> int:
     if destination.exists():
         raise PlanError(f"{destination} already exists")
 
-    text = plan.path.read_text(encoding="utf-8")
+    text = plan_text(plan.path)
     if args.to == "store":
         routing.require_store_write()
-    if args.to == "store" and "repo:" not in parse_frontmatter(text):
-        text = text.replace("\nupdated:", f"\nrepo: {routing.identity or routing.rel}\nupdated:", 1)
+    if args.to == "store" and "repo" not in parse_frontmatter(text):
+        text = with_repo_field(text, routing.identity or routing.rel or "")
     if args.to == "repo":
         # The other half of the round trip. Without it the key is added going out and never removed
         # coming back, so a repo-held plan carries a field the skill defines as meaning "in the
@@ -5771,7 +5949,7 @@ def _report_citations(citations: list[Path], old: str, new: str, *, rewrite: boo
         print("  may be prose about the plan rather than a link to it.")
         return
     for path in citations:
-        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8", newline="\n")
+        path.write_text(plan_text(path).replace(old, new), encoding="utf-8", newline="\n")
         print(f"repointed: {path}")
     print(f"\n{len(citations)} file(s) now cite {new}. Read them: a citation that quoted a section")
     print("title still points at the old wording, which a filename substitution cannot fix.")
@@ -5801,7 +5979,7 @@ def rename_citations(cfg: Config, routing: Routing, name: str) -> list[Path]:
         if not directory.is_dir():
             continue
         for path in sorted(directory.rglob("*.md")):
-            if path not in found and name in path.read_text(encoding="utf-8"):
+            if path not in found and name in plan_text(path, strict=False):
                 found.append(path)
     return [path for path in found if path.name != name]
 
@@ -5911,7 +6089,7 @@ def record_attachments(plan: Path, entries: list[Attached]) -> None:
     and `set-status`' two frontmatter lines: a format a rule has to be followed correctly to produce
     is one that drifts, and this one carries the digest that makes a local attachment verifiable.
     """
-    lines = plan.read_text(encoding="utf-8").splitlines()
+    lines = plan_text(plan).splitlines()
     rows = [attachment_row(entry) for entry in entries]
     heading = next((i for i, line in enumerate(lines) if line.strip().lower() == "## attachments"), None)
     if heading is None:
@@ -5946,7 +6124,7 @@ def missing_local_attachments(cfg: Config, plans: Iterable[Path]) -> list[Missin
     found: list[MissingAttachment] = []
     for plan in plans:
         try:
-            text = plan.read_text(encoding="utf-8")
+            text = plan_text(plan, strict=False)
         except (OSError, UnicodeDecodeError):
             continue
         found.extend(
@@ -6516,8 +6694,8 @@ def _edit_detail(before: str, after: str) -> str:
     can check. Anything else an edit might be is prose, which no diff reading can summarise
     honestly, so this returns "" and `commit` asks the author for the reason instead.
     """
-    was = Counter(match.group(1) for match in TAG_RE.finditer(before))
-    now = Counter(match.group(1) for match in TAG_RE.finditer(after))
+    was = count_tags(before)
+    now = count_tags(after)
     opened = [f"{count} {name}" for name, count in sorted((now - was).items())]
     closed = [f"{count} {name}" for name, count in sorted((was - now).items())]
     parts: list[str] = []
@@ -7491,7 +7669,7 @@ class Unaccounted(NamedTuple):
 
 def check_migration(plan: Path, sources: dict[str, str]) -> list[Unaccounted]:
     """Every gated item of every source that the plan does not carry and does not say it dropped."""
-    target = strip_carried(plan.read_text(encoding="utf-8"))
+    target = strip_carried(plan_text(plan))
     paragraphs = [block for block in re.split(r"\n\s*\n", target) if block.strip()]
     missing: list[Unaccounted] = []
     for name, text in sources.items():
@@ -7514,7 +7692,7 @@ def migration_sources(plan: Path, repo: Path | None, ws: Workspace) -> dict[str,
     outside `plans/`. A source already deleted is read from `HEAD`; one that is neither on disk nor
     in a history is reported, never quietly treated as empty.
     """
-    frontmatter = parse_frontmatter(plan.read_text(encoding="utf-8"))
+    frontmatter = parse_frontmatter(plan_text(plan))
     recorded = parse_depends_on(frontmatter.get("migrated_from", ""))
     roots = [root for root in (repo, ws.routing.repo_root, Path.cwd()) if root is not None]
     found: dict[str, str] = {}
@@ -7723,7 +7901,7 @@ def _migrate_check(args: argparse.Namespace, ws: Workspace) -> int:
     plan = locate(cfg, routing, args.target)
     sources = migration_sources(plan.path, repo_root_for(plan.path), ws)
     missing = check_migration(plan.path, sources)
-    carried = CARRIED_BEGIN in plan.path.read_text(encoding="utf-8")
+    carried = CARRIED_BEGIN in plan_text(plan.path)
 
     if args.json:
         payload = {
@@ -7813,7 +7991,7 @@ def _migrate_finish(args: argparse.Namespace, ws: Workspace) -> int:
     routing = ws.require_routable()
     plan = locate(cfg, routing, args.target)
     repo = routing.repo_root
-    text = plan.path.read_text(encoding="utf-8")
+    text = plan_text(plan.path)
     if CARRIED_BEGIN in text:
         raise PlanError(
             f"{plan.path.name} still holds its carried block, so the rewrite is unfinished. Work the "
@@ -7870,7 +8048,7 @@ def _attach_ledger(cfg: Config, routing: Routing, plan: PlanFile) -> Attached | 
     `finish` is run once to see the offer and again to act on it, and the second run finds it
     already attached.
     """
-    key = parse_frontmatter(plan.path.read_text(encoding="utf-8")).get("ledger", "").strip()
+    key = parse_frontmatter(plan_text(plan.path)).get("ledger", "").strip()
     if not key:
         return None
     source = ledger_path(key)
@@ -8853,7 +9031,7 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
     store_dir = routing.store_dir
     if store_dir and store_dir.is_dir():
         for path in sorted(store_dir.rglob("*.md")):
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for number, line in enumerate(plan_text(path, strict=False).splitlines(), start=1):
                 if name in line:
                     found.append({"where": "store", "path": str(path), "line": number, "text": line.strip()})
 
@@ -9284,7 +9462,7 @@ def cmd_graduate(args: argparse.Namespace, ws: Workspace) -> int:
     if destination.exists():
         raise PlanError(f"{destination} already exists")
 
-    text = plan.path.read_text(encoding="utf-8")
+    text = plan_text(plan.path)
     into_store = bool(routing.rule and routing.rule.write == "store")
     if into_store:
         # Always the destination's identity, an existing `repo:` line included. It used to be stamped

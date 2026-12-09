@@ -979,6 +979,17 @@ def test_scan_history_range_reads_only_those_commits(ws, capsys):
     assert "--range narrows --mode history" in capsys.readouterr().err
 
 
+def test_set_status_refuses_a_status_outside_the_vocabulary(ws, capsys):
+    write_config(ws, 'default = "repo"\n')
+    path = ws.personal / "plans" / "2026-01-01-x.md"
+    path.parent.mkdir()
+    path.write_text("---\nstatus: idea\nupdated: 2026-01-02\n---\n\n# X\n", encoding="utf-8")
+    assert plans.main(["set-status", path.name, "ready", "--path", str(ws.personal)]) != 0
+    assert "not a status" in capsys.readouterr().err
+    assert plans.main(["set-status", path.name, "Planned", "--path", str(ws.personal)]) == 0
+    assert plans.parse_frontmatter(path.read_text(encoding="utf-8"))["status"] == "planned"
+
+
 def test_scan_says_when_a_nested_checkout_was_not_read(ws, capsys):
     # A linked worktree under `.claude/worktrees/` is ONE entry to `ls-files --others`, never its
     # files. Measured 2026-09-04: reading it raises IsADirectoryError, an OSError, which the skip

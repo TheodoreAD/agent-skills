@@ -1,0 +1,202 @@
+"""The plan file standard and the frontmatter layer of `skills/plan-conveyor/scripts/plans.py`.
+
+A plan is UTF-8, no byte-order mark, LF line ends, with a flat YAML frontmatter block. Every case
+here was reproduced as a wrong answer, a crash or a corrupted file on 2026-12-09, in a correctness
+audit run against sandboxed fake machines. Pure functions only: nothing here touches a file
+outside `tmp_path`.
+"""
+
+# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
+# importable package — so every symbol it exposes is Any by construction.
+# pyright: reportAny=false
+
+import codecs
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "skills" / "plan-conveyor" / "scripts" / "plans.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("plans_text_under_test", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+plans = _load()
+
+PLAN = "---\nstatus: idea\nupdated: 2026-01-02\n---\n\n# A plan\n\n## Context\n"
+
+
+# --------------------------------------------------------------------------------------------
+# encodings
+
+
+@pytest.mark.parametrize(
+    ("raw", "encoding"),
+    [
+        pytest.param(PLAN.encode("utf-8"), "utf-8", id="utf-8"),
+        pytest.param(codecs.BOM_UTF8 + PLAN.encode("utf-8"), "utf-8-bom", id="utf-8-bom"),
+        pytest.param(PLAN.encode("utf-16"), "utf-16", id="utf-16-with-bom"),
+        pytest.param(PLAN.replace("A plan", "Café plan").encode("cp1252"), "cp1252", id="cp1252"),
+    ],
+)
+def test_every_encoding_a_plan_arrives_in_reads_its_frontmatter(raw, encoding):
+    """A BOM made the plan read as having no frontmatter; a cp1252 one crashed `list` everywhere."""
+    text, found = plans.decode_plan(raw)
+    assert found == encoding
+    assert plans.parse_frontmatter(text)["status"] == "idea"
+
+
+def test_a_plan_that_is_not_utf8_is_read_by_bulk_commands_and_refused_by_one_plan_commands(tmp_path):
+    path = tmp_path / "2026-01-01-x.md"
+    path.write_bytes(PLAN.replace("A plan", "Café plan").encode("cp1252"))
+    assert plans.read_plan(path, "repo").encoding == "cp1252"
+    assert "Caf" in plans.plan_text(path, strict=False)
+    with pytest.raises(plans.PlanError, match="fix"):
+        plans.plan_text(path)
+
+
+# --------------------------------------------------------------------------------------------
+# parsing
+
+
+def test_an_unclosed_block_is_not_frontmatter():
+    assert plans.parse_frontmatter("---\nstatus: idea\n\n# body with no closing fence\n") == {}
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        pytest.param("status: blocked on 'upstream'", "blocked on 'upstream'", id="plain-ending-in-a-quote"),
+        pytest.param("status: 'it''s'", "it's", id="single-quoted"),
+        pytest.param('status: "a \\"x\\""', 'a "x"', id="double-quoted-escapes"),
+        pytest.param("status: planned # todo", "planned", id="inline-comment"),
+        pytest.param("source_plan: # the filing repo's plan", "", id="placeholder-comment"),
+        pytest.param("status: blocked on issue#12", "blocked on issue#12", id="hash-without-space"),
+    ],
+)
+def test_values_read_back_as_yaml_reads_them(line, value):
+    assert plans.parse_frontmatter(f"---\n{line}\n---\n")[line.partition(":")[0]] == value
+
+
+def test_a_folded_value_and_a_block_list_are_read_whole():
+    text = "---\nstatus: >-\n  blocked on\n  a long reason\ndepends_on:\n  - repo-a\n  - repo-b\n---\n"
+    fields = plans.parse_frontmatter(text)
+    assert fields["status"] == "blocked on a long reason"
+    assert plans.parse_depends_on(fields["depends_on"]) == ("repo-a", "repo-b")
+
+
+# --------------------------------------------------------------------------------------------
+# writing
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "blocked on 'upstream'",
+        "blocked on accepting uses: $/",
+        "superseded by #12",
+        "a\nstatus: landed",
+        'quotes " and \\ backslash',
+        "",
+        " padded ",
+    ],
+)
+def test_every_value_survives_a_write_and_a_read(value):
+    written = plans.rewrite_frontmatter(PLAN, {"status": value}, lead=("status",))
+    assert plans.parse_frontmatter(written)["status"] == value
+
+
+def test_a_newline_cannot_inject_a_key():
+    written = plans.rewrite_frontmatter(PLAN, {"status": "blocked on a\nstatus: landed"}, lead=("status",))
+    assert written.count("\nstatus:") == 1
+    assert plans.parse_frontmatter(written)["status"] != "landed"
+
+
+def test_dropping_a_key_takes_its_continuation_lines_and_spares_lookalikes():
+    text = "---\nstatus: >-\n  folded\n  reason\nrepo_alias: keep\nupdated: 2026-01-02\n---\nstatus: body line\n"
+    written = plans.rewrite_frontmatter(text, {"status": "idea"}, lead=("status",))
+    assert "folded" not in written
+    assert "repo_alias: keep" in written
+    assert written.endswith("---\nstatus: body line\n")
+
+
+def test_repo_is_inserted_inside_the_frontmatter_whatever_the_body_says():
+    """Insertion by text substitution put `repo:` into the body when only the body had `updated:`."""
+    text = "---\nstatus: idea\n---\n\nupdated: this is prose\n"
+    written = plans.with_repo_field(text, "github.com/me/x")
+    assert plans.parse_frontmatter(written)["repo"] == "github.com/me/x"
+    assert written.endswith("---\n\nupdated: this is prose\n")
+
+
+def test_a_rewrite_produces_the_plan_standard():
+    written = plans.rewrite_frontmatter("﻿" + PLAN.replace("\n", "\r\n"), {"status": "planned"})
+    assert not written.startswith("﻿")
+    assert "\r" not in written
+
+
+# --------------------------------------------------------------------------------------------
+# statuses and tags
+
+
+@pytest.mark.parametrize(
+    ("given", "written"),
+    [
+        ("Planned", "planned"),
+        ("IN-PROGRESS", "in-progress"),
+        ("Blocked on Upstream", "blocked on Upstream"),
+        ("superseded by plans/x.md", "superseded by plans/x.md"),
+    ],
+)
+def test_a_known_status_is_normalised(given, written):
+    assert plans.normalized_status(given) == written
+
+
+@pytest.mark.parametrize("given", ["ready", "done", "wip"])
+def test_an_unknown_status_is_refused_unless_forced(given):
+    """`ready` and `done` exited 0 and a real plan carried `ready` as drift (2026-12-09)."""
+    with pytest.raises(plans.PlanError, match="not a status"):
+        plans.normalized_status(given)
+    assert plans.normalized_status(given, force=True) == given
+
+
+def test_a_multi_line_status_is_refused_even_forced():
+    with pytest.raises(plans.PlanError, match="one line"):
+        plans.normalized_status("blocked on a\nstatus: landed", force=True)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[NEEDS CLARIFICATION: plain]",
+        "- [NEEDS CLARIFICATION: dash]",
+        "* [NEEDS CLARIFICATION: star]",
+        "+ [NEEDS CLARIFICATION: plus]",
+        "1. [NEEDS CLARIFICATION: numbered]",
+        "2) [NEEDS CLARIFICATION: numbered paren]",
+        "> [NEEDS CLARIFICATION: quoted]",
+        "- [ ] [NEEDS CLARIFICATION: task box]",
+        "  - [NEEDS CLARIFICATION: nested]",
+    ],
+)
+def test_a_tag_after_any_markdown_list_marker_is_counted(line):
+    """Only `-` and `*` were accepted, so these passed the `set-status` gate (2026-12-09)."""
+    assert plans.count_tags(f"# x\n\n{line}\n")["NEEDS CLARIFICATION"] == 1
+
+
+def test_a_tag_inside_a_code_fence_or_in_prose_is_not_open():
+    text = (
+        "Prose naming [NEEDS CLARIFICATION: …] mid-sentence.\n"
+        "```markdown\n[NEEDS CLARIFICATION: an example of the syntax]\n```\n"
+        "~~~\n- [UNVERIFIED: another example]\n~~~\n"
+        "[DECISION: a real one]\n"
+    )
+    assert plans.count_tags(text) == {"DECISION": 1}

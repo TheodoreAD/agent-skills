@@ -5472,6 +5472,82 @@ def cmd_search(args: argparse.Namespace, ws: Workspace) -> int:
     return 0
 
 
+def plan_trailer_work(repo: Path) -> dict[str, list[str]]:
+    """Commit dates per plan, from `Plan: plans/<file>.md` trailers, newest first.
+
+    Only commits touching something outside `plans/` count: the commit that writes or edits the plan
+    itself often carries the trailer too, and counting it would call every freshly filed idea
+    "worked on". One `git log` for the whole repo, filtered by git rather than by Python.
+    """
+    out = git(
+        [
+            "log",
+            "--extended-regexp",
+            "--grep=^Plan: ",
+            "--name-only",
+            "--format=%x1d%cs%x1f%(trailers:key=Plan,valueonly,separator=%x1e)",
+        ],
+        repo,
+        timeout=60,
+    )
+    work: dict[str, list[str]] = {}
+    for record in (out or "").split("\x1d"):
+        head, _, names = record.partition("\n")
+        date, _, trailers = head.partition("\x1f")
+        touched = [name for name in names.split("\n") if name.strip()]
+        if not date or not any(not name.startswith("plans/") for name in touched):
+            continue
+        for value in trailers.split("\x1e"):
+            if name := Path(value.strip()).name:
+                work.setdefault(name, []).append(date)
+    return work
+
+
+def drift_findings(plans: list[PlanFile], work: dict[str, list[str]], quiet_days: int) -> list[dict[str, str]]:
+    """Where a plan's status disagrees with the commits that cite it."""
+    found = []
+    for plan in plans:
+        if finding := _drift_of(plan, work.get(plan.path.name, []), quiet_days):
+            kind, why = finding
+            found.append({"kind": kind, "plan": plan.path.name, "status": plan.status, "why": why})
+    return found
+
+
+def _drift_of(plan: PlanFile, dates: list[str], quiet_days: int) -> tuple[str, str] | None:
+    latest = dates[0] if dates else ""
+    if plan.group in ("idea", "planned") and dates:
+        return "started", f"{len(dates)} commit(s) cite it, the latest {latest}; set-status in-progress?"
+    if plan.group == "in-progress":
+        age = age_in_days(latest or plan.updated)
+        if age is not None and age < quiet_days:
+            return None
+        if latest:
+            return "quiet", f"the last commit citing it is from {latest}; still in progress, or blocked?"
+        return "quiet", f"no commit cites it, and it was last updated {plan.updated or '?'}; still in progress?"
+    if plan.group in TERMINAL_STATUSES and plan.updated and latest > plan.updated:
+        return "after-close", f"a commit dated {latest} cites it after it went {plan.status} on {plan.updated}"
+    return None
+
+
+def cmd_drift(args: argparse.Namespace, ws: Workspace) -> int:
+    """Plans whose status disagrees with the commits that carry them out (beads' `orphans`)."""
+    routing = ws.require_routable()
+    if routing.repo_root is None:
+        raise PlanError("drift reads this repo's history; run it inside a repository")
+    repo_plans = [plan for plan in plan_files(routing) if plan.where == "repo"]
+    findings = drift_findings(repo_plans, plan_trailer_work(routing.repo_root), args.quiet_days)
+    if args.json:
+        print(json.dumps(findings, indent=2))
+        return 0
+    for finding in findings:
+        print(f"{finding['kind']:<12} {finding['plan']}  [{finding['status']}]")
+        print(f"             {finding['why']}")
+    print(f"\n{len(findings)} plan(s) drifted from their commits, of {len(repo_plans)} in plans/")
+    if findings:
+        print("each is a question for the user, not a status to set on your own — plans.py guide tags")
+    return 0
+
+
 def _is_stale(plan: PlanFile, days: int) -> bool:
     age = age_in_days(plan.updated)
     return age is None or age >= days
@@ -11908,6 +11984,7 @@ COMMAND_GUIDES = {
     "tags": "tags",
     "set-status": "tags",
     "resolve": "tags",
+    "drift": "tags",
     "absorb": "cross-repo",
     "link": "setup",
     "links": "setup",
@@ -12062,6 +12139,13 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--lines", type=int, default=3, help="matching lines per plan (default: 3)")
     search.add_argument("--json", action="store_true")
     search.set_defaults(func=cmd_search)
+
+    drift = add("drift", "plans whose status disagrees with the commits citing them in Plan: trailers")
+    drift.add_argument(
+        "--quiet-days", type=int, default=30, help="an in-progress plan with no work this long is flagged (30)"
+    )
+    drift.add_argument("--json", action="store_true")
+    drift.set_defaults(func=cmd_drift)
 
     tags = add("tags", "anchored search for the five plan-conveyor tags")
     tags.add_argument("--tag", type=tag_name, choices=TAG_NAMES, help="one tag (default: all five)")

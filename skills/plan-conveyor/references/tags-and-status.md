@@ -76,6 +76,12 @@ where the measurement lives. The sections don't change:
 - `superseded by plans/<file>.md` — a landed plan whose decision was later reversed by another.
   `new <topic> --supersedes <old>` writes both links and this status in one step.
 
+**`drift` checks statuses against the history**: it reads the `Plan: plans/<file>.md` trailers and
+names an `idea` or `planned` plan that commits already carry out, an `in-progress` one no commit has
+cited for 30 days (`--quiet-days`), and a finished one cited after it closed. A commit touching only
+`plans/` is not counted as work. Each finding is a question for the user, not a status to set
+unasked.
+
 **Resolving a question** is `resolve <file> [<line or words>] --answer '<decision>'`: the
 `[NEEDS CLARIFICATION:]` becomes a dated `[DECISION:]` with the question kept underneath, and the
 gate counts one fewer.

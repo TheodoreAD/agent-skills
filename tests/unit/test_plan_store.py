@@ -1678,6 +1678,41 @@ def test_list_count_and_the_elided_footer_print_what_to_run(ws, capsys, monkeypa
     assert "2 idea(s) not shown — plans.py list --limit 0" in capsys.readouterr().out
 
 
+def test_drift_reads_plan_trailers_and_ignores_commits_to_the_plan_itself(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    folder = ws.personal / "plans"
+    folder.mkdir()
+    # `busy` is in progress with recent work, so it is not drift; it sits between two findings so a
+    # fall-through that relabels the previous one (the first draft's bug) is caught.
+    for name, status in (
+        ("started", "idea"), ("busy", "in-progress"), ("filed", "idea"), ("quiet", "in-progress"), ("closed", "landed")
+    ):  # fmt: skip
+        (folder / f"2026-01-01-{name}.md").write_text(
+            f"---\nstatus: {status}\nupdated: 2026-01-01\n---\n\n# {name}\n", encoding="utf-8"
+        )
+
+    def commit(path: str, plan: str, date: str) -> None:
+        target = ws.personal / path
+        target.write_text(f"{path} {plan} {date}\n", encoding="utf-8")
+        env = {**os.environ, "GIT_COMMITTER_DATE": f"{date}T12:00:00", "GIT_AUTHOR_DATE": f"{date}T12:00:00"}
+        subprocess.run(["git", "add", "-A"], cwd=ws.personal, check=True)
+        message = f"work\n\nbody\n\nPlan: plans/2026-01-01-{plan}.md"
+        subprocess.run(["git", "commit", "-qm", message], cwd=ws.personal, check=True, env=env)
+
+    commit("plans/2026-01-01-filed.md", "filed", "2026-01-02")  # the plan's own commit: not work
+    commit("code.py", "started", "2026-01-03")
+    commit("code.py", "closed", "2026-02-01")
+    commit("code.py", "busy", plans.today())
+    assert plans.main(["drift", "--json", "--path", str(ws.personal)]) == 0
+    found = {f["plan"]: f["kind"] for f in json.loads(capsys.readouterr().out)}
+    assert found == {
+        "2026-01-01-started.md": "started",
+        "2026-01-01-quiet.md": "quiet",
+        "2026-01-01-closed.md": "after-close",
+    }
+
+
 def test_a_plan_dependency_is_not_reported_as_a_repo():
     plan = plans.PlanFile(
         path=Path("x.md"), where="repo", status="idea", updated="", tags=plans.Counter(),

@@ -1608,12 +1608,55 @@ def remote_urls(repo: Path) -> dict[str, str]:
     `doctor` and `orgs` ask this of every repo on the machine: two subprocesses each is the
     difference between a diagnostic that runs and one nobody waits for.
     """
+    if (read := _remote_urls_from_file(repo)) is not None:
+        return read
     listed = git(["config", "--get-regexp", r"^remote\..*\.url$"], repo)
     urls: dict[str, str] = {}
     for line in (listed or "").splitlines():
         key, _, url = line.partition(" ")
         if url.strip():
             urls[key.removeprefix("remote.").removesuffix(".url")] = url.strip()
+    return urls
+
+
+REMOTE_SECTION = re.compile(r'^\s*\[\s*remote\s+"((?:[^"\\]|\\.)*)"\s*\]\s*$')
+OTHER_SECTION = re.compile(r"^\s*\[")
+URL_LINE = re.compile(r"^\s*url\s*=\s*(.*?)\s*$", re.IGNORECASE)
+
+
+def _remote_urls_from_file(repo: Path) -> dict[str, str] | None:
+    """The remotes in `<repo>/.git/config`, read as a file; None whenever git must be asked instead.
+
+    A git subprocess costs about 32 ms on Windows, and `doctor` asked for every repo's remotes about
+    100 times on a 50-repo machine, twice over (2026-12-09). The file answers the same question
+    in a fraction of a millisecond. Anything this simple reading cannot be sure of — a worktree's
+    `.git` file, an `[include]`, a quoted or continued value — falls back to git, which is the
+    authority.
+    """
+    config = repo / ".git" / "config"
+    try:
+        text = config.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    urls: dict[str, str] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", ";")):
+            continue
+        if (section := REMOTE_SECTION.match(line)) is not None:
+            current = section.group(1)
+            continue
+        if OTHER_SECTION.match(line):
+            if stripped.lower().startswith(("[include", "[includeif")):
+                return None
+            current = None
+            continue
+        if current is not None and (url := URL_LINE.match(line)) is not None:
+            value = url.group(1)
+            if value.startswith('"') or value.endswith("\\") or ";" in value or " #" in value:
+                return None
+            urls.setdefault(current, value)
     return urls
 
 
@@ -1907,7 +1950,8 @@ class CloneIdentity:
 
 def clone_identity(start: Path) -> CloneIdentity | None:
     """What the checkout containing `start` says about which repository it is. None outside a repo."""
-    top = repo_root_of(start)
+    # A checkout's own root, which is what the family walk passes, needs no `rev-parse` to find.
+    top = start if (start / ".git").is_dir() else repo_root_of(start)
     if top is None:
         return None
     root = linked_worktree_of(top) or top

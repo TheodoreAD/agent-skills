@@ -184,6 +184,22 @@ def test_a_detached_store_is_not_reported_as_having_no_remote(tmp_path):
     assert "detached" in pulled.detail
 
 
+def test_remotes_read_from_the_config_file_agree_with_git_and_defer_to_it_when_unsure(tmp_path):
+    """Read as a file to save a ~32 ms subprocess per repo on Windows (2026-12-09), never differently."""
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:me/repo.git"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "up.stream", "https://example.com/x/y.git"], cwd=repo, check=True)
+    from_file = plans._remote_urls_from_file(repo)
+    assert from_file == {"origin": "git@github.com:me/repo.git", "up.stream": "https://example.com/x/y.git"}
+    assert plans.remote_urls(repo) == from_file
+
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as handle:
+        handle.write("[include]\n\tpath = elsewhere\n")
+    assert plans._remote_urls_from_file(repo) is None, "an include is git's to resolve"
+    assert plans.remote_urls(repo)["origin"] == "git@github.com:me/repo.git"
+
+
 def test_a_stamped_moment_has_one_shape():
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:00Z", plans.now_utc())
 

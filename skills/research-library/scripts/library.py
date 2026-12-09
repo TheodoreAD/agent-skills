@@ -55,6 +55,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
     sys.exit(f"library.py needs Python 3.11 or newer; this is {sys.version.split()[0]} ({sys.executable})")
 
 import argparse
+import email.utils
 import functools
 import gzip
 import hashlib
@@ -69,10 +70,12 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import urllib.robotparser
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
@@ -1531,8 +1534,12 @@ NESTED_LIMIT = 3
 NESTED_SUFFIX = ".d"
 # Honest about being an automated client and about nothing else: no person's login, no URL that
 # names one, since this header goes to every site the library fetches from. Until 2026-12-09 it
-# carried the skill author's GitHub URL.
-USER_AGENT = "research-library/1 (local research tool)"
+# carried the skill author's GitHub URL. The comment says whether a person named this URL or the
+# tool found it (a crawl, a refresh, a list of citations), the distinction the MCP reference fetch
+# server draws with the same two words, so a site can treat the two differently.
+USER_AGENT = "research-library/1 (User-Specified; local research tool)"
+AUTONOMOUS_AGENT = "research-library/1 (Autonomous; local research tool)"
+ROBOTS_AGENT = "research-library"  # the product token a robots.txt group names
 SVN_REVISION = re.compile(r"Revision (\d+):")
 # mod_dav_svn's plain index is `<li><a href="name/">`; with `SVNIndexXSLT` set it serves XML instead,
 # `<dir name=".." href=".."/>` and `<file .../>`. Both shapes, so a host's styling choice does not
@@ -1743,16 +1750,186 @@ class Fetcher(Protocol):
     def __call__(self, url: str) -> bytes: ...
 
 
+# --------------------------------------------------------------------------------------------
+# politeness: robots.txt, a pause per host, and a server's own Retry-After
+#
+# One page a person names is fetched the way a browser would be; robots.txt is read and, when it
+# disallows the URL, the run says so and fetches anyway, since a person asked for exactly that page
+# (the MCP reference fetch server draws the same line). Anything fetching many URLs on its own — a
+# crawl, a refresh, a list — obeys robots.txt, waits between requests to one host, and backs off when
+# told to. robots.txt is read once per host per run, under RFC 9309's rules: a 4xx means there are
+# none, a 5xx or no answer means "disallow everything" until it can be read.
+
+MIN_DELAY = 1.0  # seconds between two requests to one host, unless its robots.txt asks for more
+MAX_RETRY_WAIT = 120.0  # a Retry-After past this is a "come back later", not a pause to sit through
+
+
+class RobotsDisallowed(OSError):
+    """robots.txt asks automated clients not to fetch this URL, and this run obeys it."""
+
+
+class Politeness:
+    """What a run owes the sites it reads. `enforce` for a batch or crawl; off, a disallowed URL is
+    noted on stderr and fetched, for the single URL a person named."""
+
+    def __init__(
+        self,
+        *,
+        enforce: bool,
+        delay: float = MIN_DELAY,
+        retries: int = 2,
+        sleep: Any = None,
+        clock: Any = None,
+        robots: Any = None,
+        warn: Any = None,
+    ) -> None:
+        self.enforce: bool = enforce
+        self.delay: float = delay
+        self.retries: int = retries
+        self.sleep: Any = sleep or time.sleep
+        self.clock: Any = clock or time.monotonic
+        self.robots_txt: Any = robots  # url -> (status, text); LiveFetcher fills it in when None
+        self.warn: Any = warn or (lambda line: print(line, file=sys.stderr))
+        self._rules: dict[str, urllib.robotparser.RobotFileParser | str] = {}
+        self._next: dict[str, float] = {}
+        self._warned: set[str] = set()
+        self._lock: threading.Lock = threading.Lock()
+
+    def rules(self, url: str) -> urllib.robotparser.RobotFileParser | str:
+        """The host's parsed robots.txt, or "allow" / "disallow: <why>" when there is none to parse."""
+        parts = urllib.parse.urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}".lower()
+        with self._lock:
+            if origin in self._rules:
+                return self._rules[origin]
+        status, text = self.robots_txt(origin + "/robots.txt") if self.robots_txt else (404, "")
+        rules: urllib.robotparser.RobotFileParser | str
+        if 200 <= status < 300:
+            rules = urllib.robotparser.RobotFileParser(origin + "/robots.txt")
+            rules.parse(text.splitlines())
+        elif 400 <= status < 500:
+            rules = "allow"
+        else:
+            rules = f"disallow: robots.txt {'answered ' + str(status) if status else 'could not be read'}"
+        with self._lock:
+            return self._rules.setdefault(origin, rules)
+
+    def refusal(self, url: str) -> str:
+        """Why robots.txt refuses this URL, or "" when it allows it."""
+        if urllib.parse.urlsplit(url).path == "/robots.txt":
+            return ""
+        rules = self.rules(url)
+        if isinstance(rules, str):
+            return rules.removeprefix("disallow: ") if rules.startswith("disallow") else ""
+        return "" if rules.can_fetch(ROBOTS_AGENT, url) else "robots.txt disallows it for automated clients"
+
+    def admit(self, url: str) -> None:
+        """Raise `RobotsDisallowed` when enforcing and refused; when advising, say so once per host."""
+        why = self.refusal(url)
+        if not why:
+            return
+        if self.enforce:
+            raise RobotsDisallowed(f"{why}; skipped ({url})")
+        host = urllib.parse.urlsplit(url).netloc.lower()
+        if host not in self._warned and "disallows" in why:
+            self._warned.add(host)
+            self.warn(f"  note: {host}'s {why}; fetched anyway because it was named, not crawled")
+
+    def wait(self, url: str) -> None:
+        """Space requests to one host by `delay`, or by its robots.txt Crawl-delay when longer."""
+        host = urllib.parse.urlsplit(url).netloc.lower()
+        rules = self.rules(url)
+        crawl = rules.crawl_delay(ROBOTS_AGENT) if not isinstance(rules, str) else None
+        delay = max(self.delay, float(crawl or 0))
+        with self._lock:
+            now = self.clock()
+            start = max(now, self._next.get(host, now))
+            self._next[host] = start + delay
+        if start > now:
+            self.sleep(start - now)
+
+    def retry_after(self, status: int, header: str, attempt: int) -> float | None:
+        """Seconds to wait before asking again after a 429 or 503, or None to give up: no retries
+        left, a 503 that named no wait, or a wait too long to sit through."""
+        if status not in (429, 503) or attempt > self.retries:
+            return None
+        seconds: float | None = None
+        if header.strip().isdigit():
+            seconds = float(header.strip())
+        elif header.strip():
+            try:
+                when = email.utils.parsedate_to_datetime(header.strip())
+                seconds = (when - datetime.now(UTC)).total_seconds()
+            except (TypeError, ValueError):
+                seconds = None
+        if seconds is None:
+            seconds = 5.0 * 2**attempt if status == 429 else None
+        if seconds is None or seconds > MAX_RETRY_WAIT:
+            return None
+        return max(0.0, seconds)
+
+
+class PoliteRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is a new URL, so robots.txt is asked about it before it is followed."""
+
+    def __init__(self, policy: Politeness) -> None:
+        super().__init__()
+        self.policy: Politeness = policy
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        self.policy.admit(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def polite_fetcher(*, batch: bool, autonomous: bool = False, attempts: int = 3, pause: float = 2.0) -> LiveFetcher:
+    """The fetcher a command uses: robots.txt advisory for one named URL, enforced for a batch or a
+    crawl, and the User-Agent saying which kind of fetch this is."""
+    return LiveFetcher(
+        attempts=attempts,
+        pause=pause,
+        policy=Politeness(enforce=batch),
+        user_agent=AUTONOMOUS_AGENT if autonomous else USER_AGENT,
+    )
+
+
 class LiveFetcher:
     """urllib with retries. SourceForge's Subversion view took about 7 s a file and dropped the
     connection (`WinError 10060`) partway through a 289-file tree on 2026-11-26; six tries with a
-    growing pause got every file."""
+    growing pause got every file. With a `Politeness`, every request is admitted by robots.txt,
+    spaced per host, and a 429 or 503 waits for the server's Retry-After."""
 
-    def __init__(self, attempts: int = 6, pause: float = 5.0, sleep: Any = None, opener: Any = None) -> None:
+    def __init__(
+        self,
+        attempts: int = 6,
+        pause: float = 5.0,
+        sleep: Any = None,
+        opener: Any = None,
+        policy: Politeness | None = None,
+        user_agent: str = USER_AGENT,
+    ) -> None:
         self.attempts: int = attempts
         self.pause: float = pause
         self.sleep: Any = sleep or time.sleep
+        self.policy: Politeness | None = policy
+        self.user_agent: str = user_agent
+        if opener is None and policy is not None:
+            opener = urllib.request.build_opener(PoliteRedirect(policy)).open
         self.opener: Any = opener or urllib.request.urlopen
+        if policy is not None and policy.robots_txt is None:
+            policy.robots_txt = self.robots_txt
+
+    def robots_txt(self, url: str) -> tuple[int, str]:
+        """A host's robots.txt as `(status, text)`; status 0 when nothing answered."""
+        request = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
+        try:
+            with self.opener(request, timeout=30) as response:
+                body: bytes = response.read()
+                return int(getattr(response, "status", 200) or 200), decode_text(decode_body(body))
+        except urllib.error.HTTPError as error:
+            error.close()
+            return error.code, ""
+        except OSError:
+            return 0, ""
 
     def __call__(self, url: str) -> bytes:
         """The body exactly as sent. A file is kept for its bytes here, and a server that labels a
@@ -1777,15 +1954,28 @@ class LiveFetcher:
         )
 
     def _open(self, url: str, accept: str = "", extra: dict[str, str] | None = None) -> tuple[bytes, Any]:
-        headers = {"User-Agent": USER_AGENT} | ({"Accept": accept} if accept else {}) | (extra or {})
+        headers = {"User-Agent": self.user_agent} | ({"Accept": accept} if accept else {}) | (extra or {})
         request = urllib.request.Request(url, headers=headers)
+        if self.policy is not None:
+            self.policy.admit(url)
         for attempt in range(1, self.attempts + 1):
+            if self.policy is not None:
+                self.policy.wait(url)
             try:
                 with self.opener(request, timeout=60) as response:
                     body: bytes = response.read()
                     return body, response
-            except urllib.error.HTTPError:
-                raise  # a 404 or a 403 is an answer; asking again changes nothing
+            except urllib.error.HTTPError as error:
+                # A 404 or a 403 is an answer; asking again changes nothing. A 429 or a 503 that
+                # says when to come back is a pause, taken only by a polite run.
+                header = error.headers.get("Retry-After", "") if error.headers else ""
+                wait = self.policy.retry_after(error.code, header, attempt) if self.policy else None
+                if wait is None or attempt == self.attempts:
+                    raise
+                error.close()
+                self.sleep(wait)
+            except RobotsDisallowed:
+                raise  # a redirect robots.txt refuses: an answer too
             except OSError:
                 if attempt == self.attempts:
                     raise
@@ -1945,7 +2135,8 @@ def _svn_file(base: str, path: str, target: Path, fetch: Fetcher, tally: Tally) 
 def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
     """Mirror one path of a Subversion repository over its HTTP view, text-only, with no svn client."""
     root = store_root(args.root)
-    fetch = fetch or LiveFetcher()
+    # A crawl: every directory and file it reads is one the walk found, not one a person named.
+    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=5.0)
     base = args.url if args.url.endswith("/") else args.url + "/"
     try:
         revision = svn_revision(fetch(base).decode("utf-8", "replace"))
@@ -2398,7 +2589,7 @@ def cmd_page(
         return payload
 
     attempts: list[str] = []
-    copy = page_copy(args, fetch or LiveFetcher(attempts=3, pause=2.0).get, attempts, raw=raw, render=render)
+    copy = page_copy(args, fetch or polite_fetcher(batch=False).get, attempts, raw=raw, render=render)
     if copy is None:
         # Loud on purpose: an agent that gets nothing here must say so, not quietly fall back to a
         # search engine's summary of the page and present that as having read it.
@@ -3129,7 +3320,7 @@ def cmd_update_pages(args: argparse.Namespace, runner: Runner, fetch: Any = None
             raise LibraryError(f"{entry} is not a page entry with a {PROVENANCE}")
     if args.stale is not None:
         chosen = [e for e in chosen if is_due(_fields(e), args.stale, today())]
-    fetch = fetch or LiveFetcher(attempts=3, pause=2.0).get
+    fetch = fetch or polite_fetcher(batch=True, autonomous=True).get
     results = [refresh_page(root, entry, fetch, runner, dry_run=args.dry_run) for entry in chosen]
     payload = {"root": str(root), "updated": results}
     if not args.json:
@@ -3175,7 +3366,7 @@ def entry_urls(fields: dict[str, str]) -> list[str]:
 
 _CITED = re.compile(r"""https?://[^\s<>"'`\[\]{}|\\^]+""")
 _EXAMPLE_HOSTS = re.compile(r"(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$|^127\.|^localhost$")
-CITE_CLASSES = ("library", "live", "refused", "archived", "invented", "example")
+CITE_CLASSES = ("library", "live", "refused", "archived", "dead", "invented", "disallowed", "example")
 
 
 def cited_urls(text: str) -> list[str]:
@@ -3217,6 +3408,8 @@ def classify_citation(fetch: PageFetcher, url: str) -> tuple[str, str]:
             # A dead site often redirects everything to its home page; the final URL says so.
             moved = got.url and canonical_url(got.url) != canonical_url(url)
             return "live", f"{status}, redirected to {got.url}" if moved else status
+    except RobotsDisallowed as error:
+        return "disallowed", f"{error}; not checked"
     except OSError as error:
         status, refused = f"no answer ({error})", False
     attempts: list[str] = []
@@ -3226,6 +3419,9 @@ def classify_citation(fetch: PageFetcher, url: str) -> tuple[str, str]:
         return "refused", f"{status}: the site refused this client, so it cannot say{archived}"
     if snapshot:
         return "archived", f"{status} now; the Wayback Machine captured it {snapshot[0]}"
+    if attempts:
+        # The archive itself did not answer, so "never archived" is not known: dead, not invented.
+        return "dead", f"{status}; the Wayback Machine could not be asked ({'; '.join(attempts)})"
     return "invented", f"{status} and never archived — likely an invented URL"
 
 
@@ -3236,7 +3432,7 @@ def cmd_cite_check(args: argparse.Namespace, runner: Runner, fetch: PageFetcher 
     if not path.is_file():
         raise LibraryError(f"{path}: no such file")
     cache: dict[str, Fetched] = {}
-    live_fetch = fetch or LiveFetcher(attempts=2, pause=2.0).get
+    live_fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=2).get
 
     def cached(url: str) -> Fetched:
         # The page `--save` stores is the answer already read, never a second request for it.
@@ -3328,7 +3524,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
             print(f"would ask {url}\n  into {target}")
         return payload | {"dry_run": True}
     try:
-        got = fetch_page(fetch or LiveFetcher(attempts=3, pause=2.0).get, url)
+        got = fetch_page(fetch or polite_fetcher(batch=False).get, url)
     except OSError as error:
         raise LibraryError(f"{url}: {error}") from error
     if got.status >= 400:
@@ -3745,8 +3941,9 @@ def _asset_sources(sources: Sequence[str], page: str | None) -> tuple[list[str],
 def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
     """Download files into `assets/<name>/`, every byte kept, and record the page and the licence."""
     root = store_root(args.root)
-    fetch = fetch or LiveFetcher()
     urls, files = _asset_sources(args.urls, args.page)
+    # Named by a person, so its User-Agent says so; more than one URL is a batch, and obeys robots.txt.
+    fetch = fetch or polite_fetcher(batch=len(urls) > 1, attempts=6, pause=5.0)
     page = args.page or args.urls[0]
     name = args.name or asset_entry_name(page)
     target = root / "assets" / name
@@ -3834,7 +4031,7 @@ def cmd_manifest(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None
         record: dict[str, Any] = {"entry": name, "files": listed}
         url = parse_provenance((target / PROVENANCE).read_text(encoding="utf-8")).get("url", "")
         if args.capture_page and is_web_url(url) and not list((target / ORIGIN_DIR).glob("page*.html")):
-            fetch = fetch or LiveFetcher()
+            fetch = fetch or polite_fetcher(batch=True, autonomous=True)
             try:
                 (target / ORIGIN_DIR).mkdir(exist_ok=True)
                 (target / ORIGIN_DIR / f"page-captured-{today()}.html").write_bytes(fetch(url))

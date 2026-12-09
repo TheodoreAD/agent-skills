@@ -2073,6 +2073,7 @@ def citing_web() -> FakeWeb:
     return FakeWeb(
         {
             "available?url=https%3A%2F%2Fdrifters-dev.net%2Fold": AVAILABLE_OLD,
+            "archive.org/wayback/available": b'{"archived_snapshots": {}}',
             "web.archive.org/cdx": b"[]",
             "drifters-dev.net/live": b"<html><title>Live</title><p>The salvage loop.</p></html>",
             "drifters-dev.net/refused": (403, CHALLENGE),
@@ -2130,6 +2131,13 @@ def test_cite_check_save_keeps_each_live_url_without_asking_twice(tmp_path, caps
     assert "salvage loop" in (store / "pages" / "drifters-dev.net--live" / "page.txt").read_text(encoding="utf-8")
     assert web.calls == ["https://drifters-dev.net/live"]
     assert payload["exit"] == 0
+
+
+def test_a_dead_url_the_archive_could_not_be_asked_about_is_dead_not_invented():
+    web = FakeWeb({"archive.org": (503, b"busy")})
+    kind, detail = library.classify_citation(web, "https://drifters-dev.net/never")
+    assert kind == "dead"
+    assert "could not be asked" in detail
 
 
 def test_main_exits_with_what_a_finished_run_reports(monkeypatch, capsys):
@@ -2210,6 +2218,158 @@ def test_the_live_fetcher_retries_a_dropped_connection_and_not_an_http_answer():
     # failure wherever collection runs late enough to land inside a test (Windows CI, 2026-11-26).
     raised.value.close()
     assert pauses == [5.0, 10.0], "a 404 is an answer, asked once"
+
+
+# --------------------------------------------------------------------------------------------
+# politeness: robots.txt, a pause per host, Retry-After
+
+ROBOTS = "User-agent: *\nDisallow: /private/\nCrawl-delay: 3\n"
+
+
+class Robots:
+    """robots.txt answers per origin; every origin asked is recorded."""
+
+    def __init__(self, answers: dict[str, tuple[int, str]]):
+        self.answers: dict[str, tuple[int, str]] = answers
+        self.asked: list[str] = []
+
+    def __call__(self, url: str) -> tuple[int, str]:
+        self.asked.append(url)
+        return next((a for origin, a in self.answers.items() if url.startswith(origin)), (404, ""))
+
+
+class Clock:
+    def __init__(self):
+        self.now: float = 100.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def test_a_batch_obeys_robots_txt_and_reads_it_once_per_host():
+    robots = Robots({"https://a.example.org": (200, ROBOTS)})
+    policy = library.Politeness(enforce=True, robots=robots)
+    policy.admit("https://a.example.org/public/one")
+    policy.admit("https://a.example.org/public/two")
+    with pytest.raises(library.RobotsDisallowed, match="disallows"):
+        policy.admit("https://a.example.org/private/x")
+    assert robots.asked == ["https://a.example.org/robots.txt"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "allowed"),
+    [((404, ""), True), ((403, ""), True), ((503, ""), False), ((0, ""), False)],
+    ids=["4xx-means-none", "403-is-a-4xx-too", "5xx-disallows", "no-answer-disallows"],
+)
+def test_robots_txt_status_follows_rfc_9309(answer, allowed):
+    policy = library.Politeness(enforce=True, robots=Robots({"https://a.example.org": answer}))
+    assert (policy.refusal("https://a.example.org/x") == "") is allowed
+
+
+def test_a_named_url_is_fetched_anyway_with_one_note_per_host():
+    notes: list[str] = []
+    policy = library.Politeness(
+        enforce=False, robots=Robots({"https://a.example.org": (200, ROBOTS)}), warn=notes.append
+    )
+    policy.admit("https://a.example.org/private/x")
+    policy.admit("https://a.example.org/private/y")
+    assert len(notes) == 1
+    assert "fetched anyway because it was named" in notes[0]
+
+
+def test_requests_to_one_host_are_spaced_by_its_crawl_delay_and_other_hosts_wait_for_nothing():
+    clock = Clock()
+    robots = Robots({"https://a.example.org": (200, ROBOTS)})
+    policy = library.Politeness(enforce=True, robots=robots, clock=clock, sleep=clock.sleep)
+    policy.wait("https://a.example.org/1")
+    policy.wait("https://b.example.org/1")
+    policy.wait("https://a.example.org/2")
+    policy.wait("https://b.example.org/2")
+    assert clock.slept == [3.0], "a waits out its Crawl-delay; b's own second had passed meanwhile"
+
+
+@pytest.mark.parametrize(
+    ("status", "header", "attempt", "expected"),
+    [
+        (429, "7", 1, 7.0),
+        (503, "4", 1, 4.0),
+        (429, "", 1, 10.0),
+        (503, "", 1, None),
+        (429, "3600", 1, None),
+        (429, "7", 3, None),
+        (404, "7", 1, None),
+    ],
+    ids=[
+        "429-seconds",
+        "503-seconds",
+        "429-no-header-backs-off",
+        "503-no-header-gives-up",
+        "too-long",
+        "no-retries-left",
+        "not-a-pause",
+    ],
+)
+def test_retry_after_is_a_pause_only_when_the_server_names_a_short_one(status, header, attempt, expected):
+    assert library.Politeness(enforce=True).retry_after(status, header, attempt) == expected
+
+
+def test_a_polite_fetcher_waits_out_a_429_and_says_whether_a_person_named_the_url():
+    seen: list[str] = []
+    answers = iter(
+        [
+            library.urllib.error.HTTPError("u", 429, "Too Many Requests", {"Retry-After": "2"}, None),
+            CannedResponse(b"<p>ok</p>"),
+        ]
+    )
+
+    def opener(request: urllib.request.Request, timeout: float):
+        if request.full_url.endswith("/robots.txt"):
+            raise library.urllib.error.HTTPError(request.full_url, 404, "Not Found", None, None)
+        seen.append(str(request.get_header("User-agent")))
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    clock = Clock()
+    policy = library.Politeness(enforce=True, delay=0, clock=clock, sleep=clock.sleep)
+    fetch = library.LiveFetcher(opener=opener, policy=policy, sleep=clock.sleep, user_agent=library.AUTONOMOUS_AGENT)
+    assert fetch.get("https://a.example.org/page").text == "<p>ok</p>"
+    assert clock.slept == [2.0]
+    assert seen == [library.AUTONOMOUS_AGENT] * 2
+    assert "(Autonomous;" in library.AUTONOMOUS_AGENT
+    assert "(User-Specified;" in library.USER_AGENT
+    assert library.polite_fetcher(batch=False).user_agent == library.USER_AGENT
+    assert library.polite_fetcher(batch=True, autonomous=True).policy.enforce
+
+
+def test_a_redirect_is_asked_about_before_it_is_followed():
+    policy = library.Politeness(enforce=True, robots=Robots({"https://b.example.org": (200, ROBOTS)}))
+    handler = library.PoliteRedirect(policy)
+    request = urllib.request.Request("https://a.example.org/go")
+    with pytest.raises(library.RobotsDisallowed):
+        handler.redirect_request(request, None, 302, "Found", {}, "https://b.example.org/private/x")
+    assert handler.redirect_request(request, None, 302, "Found", {}, "https://b.example.org/public") is not None
+
+
+def test_cite_check_does_not_call_a_url_robots_txt_forbids_invented(tmp_path, capsys):
+    store = make_store(tmp_path)
+    note = tmp_path / "note.md"
+    note.write_text("https://drifters-dev.net/private/x\n", encoding="utf-8")
+
+    def forbidden(url: str):
+        raise library.RobotsDisallowed(f"robots.txt disallows it for automated clients; skipped ({url})")
+
+    args = library.build_parser().parse_args(["cite-check", str(note), "--root", str(store)])
+    payload = library.cmd_cite_check(args, FakeGit(), fetch=forbidden)
+    capsys.readouterr()
+    assert payload["urls"][0]["class"] == "disallowed"
+    assert payload["exit"] == 0
 
 
 PAGE = "https://art.example.org/content/one-bit-tileset-16x24"

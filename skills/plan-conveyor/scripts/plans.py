@@ -3420,8 +3420,16 @@ def yaml_scalar(value: str) -> str:
         for char, escape in (("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t")):
             escaped = escaped.replace(char, escape)
         return '"' + "".join(c if ord(c) >= 0x20 else f"\\x{ord(c):02x}" for c in escaped) + '"'
+    # YAML ends a plain scalar at `: ` and at ` #`, and nowhere else inside it, so those decide. A bare
+    # `:` was enough to quote until 2026-12-09, which wrapped every ISO timestamp in quotes.
     needs_quotes = (
-        not value or value != value.strip() or value.startswith(YAML_INDICATORS) or ":" in value or "#" in value
+        not value
+        or value != value.strip()
+        or value.startswith(YAML_INDICATORS)
+        or ": " in value
+        or value.endswith(":")
+        or " #" in value
+        or "\t#" in value
     )
     if not needs_quotes:
         return value

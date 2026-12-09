@@ -117,6 +117,22 @@ def test_every_value_survives_a_write_and_a_read(value):
     assert plans.parse_frontmatter(written)["status"] == value
 
 
+@pytest.mark.parametrize(
+    ("value", "rendered"),
+    [
+        ("2026-09-02T17:05:00Z", "2026-09-02T17:05:00Z"),
+        ("blocked on issue#12", "blocked on issue#12"),
+        ("blocked on uses: x", "'blocked on uses: x'"),
+        ("superseded by #12", "'superseded by #12'"),
+        ("ends with:", "'ends with:'"),
+    ],
+)
+def test_a_value_is_quoted_only_where_yaml_needs_it(value, rendered):
+    """Any `:` was quoted, which wrapped every ISO timestamp `fix` wrote (2026-12-09)."""
+    assert plans.yaml_scalar(value) == rendered
+    assert plans.parse_frontmatter(f"---\nk: {rendered}\n---\n")["k"] == value
+
+
 def test_a_newline_cannot_inject_a_key():
     written = plans.rewrite_frontmatter(PLAN, {"status": "blocked on a\nstatus: landed"}, lead=("status",))
     assert written.count("\nstatus:") == 1

@@ -41,6 +41,12 @@ harness-specific rules directory — does not belong in this repo even as a conv
 - `pytest` — `tests/unit/test_skill_layout.py` validates every skill's frontmatter and layout. It is
   the gate a new skill has to pass, so add the skill and run the suite rather than eyeballing the
   frontmatter.
+- **`tests/behaviour/` drives a real agent and is never part of the gate.** It costs money (about
+  $0.25 a run), needs a signed-in Claude Code on Linux, and is collected only when named:
+  `PLAN_CONVEYOR_BEHAVIOUR=swap-installed pytest tests/behaviour -m behaviour`. `swap-installed`
+  replaces the user-wide plan-conveyor with this checkout's for the run, because the user-wide copy
+  is the one an agent loads (above), so run it only in disposable WSL. Run it after a change to what
+  plan-conveyor's SKILL.md or a reference tells an agent to do; the module docstring has the knobs.
 
 ## Authoring a skill
 

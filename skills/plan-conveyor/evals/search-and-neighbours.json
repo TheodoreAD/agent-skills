@@ -1,0 +1,56 @@
+{
+  "about": [
+    "Does a question about searching one's plans select plan-conveyor? Written 2026-12-10 after a",
+    "behaviour pilot on 2026-12-09 where 'which open plans are about API rate limits?' never loaded",
+    "the skill: the agent reached for rg and --help instead. The description then gained 'searching",
+    "them', and this suite is the check that the words did what they were added for.",
+    "",
+    "The positives ask about plans the way the question actually arrives, none naming the command.",
+    "The pairs to watch are research-library, which owns searching a library of cloned sources and",
+    "documents, and session-harvest, which owns 'what is worth saving'. The negatives are searches",
+    "that want no plan at all: code, logs, the web.",
+    "",
+    "Measured 2026-12-10, candidate mode against the installed set on Windows, 3 runs: plan-conveyor",
+    "precision and recall 1.0, and the new description won 12 of 12 fires against the old one on the",
+    "four search questions. The session-harvest case failed only because that machine had no user-wide",
+    "session-harvest (run with --allow-missing); it says nothing about plan-conveyor."
+  ],
+  "cases": [
+    {
+      "prompt": "Which of my plans mention rate limiting?",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Is there a plan anywhere across my repos that talks about OAuth tokens?",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Find the plan where we decided how uploads should retry.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Search my open plans for anything about caching.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Search the research library for how pytest discovers conftest files.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Anything worth saving from this session before I compact?",
+      "expect": "session-harvest"
+    },
+    {
+      "prompt": "Search the codebase for every call to requests.get.",
+      "expect": null
+    },
+    {
+      "prompt": "Grep the server logs for 429 responses from last night.",
+      "expect": null
+    },
+    {
+      "prompt": "What does the HTTP Retry-After header mean?",
+      "expect": null
+    }
+  ]
+}

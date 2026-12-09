@@ -3153,6 +3153,11 @@ class PlanFile:
     source_plan: str = ""
     # What `decode_plan` found the file in; anything but `utf-8` is for `fix` to convert.
     encoding: str = PLAN_ENCODING
+    # The plan's own `# ` heading, so a listing can say what a plan is about without a Read: before
+    # 2026-12-09 every "what is this one?" cost a second command per plan.
+    title: str = ""
+    # The whole text, kept for `search`, which would otherwise read every file a second time.
+    text: str = field(default="", repr=False, compare=False)
 
     @property
     def group(self) -> str:
@@ -3407,6 +3412,8 @@ def read_plan(path: Path, where: str) -> PlanFile:
     fields = parse_frontmatter(text)
     return PlanFile(
         encoding=encoding,
+        title=heading_of(text),
+        text=text,
         path=path,
         where=where,
         status=fields.get("status", "(no status)"),
@@ -3419,6 +3426,16 @@ def read_plan(path: Path, where: str) -> PlanFile:
         # same to every caller, which is what they mean: no named owner to go and check.
         source_plan="" if fields.get("source_plan", "").lstrip().startswith("#") else fields.get("source_plan", ""),
     )
+
+
+def heading_of(text: str) -> str:
+    """The first `# ` heading after the frontmatter, as written; empty when the plan has none."""
+    lines = text.splitlines()
+    end = _frontmatter_end(lines)
+    for line in lines[(end + 1) if end is not None else 0 :]:
+        if line.startswith("# "):
+            return line[2:].strip()
+    return ""
 
 
 def plans_in(directory: Path, where: str) -> list[PlanFile]:
@@ -3531,12 +3548,16 @@ def locate(cfg: Config, routing: Routing, name: str) -> PlanFile:
                 return read_plan(resolved, where)
         return read_plan(resolved, "outside")
 
-    matches = [
-        plan
-        for where, directory in visible_dirs(cfg, routing)
-        for plan in plans_in(directory, where)
-        if plan.path.name == Path(name).name
-    ]
+    visible = [plan for where, directory in visible_dirs(cfg, routing) for plan in plans_in(directory, where)]
+    matches = [plan for plan in visible if plan.path.name == Path(name).name]
+    if not matches and len(name) >= MIN_PARTIAL_NAME:
+        # A unique part of the filename is enough, as zk, nb and adr-tools accept: an agent that
+        # knows a plan by its topic should not have to list the directory first to spell its date.
+        needle = name.lower().removesuffix(".md")
+        matches = [plan for plan in visible if needle in plan.path.name.lower()]
+        if len(matches) > 1:
+            names = "\n  ".join(sorted(plan.path.name for plan in matches))
+            raise PlanError(f"{name!r} matches {len(matches)} plans — name one:\n  {names}")
     if not matches:
         searched = ", ".join(str(d.path) for d in visible_dirs(cfg, routing)) or "(no readable directory)"
         raise PlanError(f"no plan named {name!r} in {searched}")
@@ -3544,6 +3565,10 @@ def locate(cfg: Config, routing: Routing, name: str) -> PlanFile:
         joined = ", ".join(str(m.path) for m in matches)
         raise PlanError(f"{name!r} is ambiguous — pass a full path. Matches: {joined}")
     return matches[0]
+
+
+# Below this a fragment matches too much to be a name, and a typo should fail rather than resolve.
+MIN_PARTIAL_NAME = 4
 
 
 class TagHit(NamedTuple):
@@ -5193,11 +5218,71 @@ def _select(entries: list[ScopedPlan], args: argparse.Namespace) -> list[ScopedP
         entries = [pair for pair in entries if pair.plan.group not in TERMINAL_STATUSES]
     if args.tag:
         entries = [pair for pair in entries if pair.plan.tags.get(args.tag)]
+    if getattr(args, "search", None):
+        entries = [pair for pair in entries if search_lines(pair.plan, args.search) is not None]
     if args.stale is not None:
         entries = [pair for pair in entries if _is_stale(pair.plan, args.stale)]
     if args.since is not None:
         entries = [pair for pair in entries if _moved_since(pair.plan, args.since)]
     return entries
+
+
+def search_lines(plan: PlanFile, query: str) -> list[tuple[int, str]] | None:
+    """The plan's lines matching any word of `query`, or None unless every word is in the plan.
+
+    Plain, case-insensitive AND over the whole text, title and filename included. Measured
+    2026-12-09: reading every plan on a synthetic machine of 2,100 took about 0.7 s, so an index
+    would buy nothing yet; zk's SQLite cache is the shape to reach for if that changes.
+    """
+    words = [word.lower() for word in query.split() if word]
+    haystack = f"{plan.path.name}\n{plan.text}".lower()
+    if not words or not all(word in haystack for word in words):
+        return None
+    return [
+        (number, line.strip())
+        for number, line in enumerate(plan.text.splitlines(), start=1)
+        if any(word in line.lower() for word in words)
+    ]
+
+
+def cmd_search(args: argparse.Namespace, ws: Workspace) -> int:
+    """Which live plans mention every one of these words, and the lines where they do.
+
+    Before this, "which plans mention X" had no command at all and was answered with Grep, which
+    misses the store and `_unscoped` and reads retired history no better (2026-12-09).
+    """
+    cfg = ws.config
+    routing = ws.routing
+    scope = args.scope if args.scope != "auto" else auto_scope(cfg, routing)
+    if scope == "repo":
+        ws.require_routable()
+        entries = repo_scope_plans(cfg, routing)
+    else:
+        entries = ws.family_plans
+    if not args.all:
+        entries = [pair for pair in entries if pair.plan.group not in TERMINAL_STATUSES]
+    query = " ".join(args.words)
+    hits = [(pair, lines) for pair in entries if (lines := search_lines(pair.plan, query)) is not None]
+    hits.sort(key=lambda hit: (-len(hit[1]), hit[0].repo, hit[0].plan.path.name))
+    if args.json:
+        payload = [
+            _plan_payload(pair) | {"lines": [{"line": number, "text": text} for number, text in lines]}
+            for pair, lines in hits
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    for (rel, plan), lines in hits[: args.limit or None]:
+        print(f"{rel}  {plan.path.name}  [{plan.status}]")
+        if plan.title:
+            print(f"  {_clip(plan.title, TITLE_WIDTH)}")
+        for number, text in lines[: args.lines]:
+            print(f"    {number}: {_clip(text, TITLE_WIDTH)}")
+        if len(lines) > args.lines:
+            print(f"    … {len(lines) - args.lines} more matching line(s)")
+    shown = len(hits) if not args.limit else min(len(hits), args.limit)
+    print(f"\n{len(hits)} plan(s) match {query!r} at {scope} scope{'' if args.all else ', open plans only'}", end="")
+    print(f"; showing {shown} — --limit 0 for all" if shown < len(hits) else "")
+    return 0
 
 
 def _is_stale(plan: PlanFile, days: int) -> bool:
@@ -5242,6 +5327,7 @@ def _plan_payload(entry: ScopedPlan) -> dict[str, object]:
     return {
         "repo": rel,
         "path": str(plan.path),
+        "title": plan.title,
         "where": plan.where,
         "status": plan.status,
         "updated": plan.updated,
@@ -5288,17 +5374,32 @@ def _print_rows(entries: list[ScopedPlan], *, show_repo: bool, limit: int, stale
             if stale is not None:
                 stamp += f" ({age}d)" if age is not None else " (no stamp)"
             print(f"{line}  {stamp}{'  ' + tags if tags else ''}")
+            if plan.title:
+                # On its own indented line: appended to a row it pushed the tags off the screen, and
+                # the title is what the row is for when the slug alone does not say.
+                print(f"{' ' * len(prefix)}  {_clip(plan.title, TITLE_WIDTH)}")
     return elided
+
+
+TITLE_WIDTH = 96
+
+
+def _clip(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def _print_footer(cfg: Config, entries: list[ScopedPlan], elided: int) -> None:
     totals = Counter(name for entry in entries for name in entry.plan.tags.elements())
-    open_tags = "  ".join(f"{totals[name]} {name}" for name in TAG_NAMES if totals[name])
+    # DECISION records an answer rather than something left to do, so counting it as "open" made
+    # the footer read 156 open items more than there were (2026-12-09).
+    open_tags = "  ".join(f"{totals[name]} {name}" for name in TAG_NAMES if totals[name] and name != "DECISION")
     print(f"\n{len(entries)} plan(s) across {len({entry.repo for entry in entries})} location(s)")
     if elided:
         print(f"{elided} idea(s) not shown — --limit 0 for all of them")
     if open_tags:
         print(f"open tags: {open_tags}")
+    if totals["DECISION"]:
+        print(f"recorded decisions: {totals['DECISION']}")
 
     public = set(cfg.public_root_names())
     if any(entry.repo.split("/")[0] not in public and entry.repo != UNSCOPED_DIR for entry in entries):
@@ -5383,24 +5484,38 @@ def _print_status_drift(entries: list[ScopedPlan]) -> None:
 
 
 def cmd_tags(args: argparse.Namespace, ws: Workspace) -> int:
+    """Every anchored tag across the plans `list` reads at the same scope, or in one plan.
+
+    Read the same set as `list`: it used to read only `plans/` and the store, so on one repo `tags`
+    counted 24 DEFERRED where `list` counted 29, the difference being `_unscoped` (2026-12-09). And
+    machine-wide, which it could not do at all: "what do the DEFERRED items across all repos say"
+    took a `tags` call per repo.
+    """
     cfg = ws.config
-    routing = ws.require_routable()
-    targets = [locate(cfg, routing, args.file)] if args.file else plan_files(routing)
+    if args.file:
+        routing = ws.require_routable()
+        entries = [ScopedPlan(routing.rel or "", locate(cfg, routing, args.file))]
+    elif args.scope == "family":
+        entries = ws.family_plans
+    else:
+        entries = repo_scope_plans(cfg, ws.require_routable())
+    if args.status:
+        entries = [pair for pair in entries if pair.plan.status.startswith(args.status)]
     wanted = [args.tag] if args.tag else list(TAG_NAMES)
 
     found = [
-        {"path": str(plan.path), "tag": tag, "line": hit.line, "text": hit.text}
-        for plan in targets
-        for tag in wanted
-        for hit in open_tags(plan.path, tag)
+        {"repo": rel, "path": str(plan.path), "tag": tag, "line": number, "text": line.strip()}
+        for rel, plan in entries
+        for number, tag, line in tag_lines(plan.text or plan_text(plan.path, strict=False))
+        if tag in wanted
     ]
     if args.json:
         print(json.dumps(found, indent=2))
         return 0
 
     for hit in found:
-        print(f"{hit['path']}:{hit['line']}: {hit['text']}")
-    print(f"\n{len(found)} tag(s) across {len(targets)} file(s): {', '.join(wanted)}")
+        print(f"{display_path(Path(str(hit['path'])))}:{hit['line']}: {hit['text']}")
+    print(f"\n{len(found)} tag(s) across {len(entries)} file(s): {', '.join(wanted)}")
     return 0
 
 
@@ -9111,7 +9226,35 @@ def cmd_migrate(args: argparse.Namespace, ws: Workspace) -> int:
 
 def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
     routing = ws.require_routable()
-    name = Path(args.file).name
+    # Resolved like every other plan argument, so a unique part of the name works; a plan already
+    # retired resolves to nothing, and its literal name is still what citations spell.
+    try:
+        name = locate(ws.config, routing, args.file).path.name
+    except PlanError:
+        name = Path(args.file).name
+    found = _refs_here(routing, name)
+    found.extend(_refs_elsewhere(ws, routing, name))
+
+    unpushed = unpushed_summary(routing.repo_root) if routing.repo_root else None
+    held = attachments_held(ws.config, routing, name)
+    if args.json:
+        payload: dict[str, object] = {"file": name, "references": found, "unpushed": unpushed}
+        payload["attachments"] = {where: [str(path) for path in paths] for where, paths in held.items()}
+        print(json.dumps(payload, indent=2))
+        return 0
+    for hit in found:
+        print(f"{hit['where']:<6} {hit['path']}:{hit['line']}:{hit['text']}")
+    print(f"\n{len(found)} reference(s) to {name}")
+    _print_attachments_held(held)
+    if unpushed:
+        print(f"\nWARNING: {unpushed}")
+        print("         Retirement deletes this plan. If the work it explains is not published,")
+        print("         the change is not in the product and the reason for it is gone.")
+    return 0
+
+
+def _refs_here(routing: Routing, name: str) -> list[dict[str, object]]:
+    """Citations of `name` in this repo's tree and in its own store folder."""
     found: list[dict[str, object]] = []
     if routing.repo_root:
         # `git grep` rather than a walk: it skips .venv and build output for free. `--untracked`
@@ -9131,25 +9274,7 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
             for number, line in enumerate(plan_text(path, strict=False).splitlines(), start=1):
                 if name in line:
                     found.append({"where": "store", "path": str(path), "line": number, "text": line.strip()})
-
-    found.extend(_refs_elsewhere(ws, routing, name))
-
-    unpushed = unpushed_summary(routing.repo_root) if routing.repo_root else None
-    held = attachments_held(ws.config, routing, name)
-    if args.json:
-        payload: dict[str, object] = {"file": name, "references": found, "unpushed": unpushed}
-        payload["attachments"] = {where: [str(path) for path in paths] for where, paths in held.items()}
-        print(json.dumps(payload, indent=2))
-        return 0
-    for hit in found:
-        print(f"{hit['where']:<6} {hit['path']}:{hit['line']}:{hit['text']}")
-    print(f"\n{len(found)} reference(s) to {name}")
-    _print_attachments_held(held)
-    if unpushed:
-        print(f"\nWARNING: {unpushed}")
-        print("         Retirement deletes this plan. If the work it explains is not published,")
-        print("         the change is not in the product and the reason for it is gone.")
-    return 0
+    return found
 
 
 def _inside(directory: Path, path: Path) -> bool:
@@ -11381,7 +11506,8 @@ def build_parser() -> argparse.ArgumentParser:
     listing = add("list", "what is open — this repo by default, every repo with --scope family")
     listing.add_argument("--scope", choices=SCOPES, default="auto", help="breadth (default: auto)")
     listing.add_argument("--status", help="only plans whose status starts with this")
-    listing.add_argument("--tag", choices=TAG_NAMES, help="only plans carrying this open tag")
+    listing.add_argument("--tag", type=str.upper, choices=TAG_NAMES, help="only plans carrying this open tag")
+    listing.add_argument("--search", metavar="WORDS", help="only plans containing every one of these words")
     listing.add_argument("--stale", type=int, metavar="DAYS", help="only plans not updated in this many days")
     listing.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD", help="only plans updated on or after this")
     listing.add_argument("--limit", type=int, help="cap the idea tier (0 = no cap; default: config)")
@@ -11389,9 +11515,20 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--json", action="store_true")
     listing.set_defaults(func=cmd_list)
 
+    search = add("search", "which open plans mention every one of these words, and where")
+    search.add_argument("words", nargs="+", help="words, all of which must appear (case-insensitive)")
+    search.add_argument("--scope", choices=("auto", "repo", "family"), default="auto", help="breadth (default: auto)")
+    search.add_argument("--all", action="store_true", help="include landed, abandoned and superseded")
+    search.add_argument("--limit", type=int, default=20, help="plans to show (0 = all; default: 20)")
+    search.add_argument("--lines", type=int, default=3, help="matching lines per plan (default: 3)")
+    search.add_argument("--json", action="store_true")
+    search.set_defaults(func=cmd_search)
+
     tags = add("tags", "anchored search for the five plan-conveyor tags")
-    tags.add_argument("--tag", choices=TAG_NAMES, help="one tag (default: all five)")
+    tags.add_argument("--tag", type=str.upper, choices=TAG_NAMES, help="one tag (default: all five)")
     tags.add_argument("--file", help="one plan, by path or bare filename (default: all)")
+    tags.add_argument("--scope", choices=("repo", "family"), default="repo", help="this repo, or every repo")
+    tags.add_argument("--status", help="only plans whose status starts with this")
     tags.add_argument("--json", action="store_true")
     tags.set_defaults(func=cmd_tags)
 

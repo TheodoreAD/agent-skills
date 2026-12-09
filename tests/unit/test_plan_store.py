@@ -3344,6 +3344,74 @@ def test_doctor_counts_plans_below_the_standard(ws, capsys, monkeypatch):
     assert "plan(s) below the plan standard" in capsys.readouterr().out
 
 
+def _three_plans(ws: Workspace) -> None:
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    (ws.personal / "plans").mkdir()
+    for name, status, title, body in (
+        ("2026-01-01-sync-conflicts.md", "idea", "Settling a sync conflict", "[DEFERRED: merge drivers]"),
+        ("2026-01-02-scan-merges.md", "in-progress", "The scan misses merges", "[DECISION: use --cc]"),
+        ("2026-01-03-done-thing.md", "landed", "A landed one about merges", ""),
+    ):
+        text = f"---\nstatus: {status}\nupdated: 2026-01-04\n---\n\n# {title}\n\n{body}\n"
+        (ws.personal / "plans" / name).write_text(text, encoding="utf-8")
+
+
+def test_list_rows_and_json_carry_each_plans_title(ws, capsys, monkeypatch):
+    """Every "what is this plan about?" cost a Read before titles were listed (2026-12-09)."""
+    _three_plans(ws)
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+    assert plans.main(["list", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    assert "The scan misses merges" in out
+    assert "recorded decisions: 1" in out
+    assert "open tags: 1 DEFERRED" in out, "DECISION records an answer and is not counted open"
+    assert plans.main(["list", "--json", "--path", str(ws.personal)]) == 0
+    titles = {row["title"] for row in json.loads(capsys.readouterr().out)}
+    assert titles == {"Settling a sync conflict", "The scan misses merges"}
+
+
+def test_search_finds_open_plans_containing_every_word(ws, capsys, monkeypatch):
+    _three_plans(ws)
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+    assert plans.main(["search", "MERGES", "scan", "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    assert "2026-01-02-scan-merges.md" in out
+    assert "done-thing" not in out, "landed plans need --all"
+    assert "1 plan(s) match" in out
+    assert plans.main(["search", "merges", "--all", "--json", "--path", str(ws.personal)]) == 0
+    found = {Path(row["path"]).name for row in json.loads(capsys.readouterr().out)}
+    assert found == {"2026-01-02-scan-merges.md", "2026-01-03-done-thing.md"}
+    assert plans.main(["list", "--search", "conflict", "--json", "--path", str(ws.personal)]) == 0
+    assert [Path(row["path"]).name for row in json.loads(capsys.readouterr().out)] == ["2026-01-01-sync-conflicts.md"]
+
+
+def test_a_plan_is_named_by_a_unique_part_of_its_filename(ws, capsys, monkeypatch):
+    _three_plans(ws)
+    monkeypatch.chdir(ws.personal)
+    assert plans.main(["set-status", "scan-merges", "planned", "--path", str(ws.personal)]) == 0
+    assert plans.main(["set-status", "2026-01", "planned", "--path", str(ws.personal)]) != 0
+    assert "matches 3 plans" in capsys.readouterr().err
+    assert plans.main(["set-status", "sca", "planned", "--path", str(ws.personal)]) != 0, "too short to be a name"
+
+
+def test_tags_reads_what_list_reads_takes_any_case_and_spans_the_family(ws, capsys, monkeypatch):
+    _three_plans(ws)
+    unscoped = ws.store / "_unscoped"
+    unscoped.mkdir(parents=True)
+    (unscoped / "2026-01-05-loose.md").write_text("---\nstatus: idea\n---\n\n[DEFERRED: later]\n", encoding="utf-8")
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+    assert plans.main(["tags", "--tag", "deferred", "--json", "--path", str(ws.personal)]) == 0
+    repo_hits = json.loads(capsys.readouterr().out)
+    assert plans.main(["list", "--tag", "deferred", "--json", "--path", str(ws.personal)]) == 0
+    listed = {row["path"] for row in json.loads(capsys.readouterr().out)}
+    assert {hit["path"] for hit in repo_hits} == listed
+    assert plans.main(["tags", "--scope", "family", "--status", "in-progress", "--path", str(ws.personal)]) == 0
+    assert "use --cc" in capsys.readouterr().out
+
+
 def test_refs_finds_a_citation_in_another_repo_and_never_in_a_clients(ws, capsys, monkeypatch):
     """`refs` reported 0 for a plan cited three times from another repo's folder (2026-12-09), and
     retirement deletes on that answer. A client's plans stay out of every other session's view."""

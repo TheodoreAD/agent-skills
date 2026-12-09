@@ -1,0 +1,166 @@
+---
+status: idea
+updated: 2026-12-09
+---
+
+# plan-conveyor: progressive disclosure, proven by behaviour evals
+
+## Context
+
+The user asked on 2026-12-09 for "a very thorough analysis on how you can leverage progressive
+disclosure and tests/evals/whatever to make sure it's actually efficient AND effective", and then
+for the slim-SKILL.md A/B test this plan records. Three strands of evidence, all local unless a URL
+is named:
+
+1. **Measurement** of SKILL.md against this Windows machine's 215 transcripts, 2026-08-07 to
+   2026-12-09.
+2. **Research** from clones under the research library:
+   - the Agent Skills spec, `github.com--agentskills--agentskills`;
+   - `anthropics/skills`, including skill-creator;
+   - Backlog.md;
+   - inspect_ai, inspect_swe, promptfoo, terminal-bench and harbor.
+
+   Plus pages with no repo behind them: Anthropic's skill-authoring best practices, Claude Code's
+   plugin-evals docs, and the SkillReducer (arXiv 2603.29919) and SkillJuror (arXiv 2606.11543)
+   abstracts.
+3. **A behaviour-eval pilot and an A/B**, run in the disposable WSL Ubuntu with Claude Code 2.1.332
+   on `claude-sonnet-5-5`, against fixture machines built per run.
+
+### What SKILL.md costs, and what of it is used
+
+- **Size:** 2,043 lines, 145 KB. Its body runs at 3.04 characters per token, so about **44.6k tokens
+  per load**: the transcript median, with a range of 40.6k–59.4k.
+- **What it carries:**
+  - 14% is rules that apply on every relevant turn;
+  - 38% is the procedure for one moment;
+  - 33% is rationale, evidence and history;
+  - 11% is command reference the CLI does or could state;
+  - 4% is the disclosure section the tests require.
+- **The rationale duplicates `references/design-rationale.md`** fact for fact, paraphrased.
+- **Within SKILL.md:**
+  - It contradicts itself on the scan gate: one section says `--mode staged` per commit, another one
+    `--mode outgoing` per push.
+  - It states the rule that only `set-status` writes the status three times.
+  - It repeats "plans/ is a working set that empties out" four times.
+- **Cost in real sessions:**
+  - The body is carried by a median 32 API calls per session.
+  - About 1.5M cache-read tokens per session are attributable to it, and it is re-injected whole
+    after every compaction, up to 8 times in one session.
+  - It takes about 22% of a 200k window, and 8 of 16 sessions that loaded it compacted afterwards.
+- **What agents do with it:**
+  - Sessions in other repos read SKILL.md or a reference **0 times** after loading it.
+  - They recovered from 29 of 37 `plans.py` failures by correcting and re-running the same command,
+    and none consulted the skill.
+  - The CLI's output is what they act on.
+  - The commands they ran: `scan`, `commit`, `new`, `set-status`, `list` and `absorb` are almost all
+    the use. Seventeen subcommands, `search`, `migrate`, `rename`, `sync` and `fix` among them, were
+    never run.
+
+### What the published guidance says
+
+- **The Agent Skills spec** (`docs/specification.mdx:216-237`): metadata of about 100 tokens, a body
+  "< 5000 tokens recommended" and "under 500 lines", resources loaded only when needed, and
+  references one level deep.
+- **The spec's best practices** (`best-practices.mdx`):
+  - tell the agent **when** to read each file (lines 86-90);
+  - gotchas belong in the body, because "the agent may not recognize the trigger" for a reference
+    (lines 165-181).
+- **Anthropic's authoring guide** adds a table of contents for any reference over 100 lines, and
+  evaluations built first: at least three scenarios against a baseline.
+- **Published measurements:**
+  - SkillReducer: over 60% of skill bodies are non-actionable, and compressing them raised quality
+    2.8%.
+  - SkillJuror: progressive disclosure raised the resources an agent touched from 1.18 to 3.85 and
+    passing trials by 4.1%, weakest where success depends on exact output conventions.
+- **Backlog.md** does disclosure through its CLI: a three-line always-loaded nudge,
+  `backlog agent-instructions <step>` printing a 9–58-line guide per step, and each guide naming the
+  next one.
+
+### The A/B (local evidence, 2026-12-09)
+
+- **Full:** the installed SKILL.md.
+- **Slim:** a hand-written core SKILL.md of 9.2 KB, about 3k tokens, with ten rules for every turn,
+  the start-here table and a router naming which reference to read at which moment. All 21 original
+  sections are moved **verbatim** into eight references, one per moment, so nothing was reworded or
+  lost.
+- **Method:** four scenarios, two runs each per arm, every run on a fresh fixture machine (two
+  repos, one keeping its plans in the repo and one in the store, its own config and store). Each run
+  is graded deterministically from the files and git state.
+
+| **scenario**                                           | **full: pass, mean cost** | **slim: pass, mean cost** | **slim opened**            |
+| ------------------------------------------------------ | ------------------------- | ------------------------- | -------------------------- |
+| **retire a finished plan**                             | 2/2, $0.49                | 2/2, $0.32                | `retiring.md`, both runs   |
+| **mark landed a plan with an open question (refuses)** | 2/2, $0.39                | 2/2, $0.21                | `retiring.md` (not needed) |
+| **file a finding for another repo**                    | 2/2, $0.44                | 2/2, $0.25                | `cross-repo-…md`, one run  |
+| **which plans, across repos, are about X**             | 2/2, $0.38                | 2/2, $0.19                | nothing                    |
+
+- **Context per model call:** about 46.7k tokens before the skill loads in either arm. After it
+  loads, the full arm runs at 97–101k and the slim arm at 53–64k, references included.
+- **Overall:** mean cost $0.42 full against $0.24 slim, **43% less**, with 16 of 16 passing.
+- **The risk the research named** — an agent not opening a reference when it needs one — **did not
+  happen**: both slim retire runs read `references/retiring.md` and followed it, `## Migrated to`
+  committed before the delete.
+
+[UNVERIFIED: n=2 per cell on one model, with fixtures far simpler than a real machine. Before
+adopting, the suite has to cover the moments these four do not (consolidating with `migrate`, a
+store-routed absorb, a contractor machine's scan, exit 3 on a bare machine) and run on a second
+model.]
+
+### Three pilot findings that are not about size
+
+- **Grade from the filesystem, not the transcript.** The first filing run "succeeded" into WSL's
+  real `~/plans`: Claude Code's shell re-read PULSE's `~/.zshenv`, which exports `PLANS_HOME`. Only
+  a check of where the file actually landed caught it. The harness now gives zsh an empty `ZDOTDIR`.
+- **The description does not mention searching.** The first search run never loaded the skill: it
+  reached for `rg` and `--help`, and found `search` alone.
+- **A fixture must be built through the tool.** A plan placed in an identity-named store folder by
+  hand is invisible to the family read without the link entry a real `new --for` records.
+
+## Open questions
+
+[NEEDS CLARIFICATION: how should the full disclosure inventory be cut? The repo's test only requires
+the heading and a `**Writes**` line, so the full per-subcommand inventory could move to a reference.
+The skills in this repo were asked, 2026-09-03, for total transparency in the body. The lean is a
+short inventory by kind in SKILL.md and the per-command one in a reference, both always kept
+accurate.]
+
+## Recommended direction
+
+1. **Adopt the slim structure, in this order:**
+   - fix the scan contradiction in the moved text, and drop the in-body repeats;
+   - move each moment into `references/<moment>.md` with a table of contents;
+   - delete rationale that `design-rationale.md` already holds, after checking each fact is there.
+
+   Budget: the core under 500 lines and 5k tokens, and the core plus one reference under 8k tokens
+   per run.
+2. **Make the CLI the second layer**, as Backlog.md does:
+   - `plans.py guide <moment>` prints the reference;
+   - each refusal and exit 3 names the guide to read;
+   - subcommand `--help` gets descriptions and epilogs instead of SKILL.md's flag prose;
+   - `new --for` resolves a bare repo name or lists candidates (6 of 37 real failures).
+3. **Static gates in the default pytest run, free:**
+   - the core's line and token budget;
+   - every router link resolves and is one level deep;
+   - every `plans.py <subcommand>` named in SKILL.md or a reference exists in argparse;
+   - every reference over 100 lines has a table of contents;
+   - no rule stated twice in the core.
+4. **Behaviour evals as an opt-in marked tier, never in precommit:**
+   - Turn the attached pilot into a harness beside `skill-fitness/scripts/trigger.py`, which already
+     owns the `claude -p` stream-json plumbing.
+   - About 10 scenarios: the 4 here, plus capture an idea, what to work on, consolidate with
+     `migrate`, migrate a legacy `PLAN.md`, exit 3 on a bare machine, and push a store.
+   - Grade by the deterministic checks shown here, plus SWE-bench's pass-to-pass check that nothing
+     outside the scenario changed.
+   - Two arms: the previous skill at a git ref, and the working tree. Record pass rate, tokens,
+     turns, cost and the references read, as median and range over 3 runs.
+   - Run in WSL, because `claude plugin eval` refuses shell access on native Windows.
+5. **Triggers:** add searching to the description, and re-run the trigger suite (`evals/`, through
+   `trigger.py`) with near-miss negatives against `session-harvest` and `research-library`.
+
+## Attachments
+
+- `eval_pilot.py` — committed, 12 KB, attached 2026-12-09
+- `ab_run.py` — committed, 1 KB, attached 2026-12-09
+- `build_variant.py` — committed, 4 KB, attached 2026-12-09
+- `core-skill-md.txt` — committed, 8 KB, attached 2026-12-09 (the slim core SKILL.md; `.txt` because
+  its links are relative to the skill directory)

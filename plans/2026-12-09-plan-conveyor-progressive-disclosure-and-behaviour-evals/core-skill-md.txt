@@ -1,0 +1,95 @@
+# Structured, stateful plan files
+
+Convention for `plans/YYYY-MM-DD-topic.md`: one file per idea or design, a YAML frontmatter `status`
+so its lifecycle is visible without opening it, and `plans/` kept a working set that empties out,
+not an archive. `scripts/plans.py` (stdlib Python) does every mechanical step. Run it rather than
+working an answer out by reading files. Write the path in full on every call:
+
+```shell
+python3 ~/.agents/skills/plan-conveyor/scripts/plans.py <command>
+```
+
+**This file holds the rules for every turn. Each moment's procedure is a reference file, and you
+open it when you reach that moment, not before.** The CLI also prints the next command in its output
+and errors; follow what it prints.
+
+| the moment                                                       | read first                                                                             |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| setting a machine up, routing a repo, `doctor`, after an upgrade | [`references/setup-and-machine.md`](references/setup-and-machine.md)                   |
+| scanning for private names, pushing or syncing a store           | [`references/confidentiality-and-stores.md`](references/confidentiality-and-stores.md) |
+| something belongs to another repo; absorbing what was filed here | [`references/cross-repo-and-absorb.md`](references/cross-repo-and-absorb.md)           |
+| listing, creating, attaching evidence                            | [`references/working-with-plans.md`](references/working-with-plans.md)                 |
+| committing, renaming, what is uncommitted                        | [`references/committing.md`](references/committing.md)                                 |
+| tags, promoting to `planned`                                     | [`references/tags-and-status.md`](references/tags-and-status.md)                       |
+| retiring a landed or abandoned plan, getting one back            | [`references/retiring.md`](references/retiring.md)                                     |
+| consolidating a session into one plan, migrating a legacy doc    | [`references/consolidating.md`](references/consolidating.md)                           |
+
+## What this skill reads, runs and writes
+
+- **Reads**: the session repo's `plans/`, the plans stores (`$PLANS_HOME`, default `~/plans`, and
+  its siblings), its config (`$PLAN_CONVEYOR_CONFIG`, else `~/.config/plan-conveyor/config.toml`),
+  directory names under `projects_root`, git history of the repo and the stores, and on Claude Code
+  the session's transcript path.
+- **Runs**: `git`. It commits only through its own commands, in the repository the named paths are
+  in, and pushes only a plans store, only after scanning what the push publishes.
+- **Writes**: its config, plan files in the session repo's `plans/` and the stores, and nothing in
+  any other repo's working tree. The full inventory is in
+  [`references/setup-and-machine.md`](references/setup-and-machine.md).
+- **Network**: none unless the store's `sync` is `manual` or `auto`.
+
+## Start here
+
+| the question                               | the command                                                   |
+| ------------------------------------------ | ------------------------------------------------------------- |
+| **first call of a session, in any repo**   | `absorb` — silent unless something is owed                    |
+| what is open? what should I work on?       | `list` (`--scope family` for every repo)                      |
+| which plans mention X?                     | `search <words>` (`--scope family`)                           |
+| write a new plan                           | `new <topic>`                                                 |
+| something belongs to a repo you are not in | `new <topic> --for <repo>` — never edit that repo             |
+| change a plan's status                     | `set-status <file> <status>`                                  |
+| commit plans                               | `commit <file>... --body '<why>'`                             |
+| open questions, decisions, deferrals       | `tags` (`--tag`, `--scope family`)                            |
+| write a session up as one plan             | `migrate ledger`, then `migrate start` — see consolidating.md |
+| is this machine set up?                    | `doctor`                                                      |
+
+A plan argument is a path, a filename, or a unique part of one (`scan-merges`). Every listing
+command takes `--json`. `<command> --help` gives each one's flags.
+
+## The rules that hold on every turn
+
+1. **`status:` and `updated:` are written by `set-status`, never by hand.** It is the only thing
+   that runs the gate and knows today's date. A hand edit bypasses the gate and leaves no trace.
+   Statuses: `idea`, `planned`, `in-progress`, `blocked on <reason>`, `landed`, `abandoned`,
+   `superseded by <plan>`. `planned` is refused while a `[NEEDS CLARIFICATION:]` is open, `landed`
+   while that or an `[UNVERIFIED:]` is. When the gate refuses, tell the user what is open; never
+   pass `--force` on your own.
+2. **Where a plan goes is configuration, never a judgement.** `new` puts it in the right place. If
+   it, `where` or any command exits 3, a decision is needed: ask the user, record it with the
+   `config set` line it prints. When a store write stops with a message, follow the message.
+3. **Never write to another repo's working tree.** File it with `new <topic> --for <repo>`, which
+   lands in that repo's store folder, and commit it at once with `commit`. The next session there is
+   offered it by `absorb`. Never `cd` into another repo to work.
+4. **Run `absorb` first in a session.** If it offers plans filed for this repo, put them to the user
+   as one question before taking them.
+5. **Commit plans through `commit`**, which takes the named files alone through a private index, so
+   another session's staged work never rides along. It derives the subject; give the why with
+   `--body`. Run the repo's quality gate first. Rename with `rename`, never `git mv`.
+6. **Nothing private reaches a repo you publish.** No employer, client, internal project, work repo
+   or work email in any plan, file or commit message there. Before every push to a public repo run
+   `scan --mode outgoing` and push only on 0 hits. Push a store with `push`, never `git push`.
+7. **Anything turned up incidentally gets a plan** — a bug for later, a risk, an idea. Never leave
+   it as future-work prose in a README, AGENTS.md, a doc or a code comment.
+8. **Tag the claims that matter, one per line**, each opening its own line or list item:
+   `[NEEDS CLARIFICATION: …]`, `[DECISION: …]`, `[PITFALL: …]`, `[DEFERRED: …]`, `[UNVERIFIED: …]`.
+   Five is the whole vocabulary. A tag inside a code fence is an example, not an open item.
+9. **Retire a plan once its content has a permanent home**, through the procedure in retiring.md: it
+   checks references, writes `## Migrated to`, and deletes in its own commit. Never delete a plan
+   any other way.
+10. **Consolidating a session is `migrate`, never a summary.** A summary loses what a later session
+    needs; see consolidating.md.
+
+## A new plan
+
+`new <topic>` writes `YYYY-MM-DD-topic.md` with correct frontmatter and the body skeleton:
+`## Context`, `## Open questions` (each unresolved point an inline `[NEEDS CLARIFICATION: …]`),
+`## Recommended direction`. Promote in place, in the same file; never split one topic into two.

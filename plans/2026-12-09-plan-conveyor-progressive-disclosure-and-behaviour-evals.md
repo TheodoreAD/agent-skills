@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-09
+status: in-progress
+updated: 2026-12-10
 ---
 
 # plan-conveyor: progressive disclosure, proven by behaviour evals

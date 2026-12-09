@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-09
+status: in-progress
+updated: 2026-12-10
 ---
 
 # plan-conveyor improvements from a three-way review
@@ -269,15 +269,50 @@ reproduction turned into a test:
     `doctor` went from 1.47 s to 0.93 s on this machine, and `list` from 0.80 s to 0.46 s.
 - **Docs:** `afb3612`.
 
+## Done 2026-12-10
+
+After "do everything else you know that should be done":
+
+- **Tier 2:**
+  - item 8, the SKILL.md split, is the disclosure plan's work: a 10 KB core routing to nine
+    references, with "when no plan is needed" in rule 7 (`6c38753`);
+  - item 6's paging footer: the elided line prints the whole `list` command that shows the rows
+    (`8dbdfbe`);
+  - item 7's `--count` (`8dbdfbe`).
+- **Tier 4:**
+  - item 3, plan-to-plan `depends_on` and `list --ready` (`32be6c0`);
+  - item 4, `set-status --wait` (`c7b6865`).
+- **Tier 5:**
+  - item 1, `drift`. On this repo it found 8 real cases in 0.4 s, including this plan still at
+    `idea` after 8 commits (`120c3cf`);
+  - item 2, `resolve` (`dabb6b1`);
+  - item 3, `new --supersedes` (`1973f62`);
+  - item 4, the near-duplicate warning on `new` (`bac8361`).
+- **Elsewhere:**
+  - `new --for` takes a bare repo name (`cef14bb`);
+  - every subcommand's `--help` names its guide (`c511a12`);
+  - the tags reference documents all of the above (`7c6b5ca`).
+
+[DECISION: `list --json` stays a bare array (decided 2026-12-10)]
+
+session-harvest's `harvest.py` and a plan in power-user-linux-setup parse it that way, and
+`--count --json` now carries the totals the envelope was for.
+
+[DECISION: only the `idea` tier is capped (decided 2026-12-10)]
+
+The cap's docstring records why: a limit that can hide in-progress work makes the listing unsafe to
+trust. `--count` gives the size of a large store without the rows.
+
 **Still open:**
 
-- **Tier 2:** item 6's JSON envelope and paging footer, item 7's per-tier caps, and item 8's
-  SKILL.md split.
+- **Tier 2:** item 6's `--json` on `link`, `links`, `scan`, `install --explain` and `config`.
 - **Tier 3:** item 2, deriving ownership and bulk confirm, and item 4, creating stores only when
   needed.
-- **Tier 4:** items 3 and 4, plan-to-plan `depends_on` and `wait:`.
-- **Tier 5:** items 1–4 (drift from trailers, `resolve`, `--supersedes`, near-duplicates) and the
-  rest of item 5.
+- **Tier 4:** a `doctor` line for a `depends_on` plan name no plan answers to. `--ready` reads one
+  as retired, so a typo passes silently.
+- **Tier 5:** the rest of item 5 (memoising `clone_identity`, one read per plan in `doctor`, and a
+  lazy "waiting on this repo").
+- Trimming the references' rationale where `design-rationale.md` already holds it.
 
 ## Open questions
 

@@ -3320,7 +3320,9 @@ def cmd_update_pages(args: argparse.Namespace, runner: Runner, fetch: Any = None
             raise LibraryError(f"{entry} is not a page entry with a {PROVENANCE}")
     if args.stale is not None:
         chosen = [e for e in chosen if is_due(_fields(e), args.stale, today())]
-    fetch = fetch or polite_fetcher(batch=True, autonomous=True).get
+    # One entry named by a person is that person's request, as `page` is; a sweep is a crawl.
+    one = len(args.entry) == 1
+    fetch = fetch or polite_fetcher(batch=not one, autonomous=not one).get
     results = [refresh_page(root, entry, fetch, runner, dry_run=args.dry_run) for entry in chosen]
     payload = {"root": str(root), "updated": results}
     if not args.json:

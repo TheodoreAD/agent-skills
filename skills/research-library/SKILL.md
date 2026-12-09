@@ -194,7 +194,9 @@ the old text as `page-<date it was fetched>.txt` beside the new files. A wiki pa
 its revision. `check --stale <days>` lists pages due (past their own `refresh:`, else `<days>` since
 last looked at) and `update --pages --stale <days>` asks only those. **A Wayback snapshot, a page
 saved by hand with `--from-file`, a browser-rendered page, an `api` answer and a transcript are
-never refreshed from the live site**: `update` skips each and says why.
+never refreshed from the live site**: `update` skips each and says why. A sweep obeys robots.txt,
+and Wikipedia's disallows its own API (`/w/`) for automated clients (seen 2026-12-09), so a
+Wikipedia page fails a sweep; `update --pages <that one entry>` is a page you named, and refreshes.
 
 **`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
 tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never

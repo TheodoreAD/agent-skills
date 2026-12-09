@@ -1634,6 +1634,38 @@ def test_a_snoozed_plan_leaves_list_until_its_date_and_is_counted(ws, capsys, mo
     assert "wait:" not in plan.read_text(encoding="utf-8")
 
 
+def test_list_ready_leaves_out_plans_waiting_on_an_open_plan_or_blocked(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    folder = ws.personal / "plans"
+    folder.mkdir()
+
+    def plan(name: str, status: str, depends: str = "") -> None:
+        extra = f"depends_on: [{depends}]\n" if depends else ""
+        (folder / f"{name}.md").write_text(
+            f"---\nstatus: {status}\nupdated: 2026-12-01\n{extra}---\n\n# {name}\n", encoding="utf-8"
+        )
+
+    plan("2026-12-01-schema", "in-progress")
+    plan("2026-12-02-api", "planned", "2026-12-01-schema.md")
+    plan("2026-12-03-ui", "idea", "plans/2026-12-99-retired-long-ago, repo-tasks")
+    plan("2026-12-04-docs", "blocked on the release")
+    plan("2026-12-05-done-first", "landed")
+    plan("2026-12-06-after-done", "idea", "2026-12-05-done-first")
+    assert plans.main(["list", "--ready", "--json", "--path", str(ws.personal)]) == 0
+    names = sorted(Path(p["path"]).stem for p in json.loads(capsys.readouterr().out))
+    assert names == ["2026-12-01-schema", "2026-12-03-ui", "2026-12-06-after-done"]
+
+
+def test_a_plan_dependency_is_not_reported_as_a_repo():
+    plan = plans.PlanFile(
+        path=Path("x.md"), where="repo", status="idea", updated="", tags=plans.Counter(),
+        depends_on=("repo-tasks", "2026-12-01-schema.md", "plans/2026-12-02-api"),
+    )  # fmt: skip
+    assert plans.repo_dependencies(plan) == ("repo-tasks",)
+    assert plans.plan_dependencies(plan) == ("2026-12-01-schema", "2026-12-02-api")
+
+
 def test_a_wait_in_the_past_is_refused(ws, capsys):
     with pytest.raises(SystemExit):
         plans.main(["set-status", "x", "idea", "--wait", "2000-01-01", "--path", str(ws.personal)])

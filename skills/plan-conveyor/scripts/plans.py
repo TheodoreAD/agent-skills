@@ -3478,6 +3478,21 @@ def parse_depends_on(value: str) -> tuple[str, ...]:
     return tuple(part.strip().strip("\"'") for part in value.strip().strip("[]").split(",") if part.strip())
 
 
+# A `depends_on` entry naming a plan rather than a repo: a dated filename, with or without `.md` or a
+# directory in front. Anything else is a repo name, which is what the field held before 2026-12-10.
+PLAN_DEPENDENCY_RE = re.compile(r"(?:^|/)(\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*?)(?:\.md)?$")
+
+
+def plan_dependencies(plan: PlanFile) -> tuple[str, ...]:
+    """The plans this one waits on, as filename stems."""
+    return tuple(m.group(1) for name in plan.depends_on if (m := PLAN_DEPENDENCY_RE.search(name)))
+
+
+def repo_dependencies(plan: PlanFile) -> tuple[str, ...]:
+    """The sibling repos this one waits on."""
+    return tuple(name for name in plan.depends_on if not PLAN_DEPENDENCY_RE.search(name))
+
+
 def read_plan(path: Path, where: str) -> PlanFile:
     text, encoding = decode_plan(path.read_bytes())
     fields = parse_frontmatter(text)
@@ -5313,6 +5328,8 @@ def cmd_list(args: argparse.Namespace, ws: Workspace) -> int:
 
     all_entries = entries
     entries = _select(entries, args)
+    if args.ready:
+        entries = _ready(entries, ws)
     if args.json:
         print(json.dumps([_plan_payload(entry) for entry in entries], indent=2))
         return 0
@@ -5345,6 +5362,21 @@ def cmd_list(args: argparse.Namespace, ws: Workspace) -> int:
     _print_footer(cfg, entries, elided)
     _print_retirements_owed(all_entries, args)
     return 0
+
+
+def _ready(entries: list[ScopedPlan], ws: Workspace) -> list[ScopedPlan]:
+    """Open plans nothing open is blocking: not `blocked on …`, and every plan named in `depends_on`
+    already at a terminal status or retired.
+
+    A retired plan is deleted, so a name no plan answers to counts as done. That is the convention
+    working, not a guess, and `doctor` is where a mistyped name would surface. The family is read
+    only when some plan names another, because a dependency may live in a different repo.
+    """
+    entries = [pair for pair in entries if pair.plan.group not in ("blocked", *TERMINAL_STATUSES)]
+    if not any(plan_dependencies(pair.plan) for pair in entries):
+        return entries
+    still_open = {pair.plan.path.stem for pair in ws.family_plans if pair.plan.group not in TERMINAL_STATUSES}
+    return [pair for pair in entries if not still_open.intersection(plan_dependencies(pair.plan))]
 
 
 def _print_retirements_owed(entries: list[ScopedPlan], args: argparse.Namespace) -> None:
@@ -5578,7 +5610,7 @@ def _blocked_by(entries: list[ScopedPlan]) -> dict[str, list[str]]:
     """
     waiting: dict[str, list[str]] = {}
     for rel, plan in entries:
-        for name in plan.depends_on:
+        for name in repo_dependencies(plan):
             waiting.setdefault(name, []).append(f"{rel}/{plan.path.name}")
     return waiting
 
@@ -11974,6 +12006,11 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD", help="only plans updated on or after this")
     listing.add_argument("--limit", type=int, help="cap the idea tier (0 = no cap; default: config)")
     listing.add_argument("--all", action="store_true", help="include landed, abandoned and superseded")
+    listing.add_argument(
+        "--ready",
+        action="store_true",
+        help="only plans nothing open blocks: not `blocked on …`, and every plan in depends_on finished",
+    )
     listing.add_argument("--json", action="store_true")
     listing.set_defaults(func=cmd_list)
 

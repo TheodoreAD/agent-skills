@@ -56,7 +56,7 @@ to follow it.
 | the question                                         | the command                                                        |
 | ---------------------------------------------------- | ------------------------------------------------------------------ |
 | **first call of a session, in any repo**             | `absorb` — silent unless something is owed                         |
-| what is open? what should I work on?                 | `list` (`--scope family` for every repo)                           |
+| what is open? what should I work on?                 | `list` (`--scope family` for every repo, `--ready` for unblocked)  |
 | which plans mention X?                               | `search <words>` (`--scope family`)                                |
 | write a new plan                                     | `new <topic>`                                                      |
 | something belongs to a repo you are not in           | `new <topic> --for <repo>` — never edit that repo                  |

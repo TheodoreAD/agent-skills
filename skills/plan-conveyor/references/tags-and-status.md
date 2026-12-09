@@ -85,4 +85,7 @@ and counts it in its footer, `--all` shows it, and any terminal status clears th
 an idea that is deliberately not now, rather than leaving it to age in the listing.
 
 Optional `depends_on: [<repo-name>, ...]` frontmatter names sibling repos this plan can't fully land
-without. Omit it for the ordinary single-repo case.
+without. Omit it for the ordinary single-repo case. An entry that is a plan's dated filename
+(`2026-12-01-schema.md`, in any repo) names a plan this one waits on instead, and `list --ready`
+leaves the plan out until that one is finished or retired. `--ready` also leaves out every
+`blocked on …` plan, so it answers "what can be started now".

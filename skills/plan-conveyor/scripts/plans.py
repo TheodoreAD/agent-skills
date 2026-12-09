@@ -3176,6 +3176,7 @@ def today() -> str:
 # and `fix` converts a plan that arrived otherwise. Readers still accept a BOM, UTF-16 and cp1252,
 # because the failure they replace was a crash: one cp1252 plan in a sibling repo raised
 # UnicodeDecodeError out of `list` and `doctor` in every repo on the machine (reproduced 2026-12-09).
+# Attachments are not plans and are read as they come; see `scannable_text`.
 
 
 def decode_plan(raw: bytes) -> tuple[str, str]:
@@ -3905,7 +3906,7 @@ class ScanPlan(NamedTuple):
     unread: list[UnreadPath]
 
 
-def git_for_scan(args: list[str], root: Path) -> str:
+def git_for_scan(args: list[str], root: Path, *, patch: bool = True) -> str:
     """What a scan reads from git — refusing, never answering `""`, when git could not be read.
 
     [PITFALL: **a scan that could not read reported `0 hit(s)`.** `git()` returns None on any
@@ -3914,13 +3915,35 @@ def git_for_scan(args: list[str], root: Path) -> str:
     decode failure did exactly that in a repo whose caller chained scan and commit with `;`, and the
     commit went in unscanned. Only an empty *success* is an empty diff.]
     """
-    text = git(args, root, timeout=PUSH_TIMEOUT)
+    text = git(["-c", "core.quotePath=false", *args], root, timeout=PUSH_TIMEOUT)
     if text is None:
         raise PlanError(
             f"scan could not read `git {' '.join(args)}` in {root} — git failed or timed out, so nothing "
             "was scanned. Treat this as a refusal, not as a clean result."
         )
-    return text
+    # `--text` hands a UTF-16 file to the patch as bytes with a NUL after every ASCII character.
+    # Dropping the NULs makes that text matchable, and costs nothing for a real UTF-8 patch.
+    return text.replace("\x00", "") if patch else text
+
+
+# What every scan of a history reads: a patch for each commit, a merge's own resolution included,
+# and every file as text. Plain `git log -p` prints no diff for a merge, so a name that existed only
+# in a conflict resolution scanned as 0 hits, and git shows a UTF-16 file as "Binary files differ",
+# so its contents were never read (both reproduced 2026-12-09). `push` already passed `--cc`.
+SCAN_LOG = ("log", "-p", "--cc", "--text")
+
+
+def scannable_text(path: Path) -> str | None:
+    """A file's text for the scan, in whatever encoding it arrived in, or None for a binary file.
+
+    Attachments arrive as they come, so a UTF-16 transcript or a cp1252 note has to be read rather
+    than skipped: before 2026-12-09 any file that did not decode as UTF-8 was taken for binary and
+    scanned as 0 hits. A NUL byte in a file without a UTF-16 mark is what binary means here.
+    """
+    raw = path.read_bytes()
+    if b"\x00" in raw[:8192] and not raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None
+    return decode_plan(raw)[0]
 
 
 def plain_targets(path: Path) -> ScanPlan:
@@ -3939,11 +3962,12 @@ def plain_targets(path: Path) -> ScanPlan:
     for file in files:
         name = file.name if file == path else file.relative_to(path).as_posix()
         try:
-            targets.append(ScanTarget(name, file.read_text(encoding="utf-8")))
-        except UnicodeDecodeError:
-            continue  # binary: nothing greppable in it anyway
+            text = scannable_text(file)
         except OSError as error:
             unread.append(UnreadPath(name, f"unreadable: {error.strerror or error}", nested=False))
+            continue
+        if text is not None:
+            targets.append(ScanTarget(name, text))
     return ScanPlan(targets, unread)
 
 
@@ -3969,30 +3993,31 @@ def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPla
     session's first commit rather than at the upstream.
     """
     if mode == "staged":
-        return ScanPlan([ScanTarget("(staged diff)", git_for_scan(["diff", "--cached"], root))], [])
+        return ScanPlan([ScanTarget("(staged diff)", git_for_scan(["diff", "--cached", "--text"], root))], [])
     if mode == "outgoing":
         outgoing = outgoing_range(root)
         if outgoing is None:
             return ScanPlan([], [])
         span, count, _ = outgoing
         label = f"(outgoing: {count} commit(s), {span})"
-        return ScanPlan([ScanTarget(label, _added_side(git_for_scan(["log", "-p", span], root)))], [])
+        return ScanPlan([ScanTarget(label, _added_side(git_for_scan([*SCAN_LOG, span], root)))], [])
     if mode == "history":
         if rev_range:
-            text = _added_side(git_for_scan(["log", "-p", rev_range], root))
+            text = _added_side(git_for_scan([*SCAN_LOG, rev_range], root))
             return ScanPlan([ScanTarget(f"({rev_range})", text)], [])
-        return ScanPlan([ScanTarget("(history)", git_for_scan(["log", "--all", "-p"], root))], [])
+        return ScanPlan([ScanTarget("(history)", git_for_scan([*SCAN_LOG, "--all"], root))], [])
     # Tracked *and* untracked-not-ignored: a plan file written a moment ago is exactly the thing
-    # being scanned for, and it is not tracked yet.
-    listed = git_for_scan(["ls-files", "--cached", "--others", "--exclude-standard"], root)
+    # being scanned for, and it is not tracked yet. NUL-separated and unquoted, so a non-ASCII name
+    # is a path rather than git's `"caf\303\251.md"` spelling of one, which could not be opened.
+    listed = git_for_scan(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], root, patch=False)
     targets: list[ScanTarget] = []
     unread: list[UnreadPath] = []
-    for name in listed.splitlines():
+    for name in filter(None, listed.split("\x00")):
         path = root / name
         try:
-            targets.append(ScanTarget(name, path.read_text(encoding="utf-8")))
-        except UnicodeDecodeError:
-            continue  # binary: nothing greppable in it anyway
+            text = scannable_text(path)
+            if text is not None:
+                targets.append(ScanTarget(name, text))
         except IsADirectoryError:
             # A nested checkout — a linked worktree under `.claude/worktrees/`, a submodule — is
             # reported by `ls-files --others` as ONE directory entry with a trailing slash rather
@@ -8196,7 +8221,7 @@ def _push_one(store: Store, terms: list[str], args: argparse.Namespace, *, heade
     # introduced would be published unscanned. The combined diff shows exactly the hunks that differ
     # from every parent, which is what the merge itself added.
     try:
-        outgoing = git_for_scan(["log", *span.split(), "-p", "--cc"], root)
+        outgoing = git_for_scan(["log", *span.split(), "-p", "--cc", "--text"], root)
     except PlanError as exc:
         print(f"REFUSED:   {exc}\n")
         return True

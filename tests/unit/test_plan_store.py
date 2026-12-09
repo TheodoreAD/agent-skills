@@ -979,6 +979,43 @@ def test_scan_history_range_reads_only_those_commits(ws, capsys):
     assert "--range narrows --mode history" in capsys.readouterr().err
 
 
+def test_scan_reads_a_name_that_exists_only_in_a_merge_resolution(ws, tmp_path, capsys):
+    """Plain `git log -p` prints no diff for a merge, so this scanned 0 hits, exit 0 (2026-12-09)."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "notes.md", "base\n")
+    _published(ws, tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=ws.personal, check=True)
+    commit(ws.personal, "notes.md", "side\n")
+    subprocess.run(["git", "checkout", "-q", "-"], cwd=ws.personal, check=True)
+    commit(ws.personal, "notes.md", "main\n")
+    subprocess.run(["git", "merge", "-q", "side"], cwd=ws.personal, capture_output=True, check=False)
+    (ws.personal / "notes.md").write_text("resolved for client.com-bitbucket\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "merge"], cwd=ws.personal, check=True)
+    capsys.readouterr()
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 1
+    assert "client.com-bitbucket" in capsys.readouterr().out
+
+
+def test_scan_reads_a_utf16_file_and_a_non_ascii_filename(ws, tmp_path, capsys):
+    """A UTF-16 file was skipped as binary in the tree and shown as "Binary files differ" in a
+    patch; a non-ASCII filename came back quoted by git and could not be opened (2026-12-09)."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "notes.md", "clean\n")
+    _published(ws, tmp_path)
+    (ws.personal / "transcript.txt").write_bytes("said client.com-bitbucket\n".encode("utf-16"))
+    (ws.personal / "café.md").write_text("also client.com-bitbucket\n", encoding="utf-8")
+    capsys.readouterr()
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 1
+    out = capsys.readouterr().out
+    assert "transcript.txt" in out
+    assert "café.md" in out
+
+    subprocess.run(["git", "add", "-A"], cwd=ws.personal, check=True)
+    subprocess.run(["git", "commit", "-qm", "add"], cwd=ws.personal, check=True)
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 1
+    assert "2 hit(s)" in capsys.readouterr().out
+
+
 def test_set_status_refuses_a_status_outside_the_vocabulary(ws, capsys):
     write_config(ws, 'default = "repo"\n')
     path = ws.personal / "plans" / "2026-01-01-x.md"
@@ -3640,7 +3677,7 @@ def test_a_scan_that_cannot_read_git_refuses_rather_than_reporting_clean(ws, cap
     real_git = plans.git
 
     def diff_fails(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
-        return None if args[:1] == ["diff"] else real_git(args, cwd, env, timeout)
+        return None if "diff" in args else real_git(args, cwd, env, timeout)
 
     monkeypatch.setattr(plans, "git", diff_fails)
     capsys.readouterr()

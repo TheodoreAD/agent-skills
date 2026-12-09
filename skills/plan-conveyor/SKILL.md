@@ -78,7 +78,8 @@ command takes `--json`. `<command> --help` gives each one's flags.
    Statuses: `idea`, `planned`, `in-progress`, `blocked on <reason>`, `landed`, `abandoned`,
    `superseded by <plan>`. `planned` is refused while a `[NEEDS CLARIFICATION:]` is open, `landed`
    while that or an `[UNVERIFIED:]` is. When the gate refuses, tell the user what is open; never
-   pass `--force` on your own.
+   pass `--force` on your own. Record their answer with `resolve <file> [<words>] --answer '…'`,
+   which turns the question into a `[DECISION:]` and keeps the question underneath.
 2. **Where a plan goes is configuration, never a judgement.** `new` puts it in the right place. If
    it, `where` or any command exits 3, a decision is needed: ask the user, record it with the
    `config set` line it prints. When a store write stops with a message about links, follow the

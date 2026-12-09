@@ -1558,6 +1558,32 @@ def test_filing_accepts_an_absolute_path_and_refuses_the_current_repo(ws, capsys
     assert plans.main(["new", "here", "--for", str(ws.personal), "--to", "store", "--path", str(ws.client)]) == 1
 
 
+def test_resolve_names_a_question_by_its_words_and_lifts_the_gate_when_none_is_left(ws, capsys):
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    plan = ws.personal / "plans" / "2026-12-01-two-questions.md"
+    plan.parent.mkdir()
+    plan.write_text(
+        "---\nstatus: idea\nupdated: 2026-12-01\n---\n\n# Two questions\n\n## Open questions\n\n"
+        "[NEEDS CLARIFICATION: cache 404s?]\n\n[NEEDS CLARIFICATION: which TTL?]\n",
+        encoding="utf-8",
+    )
+    at = ["--path", str(ws.personal)]
+    assert plans.main(["resolve", "two-questions", "--answer", "300 seconds", *at]) == 1
+    assert "2 questions are open" in capsys.readouterr().err
+    assert plans.main(["resolve", "two-questions", "nothing like it", "--answer", "x", *at]) == 1
+    assert "no question matches" in capsys.readouterr().err
+
+    assert plans.main(["resolve", "two-questions", "TTL", "--answer", "300 seconds", *at]) == 0
+    assert plans.main(["set-status", "two-questions", "planned", *at]) == 1
+    assert plans.main(["resolve", "two-questions", "--answer", "no, never", *at]) == 0
+    capsys.readouterr()
+    assert plans.main(["set-status", "two-questions", "planned", *at]) == 0
+    text = plan.read_text(encoding="utf-8")
+    assert "[DECISION: 300 seconds (decided " in text
+    assert "The question as it stood: which TTL?" in text
+    assert "The question as it stood: cache 404s?" in text
+
+
 @pytest.mark.parametrize("name", ["api", "team/api", "client.com-bitbucket/team/api"])
 def test_filing_accepts_a_bare_name_or_the_tail_of_a_path(ws, capsys, name):
     """6 of 37 failed plans.py calls measured 2026-12-09 were `--for` with a name an agent had read

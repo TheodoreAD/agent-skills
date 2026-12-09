@@ -5657,6 +5657,74 @@ def cmd_set_status(args: argparse.Namespace, ws: Workspace) -> int:
     return 0
 
 
+def _tag_span(text: str, line_number: int) -> tuple[int, int, int]:
+    """`(start of the line, start of the `[`, one past the balancing `]`)` for the tag on a line.
+
+    A tag wraps across lines in a reflowed plan, so its end is the bracket that balances its
+    opening one, not the end of its first line.
+    """
+    lines = text.split("\n")
+    line_start = sum(len(line) + 1 for line in lines[: line_number - 1])
+    open_at = text.index("[", line_start)
+    depth = 0
+    for index in range(open_at, len(text)):
+        depth += {"[": 1, "]": -1}.get(text[index], 0)
+        if depth == 0:
+            return line_start, open_at, index + 1
+    raise PlanError(f"line {line_number}: the tag opened there is never closed with `]`")
+
+
+def resolve_question(text: str, line_number: int, answer: str, when: str) -> str:
+    """The plan with one `[NEEDS CLARIFICATION: …]` turned into a `[DECISION: …]`, question kept.
+
+    Lossless on purpose: the question is the record of what was open and why, and a later reader
+    deciding whether to reopen it needs it. The shape is the one these plans settled on by hand
+    2026-11-29 ("The question as it stood: …").
+    """
+    _, open_at, close_at = _tag_span(text, line_number)
+    inner = text[open_at + 1 : close_at - 1]
+    question = " ".join(inner.split(":", 1)[1].split())
+    decision = f"[DECISION: {answer.strip()} (decided {when})]\n\nThe question as it stood: {question}"
+    return text[:open_at] + decision + text[close_at:]
+
+
+def cmd_resolve(args: argparse.Namespace, ws: Workspace) -> int:
+    routing = ws.require_routable()
+    plan = locate(ws.config, routing, args.file)
+    text = plan_text(plan.path)
+    open_questions = [(number, line) for number, name, line in tag_lines(text) if name == "NEEDS CLARIFICATION"]
+    if not open_questions:
+        raise PlanError(f"{plan.path.name} has no open [NEEDS CLARIFICATION: …] to resolve")
+    if args.which is None:
+        chosen = open_questions if len(open_questions) == 1 else []
+    elif args.which.isdigit():
+        chosen = [(n, line) for n, line in open_questions if n == int(args.which)]
+    else:
+        chosen = [(n, line) for n, line in open_questions if args.which.lower() in _tag_text(text, n).lower()]
+    if len(chosen) != 1:
+        listed = "\n".join(f"  line {n}: {line.strip()[:100]}" for n, line in open_questions)
+        if args.which is None:
+            what = f"{len(open_questions)} questions are open"
+        else:
+            what = (
+                f"no question matches {args.which!r}" if not chosen else f"{len(chosen)} questions match {args.which!r}"
+            )
+        raise PlanError(f"{what}; name one by its line number or by words in it:\n{listed}")
+    number = chosen[0][0]
+    resolved = resolve_question(text, number, args.answer, today())
+    resolved = rewrite_frontmatter(resolved, {"updated": today()}, lead=("status", "updated"))
+    plan.path.write_text(resolved, encoding="utf-8", newline="\n")
+    left = len(open_questions) - 1
+    print(f"resolved: {plan.path}:{number}")
+    print(f"open:     {left} question(s) left" + ("" if left else " — `planned` is no longer gated by one"))
+    return 0
+
+
+def _tag_text(text: str, line_number: int) -> str:
+    _, open_at, close_at = _tag_span(text, line_number)
+    return text[open_at:close_at]
+
+
 def plan_references(text: str, exclude: str) -> list[str]:
     """Plan filenames a plan's own text names, other than itself.
 
@@ -11664,6 +11732,7 @@ COMMAND_GUIDES = {
     "search": "plans",
     "tags": "tags",
     "set-status": "tags",
+    "resolve": "tags",
     "absorb": "cross-repo",
     "link": "setup",
     "links": "setup",
@@ -11709,6 +11778,10 @@ COMMAND_EXAMPLES = {
     "scan": ("scan --mode outgoing     # before every push", "scan --path draft.md      # before filing it"),
     "absorb": ("absorb            # what is owed; silent when nothing is", "absorb --apply    # after the user agreed"),
     "tags": ("tags", "tags --tag DEFERRED --scope family"),
+    "resolve": (
+        "resolve scan-merges --answer 'retry three times, then give up'",
+        "resolve scan-merges 'back off' --answer 'retry three times'   # one of several, by its words",
+    ),
     "migrate": ("migrate ledger", "migrate start one-plan --from NOTES.md DESIGN.md", "migrate check one-plan"),
     "refs": ("refs scan-merges     # inbound references, before retiring",),
     "guide": ("guide", "guide retire"),
@@ -11816,6 +11889,12 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--force", action="store_true", help="write the status even if its gate fails")
     status.add_argument("--json", action="store_true")
     status.set_defaults(func=cmd_set_status)
+
+    resolve = add("resolve", "turn an open question into a decision, keeping the question underneath")
+    resolve.add_argument("file", help="the plan: a path, a filename or a unique part of one")
+    resolve.add_argument("which", nargs="?", help="the question's line number or words in it (omit if only one)")
+    resolve.add_argument("--answer", required=True, help="the decision, as the user gave it")
+    resolve.set_defaults(func=cmd_resolve)
 
     absorb = add("absorb", "take plans filed for this repo out of the store into its own plans/")
     absorb.add_argument("--apply", action="store_true", help="actually move them (default: report only)")

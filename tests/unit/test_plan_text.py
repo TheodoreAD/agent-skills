@@ -277,3 +277,25 @@ def test_a_tag_inside_a_code_fence_or_in_prose_is_not_open():
         "[DECISION: a real one]\n"
     )
     assert plans.count_tags(text) == {"DECISION": 1}
+
+
+# --------------------------------------------------------------------------------------------
+# resolve: an open question becomes a decision, and the question stays
+
+
+def test_resolving_a_wrapped_question_keeps_the_question_and_the_list_marker():
+    text = (
+        "# x\n\n## Open questions\n\n"
+        "- [NEEDS CLARIFICATION: retry three times, or back off\n  until a deadline? See [the log](log.md).]\n"
+        "- [DEFERRED: later]\n"
+    )
+    out = plans.resolve_question(text, 5, "retry three times", "2026-12-10")
+    assert "- [DECISION: retry three times (decided 2026-12-10)]" in out
+    assert "The question as it stood: retry three times, or back off until a deadline? See [the log](log.md)." in out
+    assert "- [DEFERRED: later]" in out
+    assert plans.count_tags(out) == {"DECISION": 1, "DEFERRED": 1}
+
+
+def test_resolving_an_unclosed_tag_is_refused_rather_than_guessed():
+    with pytest.raises(plans.PlanError, match="never closed"):
+        plans.resolve_question("[NEEDS CLARIFICATION: open forever\n", 1, "x", "2026-12-10")

@@ -3224,6 +3224,35 @@ def tiered(extra: str = "") -> str:
 TIERED = tiered()
 
 
+def test_refs_finds_a_citation_in_another_repo_and_never_in_a_clients(ws, capsys, monkeypatch):
+    """`refs` reported 0 for a plan cited three times from another repo's folder (2026-12-09), and
+    retirement deletes on that answer. A client's plans stay out of every other session's view."""
+    write_config(
+        ws,
+        'activities = ["public", "contractor"]\n'
+        '[ownership]\n"github.com-personal" = "own"\n"client.com-bitbucket" = "shared"\n'
+        '[activity]\n"github.com-personal" = "public"\n"client.com-bitbucket" = "contractor"\n'
+        '[roots]\n"github.com-personal" = "repo"\n"client.com-bitbucket" = "repo"\n',
+    )
+    cited = "2026-01-01-cited.md"
+    (ws.personal / "plans").mkdir()
+    (ws.personal / "plans" / cited).write_text("---\nstatus: landed\n---\n\n# Cited\n", encoding="utf-8")
+    sibling = make_repo(ws.projects / "github.com-personal" / "other")
+    (sibling / "plans").mkdir()
+    citing = f"---\nstatus: idea\n---\n\nSee {cited}.\n"
+    (sibling / "plans" / "2026-01-02-citer.md").write_text(citing, encoding="utf-8")
+    (ws.client / "plans").mkdir()
+    (ws.client / "plans" / "2026-01-03-client.md").write_text(citing, encoding="utf-8")
+    monkeypatch.chdir(ws.personal)
+    capsys.readouterr()
+
+    assert plans.main(["refs", cited, "--path", str(ws.personal)]) == 0
+    out = capsys.readouterr().out
+    assert "2026-01-02-citer.md" in out
+    assert "2026-01-03-client.md" not in out
+    assert "1 reference(s)" in out
+
+
 def test_each_root_routes_to_the_store_its_tier_names(ws):
     write_config(ws, TIERED)
     assert route(ws.client).store_dir == ws.sensitive / "client.com-bitbucket" / "team" / "api"

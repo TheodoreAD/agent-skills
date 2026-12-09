@@ -9098,6 +9098,8 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
                 if name in line:
                     found.append({"where": "store", "path": str(path), "line": number, "text": line.strip()})
 
+    found.extend(_refs_elsewhere(ws, routing, name))
+
     unpushed = unpushed_summary(routing.repo_root) if routing.repo_root else None
     held = attachments_held(ws.config, routing, name)
     if args.json:
@@ -9114,6 +9116,54 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
         print("         Retirement deletes this plan. If the work it explains is not published,")
         print("         the change is not in the product and the reason for it is gone.")
     return 0
+
+
+def _inside(directory: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(directory.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def plan_compartment(cfg: Config, path: Path) -> str | None:
+    """The client root a plan file belongs to, or None for a plan outside every client's compartment."""
+    clients = cfg.client_roots()
+    if not clients:
+        return None
+    resolved = path.expanduser().resolve()
+    for root in clients:
+        for base in (cfg.client_store(root).path.expanduser(), cfg.projects_root / root):
+            with contextlib.suppress(ValueError, OSError):
+                resolved.relative_to(base.resolve())
+                return root
+    return None
+
+
+def _refs_elsewhere(ws: Workspace, routing: Routing, name: str) -> list[dict[str, object]]:
+    """Citations of `name` in every other plan on the machine this repo may read.
+
+    `refs` searched this repo and its own store folder, and reported 0 references for a plan cited
+    three times from another repo's folder (reproduced 2026-12-09). Retirement deletes the plan on
+    that answer, so the search covers the family `list --scope family` reads. It stays inside one
+    compartment: a session under a client's root sees only that client's plans, and any other
+    session sees no client's.
+    """
+    cfg = ws.config
+    searched = [where for where in (routing.repo_root, routing.store_dir) if where is not None]
+    own = destination_root(cfg, routing.repo_root) if routing.repo_root else None
+    mine = own if own in cfg.client_roots() else None
+    hits: list[dict[str, object]] = []
+    for scoped in ws.family_plans:
+        path = scoped.plan.path
+        if path.name == name or any(_inside(where, path) for where in searched):
+            continue
+        if plan_compartment(cfg, path) != mine:
+            continue
+        for number, line in enumerate(plan_text(path, strict=False).splitlines(), start=1):
+            if name in line:
+                hits.append({"where": scoped.repo, "path": str(path), "line": number, "text": line.strip()})
+    return hits
 
 
 def unpushed_summary(repo: Path) -> str | None:

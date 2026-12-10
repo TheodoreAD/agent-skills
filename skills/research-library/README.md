@@ -57,7 +57,7 @@ source instead of a search summary. PyPI, npm, crates.io, apt and GitHub-release
 covered. Real output, trimmed:
 
 ```
-$ python3 package_health.py pypi httpx
+$ uv run package_health.py pypi httpx
 httpx 0.28.1  —  The next generation HTTP client.
 
 maintenance
@@ -102,7 +102,9 @@ maintained?". It loads by itself on questions like those. No line in your own `A
 measured with no global instructions file at all, questions about how a library behaves selected it
 8 of 8 times, and it answered them from a clone with no web fetch.
 
-Needs Python 3.11 or newer and git. `gh`, logged in, for the GitHub half of the package report.
+Needs [uv](https://docs.astral.sh/uv/), which runs the scripts with their pinned dependencies and
+fetches Python 3.11 or newer if the machine lacks it, and git. `gh`, logged in, for the GitHub half
+of the package report.
 
 ## What it touches
 

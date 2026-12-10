@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
 """The research library's own conventions, as code: entry names, provenance files, and a check.
 
 Adding an entry used to be a paragraph of prose an agent re-derived every time — turn a URL into
@@ -35,7 +39,8 @@ reclaim nothing while reporting success. See `reshallow` for the numbers.
 `add` clones **text-only** by default — see `UNGREPPABLE_EXTENSIONS`. `--all-files` opts one clone
 out, and `RESEARCH_TEXT_ONLY=0` opts a whole machine out.
 
-Stdlib only, so it runs by path with no install step. `add`, `provenance`, `update`, `deepen`,
+Run it through uv (`uv run library.py …`), which reads the dependencies the block at the top pins;
+a command that needs none also runs under a bare `python3`. `add`, `provenance`, `update`, `deepen`,
 `reshallow`, `unpack`, `svn`, `page` and `asset` write, and only inside `$RESEARCH_HOME`; `name`,
 `check` and `size` are read-only. `svn`, `page` and `asset` make HTTP requests themselves, to the
 URLs they are given.

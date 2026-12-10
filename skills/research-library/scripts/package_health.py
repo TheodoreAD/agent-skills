@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
 """Judge one candidate dependency against an absolute maintenance bar, not against a rival.
 
 Choosing a library is a recurring task that gets done from scratch every time. Measured over one

@@ -19,15 +19,15 @@ completely normal (self-hosted instances resemble the popular host, and a rename
 without saying so), and a store nothing version-controls has nothing else that would notice.
 
 ```shell
-python3 $S/scripts/library.py name <url>            # the entry name, from any spelling of a remote
-python3 $S/scripts/library.py add <url>             # clone, canonical name, SOURCE.md written
-python3 $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
-python3 $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
-python3 $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
-python3 $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam, steam-search
-python3 $S/scripts/library.py screenshots "<game>"  # a game's Steam store screenshots into assets/, study only
-python3 $S/scripts/library.py check                 # every entry against these conventions, duplicates too
-python3 $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
+uv run $S/scripts/library.py name <url>            # the entry name, from any spelling of a remote
+uv run $S/scripts/library.py add <url>             # clone, canonical name, SOURCE.md written
+uv run $S/scripts/library.py add <url> --dry-run   # the clone and the file it would write
+uv run $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
+uv run $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
+uv run $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam, steam-search
+uv run $S/scripts/library.py screenshots "<game>"  # a game's Steam store screenshots into assets/, study only
+uv run $S/scripts/library.py check                 # every entry against these conventions, duplicates too
+uv run $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```
 
 **`add` of a repo already in the library is an answer, not an error**: it names the entry and its
@@ -92,7 +92,7 @@ failed:
 3. **Chrome, through Playwright**, only when the site refused (401, 403, 429, 503, or a bot-check
    page). It runs the page's own scripts and waits up to 30 s for a challenge to clear by itself,
    and nothing more: no stealth, no altered fingerprint or User-Agent, nothing clicked or solved.
-   Needs `uv run --with playwright python $S/scripts/library.py page <url>`; without Playwright the
+   Needs `uv run --with playwright uv run $S/scripts/library.py page <url>`; without Playwright the
    run says so and moves on. `--headed` for a site refusing headless browsers, `--channel msedge`
    without Chrome.
 4. **The Wayback Machine's newest snapshot.** Recorded as what it is — `url:` the snapshot, `ref:`
@@ -212,11 +212,11 @@ model weights are left on the server, and everything a text search can read is c
 `--all-files` opts one entry out; `RESEARCH_TEXT_ONLY=0` opts a whole machine out.
 
 ```shell
-python3 $S/scripts/library.py add <url>               # text-only, the default
-python3 $S/scripts/library.py add <url> --all-files   # every file, images and binaries included
-python3 $S/scripts/library.py add <url> --images      # text plus images: sprites, palettes, no video or audio
-python3 $S/scripts/library.py mode <entry> --images   # switch an existing clone in place (or --text-only, --all-files)
-python3 $S/scripts/library.py add <url> --dry-run     # the two commands and the file it would write
+uv run $S/scripts/library.py add <url>               # text-only, the default
+uv run $S/scripts/library.py add <url> --all-files   # every file, images and binaries included
+uv run $S/scripts/library.py add <url> --images      # text plus images: sprites, palettes, no video or audio
+uv run $S/scripts/library.py mode <entry> --images   # switch an existing clone in place (or --text-only, --all-files)
+uv run $S/scripts/library.py add <url> --dry-run     # the two commands and the file it would write
 ```
 
 **The exclusion cannot cost a search a single hit, and that is the only reason it is a default.**
@@ -271,9 +271,9 @@ far, and both keep what `add` keeps, land in `docs/<name>/` and write a `source-
 file with `text-only: yes`:
 
 ```shell
-python3 $S/scripts/library.py unpack <archive> --name <host>--<project>-<version> --url <u> --ref <version>
-python3 $S/scripts/library.py svn <http url of a directory>/   # named <host>--<path>-r<revision>
-python3 $S/scripts/library.py svn <url>/ --resume              # after a dropped connection
+uv run $S/scripts/library.py unpack <archive> --name <host>--<project>-<version> --url <u> --ref <version>
+uv run $S/scripts/library.py svn <http url of a directory>/   # named <host>--<path>-r<revision>
+uv run $S/scripts/library.py svn <url>/ --resume              # after a dropped connection
 ```
 
 - **`docs/`, never `repos/`.** `check` treats anything under `repos/` without a `.git` as a clone

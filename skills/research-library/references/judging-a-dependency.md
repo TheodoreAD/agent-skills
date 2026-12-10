@@ -14,16 +14,16 @@ bar beats a more popular one that does not. Stated 2026-08-30 while choosing bet
 libraries, and it is the reason the script prints stars under `not scored`.
 
 ```shell
-python3 $S/scripts/package_health.py pypi <name>
-python3 $S/scripts/package_health.py pypi anyio --clone $RESEARCH_HOME/repos/github.com--agronholm--anyio
-python3 $S/scripts/package_health.py pypi shellcheck-py --upstream koalaman/shellcheck
-python3 $S/scripts/package_health.py npm @biomejs/biome
-python3 $S/scripts/package_health.py crates ripgrep
-python3 $S/scripts/package_health.py apt ripgrep
-python3 $S/scripts/package_health.py github BurntSushi/ripgrep
+uv run $S/scripts/package_health.py pypi <name>
+uv run $S/scripts/package_health.py pypi anyio --clone $RESEARCH_HOME/repos/github.com--agronholm--anyio
+uv run $S/scripts/package_health.py pypi shellcheck-py --upstream koalaman/shellcheck
+uv run $S/scripts/package_health.py npm @biomejs/biome
+uv run $S/scripts/package_health.py crates ripgrep
+uv run $S/scripts/package_health.py apt ripgrep
+uv run $S/scripts/package_health.py github BurntSushi/ripgrep
 ```
 
-Stdlib only, `S=~/.agents/skills/research-library`. **The source is a required subcommand** —
+Run through uv, `S=~/.agents/skills/research-library`. **The source is a required subcommand** —
 `pypi`, `npm`, `crates`, `apt` or `github`, with no default, so name it every time; the retired
 `package_health.py <name> <owner/repo>` form exits 2 naming its replacement. When one tool is
 offered through several channels — a PyPI or npm wrapper, a crate, an apt package, a release binary

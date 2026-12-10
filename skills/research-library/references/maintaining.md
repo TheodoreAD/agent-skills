@@ -6,9 +6,9 @@ survive between an agent's commands, so write the path out in full on each call.
 ## What the library costs
 
 ```shell
-python3 $S/scripts/library.py size                  # entries at or above 250 MB, biggest first
-python3 $S/scripts/library.py size --min 0          # everything
-python3 $S/scripts/library.py size --ungreppable    # and how much of it no text search can read
+uv run $S/scripts/library.py size                  # entries at or above 250 MB, biggest first
+uv run $S/scripts/library.py size --min 0          # everything
+uv run $S/scripts/library.py size --ungreppable    # and how much of it no text search can read
 ```
 
 `--ungreppable` is what makes re-cloning an existing entry text-only a decision with a number
@@ -34,11 +34,11 @@ Depth was not the problem there and no amount of re-shallowing would have moved 
 ## Updating, deepening, and getting the disk back
 
 ```shell
-python3 $S/scripts/library.py update                      # every clone, each at its intended depth
-python3 $S/scripts/library.py update <entry>              # just this one
-python3 $S/scripts/library.py update --pages --stale 30   # pages due, asked conditionally
-python3 $S/scripts/library.py deepen <entry> --depth 500  # more history, recorded as deliberate
-python3 $S/scripts/library.py reshallow <entry>           # back to a depth-1 footprint, disk included
+uv run $S/scripts/library.py update                      # every clone, each at its intended depth
+uv run $S/scripts/library.py update <entry>              # just this one
+uv run $S/scripts/library.py update --pages --stale 30   # pages due, asked conditionally
+uv run $S/scripts/library.py deepen <entry> --depth 500  # more history, recorded as deliberate
+uv run $S/scripts/library.py reshallow <entry>           # back to a depth-1 footprint, disk included
 ```
 
 `update` refreshes each clone to its remote's latest — a shallow fetch and hard reset, since these

@@ -10,9 +10,9 @@ you look at go into the library like code does, so the next session opens the fi
 finding the page again:
 
 ```shell
-python3 $S/scripts/library.py asset <file url>... --page <the page offering them> --license "CC-BY 4.0"
-python3 $S/scripts/library.py asset <url>... --page <p> --license CC0 --resume   # after a failure
-python3 $S/scripts/library.py add <repo url> --all-files --license CC0           # a pack that is a git repo
+uv run $S/scripts/library.py asset <file url>... --page <the page offering them> --license "CC-BY 4.0"
+uv run $S/scripts/library.py asset <url>... --page <p> --license CC0 --resume   # after a failure
+uv run $S/scripts/library.py add <repo url> --all-files --license CC0           # a pack that is a git repo
 ```
 
 - **`assets/<host>--<slug>/`**, the slug being the page's last path segment, so two copies of one
@@ -33,9 +33,9 @@ python3 $S/scripts/library.py add <repo url> --all-files --license CC0          
   does not list or lists as missing or resized, and files whose origin is unrecorded.
 
   ```shell
-  python3 $S/scripts/library.py manifest                  # write one for every asset entry lacking it
-  python3 $S/scripts/library.py manifest <entry> --verify # recompute every hash, list what changed
-  python3 $S/scripts/library.py manifest --capture-page   # also save each page now, as page-captured-<date>.html
+  uv run $S/scripts/library.py manifest                  # write one for every asset entry lacking it
+  uv run $S/scripts/library.py manifest <entry> --verify # recompute every hash, list what changed
+  uv run $S/scripts/library.py manifest --capture-page   # also save each page now, as page-captured-<date>.html
   ```
 
   `manifest` on an entry stored before manifests existed infers each file's origin from the
@@ -50,10 +50,10 @@ python3 $S/scripts/library.py add <repo url> --all-files --license CC0          
   once stored); `asset` then takes those files like URLs, with `--page` required:
 
   ```shell
-  uv run --with playwright python $S/scripts/browser_download.py https://kenney.nl/assets/<pack>
-  uv run --with playwright python $S/scripts/browser_download.py https://<maker>.itch.io/<pack>
-  uv run --with playwright python $S/scripts/browser_download.py <url> --click 'text=Download'  # any other site
-  python3 $S/scripts/library.py asset <saved file>... --page <url> --license CC0
+  uv run --with playwright uv run $S/scripts/browser_download.py https://kenney.nl/assets/<pack>
+  uv run --with playwright uv run $S/scripts/browser_download.py https://<maker>.itch.io/<pack>
+  uv run --with playwright uv run $S/scripts/browser_download.py <url> --click 'text=Download'  # any other site
+  uv run $S/scripts/library.py asset <saved file>... --page <url> --license CC0
   ```
 
   Kenney and itch.io need no `--click`; any other site takes one `--click` per button, in order

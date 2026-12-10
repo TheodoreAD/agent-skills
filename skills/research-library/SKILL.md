@@ -1,7 +1,7 @@
 ---
 name: research-library
 description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF or asset, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
-compatibility: Python 3.11+ stdlib; optional extras run through uv or npx (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, npm, crates.io, Debian madison and Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research) that you create.
+compatibility: uv runs the scripts with their pinned dependencies (Python 3.11+); optional extras via uv or npx (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, npm, crates.io, Debian madison and Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research) that you create.
 ---
 
 # Research library
@@ -83,10 +83,12 @@ claim. How each command treats robots.txt and what cite-check's verdicts mean:
 Entry names (`<host>--<owner>--<repo>`, read from the clone's own `origin`) and provenance files are
 the script's job, because both failures are silent: a hand-derived name looks normal, and a store
 nothing version-controls has nothing else that would notice. Write the path out in full on every
-call — shell variables do not survive between an agent's commands:
+call — shell variables do not survive between an agent's commands. Run it through `uv run`, which
+reads the script's own pinned dependencies; plain `python3` runs the commands that need none and
+names uv for the rest:
 
 ```shell
-python3 ~/.agents/skills/research-library/scripts/library.py index --grep <word>
+uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 ```
 
 | the moment                                | the command                                              |

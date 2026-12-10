@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
 """Click through a free download that only a browser can start, and save the files.
 
 Some sites hand out free assets only through a button whose link is built by JavaScript or signed to

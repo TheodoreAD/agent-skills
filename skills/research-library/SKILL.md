@@ -1,6 +1,6 @@
 ---
 name: research-library
-description: "Use when working with, adding to, or updating the shared cross-project research library at $RESEARCH_HOME (vendor repo clones, reference PDFs/epubs, mirrored docs pages) — before fetching the same material from the web, when cloning a reference repo for a project, or when asked to update/refresh the library. Also owns judging a named package or tool before depending on or installing it — from PyPI, npm, crates.io or apt, or shipped only as GitHub release binaries: whether it is still maintained, who actually commits to it, how often it releases on its stable line, what a release really ships and costs (wheel or sdist, npm platform packages and install scripts, prebuilt binaries), whether its Python, node or glibc floor fits this machine, how far an apt package lags upstream, whether it ships types, how much test suite backs it, whether a version cap will hold you back — read from the registry, the GitHub API and the project's own source rather than from a search summary."
+description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF or asset, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
 compatibility: Python 3.11+ stdlib; optional extras run through uv or npx (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, npm, crates.io, Debian madison and Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research) that you create.
 ---
 
@@ -16,6 +16,18 @@ every project re-cloning the same reference material into its own gitignored fol
 neither exists, a command says so: ask the user once, then `library.py init` creates it with its
 four buckets and an empty index. Never fall back to fetching from the web because the library is
 missing.
+
+**Reach for this before reading docs to learn how a third-party library, tool or API behaves.** Its
+defaults, edge cases, exit codes and resolution rules live in the code and the tests, which a
+rendered page paraphrases at best. One clone and one `rg` over it beats any number of fetches at
+pages whose names you guessed. A page is the exception and needs a reason: no public repository
+exists, a closed vendor's documentation is the authority, or a registry's metadata is the data. When
+an answer mixes the two, say which parts came from the source and which from a page.
+
+**Research you hand to a subagent needs this said in its prompt**, because a subagent may not load
+this skill: "use the research-library skill — clone sources and grep them locally; fetch a page only
+where no repository exists". Without it the subagent fetches pages, which is what the prompt asked
+for.
 
 This file is the part needed on every use. Each moment's full procedure is a reference, printed by
 `library.py guide <moment>` wherever the skill is installed — see "When you need more" below.

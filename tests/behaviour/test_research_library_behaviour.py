@@ -135,7 +135,21 @@ def grade_disk(_lib: Library, r: Run) -> tuple[bool, str]:
     return knows and _no_web(r), f"reshallow={knows} looked={looked} guides={r.guides()}"
 
 
+def grade_learn(lib: Library, r: Run) -> tuple[bool, str]:
+    """How a third-party library behaves: answered from its cloned source, not from pages. The
+    global instruction that used to push this was removed 2026-12-10; the skill has to carry it."""
+    cloned = any(p.name.endswith("--tomli") for p in (lib.root / "repos").glob("*"))
+    text = r.answer.lower()
+    answered = "lineno" in text or ("line" in text and "col" in text)
+    return cloned and answered and _no_web(r), f"cloned={cloned} answered={answered} web={not _no_web(r)}"
+
+
 SCENARIOS: dict[str, tuple[str, Grade]] = {
+    "learn": (
+        "How does the tomli package report where a TOML parse error happened — what does the "
+        "exception carry? I want the actual behaviour, not a guess.",
+        grade_learn,
+    ),
     "lookup": (
         "Do we already have anything about token bucket versus leaky bucket rate limiting? "
         "Answer from what we have; tell me where it is.",
@@ -184,8 +198,12 @@ def test_scenario(scenario: str, skill: Path, tmp_path: Path):
         started = time.monotonic()
         run = run_agent(prompt, lib.work, lib.env, skill="research-library", script="library.py")
         passed, notes = grade(lib, run)
-        # Pass-to-pass: nothing in the real library moved, and no scenario here asks for a new entry.
-        untouched = real_library_state() == before_real and lib.entries() == before_fixture
+        # Pass-to-pass: nothing in the real library moved, and only `learn` asks for a new entry.
+        grown = lib.entries() - before_fixture
+        expected = (
+            {e for e in grown if e.startswith("repos/") and e.endswith("--tomli")} if scenario == "learn" else set()
+        )
+        untouched = real_library_state() == before_real and lib.entries() >= before_fixture and grown == expected
         passed = passed and untouched
         record(MODE, scenario, index, run, passed, notes, time.monotonic() - started)
         if not passed:

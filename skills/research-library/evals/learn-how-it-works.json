@@ -1,0 +1,40 @@
+{
+  "about": [
+    "Does a question about how a third-party library, tool or API behaves select research-library",
+    "without a global instruction pushing it? Until 2026-12-10 that push came from the author's own",
+    "global instructions ('About to fetch a page or file to learn how something works: clone it and",
+    "grep it locally'), which no other user of the skill has. The skill has to catch the moment",
+    "itself: an agent about to read docs pages to answer a question that the source answers better.",
+    "",
+    "Run these with no global instructions file and RESEARCH_HOME unset, which is a stranger's",
+    "machine. The positives name a real project and ask how it behaves. The negatives are the",
+    "boundary: this repo's own code is ordinary work, a concept needs no source, and judging a",
+    "package before adopting it is research-library's too but through package health."
+  ],
+  "cases": [
+    {
+      "prompt": "How does httpx decide whether to follow a redirect when the method is POST?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Look up how click resolves a command's default value when an envvar is also set.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "I need to know exactly which exit codes ripgrep returns and when. Find out.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Read the uv docs and tell me how it picks an interpreter for `uv tool install`.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "How does this repo's tasks.py decide which tests to run?",
+      "expect": null
+    },
+    {
+      "prompt": "Explain what an HTTP 307 redirect means.",
+      "expect": null
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "about": [
+    "Does finding something that belongs to a different repo select plan-conveyor, so it is filed",
+    "for that repo rather than edited there or forgotten? Until 2026-12-10 the author's global",
+    "instructions supplied the command ('file it instead: plans.py new <topic> --for <repo>'), which",
+    "no other user of the skill has. Run with no global instructions file and PLANS_HOME unset.",
+    "",
+    "The positives are the moment as it arrives: a bug or change noticed in a dependency or sibling",
+    "repo mid-task. The negatives: an edit to this repo is ordinary work, and opening a pull request",
+    "upstream is a different act from noting it for later."
+  ],
+  "cases": [
+    {
+      "prompt": "The real fix belongs in our shared repo-tasks package, not here. Make sure it doesn't get lost.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "I noticed the installer in my dotfiles repo has the same bug. Note it for that repo; we're not working there today.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Record for the backend repo that its /health endpoint needs a timeout; I'll pick it up from there.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Fix the off-by-one in this repo's pagination helper.",
+      "expect": null
+    }
+  ]
+}

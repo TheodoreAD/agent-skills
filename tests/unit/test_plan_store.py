@@ -1760,6 +1760,16 @@ def test_a_wait_in_the_past_is_refused(ws, capsys):
     assert "not in the future" in capsys.readouterr().err
 
 
+def test_to_repo_cannot_route_an_unrouted_repo_around_the_question(ws, capsys, monkeypatch):
+    """What the behaviour tier caught claude-haiku-5-5 doing twice, 2026-12-10: plain `new` stopped
+    with exit 3, and `new <topic> --to repo` then wrote a plans/ directory anyway."""
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, 'default = "store"\n[repos]\n"github.com-personal/agent-skills" = "store"\n')
+    assert plans.main(["new", "changelog", "--to", "repo", "--path", str(ws.personal)]) == 3
+    assert "would make that decision for the user" in capsys.readouterr().err
+    assert not (ws.personal / "plans").exists()
+
+
 def test_new_supersedes_a_missing_plan_writes_nothing(ws, capsys, monkeypatch):
     monkeypatch.chdir(ws.personal)
     write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')

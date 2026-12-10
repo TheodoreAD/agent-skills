@@ -5077,6 +5077,7 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
         target = routing.write_dir
         where = routing.rule.write if routing.rule else ""
     else:
+        _refuse_an_undecided_repo_route(args.to, routing)
         chosen = routing.dir_for(args.to)
         if chosen is None:
             raise PlanError(f"cannot write to {args.to!r} for this repo: {routing.reason or 'no such directory'}")
@@ -5097,6 +5098,22 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
         print(linked)
     _after_new(args.topic, target, routing, old)
     return code
+
+
+def _refuse_an_undecided_repo_route(to: str, routing: Routing) -> None:
+    """`--to repo` only where this repo's own route already keeps plans in its tree.
+
+    `--to` exists to keep a plan *out* of a busy tree (`--to store`). Before 2026-12-10 it also let
+    `--to repo` write a `plans/` directory into a repository no rule routes: the behaviour tier
+    caught claude-haiku-5-5 doing exactly that, twice in two runs, straight after the plain `new`
+    stopped with exit 3 to ask the user. Whether a repo keeps plans in its tree is that question.
+    """
+    if to == "repo" and not (routing.rule and "repo" in routing.rule.read):
+        raise NeedsDecision(
+            f"{routing.rel or routing.repo_root} has no route that keeps plans in its own tree, so --to repo "
+            "would make that decision for the user. Ask them where this repo's plans go, record it with "
+            "plans.py config set, then run new again."
+        )
 
 
 def _after_new(topic: str, target: Path, routing: Routing, old: PlanFile | None) -> None:

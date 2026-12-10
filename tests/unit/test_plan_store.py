@@ -935,6 +935,16 @@ def test_scan_catches_a_work_email_domain(ws):
     assert plans.main(["scan", "--path", str(ws.personal)]) == 1
 
 
+def test_scan_json_is_one_document_with_the_same_verdict(ws, capsys):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    (ws.personal / "draft.md").write_text("notes on client.com-bitbucket/team/api\n", encoding="utf-8")
+    assert plans.main(["scan", "--json", "--path", str(ws.personal)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["hits"] >= 1
+    assert report["samples"][0]["where"].endswith("draft.md")
+    assert "client.com-bitbucket" in report["by_term"]
+
+
 def test_private_terms_honour_extra_and_ignore(ws):
     write_config(
         ws,

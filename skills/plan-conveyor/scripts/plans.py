@@ -2546,7 +2546,23 @@ def _link_move_to_private(cfg: Config, routing: Routing) -> int:
     return 0
 
 
-def _show_link(cfg: Config, clone: CloneIdentity, routing: Routing) -> int:
+def _show_link(cfg: Config, clone: CloneIdentity, routing: Routing, *, as_json: bool = False) -> int:
+    if as_json:
+        linked_store = routing.store if routing.folder is not None else None
+        aliases = read_links(linked_store).identities_of(routing.folder) if linked_store and routing.folder else []
+        payload = {
+            "clone": str(clone.root),
+            "identity": clone.own,
+            "remotes": dict(clone.remotes),
+            "folder": routing.folder,
+            "store": str(linked_store.path) if linked_store else None,
+            "linked": routing.linked,
+            "aliases": [alias for alias in aliases if alias != routing.identity],
+            "note": routing.note or None,
+            "refusal": routing.refusal or None,
+        }
+        print(json.dumps(payload, indent=2))
+        return NEEDS_DECISION if routing.refusal else 0
     print(f"clone:    {display_path(clone.root)}")
     print(f"identity: {clone.own or '(undecided — several remotes, no origin)'}")
     for name, identity in clone.remotes:
@@ -2864,7 +2880,25 @@ def _links_fix(cfg: Config, *, apply: bool, prune: bool) -> int:
     return 0
 
 
-def _links_show(cfg: Config) -> int:
+def _links_show(cfg: Config, *, as_json: bool = False) -> int:
+    if as_json:
+        payload = []
+        for store in cfg.stores():
+            links = read_links(store)
+            folders = store_plan_folders(store)
+            payload.append(
+                {
+                    "store": str(links.path),
+                    "tier": store.tier,
+                    "links": [
+                        {"identity": identity, "folder": folder, "plans": len(folders.get(folder, []))}
+                        for identity, folder in sorted(links.entries.items(), key=lambda item: (item[1], item[0]))
+                    ],
+                    "unlinked": sorted(set(folders) - set(links.entries.values())),
+                }
+            )
+        print(json.dumps(payload, indent=2))
+        return 0
     for store in cfg.stores():
         links = read_links(store)
         label = f"  [{TIER_WORDS[store.tier]}]" if store.tier != SINGLE else ""
@@ -3073,7 +3107,7 @@ def cmd_links(args: argparse.Namespace, ws: Workspace) -> int:
         if len(args.names) != 2:
             raise PlanError("usage: plans.py links claim <folder> <identity>")
         return _links_claim(cfg, *args.names)
-    return _links_show(cfg)
+    return _links_show(cfg, as_json=args.json)
 
 
 def cmd_link(args: argparse.Namespace, ws: Workspace) -> int:
@@ -3091,7 +3125,7 @@ def cmd_link(args: argparse.Namespace, ws: Workspace) -> int:
         return _link_new(cfg, clone, routing, args.new)
     if args.move_to:
         return _link_move_to_private(cfg, routing)
-    return _show_link(cfg, clone, routing)
+    return _show_link(cfg, clone, routing, as_json=args.json)
 
 
 def resolve(start: Path, cfg: Config) -> Routing:
@@ -9966,11 +10000,12 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     if args.list_terms:
         return list_terms(cfg, terms)
     require_onboarded(cfg, "scan")
-    root = repo_root_of(args.path)
-    if root is None and args.mode != "tree":
-        raise PlanError(f"{args.path} is not inside a git repository, so it has no {args.mode} to scan")
-    if args.range and args.mode != "history":
-        raise PlanError("--range narrows --mode history; for what a push would publish, use --mode outgoing")
+    root = _scan_root(args)
+    if args.json:
+        # The notes `_scan_terms` prints go to stderr, so stdout stays one JSON document.
+        with contextlib.redirect_stdout(sys.stderr):
+            terms = _scan_terms(ws, root, terms)
+        return _scan_json(args, root, terms)
     terms = _scan_terms(ws, root, terms)
 
     tally: Counter[str] = Counter()
@@ -9996,6 +10031,37 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     report_unread(plan.unread, args.mode, args.samples)
     _scan_advice(tally)
     return 1 if hits else 0
+
+
+def _scan_root(args: argparse.Namespace) -> Path | None:
+    """The repository a scan reads, refusing the argument combinations that cannot mean anything."""
+    root = repo_root_of(args.path)
+    if root is None and args.mode != "tree":
+        raise PlanError(f"{args.path} is not inside a git repository, so it has no {args.mode} to scan")
+    if args.range and args.mode != "history":
+        raise PlanError("--range narrows --mode history; for what a push would publish, use --mode outgoing")
+    return root
+
+
+def _scan_json(args: argparse.Namespace, root: Path | None, terms: list[str]) -> int:
+    """`scan --json`: the same verdict and exit code, as data. Hits carry the matched term, exactly as
+    the text output does, so the JSON is no safer to paste anywhere than the text is."""
+    plan = scan_targets(root, args.mode, args.range) if root is not None else plain_targets(args.path)
+    found = [(target, hit) for target in plan.targets for hit in scan_text(target.text, terms)]
+    payload = {
+        "mode": args.mode,
+        "hits": len(found),
+        "terms": len(terms),
+        "targets": len(plan.targets),
+        "by_term": dict(Counter(hit.term.lower() for _, hit in found).most_common()),
+        "samples": [
+            {"where": target.label, "line": hit.line, "term": hit.term, "text": hit.text[:160]}
+            for target, hit in found[: args.samples]
+        ],
+        "unread": [{"path": gone.name, "why": gone.why, "nested": gone.nested} for gone in plan.unread],
+    }
+    print(json.dumps(payload, indent=2))
+    return 1 if found else 0
 
 
 def _scan_terms(ws: Workspace, root: Path | None, terms: list[str]) -> list[str]:
@@ -11925,7 +11991,7 @@ def cmd_config(args: argparse.Namespace, ws: Workspace) -> int:
     if args.action == "confirm":
         return confirm_decision(ws, path, args.key)
 
-    return show_config(ws.config)
+    return show_config(ws.config, as_json=args.json)
 
 
 def decision_key(key: str) -> str:
@@ -12005,7 +12071,26 @@ def confirm_derived(ws: Workspace, path: Path, pattern: str) -> int:
     return 0
 
 
-def show_config(cfg: Config) -> int:
+def show_config(cfg: Config, *, as_json: bool = False) -> int:
+    if as_json:
+        payload = {
+            "config": str(cfg.path),
+            "exists": cfg.exists,
+            "projects_root": str(cfg.projects_root),
+            "stores": [{"path": str(s.path), "tier": s.tier, "source": s.source} for s in cfg.stores()],
+            "public_roots": list(cfg.public_root_names()),
+            "shareable_roots": list(cfg.shareable_root_names()) if cfg.split_by_sensitivity else None,
+            "sanctioned_remotes": list(cfg.sanctioned_remotes),
+            "sync": cfg.sync,
+            "own_accounts": list(cfg.own_accounts),
+            "default": cfg.default.describe() if cfg.default else None,
+            "rules": {
+                section: {key: rule.describe() for key, rule in sorted(rules.items())}
+                for section, rules in (("roots", cfg.roots), ("repos", cfg.repos), ("orgs", cfg.orgs))
+            },
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
     print(f"config:        {cfg.path}{'' if cfg.exists else ' (does not exist)'}")
     print(f"projects_root: {cfg.projects_root}")
     for store in cfg.stores():
@@ -12293,6 +12378,7 @@ def build_parser() -> argparse.ArgumentParser:
     change.add_argument(
         "--move-to", choices=("private",), help="move this repository's folder and links to the private store"
     )
+    link.add_argument("--json", action="store_true", help="the bare `link` answer as data")
     link.set_defaults(func=cmd_link)
 
     links = add("links", "every store's link table: show, fix (migrate and repair), merge or claim folders")
@@ -12303,6 +12389,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes", action="store_true", help="fix, rename: apply what the dry run listed (default: dry run)"
     )
     links.add_argument("--prune-empty", action="store_true", help="fix --yes: also remove empty folders")
+    links.add_argument("--json", action="store_true", help="show: every table as data")
     links.set_defaults(func=cmd_links)
 
     move = add("move", "move a plan between the repo and the store")
@@ -12444,6 +12531,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--range", metavar="A..B", help="with --mode history, only these commits (a session's own, say)")
     scan.add_argument("--samples", type=int, default=40, help="how many hit lines to print (default: 40)")
     scan.add_argument("--list-terms", action="store_true", help="print the derived terms and stop")
+    scan.add_argument("--json", action="store_true", help="the verdict as data; the exit code is unchanged")
     scan.set_defaults(func=cmd_scan)
 
     repos = add("repos", "what each repo is for, to route a plan by")
@@ -12511,6 +12599,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="confirm: record every open decision the machine answers by itself (key is a glob: 'ownership.*')",
     )
+    config.add_argument("--json", action="store_true", help="show: the effective config as data")
     config.set_defaults(func=cmd_config)
 
     return parser

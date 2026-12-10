@@ -118,6 +118,21 @@ def test_every_command_skill_md_names_exists():
     assert not missing, f"SKILL.md names commands plans.py does not have: {sorted(missing)}"
 
 
+def test_every_read_command_takes_json():
+    """SKILL.md says every read command takes `--json`; until 2026-12-10 `link`, `links`, `scan` and
+    `config` did not."""
+    parser = plans.build_parser()
+    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    reads = ("absorb", "archive", "config", "doctor", "drift", "link", "links", "list", "orgs", "pending")
+    reads += ("refs", "repos", "scan", "search", "tags", "where")
+    missing = [
+        name
+        for name in reads
+        if not any("--json" in action.option_strings for action in subparsers.choices[name]._actions)
+    ]
+    assert missing == []
+
+
 def test_every_subcommand_names_the_guide_holding_its_procedure():
     """`<command> --help` is where an agent looks first, so its foot says where the rules are."""
     unguided = _subcommands() - set(plans.COMMAND_GUIDES) - {"guide"}

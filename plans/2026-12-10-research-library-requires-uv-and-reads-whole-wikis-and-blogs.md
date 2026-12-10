@@ -103,7 +103,16 @@ class rules fixed all 10, leaving ours at 0 such pages against trafilatura's 1, 
 20% of its length, and more headings and list items kept. The 10 real pages' `page.txt` still hold
 the old extraction until re-extracted from their saved `page.html`.
 
-What is left is the protego half of step 5 and one gap: a paper page the site refuses (OpenReview
-served a bot check) comes back from the browser or the Wayback Machine without its PDF.
+The 10 real pages were then re-extracted from their saved `page.html` at the user's request. Their
+old `page.txt` turned out not to be empty — they predated main-text extraction and held the whole
+page — so the rewrite took out Steam's menus and footer and added the metadata header.
+
+**protego for robots.txt: measured and adopted** (`1e3443d`). Over the robots.txt of the 101 hosts
+the library holds pages from, 2,512 probe answers disagreed with the stdlib parser, from three
+faults each seen on a library host: wildcards ignored (fallout.wiki), two `User-agent: *` groups not
+merged (irontowerstudio.com), and `Disallow: /TR/?` read as all of `/TR/` (w3.org).
+
+What is left is one gap: a paper page the site refuses (OpenReview served a bot check) comes back
+from the browser or the Wayback Machine without its PDF.
 
 ## Open questions

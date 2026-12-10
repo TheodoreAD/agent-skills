@@ -3355,7 +3355,7 @@ def test_page_keeps_the_article_images_with_a_manifest_and_records_how_many(tmp_
     assert sorted(p.name for p in (entry / "images").iterdir()) == ["MANIFEST.tsv", "pass-1.png", "pass-2-large.png"]
     manifest = (entry / "images" / "MANIFEST.tsv").read_text(encoding="utf-8")
     assert f"pass-1.png\t{base}figs/pass-1.png\tfirst pass" in manifest
-    assert "images: 2" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert "figures: 2" in (entry / "SOURCE.md").read_text(encoding="utf-8")
     assert "not an image (text/html)" in out
     assert not any(u.endswith((".mp4", "logo.png", "banner.jpg", "related-thumb.jpg")) for u in web.calls)
     assert library.check_entry(FakeGit(), store, entry)["findings"] == []
@@ -3485,3 +3485,16 @@ def test_discover_reads_only_the_posts_sitemaps_of_an_index_that_splits_them_out
     found = library.cmd_discover(discover_args("https://ex.org/"), FakeGit(), fetch=web)
     assert found["posts"] == ["https://ex.org/a-post/"]
     assert not any("taxonomies" in call for call in web.calls)
+
+
+def test_a_page_with_one_figure_is_not_read_as_a_clone_that_keeps_images(tmp_path, capsys):
+    """`images: yes` marks a text-only clone that keeps its images. A page's count is `figures:`,
+    so a page with one image never reads as that flag (`images: 1` would have)."""
+    store = make_store(tmp_path)
+    base = "https://blog.example.org/posts/hull/"
+    web = ImageWeb(IMAGE_PAGE, {base + "figs/pass-1.png": (b"\x89PNG one", "image/png")})
+    payload = library.cmd_page(page_args(store, base), FakeGit(), fetch=web)
+    capsys.readouterr()
+    entry = store / "pages" / payload["name"]
+    assert "figures: 1" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert library.recorded_images(entry) is False

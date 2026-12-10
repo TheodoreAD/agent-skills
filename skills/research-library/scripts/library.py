@@ -2967,7 +2967,7 @@ def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) 
         return copy, 0, ["not fetched: this copy came from a saved file or a browser, not a direct fetch"]
     images, left_out = save_images(target, copy.html, copy.url or args.url, fetch)
     if images:
-        copy = replace(copy, extra=(*copy.extra, (IMAGES_FIELD, str(images))))
+        copy = replace(copy, extra=(*copy.extra, (FIGURES_FIELD, str(images))))
     return copy, images, left_out
 
 
@@ -3668,7 +3668,8 @@ MODIFIED_FIELD = "last-modified"
 SHA_FIELD = "sha256"
 CHECKED_FIELD = "checked"
 REFRESH_FIELD = "refresh"
-IMAGES_FIELD = "images"  # how many of the article's own images sit in images/
+# How many of a page's own images sit in images/. Not `images:`, which is a clone's yes/no flag.
+FIGURES_FIELD = "figures"
 
 # PDF text through uv, as optional extras: pypdf (BSD-3) first, pdfplumber (MIT) when pypdf raises.
 # Never PyMuPDF, which is AGPL. Each prints `[page N]` before a page's text, so a hit can be found

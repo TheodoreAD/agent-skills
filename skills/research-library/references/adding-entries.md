@@ -68,7 +68,7 @@ Make one call per page, so every entry's `url` stays true. Added 2026-11-29, aft
 subagent wrote its own fetcher to save eleven pages.
 
 **The article's own images are kept in `images/`**, with `images/MANIFEST.tsv` giving each file's
-URL and alt text, and `images: <n>` in SOURCE.md. "Its own" means inside the same main-content
+URL and alt text, and `figures: <n>` in SOURCE.md. "Its own" means inside the same main-content
 region `page.txt` is cut from, so the rules that drop menus, banners, sidebars, consent boxes and
 "related" blocks from the text drop their images too. On top of that, tracking pixels, ad and
 analytics hosts, `data:` URIs and any answer that is not an image are left out. Video and audio are

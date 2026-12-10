@@ -99,12 +99,19 @@ prior-art clones in `$RESEARCH_HOME/repos/`) was finished in the main session.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: run `fix --apply` on the real library (840 files, rehearsed clean on a
-  copy)?]
-- [NEEDS CLARIFICATION: should `add` take a package name (`add pypi:httpx`, `add npm:zod@3.22`),
-  resolving its repo from the registry as opensrc does? A version-pinned entry is exactly the
-  pinned-tag refresh trap `references/rationale.md` warns about, so it would need its own refresh
-  rule: pinned entries skipped by `update`, or one entry per version.]
+- [DECISION: apply `fix` to the real library — yes. 840 files converted, 0 left. The now-uniform
+  library let `check` show two unrelated pages reported as each other's duplicate because both
+  `page.txt` files were empty; `602784f` reports an empty extraction as its own finding. (decided
+  2026-12-10)]
+  - The question as it stood: run `fix --apply` on the real library (840 files, rehearsed clean on a
+    copy)?
+- [DECISION: package-name `add` — yes, pinned versions too. `add pypi:|npm:|crates:<name>` clones
+  the repository the registry names; `@<version>` makes a separate entry per version at that
+  version's tag, recording `version:`, which `update` skips and `check` treats as intended. Built in
+  `4251e49`. (decided 2026-12-10)]
+  - The question as it stood: should `add` take a package name, resolving its repo from the registry
+    as opensrc does, given that a version-pinned entry is the pinned-tag refresh trap
+    `references/rationale.md` warns about?
 
 ## Recommended direction
 
@@ -122,5 +129,6 @@ Remaining, in order of value per token:
    of them sends the agent straight to `rg` (it searched `~/vaults` too, following the global notes
    rule) is not isolated. Next: one variable at a time, lookup only, three runs each, about 0.50 USD
    a variable.
-2. **Package-name `add`**, if the question above is answered yes.
+2. ~~Package-name `add`~~ — done 2026-12-10, pinned versions included (`4251e49`).
 3. ~~`add --update`~~ — done 2026-12-10 (ghq's `get -u`).
+4. ~~CRLF in the real library~~ — `fix --apply` run 2026-12-10, 0 left.

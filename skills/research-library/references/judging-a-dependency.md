@@ -56,6 +56,18 @@ The axes every source reports where they apply, and what each is for:
   `manylinux` tag or a `libc6` dependency states against this machine's glibc, `engines.node`
   against this `node`, a crate's MSRV, the libc family an asset name states. `NOT MET HERE` is the
   finding; `not compared` says why it was not.
+- **Reach and risk**, on `pypi`, `npm` and `crates` — from deps.dev and OSV, keyless, each line
+  degrading on its own to `not answered` rather than failing the report. Who depends on it (deps.dev
+  counts per version, so a release a few days old borrows the newest older count and says so), last
+  month's downloads, the size of the resolved dependency tree, **known vulnerabilities at the judged
+  version** with severity and the versions that fix them (`VULNERABLE` is the finding; an unanswered
+  OSV prints nothing rather than "none"), the SPDX licence, deprecation, provenance, and the source
+  repo's OpenSSF Scorecard with its date and the checks scoring 0, plus OSS-Fuzz coverage.
+  `--at <version>` asks all of it at the version you would pin rather than the latest. [PITFALL: a
+  Scorecard is rerun irregularly — httpx's was 108 days old on 2026-12-10, and its `Maintained: 0`
+  described the repo then, not now. Read the date and the zero checks, never the bare score.]
+  `github <owner/repo>` adds the Scorecard and what the repo publishes, by each package's own source
+  link (the Go proxy's mirror of every repo is left out).
 - **Upstream**, with `--upstream <owner/repo>` on `pypi` and `npm` — for a wrapper, name the project
   it repackages, which is not the wrapper's own repo. It reports upstream's latest stable GitHub
   release, the wrapper version spelled to match it and the lag in days, and that release's Linux

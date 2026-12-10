@@ -1,0 +1,47 @@
+{
+  "versionKey": {
+    "system": "PYPI",
+    "name": "httpx",
+    "version": "0.28.1"
+  },
+  "publishedAt": "2024-12-06T15:37:21Z",
+  "isDefault": false,
+  "isDeprecated": false,
+  "deprecatedReason": "",
+  "licenses": [
+    "BSD-3-Clause"
+  ],
+  "advisoryKeys": [],
+  "links": [
+    {
+      "label": "DOCUMENTATION",
+      "url": "https://www.python-httpx.org"
+    },
+    {
+      "label": "HOMEPAGE",
+      "url": "https://github.com/encode/httpx"
+    },
+    {
+      "label": "SOURCE_REPO",
+      "url": "https://github.com/encode/httpx"
+    }
+  ],
+  "slsaProvenances": [],
+  "attestations": [],
+  "registries": [
+    "https://pypi.org/simple"
+  ],
+  "relatedProjects": [
+    {
+      "projectKey": {
+        "id": "github.com/encode/httpx"
+      },
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "relationType": "SOURCE_REPO"
+    }
+  ],
+  "projectStatus": {
+    "status": "active",
+    "reason": ""
+  }
+}

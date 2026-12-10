@@ -45,8 +45,9 @@ Every command, by what it touches. SKILL.md carries the summary.
   archive.org), for `update --pages` each page entry's recorded URL, for `cite-check` each URL the
   file cites that the library does not hold (and archive.org for a dead one), for `asset` the file
   URLs you give, and for `browser_download.py` or a rendered `page` the page you give and whatever
-  that page loads, over HTTPS; PyPI, the npm registry, crates.io, Debian's madison API
-  (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`,
-  and GitHub for the pre-clone size question, GitHub through your own `gh` login. Each host's
-  `/robots.txt` once per run, before the first request to it. Only public read-only endpoints;
-  nothing is uploaded.
+  that page loads, over HTTPS; PyPI, the npm registry and its download counter (`api.npmjs.org`),
+  crates.io, deps.dev (`api.deps.dev`), OSV (`api.osv.dev`, one POST of the package name and
+  version), pypistats (`pypistats.org`), Debian's madison API (`api.ftp-master.debian.org`),
+  Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`, and GitHub for the pre-clone
+  size question, GitHub through your own `gh` login. Each host's `/robots.txt` once per run, before
+  the first request to it. Only public read-only endpoints; nothing is uploaded.

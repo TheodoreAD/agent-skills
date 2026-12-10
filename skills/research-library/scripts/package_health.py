@@ -138,6 +138,10 @@ class Transport(Protocol):
 
     def launchpad(self, path: str) -> Any: ...
 
+    def api(self, url: str, body: dict[str, Any] | None = None) -> Any:
+        """A keyless JSON API: GET, or POST `body` as JSON (OSV's query takes one)."""
+        ...
+
     def machine(self) -> Machine: ...
 
 
@@ -209,9 +213,14 @@ class LiveTransport:
     def machine(self) -> Machine:
         return Machine(python=platform.python_version(), glibc=_glibc_version(), node=_node_version())
 
+    def api(self, url: str, body: dict[str, Any] | None = None) -> Any:
+        return self._get_json(url, urllib.parse.urlsplit(url).netloc, urllib.parse.urlsplit(url).path, body)
+
     @staticmethod
-    def _get_json(url: str, registry: str, name: str) -> Any:
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    def _get_json(url: str, registry: str, name: str, body: dict[str, Any] | None = None) -> Any:
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"User-Agent": USER_AGENT} | ({"Content-Type": "application/json"} if data else {})
+        request = urllib.request.Request(url, data=data, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
                 return json.loads(response.read().decode("utf-8"))
@@ -1484,6 +1493,7 @@ class NpmHealth:
     issues: IssueSample | None
     upstream: Upstream | None
     floors: list[Floor]
+    ecosystem: Ecosystem | None = None
 
 
 def gather_npm(
@@ -1494,6 +1504,7 @@ def gather_npm(
     upstream_repo: str | None = None,
     now: datetime | None = None,
     machine: Machine | None = None,
+    at: str | None = None,
 ) -> NpmHealth:
     """npm's answer from the full packument, plus one fetch per Linux x64 platform package."""
     now = now or datetime.now(UTC)
@@ -1524,6 +1535,7 @@ def gather_npm(
         issues=issues,
         upstream=upstream(transport, upstream_repo, dates, now=now) if upstream_repo else None,
         floors=npm_floors(entry, ships, machine),
+        ecosystem=ecosystem(transport, "npm", str(doc.get("name") or name), at or latest, choice.repo, now=now),
     )
 
 
@@ -1565,6 +1577,7 @@ class CratesHealth:
     issues: IssueSample | None
     release: LatestRelease | None
     floors: list[Floor]
+    ecosystem: Ecosystem | None = None
 
 
 def crate_stable_version(crate: dict[str, Any], versions: list[dict[str, Any]]) -> str | None:
@@ -1608,6 +1621,7 @@ def gather_crates(
     *,
     now: datetime | None = None,
     machine: Machine | None = None,
+    at: str | None = None,
 ) -> CratesHealth:
     """crates.io's answer, and the GitHub release view when the crate ships binaries."""
     now = now or datetime.now(UTC)
@@ -1645,6 +1659,7 @@ def gather_crates(
         issues=issues,
         release=release,
         floors=crate_floors(entry, release, machine),
+        ecosystem=ecosystem(transport, "crates", str(crate.get("name") or name), at or stable, choice.repo, now=now),
     )
 
 
@@ -2169,6 +2184,7 @@ class Health:
     upstream: Upstream | None = None
     repo_choice: RepoChoice | None = None
     floors: list[Floor] = field(default_factory=list)
+    ecosystem: Ecosystem | None = None
 
 
 def gather(
@@ -2181,6 +2197,7 @@ def gather(
     upstream_repo: str | None = None,
     now: datetime | None = None,
     machine: Machine | None = None,
+    at: str | None = None,
 ) -> Health:
     """PyPI's answer. `repo` is `--repo`; when it is `None` the repo is read from `project_urls`."""
     now = now or datetime.now(UTC)
@@ -2204,6 +2221,7 @@ def gather(
         upstream=upstream(transport, upstream_repo, release_dates(payload), now=now) if upstream_repo else None,
         repo_choice=choice,
         floors=pypi_floors(info.get("requires_python"), ships, machine),
+        ecosystem=ecosystem(transport, "pypi", info.get("name", name), at or ships.version, choice.repo, now=now),
     )
 
 
@@ -2218,6 +2236,8 @@ class GithubHealth:
     releases: ReleaseList
     latest: LatestRelease
     floors: list[Floor] = field(default_factory=list)
+    project: ProjectFacts | None = None
+    missing: tuple[str, ...] = ()
 
 
 def gather_github(
@@ -2227,6 +2247,8 @@ def gather_github(
     now = now or datetime.now(UTC)
     repo_facts, people, issues = maintenance(transport, repo, now=now)
     latest = latest_release(transport, repo, now=now)
+    missing: list[str] = []
+    project = project_facts(transport, repo, missing, now=now)
     return GithubHealth(
         repo=repo,
         repository=repo_facts,
@@ -2235,6 +2257,8 @@ def gather_github(
         releases=release_list(transport, repo, now=now),
         latest=latest,
         floors=asset_floors(latest, machine),
+        project=project,
+        missing=tuple(missing),
     )
 
 
@@ -2270,6 +2294,344 @@ def _contributor_window(transport: Transport, repo: str, *, now: datetime) -> Co
             break
         truncated = page == COMMIT_PAGES
     return contributors(collected, truncated=truncated)
+
+
+# ------------------------------------------------------------------------------------------------
+# reach and risk: deps.dev, OSV and the download counters, for every registry source
+#
+# Added 2026-12-10 after the registries' own JSON proved silent on the questions a dependency
+# decision turns on next: who else depends on this, what it drags in, and whether the version you
+# would pin has a known vulnerability. deps.dev (Google's Open Source Insights) answers the first
+# two and carries OpenSSF Scorecard; OSV answers the third. Both are free, keyless and read-only.
+# Each call fails on its own into `missing`, so an outage costs one line of the report, not the run.
+
+DEPS_DEV = "https://api.deps.dev/{path}"
+OSV_QUERY = "https://api.osv.dev/v1/query"
+PYPISTATS = "https://pypistats.org/api/packages/{name}/recent"
+NPM_DOWNLOADS = "https://api.npmjs.org/downloads/point/last-month/{name}"
+# source -> (deps.dev system, OSV ecosystem)
+ECOSYSTEMS = {"pypi": ("pypi", "PyPI"), "npm": ("npm", "npm"), "crates": ("cargo", "crates.io")}
+SCORECARD_STALE_DAYS = 90
+PUBLISHES_SHOWN = 5
+
+
+@dataclass(frozen=True)
+class Vulnerability:
+    id: str
+    summary: str
+    severity: str | None
+    fixed: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Scorecard:
+    """OpenSSF Scorecard as deps.dev last ran it. `zero` names the checks scoring 0; -1 means the
+    check did not apply and is not listed. The date matters: deps.dev reruns it irregularly."""
+
+    score: float
+    date: str | None
+    age_days: int | None
+    zero: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ProjectFacts:
+    """deps.dev's view of a GitHub repo: its Scorecard, OSS-Fuzz coverage, and what it publishes."""
+
+    repo: str
+    scorecard: Scorecard | None
+    fuzzed: str | None
+    publishes: tuple[tuple[str, str, int], ...]  # (system, package, versions), most versions first
+
+
+@dataclass(frozen=True)
+class Ecosystem:
+    package: str
+    version: str | None
+    published: str | None
+    dependents_direct: int | None
+    dependents_total: int | None
+    dependents_at: str | None
+    downloads_month: int | None
+    downloads_from: str | None
+    deps_direct: int | None
+    deps_total: int | None
+    vulnerabilities: tuple[Vulnerability, ...] | None  # None: OSV was not answered
+    licenses: tuple[str, ...]
+    deprecated: str | None
+    provenance: bool | None
+    project: ProjectFacts | None
+    missing: tuple[str, ...]
+
+
+def vulnerabilities(payload: Any, name: str) -> tuple[Vulnerability, ...]:
+    """OSV's answer, one row per issue: an advisory whose id another row already lists as an alias
+    (GHSA and PYSEC for one bug) is the same issue, not a second one."""
+    rows: list[Vulnerability] = []
+    seen: set[str] = set()
+    for item in (payload or {}).get("vulns") or []:
+        if not isinstance(item, dict) or not item.get("id") or item["id"] in seen:
+            continue
+        seen.update([str(item["id"]), *(str(alias) for alias in item.get("aliases") or [])])
+        fixed = {
+            str(event["fixed"])
+            for affected in item.get("affected") or []
+            if str((affected.get("package") or {}).get("name", "")).lower() == name.lower()
+            for span in affected.get("ranges") or []
+            for event in span.get("events") or []
+            if isinstance(event, dict) and event.get("fixed")
+        }
+        severity = (item.get("database_specific") or {}).get("severity")
+        summary = " ".join(str(item.get("summary") or item.get("details") or "").split())[:140]
+        rows.append(Vulnerability(str(item["id"]), summary, severity, tuple(sorted(fixed, key=release_key))))
+    return tuple(rows)
+
+
+def scorecard(payload: Any, *, now: datetime) -> Scorecard | None:
+    card = (payload or {}).get("scorecard") if isinstance(payload, dict) else None
+    if not isinstance(card, dict) or card.get("overallScore") is None:
+        return None
+    when = _parse_stamp(card.get("date"))
+    zero = tuple(str(check["name"]) for check in card.get("checks") or [] if check.get("score") == 0)
+    return Scorecard(
+        float(card["overallScore"]), _date_only(card.get("date")), (now - when).days if when else None, zero
+    )
+
+
+def _project_key(repo: str) -> str:
+    return urllib.parse.quote(f"github.com/{repo}", safe="")
+
+
+def project_facts(transport: Transport, repo: str, missing: list[str], *, now: datetime) -> ProjectFacts:
+    """deps.dev's project record and the packages it says this repo is the source of. The Go module
+    proxy mirrors every repo, so a `go` package is listed only when the repo publishes nothing else."""
+    found = _ask(transport, "deps.dev project", DEPS_DEV.format(path=f"v3/projects/{_project_key(repo)}"), missing)
+    fuzz = (found or {}).get("ossFuzz") if isinstance(found, dict) else None
+    fuzzed = None
+    if isinstance(fuzz, dict) and fuzz.get("lineCount"):
+        fuzzed = f"OSS-Fuzz, {fuzz.get('lineCoverCount', 0):,} of {fuzz['lineCount']:,} lines covered"
+    listing = _ask(
+        transport,
+        "deps.dev packages",
+        DEPS_DEV.format(path=f"v3/projects/{_project_key(repo)}:packageversions"),
+        missing,
+    )
+    counts: dict[tuple[str, str], int] = {}
+    for item in (listing or {}).get("versions") or [] if isinstance(listing, dict) else []:
+        key = item.get("versionKey") or {}
+        if item.get("relationType") == "SOURCE_REPO" and key.get("system") and key.get("name"):
+            pair = (str(key["system"]).lower(), str(key["name"]))
+            counts[pair] = counts.get(pair, 0) + 1
+    published = sorted(((s, n, c) for (s, n), c in counts.items()), key=lambda row: (-row[2], row[1]))
+    if any(system != "go" for system, _, _ in published):
+        published = [row for row in published if row[0] != "go"]
+    return ProjectFacts(repo, scorecard(found, now=now), fuzzed, tuple(published))
+
+
+def _ask(transport: Transport, what: str, url: str, missing: list[str], body: dict[str, Any] | None = None) -> Any:
+    try:
+        return transport.api(url, body)
+    except NotFound:
+        missing.append(f"{what}: not known there")
+    except HealthError as error:
+        missing.append(f"{what}: {error}")
+    return None
+
+
+def _downloads(transport: Transport, source: str, name: str, missing: list[str]) -> tuple[int | None, str | None]:
+    if source == "pypi":
+        got = _ask(transport, "pypistats", PYPISTATS.format(name=name.lower()), missing)
+        month = ((got or {}).get("data") or {}).get("last_month") if isinstance(got, dict) else None
+        return _int_or_none(month), "pypistats.org, excluding mirrors"
+    if source == "npm":
+        got = _ask(transport, "npm downloads", NPM_DOWNLOADS.format(name=urllib.parse.quote(name, safe="@")), missing)
+        return _int_or_none((got or {}).get("downloads") if isinstance(got, dict) else None), "api.npmjs.org"
+    return None, None  # crates.io's own counts are already in its report
+
+
+def ecosystem(
+    transport: Transport,
+    source: str,
+    name: str,
+    version: str | None = None,
+    repo: str | None = None,
+    *,
+    now: datetime | None = None,
+) -> Ecosystem:
+    """Reach and risk for `source:name` at `version` (default: deps.dev's default version, the
+    registry's latest). `repo` names the project for Scorecard; default, the one deps.dev links."""
+    now = now or datetime.now(UTC)
+    system, osv_name = ECOSYSTEMS[source]
+    missing: list[str] = []
+    base = f"v3/systems/{system}/packages/{urllib.parse.quote(name, safe='')}"
+    listing: Any = None
+    if version is None:
+        listing = _ask(transport, "deps.dev versions", DEPS_DEV.format(path=base), missing)
+        version = newest_stable(listing, source)
+    dependents_at = version
+    detail: dict[str, Any] = {}
+    dependents: dict[str, Any] = {}
+    nodes: list[dict[str, Any]] = []
+    vulns = None
+    if version:
+        at = f"{base}/versions/{urllib.parse.quote(version, safe='')}"
+        detail = _ask(transport, "deps.dev version", DEPS_DEV.format(path=at), missing) or {}
+        dependents, dependents_at = _dependents(transport, base, version, listing, source, missing)
+        graph = _ask(transport, "deps.dev dependencies", DEPS_DEV.format(path=f"{at}:dependencies"), missing) or {}
+        nodes = [node for node in graph.get("nodes") or [] if isinstance(node, dict)]
+        query = {"package": {"name": name, "ecosystem": osv_name}, "version": version}
+        answer = _ask(transport, "OSV", OSV_QUERY, missing, query)
+        vulns = vulnerabilities(answer, name) if answer is not None else None
+    else:
+        missing.append("version: deps.dev names no default version, so nothing version-scoped was asked")
+    if repo is None:
+        linked = next(
+            (p for p in detail.get("relatedProjects") or [] if p.get("relationType") == "SOURCE_REPO"),
+            None,
+        )
+        repo = repo_from_url(str((linked or {}).get("projectKey", {}).get("id", "")))
+    month, counter = _downloads(transport, source, name, missing)
+    relations = [str(node.get("relation")) for node in nodes]
+    return Ecosystem(
+        package=f"{source}:{name}",
+        version=version,
+        published=_date_only(detail.get("publishedAt")),
+        dependents_direct=_int_or_none(dependents.get("directDependentCount")),
+        dependents_total=_int_or_none(dependents.get("dependentCount")),
+        dependents_at=dependents_at if dependents else None,
+        downloads_month=month,
+        downloads_from=counter,
+        deps_direct=relations.count("DIRECT") if nodes else None,
+        deps_total=sum(relation != "SELF" for relation in relations) if nodes else None,
+        vulnerabilities=vulns,
+        licenses=tuple(str(found) for found in detail.get("licenses") or []),
+        deprecated=(detail.get("deprecatedReason") or "deprecated") if detail.get("isDeprecated") else None,
+        provenance=bool(detail.get("slsaProvenances") or detail.get("attestations")) if detail else None,
+        project=project_facts(transport, repo, missing, now=now) if repo else None,
+        missing=tuple(missing),
+    )
+
+
+DEPENDENTS_FALLBACK = 3
+
+
+def _dependents(
+    transport: Transport, base: str, version: str, listing: Any, source: str, missing: list[str]
+) -> tuple[dict[str, Any], str | None]:
+    """Dependents at `version`, or at the newest older stable release deps.dev has counted. deps.dev
+    counts per version and a release a few days old has none yet (httpx 0.29.0, 2026-12-10), which
+    would otherwise drop the one number that says how widely the package is used."""
+    alpha = base.replace("v3/", "v3alpha/", 1)
+
+    def counted(at: str) -> dict[str, Any] | None:
+        url = DEPS_DEV.format(path=f"{alpha}/versions/{urllib.parse.quote(at, safe='')}:dependents")
+        found = _ask(transport, "deps.dev dependents", url, [])
+        return found if isinstance(found, dict) and found.get("dependentCount") is not None else None
+
+    if found := counted(version):
+        return found, version
+    listing = listing or _ask(transport, "deps.dev versions", DEPS_DEV.format(path=base), [])
+    for older in older_stable(listing, source, version)[:DEPENDENTS_FALLBACK]:
+        if found := counted(older):
+            return found, older
+    missing.append(f"deps.dev dependents: not counted at {version} or the {DEPENDENTS_FALLBACK} releases before it")
+    return {}, None
+
+
+def older_stable(listing: Any, source: str, version: str) -> list[str]:
+    """Stable versions published before `version`, newest first."""
+    dated = _stable_dates(listing, source)
+    cutoff = next((stamp for stamp, found in dated if found == version), None)
+    return [found for stamp, found in sorted(dated, reverse=True) if cutoff is None or stamp < cutoff]
+
+
+def _stable_dates(listing: Any, source: str) -> list[tuple[datetime, str]]:
+    rows = (
+        [row for row in (listing or {}).get("versions") or [] if isinstance(row, dict)]
+        if isinstance(listing, dict)
+        else []
+    )
+    prerelease = is_prerelease if source == "pypi" else npm_is_prerelease
+    return [
+        (stamp, str(row["versionKey"]["version"]))
+        for row in rows
+        if not prerelease(str(row["versionKey"]["version"]))
+        if (stamp := _parse_stamp(row.get("publishedAt")))
+    ]
+
+
+def newest_stable(listing: Any, source: str) -> str | None:
+    """The newest non-pre-release by publish date, else deps.dev's default. Not the default first:
+    deps.dev marks httpx's `1.0.0.dev6` default (checked 2026-12-10), a pre-release nobody pins."""
+    if stable := _stable_dates(listing, source):
+        return max(stable)[1]
+    rows = (listing or {}).get("versions") or [] if isinstance(listing, dict) else []
+    return next((str(row["versionKey"]["version"]) for row in rows if row.get("isDefault")), None)
+
+
+def _ecosystem_lines(eco: Ecosystem) -> list[str]:
+    lines = ["", f"reach and risk ({eco.package} at {eco.version or '?'}; deps.dev, OSV)"]
+    if eco.dependents_total is not None:
+        direct = eco.dependents_direct or 0
+        newer = f"; {eco.version} not counted yet" if eco.dependents_at != eco.version else ""
+        lines.append(
+            f"  dependents       {direct:,} direct, {eco.dependents_total:,} in all at {eco.dependents_at}{newer}"
+            " — deps.dev's crawl, not a census"
+        )
+    if eco.downloads_month is not None:
+        lines.append(f"  downloads        {eco.downloads_month:,} last month ({eco.downloads_from})")
+    if eco.deps_total is not None:
+        lines.append(f"  dependency tree  {eco.deps_direct} direct, {eco.deps_total} in all, resolved by deps.dev")
+    if eco.vulnerabilities is not None:
+        lines.extend(_vulnerability_lines(eco.vulnerabilities, eco.version))
+    if eco.licenses:
+        lines.append(f"  licence (SPDX)   {', '.join(eco.licenses)}")
+    if eco.deprecated:
+        lines.append(f"  DEPRECATED       {eco.deprecated}")
+    if eco.provenance is not None:
+        recorded = "SLSA provenance or an attestation recorded" if eco.provenance else "none recorded"
+        lines.append(f"  provenance       {recorded}")
+    if eco.project:
+        lines.extend(_project_lines(eco.project))
+    lines.extend(f"  not answered     {gap}" for gap in eco.missing)
+    return lines
+
+
+VULNERABILITIES_SHOWN = 8
+
+
+def _vulnerability_lines(found: tuple[Vulnerability, ...], version: str | None) -> list[str]:
+    if not found:
+        return [f"  vulnerabilities  none known at {version} (OSV)"]
+    lines = [f"  VULNERABLE       {len(found)} known at {version} (OSV):"]
+    for vuln in found[:VULNERABILITIES_SHOWN]:
+        fixed = f", fixed in {', '.join(vuln.fixed[-2:])}" if vuln.fixed else ", no fixed version"
+        lines.append(f"    {vuln.id} ({vuln.severity or 'severity unstated'}{fixed}) {vuln.summary}")
+    if len(found) > VULNERABILITIES_SHOWN:
+        lines.append(f"    … {len(found) - VULNERABILITIES_SHOWN} more")
+    return lines
+
+
+def _project_lines(project: ProjectFacts) -> list[str]:
+    lines: list[str] = []
+    card = project.scorecard
+    if card:
+        age = f" ({card.age_days} days old — rerun irregularly)" if (card.age_days or 0) > SCORECARD_STALE_DAYS else ""
+        zero = f"; scoring 0: {', '.join(card.zero)}" if card.zero else ""
+        lines.append(f"  scorecard        {card.score}/10 on {card.date or '?'}{age}{zero}")
+    if project.fuzzed:
+        lines.append(f"  fuzzing          {project.fuzzed}")
+    return lines
+
+
+def _publishes_lines(project: ProjectFacts) -> list[str]:
+    if not project.publishes:
+        return []
+    shown = ", ".join(
+        f"{system}:{name} ({count} versions)" for system, name, count in project.publishes[:PUBLISHES_SHOWN]
+    )
+    more = f" … {len(project.publishes) - PUBLISHES_SHOWN} more" if len(project.publishes) > PUBLISHES_SHOWN else ""
+    return [f"  publishes        {shown}{more} — deps.dev, by each package's own source link"]
 
 
 # ------------------------------------------------------------------------------------------------
@@ -2316,6 +2678,8 @@ def render(health: Health) -> str:
         if clone.shallow:
             lines.append("  shallow clone    constraint archaeology needs `git fetch --deepen <n>` first")
 
+    if health.ecosystem:
+        lines.extend(_ecosystem_lines(health.ecosystem))
     lines.extend(CLOSING)
     return "\n".join(lines)
 
@@ -2342,6 +2706,11 @@ def render_github(health: GithubHealth) -> str:
     lines.append("")
     lines.extend(_latest_release_lines(health.latest, f"ships ({health.latest.repo}, latest stable release)"))
     lines.extend(_floor_lines(health.floors))
+    if health.project and (health.project.scorecard or health.project.fuzzed or health.project.publishes):
+        lines.extend(["", "reach and risk (deps.dev)"])
+        lines.extend(_project_lines(health.project))
+        lines.extend(_publishes_lines(health.project))
+    lines.extend(f"  not answered     {gap}" for gap in health.missing)
     lines.extend(CLOSING)
     return "\n".join(lines)
 
@@ -2374,6 +2743,8 @@ def render_npm(health: NpmHealth) -> str:
     if health.upstream:
         lines.append("")
         lines.extend(_upstream_lines(health.upstream, health.version))
+    if health.ecosystem:
+        lines.extend(_ecosystem_lines(health.ecosystem))
     lines.extend(CLOSING)
     return "\n".join(lines)
 
@@ -2409,6 +2780,8 @@ def render_crates(health: CratesHealth) -> str:
     elif ships.bin_names:
         lines.append("  prebuilt         not looked for — no GitHub repo; pass --repo owner/repo")
     lines.extend(_floor_lines(health.floors))
+    if health.ecosystem:
+        lines.extend(_ecosystem_lines(health.ecosystem))
     lines.extend(CLOSING)
     return "\n".join(lines)
 
@@ -2754,17 +3127,20 @@ def _parser() -> argparse.ArgumentParser:
         help="source that is mechanical rather than hand-written, relative to the clone; repeatable",
     )
     _add_upstream_flag(pypi)
+    _add_at_flag(pypi)
     _add_json_flag(pypi)
 
     npm = sources.add_parser("npm", help="a package on npm", description="Judge an npm package.")
     npm.add_argument("name", help="the package name on npm, scoped or not (@biomejs/biome)")
     _add_repo_flag(npm, 'npm\'s "repository" field')
     _add_upstream_flag(npm)
+    _add_at_flag(npm)
     _add_json_flag(npm)
 
     crates = sources.add_parser("crates", help="a crate on crates.io", description="Judge a crate on crates.io.")
     crates.add_argument("name", help="the crate name on crates.io")
     _add_repo_flag(crates, 'crates.io\'s "repository" field')
+    _add_at_flag(crates)
     _add_json_flag(crates)
 
     apt = sources.add_parser(
@@ -2806,6 +3182,15 @@ def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_at_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--at",
+        metavar="VERSION",
+        help="judge reach and risk (vulnerabilities, dependency tree, dependents) at this version, "
+        "the one you pin; default: the latest stable",
+    )
+
+
 def _add_json_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="the whole answer as JSON")
 
@@ -2839,10 +3224,10 @@ def _run(args: argparse.Namespace, transport: Transport, machine: Machine) -> tu
         packaged = gather_apt(transport, args.name, upstream_repo=args.upstream, machine=machine)
         return packaged, render_apt(packaged)
     if args.source == "crates":
-        crate = gather_crates(transport, args.name, args.repo, machine=machine)
+        crate = gather_crates(transport, args.name, args.repo, machine=machine, at=args.at)
         return crate, render_crates(crate)
     if args.source == "npm":
-        npm = gather_npm(transport, args.name, args.repo, upstream_repo=args.upstream, machine=machine)
+        npm = gather_npm(transport, args.name, args.repo, upstream_repo=args.upstream, machine=machine, at=args.at)
         return npm, render_npm(npm)
     health = gather(
         transport,
@@ -2852,6 +3237,7 @@ def _run(args: argparse.Namespace, transport: Transport, machine: Machine) -> tu
         generated=args.generated,
         upstream_repo=args.upstream,
         machine=machine,
+        at=args.at,
     )
     return health, render(health)
 

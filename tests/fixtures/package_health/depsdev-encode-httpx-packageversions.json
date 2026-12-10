@@ -1,0 +1,191 @@
+{
+  "versions": [
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.10.0"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.10.1"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.11.0"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.11.1"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.12.0"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.12.1"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "pymrs",
+        "version": "0.1.0"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "pymrs",
+        "version": "0.1.1"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "UNVERIFIED_METADATA",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/Encode/Httpx",
+        "version": "v0.0.0-20260223104042-b5addb64f016"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/Encode/httpx",
+        "version": "v0.0.0-20260223104042-b5addb64f016"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/HTTPX",
+        "version": "v0.0.0-20260223104042-b5addb64f016"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/Httpx",
+        "version": "v0.0.0-20260223104042-b5addb64f016"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/httpx",
+        "version": "v0.0.0-20200315093058-43ec09c3cbb0"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/httpx",
+        "version": "v0.0.0-20210303112521-c09e61d50c8f"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/httpx",
+        "version": "v0.0.0-20210310094937-24a55d73c314"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/httpx",
+        "version": "v0.0.0-20210312182920-2e6930fd772f"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    },
+    {
+      "versionKey": {
+        "system": "GO",
+        "name": "github.com/encode/httpx",
+        "version": "v0.0.0-20210315091829-e05a5372eb61"
+      },
+      "relationType": "SOURCE_REPO",
+      "relationProvenance": "GO_ORIGIN",
+      "slsaProvenances": [],
+      "attestations": []
+    }
+  ]
+}

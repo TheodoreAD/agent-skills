@@ -1,0 +1,63 @@
+{
+  "packageKey": {
+    "system": "PYPI",
+    "name": "httpx"
+  },
+  "versions": [
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.27.2"
+      },
+      "publishedAt": "2024-08-27T12:53:59Z",
+      "isDefault": false,
+      "isDeprecated": false,
+      "deprecatedReason": ""
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.28.0"
+      },
+      "publishedAt": "2024-11-28T14:54:55Z",
+      "isDefault": false,
+      "isDeprecated": false,
+      "deprecatedReason": ""
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "0.28.1"
+      },
+      "publishedAt": "2024-12-06T15:37:21Z",
+      "isDefault": false,
+      "isDeprecated": false,
+      "deprecatedReason": ""
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "1.0.0.dev5"
+      },
+      "publishedAt": "2026-08-21T10:59:57Z",
+      "isDefault": false,
+      "isDeprecated": false,
+      "deprecatedReason": ""
+    },
+    {
+      "versionKey": {
+        "system": "PYPI",
+        "name": "httpx",
+        "version": "1.0.0.dev6"
+      },
+      "publishedAt": "2026-08-31T17:59:54Z",
+      "isDefault": true,
+      "isDeprecated": false,
+      "deprecatedReason": ""
+    }
+  ]
+}

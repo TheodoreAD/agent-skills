@@ -80,7 +80,19 @@ stars are listed as "not scored" on purpose.
 
 It also reports what installing actually downloads (wheel or source build, npm platform packages,
 install scripts that run code on your machine), each version floor compared with your machine, and
-how far an apt package lags behind upstream.
+how far an apt package lags behind upstream. And who else depends on it, the size of what it pulls
+in, and whether the version you would pin has a known vulnerability, from deps.dev and OSV:
+
+```
+$ uv run package_health.py npm express --at 4.17.1
+reach and risk (npm:express at 4.17.1; deps.dev, OSV)
+  dependents       1,494 direct, 3,218 in all at 4.17.1 — deps.dev's crawl, not a census
+  downloads        908,533,126 last month (api.npmjs.org)
+  dependency tree  30 direct, 49 in all, resolved by deps.dev
+  VULNERABLE       2 known at 4.17.1 (OSV):
+    GHSA-qw6h-vgh9-j6wx (LOW, fixed in 4.20.0, 5.0.0) express vulnerable to XSS via response.redirect()
+    GHSA-rv95-896h-c2vc (MODERATE, fixed in 4.19.2, 5.0.0-beta.3) Express.js Open Redirect in malformed URLs
+```
 
 ## Why not just let the agent search
 

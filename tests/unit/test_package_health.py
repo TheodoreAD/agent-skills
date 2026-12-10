@@ -75,6 +75,7 @@ class FakeTransport:
         self.apt_outputs: dict[tuple[str, str], str] = {}
         self.madison_payloads: dict[str, object] = {}
         self.launchpad_payloads: dict[str, object] = {}
+        self.api_payloads: dict[str, object] = {}
         self.asked: list[str] = []
 
     def npm(self, name: str):
@@ -117,8 +118,23 @@ class FakeTransport:
             raise health.NotFound(f"crates.io returned 404 for {name!r} — check the name")
         return self.crates_payloads[name]
 
+    def api(self, url: str, body=None):
+        """deps.dev, OSV and the download counters, keyed by URL prefix (OSV by its package name too).
+        Nothing captured is the API's 404, so a test that does not care sees the section degrade."""
+        key = f"{url}#{body['package']['name']}" if body else url
+        self.asked.append(f"api:{key}")
+        for prefix, payload in self.api_payloads.items():
+            if key.startswith(prefix):
+                return payload
+        raise health.NotFound(f"{url} returned 404")
+
     def machine(self):
         return MACHINE
+
+
+def registry_calls(transport: FakeTransport) -> list[str]:
+    """What was asked of the registry and GitHub, leaving out reach and risk's own APIs."""
+    return [asked for asked in transport.asked if not asked.startswith("api:")]
 
 
 # A fixed machine, so a floor's verdict does not move with whoever runs the suite. The values are
@@ -472,6 +488,9 @@ def test_an_upstream_without_releases_is_a_finding_not_a_crash():
         def github(self, path: str):
             raise health.HealthError(f"gh api {path} failed: HTTP 404")
 
+        def api(self, url: str, body=None):
+            raise health.HealthError("offline")
+
     result = health.gather(
         NoReleases(),
         "shellcheck-py",
@@ -499,7 +518,7 @@ def test_the_upstream_section_reaches_the_report_and_the_json():
     assert payload["upstream"]["lag_days"] == 5
     assert health.main([*argv, "--json"], transport=transport) == 0
     # Only the one release endpoint is read: assets and version come from the same response.
-    assert [path for path in transport.asked if not path.startswith("pypi:")] == [
+    assert [path for path in registry_calls(transport) if not path.startswith("pypi:")] == [
         "repos/koalaman/shellcheck/releases/latest"
     ] * 2
 
@@ -702,7 +721,7 @@ def test_gather_without_a_repo_answers_from_pypi_alone():
     result = health.gather(transport, "httpx", None, now=CAPTURED)
     assert result.repository is None
     assert result.contributors is None
-    assert transport.asked == ["pypi:httpx"]
+    assert registry_calls(transport) == ["pypi:httpx"]
 
 
 def test_a_repo_with_no_tracker_is_never_asked_for_its_closed_issues():
@@ -748,7 +767,7 @@ def test_the_report_and_json_carry_what_the_release_ships():
     payload = health.payload_of(result)
     assert payload["release_files"]["sdist_only"] is False
     assert len(payload["release_files"]["files"]) == 5
-    assert transport.asked == ["pypi:shellcheck-py"]  # the file list costs no extra request
+    assert registry_calls(transport) == ["pypi:shellcheck-py"]  # the file list costs no extra request
 
 
 def test_main_reports_a_bad_name_as_the_callers_error(capsys):
@@ -1519,3 +1538,111 @@ def test_the_issue_sample_asks_for_the_most_recently_updated():
     asked = _Releases([])
     health.maintenance(asked, "o/r", now=health.datetime(2026, 12, 1, tzinfo=health.UTC))
     assert any("sort=updated" in p for p in asked.asked if "/issues" in p)
+
+
+# ------------------------------------------------------------------------------------------------
+# reach and risk: deps.dev, OSV and the download counters, from payloads captured 2026-12-10
+
+DEPS = "https://api.deps.dev/v3/systems/pypi/packages/httpx"
+HTTPX_PROJECT = "https://api.deps.dev/v3/projects/github.com%2Fencode%2Fhttpx"
+REACH_CAPTURED = datetime(2026, 12, 10, tzinfo=UTC)
+
+
+def reach_payloads() -> dict[str, object]:
+    """Most specific prefix first: the fake answers the first key a URL starts with."""
+    return {
+        "https://api.deps.dev/v3alpha/systems/pypi/packages/httpx/versions/0.28.1:dependents": fixture(
+            "depsdev-httpx-0.28.1-dependents"
+        ),
+        f"{DEPS}/versions/0.28.1:dependencies": fixture("depsdev-httpx-0.28.1-dependencies"),
+        f"{DEPS}/versions/0.28.1": fixture("depsdev-httpx-0.28.1"),
+        f"{DEPS}": fixture("depsdev-httpx-versions"),
+        f"{HTTPX_PROJECT}:packageversions": fixture("depsdev-encode-httpx-packageversions"),
+        HTTPX_PROJECT: fixture("depsdev-encode-httpx-project"),
+        "https://pypistats.org/api/packages/httpx/recent": fixture("pypistats-httpx"),
+        "https://api.osv.dev/v1/query#httpx": {},
+    }
+
+
+def test_reach_and_risk_reports_dependents_downloads_tree_vulnerabilities_and_scorecard():
+    transport = FakeTransport()
+    transport.api_payloads = reach_payloads()
+    result = health.gather(transport, "httpx", None, now=REACH_CAPTURED)
+    rendered = health.render(result)
+
+    assert "reach and risk (pypi:httpx at 0.28.1; deps.dev, OSV)" in rendered
+    assert "46,035 direct, 88,842 in all at 0.28.1 —" in rendered
+    assert "894,546,077 last month (pypistats.org, excluding mirrors)" in rendered
+    assert "dependency tree  4 direct, 6 in all" in rendered
+    assert "vulnerabilities  none known at 0.28.1 (OSV)" in rendered
+    assert "licence (SPDX)   BSD-3-Clause" in rendered
+    assert "provenance       none recorded" in rendered
+    # The repo came from deps.dev's own SOURCE_REPO link: this PyPI fixture names none.
+    assert "scorecard        4.9/10 on 2026-08-24 (108 days old" in rendered
+    assert "scoring 0: Maintained, Token-Permissions" in rendered
+    assert "OSS-Fuzz, 1,471 of 3,820 lines covered" in rendered
+    assert "not answered" not in rendered
+    assert health.payload_of(result)["ecosystem"]["dependents_direct"] == 46035
+
+
+def test_no_version_given_means_the_newest_stable_not_deps_devs_default():
+    """deps.dev marks httpx's 1.0.0.dev6 default; nobody means a dev release by "latest"."""
+    assert health.newest_stable(fixture("depsdev-httpx-versions"), "pypi") == "0.28.1"
+    transport = FakeTransport()
+    transport.api_payloads = reach_payloads()
+    assert health.ecosystem(transport, "pypi", "httpx", now=REACH_CAPTURED).version == "0.28.1"
+
+
+def test_a_vulnerable_version_is_loud_with_severity_and_the_fix_and_aliases_are_one_issue():
+    osv = fixture("osv-express-4.17.1")
+    duplicate = dict(osv["vulns"][0], id="CVE-2024-43796", aliases=["GHSA-qw6h-vgh9-j6wx"])
+    found = health.vulnerabilities({"vulns": [*osv["vulns"], duplicate]}, "express")
+    assert [vuln.id for vuln in found] == ["GHSA-qw6h-vgh9-j6wx", "GHSA-rv95-896h-c2vc"]
+    assert found[0].severity == "LOW"
+    assert found[0].fixed
+    assert found[0].fixed[-1].startswith("5.")
+
+    transport = FakeTransport()
+    transport.api_payloads = {
+        "https://api.osv.dev/v1/query#express": osv,
+        "https://api.deps.dev/v3/systems/npm/packages/express/versions/4.17.1": fixture("depsdev-express-4.17.1"),
+    }
+    eco = health.ecosystem(transport, "npm", "express", "4.17.1", "expressjs/express", now=REACH_CAPTURED)
+    lines = "\n".join(health._ecosystem_lines(eco))
+    assert "VULNERABLE       2 known at 4.17.1 (OSV):" in lines
+    assert "GHSA-rv95-896h-c2vc (MODERATE, fixed in" in lines
+
+
+def test_a_source_that_does_not_answer_costs_one_line_not_the_report():
+    transport = FakeTransport()
+    payloads = reach_payloads()
+    del payloads["https://api.osv.dev/v1/query#httpx"]
+    transport.api_payloads = payloads
+    rendered = health.render(health.gather(transport, "httpx", None, now=REACH_CAPTURED))
+    assert "not answered     OSV: not known there" in rendered
+    assert "vulnerabilities" not in rendered, "unknown is not the same as none known"
+    assert "46,035 direct" in rendered
+
+
+def test_github_reports_what_a_repo_publishes_without_the_go_proxy_mirror():
+    transport = FakeTransport()
+    transport.api_payloads = reach_payloads()
+    facts = health.project_facts(transport, "encode/httpx", [], now=REACH_CAPTURED)
+    assert [(system, name) for system, name, _ in facts.publishes] == [("pypi", "httpx"), ("pypi", "pymrs")]
+    assert "publishes        pypi:httpx (6 versions), pypi:pymrs (2 versions)" in health._publishes_lines(facts)[0]
+
+
+def test_at_judges_reach_and_risk_at_the_pinned_version():
+    transport = FakeTransport()
+    transport.api_payloads = reach_payloads()
+    assert health.main(["pypi", "httpx", "--at", "0.28.1", "--json"], transport=transport) == 0
+    assert any("versions/0.28.1:dependencies" in asked for asked in transport.asked)
+
+
+def test_a_release_deps_dev_has_not_counted_yet_borrows_the_newest_older_count_and_says_so():
+    """httpx 0.29.0 had no dependents count a few days after release (2026-12-10)."""
+    transport = FakeTransport()
+    transport.api_payloads = reach_payloads()
+    eco = health.ecosystem(transport, "pypi", "httpx", "0.28.2", now=REACH_CAPTURED)
+    assert eco.dependents_at == "0.28.1"
+    assert "46,035 direct, 88,842 in all at 0.28.1; 0.28.2 not counted yet" in "\n".join(health._ecosystem_lines(eco))

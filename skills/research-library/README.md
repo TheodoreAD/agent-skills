@@ -109,12 +109,14 @@ Needs Python 3.11 or newer and git. `gh`, logged in, for the GitHub half of the 
 
 It writes only inside the library directory, never into a project. It uses the network for the
 clone, Subversion, page and asset URLs you give it and for public, read-only registry and GitHub
-APIs, through your own `gh` login. The complete list is in
-[`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
+APIs, through your own `gh` login. The complete list, command by command, is in
+[`references/disclosure.md`](references/disclosure.md).
 
 ## Read more
 
-- [`SKILL.md`](SKILL.md): the full instructions your agent follows.
+- [`SKILL.md`](SKILL.md): what your agent reads on every use — the order to look for a source in,
+  and which command does what. Each moment's full procedure is a file in `references/`, printed by
+  `library.py guide <moment>`.
 - [`references/rationale.md`](references/rationale.md): why a shared library, the naming rule, and
   why embeddings and RAG were looked at and left out.
 - [`references/dependency-health.md`](references/dependency-health.md): what each package-health

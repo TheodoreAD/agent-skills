@@ -1,8 +1,19 @@
 # Judging a dependency: the traps, and the methodology behind the numbers
 
-Loaded when a candidate is actually being judged. `SKILL.md` carries the bar and the command; this
-carries the reasoning, and every entry here is something that produced a wrong number or a wrong
-judgement in a real comparison before it was known.
+Loaded when a candidate is actually being judged. `judging-a-dependency.md` carries the bar and the
+command; this carries the reasoning, and every entry here is something that produced a wrong number
+or a wrong judgement in a real comparison before it was known.
+
+## Contents
+
+- Traps that produce a wrong number
+- Traps that produce a wrong judgement from correct numbers
+- What a release ships, and whether a wrapper tracks its upstream
+- The command line
+- npm, crates.io, apt: each registry's own traps
+- Floors: what a release needs from this machine
+- GitHub releases
+- Why this lives here, and what the script deliberately does not do
 
 ## Traps that produce a wrong number
 

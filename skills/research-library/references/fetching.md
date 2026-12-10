@@ -1,0 +1,52 @@
+# Fetching politely, and checking what a note cites
+
+How the commands that reach the network behave, and the check to run before handing over anything
+that cites URLs.
+
+**Fetching many URLs obeys robots.txt; one URL a person named is fetched anyway, with a note.**
+Every command that reads more than one URL on its own (`svn`, `asset` with several URLs,
+`update --pages`, `cite-check`, `manifest --capture-page`) reads each host's robots.txt once per run
+and skips what it disallows (RFC 9309: a 4xx means no rules, a 5xx or no answer means disallow),
+asks robots.txt again before following a redirect, waits at least a second between requests to one
+host (longer when its `Crawl-delay` says so), and waits out a 429 or 503's `Retry-After` up to two
+minutes. `page` and `api` on a URL you named print the robots.txt note and fetch it. The User-Agent
+says which kind of fetch it is: `research-library/1 (User-Specified; ...)` for a URL a person named,
+`(Autonomous; ...)` for a crawl, a refresh or a cite-check. A skipped URL is reported as skipped,
+never as missing.
+
+**Before handing over a note, plan or report that cites URLs, run `library.py cite-check <file>`.**
+It classifies every URL in it: `library` (with the entry's path; a URL below a cloned repo counts),
+`live` (with where a redirect ended), `refused` (the site would not answer this client, so nothing
+is known), `archived` (dead now, captured by the Wayback Machine once), `dead` (dead, and the
+archive could not be asked) or `invented` (dead and never archived: likely a URL nobody ever
+published). It exits 1 when any is `invented`; find the real source or drop the claim. `--save`
+stores each live one as a page entry. Reserved example hosts (`example.com`, `.test`, `localhost`)
+are not checked, and a URL robots.txt disallows is `disallowed`, not fetched.
+
+## Finding what is already here, and the order of routes
+
+Check `$RESEARCH_HOME/repos/`, `docs/`, `pages/` and `assets/` for existing material on the topic
+before reaching for WebFetch/WebSearch or cloning a fresh copy. **Read `$RESEARCH_HOME/INDEX.md`
+first** when it exists: one line per entry (name, what it is, kind, date, licence, URL), written by
+`library.py index`, with `catalog.jsonl` beside it for scripts. `index --grep <word>` and
+`index --kind page|repo|doc|asset` print the matching lines without rewriting anything. Rerun
+`index` after adding entries; `check` reports an index that no longer lists what the store holds. A
+`summary:` line in an entry's SOURCE.md is what the index shows; without one it takes the page's
+title or the README's first heading. A project's own `AGENTS.md` may already point at the specific
+entry relevant to that project. **Before reading inside a big entry, `library.py map <entry>`**: its
+tree two levels down with file counts and approximate tokens (characters / 4) per directory, binary
+bytes apart, and where its README, licence, docs and tests are, so you open the right files first.
+
+**Which route, in what order.** Stop at the first that answers the question:
+
+1. **The index and what is already here** — `INDEX.md`, then a grep over the entry. Zero network.
+2. **A clone** (`add`) when the question is how something works: code, tests and changelogs answer
+   what prose cannot. One clone beats any number of page fetches into the same project.
+3. **A site's own structured source** — `api` for Hacker News, arXiv, the Internet Archive and
+   Steam; `page` on a wiki URL, which goes through the wiki's API by itself; `screenshots` for a
+   game's own store screenshots, kept as an asset entry licensed study only (art research compares
+   pictures, and these are the ones the game's makers chose to show).
+4. **`page`** for one article, post or PDF, and **`transcript`** for a video. One call per URL; past
+   five pages on one question, stop and ask whether a clone or an `api` query would answer it.
+5. **A web search**, only to find _which_ source to fetch with 1-4, never as the answer itself. When
+   a source could not be read, say so; a search snippet is not a substitute for it.

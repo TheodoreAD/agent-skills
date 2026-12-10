@@ -4794,7 +4794,102 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DAYS",
         help="also list page entries due a refresh: past their own refresh: cadence, else DAYS since last checked",
     )
+    guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
+    guide.add_argument("moment", nargs="?", help="one of the moments `guide` alone lists")
+
+    for command, sub in subparsers.choices.items():
+        foot = [f"  library.py {example}" for example in COMMAND_EXAMPLES.get(command, ())]
+        foot = ["examples:", *foot, ""] if foot else []
+        if command in COMMAND_GUIDES:
+            foot.append(f"procedure: library.py guide {COMMAND_GUIDES[command]}")
+        sub.epilog = "\n".join(foot) or None
+        sub.formatter_class = argparse.RawDescriptionHelpFormatter
     return parser
+
+
+# SKILL.md is the part read on every use; each moment's procedure is a reference read when that
+# moment arrives. Split 2026-12-10 from a 51k-character SKILL.md, the shape plan-conveyor's A/B
+# measured at 43% less cost for the same behaviour.
+GUIDES: dict[str, tuple[str, str]] = {
+    "add": ("adding-entries", "adding a clone, a page, a transcript, a snapshot; text-only clones"),
+    "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
+    "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
+    "fetch": ("fetching", "robots.txt and politeness; the order of routes; cite-check's verdicts"),
+    "dependency": ("judging-a-dependency", "judging a package: which command, which report lines are traps"),
+    "traps": ("dependency-health", "before writing a dependency recommendation: what the numbers hide"),
+    "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
+    "rationale": ("rationale", "why the library exists in this shape, and what was rejected"),
+}
+GUIDE_ALIASES = {
+    "page": "add",
+    "clone": "add",
+    "transcript": "add",
+    "asset": "assets",
+    "update": "maintain",
+    "size": "maintain",
+    "robots": "fetch",
+    "cite-check": "fetch",
+    "package": "dependency",
+    "health": "dependency",
+}
+COMMAND_GUIDES = {
+    "name": "add",
+    "add": "add",
+    "mode": "add",
+    "provenance": "add",
+    "check": "add",
+    "index": "fetch",
+    "map": "fetch",
+    "size": "maintain",
+    "update": "maintain",
+    "deepen": "maintain",
+    "reshallow": "maintain",
+    "unpack": "add",
+    "svn": "add",
+    "page": "add",
+    "transcript": "add",
+    "screenshots": "assets",
+    "api": "add",
+    "asset": "assets",
+    "manifest": "assets",
+    "cite-check": "fetch",
+}
+COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
+    "name": ("name https://github.com/owner/repo",),
+    "add": ("add https://github.com/owner/repo", "add https://github.com/owner/repo --dry-run"),
+    "page": ("page https://example.org/post", "page https://example.org/post --extract defuddle"),
+    "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
+    "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
+    "index": ("index", "index --grep tokenizer", "index --kind repo"),
+    "map": ("map github.com--owner--repo",),
+    "check": ("check", "check --stale 90", "check --strict --json"),
+    "update": ("update --dry-run", "update github.com--owner--repo", "update --pages --stale 90"),
+    "size": ("size", "size --ungreppable"),
+    "cite-check": ("cite-check notes.md", "cite-check notes.md --save"),
+    "guide": ("guide", "guide add"),
+}
+REFERENCES = Path(__file__).resolve().parent.parent / "references"
+
+
+def cmd_guide(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
+    """Print the procedure for one moment, or the list of moments."""
+    if args.moment is None:
+        moments = [{"moment": k, "file": f"references/{f}.md", "when": w} for k, (f, w) in GUIDES.items()]
+        if not args.json:
+            print("the moments, each with its procedure — library.py guide <moment>:\n")
+            for row in moments:
+                print(f"  {row['moment']:<12} {row['when']}")
+        return {"guides": moments}
+    moment = GUIDE_ALIASES.get(args.moment, args.moment)
+    if moment not in GUIDES:
+        raise LibraryError(f"no guide named {args.moment!r} — one of: {', '.join(GUIDES)}")
+    path = REFERENCES / f"{GUIDES[moment][0]}.md"
+    if not path.is_file():
+        raise LibraryError(f"{path} is missing — this install of research-library is incomplete; reinstall it")
+    text = path.read_text(encoding="utf-8")
+    if not args.json:
+        print(text, end="")
+    return {"moment": moment, "file": f"references/{path.name}", "text": text}
 
 
 COMMANDS = {
@@ -4818,6 +4913,7 @@ COMMANDS = {
     "asset": cmd_asset,
     "manifest": cmd_manifest,
     "cite-check": cmd_cite_check,
+    "guide": cmd_guide,
 }
 
 

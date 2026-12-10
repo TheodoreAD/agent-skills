@@ -600,7 +600,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone}
 
     if target.exists():
-        raise LibraryError(f"{target} already exists — refresh it instead of re-adding it")
+        return _already_here(runner, target, name, payload, quiet=args.json)
 
     if args.dry_run:
         # Before the size probe, deliberately: a dry run runs nothing at all, which is a contract
@@ -677,6 +677,22 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         print(f"  {target / PROVENANCE}:")
         for line in body.splitlines():
             print(f"    {line}")
+    return payload
+
+
+def _already_here(runner: Runner, target: Path, name: str, payload: dict[str, Any], *, quiet: bool) -> dict[str, Any]:
+    """The same repo already here is the answer, not an error.
+
+    Agents add a list of repos in a loop, and three such loops broke on one entry an earlier session
+    had added (transcripts, 2026-11-25..12-10). Anything else at the path — a half-made clone,
+    another origin — still refuses, because adding over it would hide what is wrong.
+    """
+    origin = clone_origin(runner, target) if (target / ".git").exists() else None
+    if not origin or entry_name(origin) != name:
+        raise LibraryError(f"{target} already exists — refresh it instead of re-adding it")
+    payload |= {"exists": True, "ref": head_ref(runner, target)}
+    if not quiet:
+        print(f"already in the library: {target} ({payload['ref']}) — `library.py update {name}` refreshes it")
     return payload
 
 

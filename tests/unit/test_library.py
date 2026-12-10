@@ -211,6 +211,33 @@ def test_add_refuses_an_entry_that_already_exists(tmp_path):
         library.cmd_add(args, FakeGit())
 
 
+def test_add_of_a_repo_already_here_is_an_answer_not_an_error(tmp_path, capsys):
+    """Agents add lists of repos in a loop; one entry an earlier session added broke three loops."""
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--encode--httpx")
+    git = FakeGit(
+        {
+            "remote get-url origin": (0, "https://github.com/encode/httpx.git\n", ""),
+            "rev-parse --abbrev-ref HEAD": (0, "master\n", ""),
+            "rev-parse --short HEAD": (0, "abc1234\n", ""),
+        }
+    )
+    args = library.build_parser().parse_args(["add", "https://github.com/encode/httpx", "--root", str(store)])
+    payload = library.cmd_add(args, git)
+    assert payload["exists"] is True
+    assert not any(call[:2] == ["git", "clone"] for call in git.calls)
+    assert "already in the library" in capsys.readouterr().out
+
+
+def test_add_still_refuses_a_path_holding_another_repo(tmp_path):
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--encode--httpx")
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/someone--else/fork\n", "")})
+    args = library.build_parser().parse_args(["add", "https://github.com/encode/httpx", "--root", str(store)])
+    with pytest.raises(library.LibraryError, match="already exists"):
+        library.cmd_add(args, git)
+
+
 def test_add_clones_with_long_paths_on(tmp_path, capsys):
     """Git for Windows refuses paths over 260 characters without `core.longpaths`. Measured
     2026-11-26 on `astral-sh/ruff`: the text-only sparse step exited 254 without it and 0 with it.

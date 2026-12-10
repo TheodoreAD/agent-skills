@@ -67,6 +67,17 @@ and comments dropped) and `page-full.txt`, the whole page's text, for a grep tha
 Make one call per page, so every entry's `url` stays true. Added 2026-11-29, after a research
 subagent wrote its own fetcher to save eleven pages.
 
+**The article's own images are kept in `images/`**, with `images/MANIFEST.tsv` giving each file's
+URL and alt text, and `images: <n>` in SOURCE.md. "Its own" means inside the same main-content
+region `page.txt` is cut from, so the rules that drop menus, banners, sidebars, consent boxes and
+"related" blocks from the text drop their images too. On top of that, tracking pixels, ad and
+analytics hosts, `data:` URIs and any answer that is not an image are left out. Video and audio are
+never fetched. Each image is capped at 15 MB and a page at 150 images, and the run lists what it
+left out and why. `--no-images` keeps the text only. A page saved with `--from-file` or read through
+the browser keeps no images: the first promises to fetch nothing, and the second came from a site
+that refused direct requests. Checked live 2026-12-10: a Wikipedia article kept its 9 figures and
+none of its icons, and two blog posts kept their 24 and 4 diagrams with captions.
+
 It tries four routes in order and stops at the first that works, printing why each earlier one
 failed:
 

@@ -80,7 +80,7 @@ import urllib.robotparser
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import escape as html_escape
 from html import unescape as html_unescape
@@ -2822,6 +2822,186 @@ def main_text(html: str) -> str:
     return whole
 
 
+# --------------------------------------------------------------------------------------------
+# page images: the article's own figures, never the furniture around it
+#
+# Asked for 2026-12-10: "the things that are not software should keep their images if the images are
+# part of the original article/paper/blog contents, but not videos or ads or banners". An image is
+# kept when it sits inside the same main-content region `main_text` chose, so the rules that already
+# drop menus, banners, sidebars, consent boxes and "related" blocks from page.txt decide which images
+# are furniture too. Then four filters for what that region still carries: a tracking pixel (a
+# declared width or height of 2 or less), an ad or tracking host, a `data:` URI, and any answer
+# whose content type is not an image. Video and audio are never fetched; an `<img>` is the only tag
+# read. Each image is capped in size and the page in count, so a gallery cannot fill a disk.
+
+PAGE_IMAGES = "images"
+IMAGE_MAX_BYTES = 15 * MB
+IMAGE_MAX_COUNT = 150
+_AD_HOSTS = re.compile(
+    r"(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.[a-z.]+|"
+    r"amazon-adsystem\.com|adnxs\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|"
+    r"criteo\.(com|net)|pubmatic\.com|rubiconproject\.com|moatads\.com|adsrvr\.org|facebook\.com|"
+    r"google-analytics\.com|googletagmanager\.com|pixel\.wp\.com|stats\.wp\.com)$",
+    re.IGNORECASE,
+)
+_IMAGE_TYPES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/svg+xml": ".svg",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+}
+_LAZY_SOURCES = ("data-src", "data-lazy-src", "data-original", "src")
+
+
+def _srcset_best(srcset: str) -> str:
+    """The widest candidate of a `srcset`, or its last when none says a width."""
+    best, best_width = "", -1.0
+    for candidate in srcset.split(","):
+        parts = candidate.strip().split()
+        if not parts:
+            continue
+        width = -1.0
+        if len(parts) > 1 and parts[1][:-1].replace(".", "", 1).isdigit():
+            width = float(parts[1][:-1]) * (1000 if parts[1].endswith("x") else 1)
+        if width >= best_width:
+            best, best_width = parts[0], width
+    return best
+
+
+def _tiny(attributes: dict[str, str | None]) -> bool:
+    for key in ("width", "height"):
+        value = (attributes.get(key) or "").strip().removesuffix("px")
+        if value.isdigit() and int(value) <= 2:
+            return True
+    return False
+
+
+class _MainImages(_MainText):
+    """`_MainText` that also records each `<img>` outside furniture, against the page as a whole
+    and against every landmark region it sits in, so the same region choice picks both."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.all_images: list[tuple[str, str]] = []
+        self.region_images: dict[int, list[tuple[str, str]]] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        super().handle_starttag(tag, attrs)
+        if tag != "img" or self.skip_depth:
+            return
+        attributes = dict(attrs)
+        if _tiny(attributes) or (attributes.get("aria-hidden") == "true" and not attributes.get("alt")):
+            return
+        source = _srcset_best(attributes.get("srcset") or attributes.get("data-srcset") or "")
+        source = source or next((attributes[k] or "" for k in _LAZY_SOURCES if attributes.get(k)), "")
+        if not source or source.startswith("data:"):
+            return
+        found = (source.strip(), (attributes.get("alt") or "").strip())
+        self.all_images.append(found)
+        for mark in self.active:
+            self.region_images.setdefault(mark, []).append(found)
+
+
+def content_images(html: str, base: str) -> list[tuple[str, str]]:
+    """`(absolute URL, alt text)` of each image in the page's main content, first occurrence only,
+    ad and tracking hosts dropped. The region is the one `main_text` keeps."""
+    parser = _MainImages()
+    parser.feed(html)
+    parser.close()
+    chosen = parser.all_images
+    whole = _tidy(parser.out)
+    if parser.regions:
+        best = max(range(len(parser.regions)), key=lambda mark: len(_tidy(parser.regions[mark])))
+        if len(_tidy(parser.regions[best])) >= MAIN_SHARE * len(whole):
+            chosen = parser.region_images.get(best, [])
+    seen: set[str] = set()
+    images: list[tuple[str, str]] = []
+    for source, alt in chosen:
+        url = urllib.parse.urljoin(base, html_unescape(source))
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or _AD_HOSTS.search(parts.hostname or "") or url in seen:
+            continue
+        seen.add(url)
+        images.append((url, alt))
+    return images
+
+
+def _image_file_name(url: str, content_type: str, taken: set[str]) -> str:
+    """A readable, unique file name: the URL's own last segment, its extension from the content
+    type when the segment has none an image viewer would recognise."""
+    segment = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]) or "image"
+    stem, dot, suffix = segment.rpartition(".")
+    if not dot:
+        stem, suffix = segment, ""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")[:80] or "image"
+    extension = _IMAGE_TYPES.get(content_type.split(";", maxsplit=1)[0].strip().lower(), "")
+    if f".{suffix.lower()}" in _IMAGE_TYPES.values() or suffix.lower() == "jpeg":
+        extension = f".{suffix.lower()}"
+    name, counter = f"{stem}{extension}", 1
+    while name.lower() in taken:
+        counter += 1
+        name = f"{stem}-{counter}{extension}"
+    taken.add(name.lower())
+    return name
+
+
+def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) -> tuple[Any, int, list[str]]:
+    """The image step of `page`: `(the copy with `images:` recorded, how many, what was left out)`.
+
+    Two routes keep no images. A page saved by hand promises that nothing is fetched. A page read
+    through the browser came from a site that refused a direct fetch, so asking that site again
+    directly, once per image, is the request it already said no to."""
+    if not copy.html or getattr(args, "no_images", False):
+        return copy, 0, []
+    if getattr(args, "from_file", None) or copy.via.startswith("browser render"):
+        return copy, 0, ["not fetched: this copy came from a saved file or a browser, not a direct fetch"]
+    images, left_out = save_images(target, copy.html, copy.url or args.url, fetch)
+    if images:
+        copy = replace(copy, extra=(*copy.extra, (IMAGES_FIELD, str(images))))
+    return copy, images, left_out
+
+
+def save_images(target: Path, html: str, base: str, fetch: Any) -> tuple[int, list[str]]:
+    """Fetch the main content's images into `images/` with a MANIFEST.tsv of file, URL and alt
+    text. Returns `(how many kept, one line per image left out and why)`. A failure never fails
+    the page: the text is the entry, the images are its illustrations."""
+    found = content_images(html, base)
+    skipped: list[str] = []
+    if len(found) > IMAGE_MAX_COUNT:
+        skipped.append(f"{len(found) - IMAGE_MAX_COUNT} image(s) past the first {IMAGE_MAX_COUNT}")
+        found = found[:IMAGE_MAX_COUNT]
+    folder = target / PAGE_IMAGES
+    rows: list[str] = []
+    taken: set[str] = {"manifest.tsv"}
+    for url, alt in found:
+        try:
+            got = fetch_page(fetch, url)
+        except (OSError, LibraryError) as error:
+            skipped.append(f"{url}: {error}")
+            continue
+        if not 200 <= got.status < 300:
+            skipped.append(f"{url}: HTTP {got.status}")
+            continue
+        kind = (got.content_type or "").split(";")[0].strip().lower()
+        if not kind.startswith("image/"):
+            skipped.append(f"{url}: not an image ({kind or 'no content type'})")
+            continue
+        if len(got.body) > IMAGE_MAX_BYTES:
+            skipped.append(f"{url}: {len(got.body) // MB} MB, over the {IMAGE_MAX_BYTES // MB} MB cap")
+            continue
+        name = _image_file_name(got.url or url, kind, taken)
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_bytes(got.body)
+        rows.append("\t".join((name, url, " ".join(alt.split()))))
+    if rows:
+        manifest = "file\turl\talt\n" + "".join(row + "\n" for row in rows)
+        (folder / "MANIFEST.tsv").write_text(manifest, encoding="utf-8", newline="\n")
+    return len(rows), skipped
+
+
 class _PageMeta(HTMLParser):
     """What a page says about itself in `<head>`: title, canonical link, `<meta>` and JSON-LD."""
 
@@ -3020,7 +3200,8 @@ def cmd_page(
         return payload
 
     attempts: list[str] = []
-    copy = page_copy(args, fetch or polite_fetcher(batch=False).get, attempts, raw=raw, render=render)
+    fetch = fetch or polite_fetcher(batch=False).get
+    copy = page_copy(args, fetch, attempts, raw=raw, render=render)
     if copy is None:
         # Loud on purpose: an agent that gets nothing here must say so, not quietly fall back to a
         # search engine's summary of the page and present that as having read it.
@@ -3029,6 +3210,9 @@ def cmd_page(
             "Report the page as unreadable; do not substitute a search-result summary for it."
         )
     written = write_page(target, copy, runner)
+    copy, images, left_out = _page_images(target, copy, args, fetch)
+    if images:
+        written.append(f"{PAGE_IMAGES}/ ({images})")
     if getattr(args, "extract", None) and (target / PAGE_HTML).is_file():
         problem = extract_markdown(runner, args.extract, target / PAGE_HTML, copy.url or args.url)
         if problem:
@@ -3054,13 +3238,25 @@ def cmd_page(
         "files": written,
         "attempts": attempts,
         "text_bytes": len(text.encode("utf-8")),
+        "images": images,
+        "images_left_out": left_out,
     }
     if not args.json:
-        print(f"mirrored {args.url} into {target}")
-        for line in attempts:
-            print(f"  tried {line}")
-        print(f"  via {copy.via}: kept {', '.join(written)}, {len(text.splitlines())} lines of text")
+        _print_page(args.url, target, copy.via, attempts, written, text, left_out)
     return payload
+
+
+def _print_page(
+    url: str, target: Path, via: str, attempts: list[str], written: list[str], text: str, left_out: list[str]
+) -> None:
+    print(f"mirrored {url} into {target}")
+    for line in attempts:
+        print(f"  tried {line}")
+    print(f"  via {via}: kept {', '.join(written)}, {len(text.splitlines())} lines of text")
+    for line in left_out[:5]:
+        print(f"  image left out: {line}")
+    if len(left_out) > 5:
+        print(f"  … and {len(left_out) - 5} more image(s) left out")
 
 
 # --------------------------------------------------------------------------------------------
@@ -3240,6 +3436,7 @@ MODIFIED_FIELD = "last-modified"
 SHA_FIELD = "sha256"
 CHECKED_FIELD = "checked"
 REFRESH_FIELD = "refresh"
+IMAGES_FIELD = "images"  # how many of the article's own images sit in images/
 
 # PDF text through uv, as optional extras: pypdf (BSD-3) first, pdfplumber (MIT) when pypdf raises.
 # Never PyMuPDF, which is AGPL. Each prints `[page N]` before a page's text, so a hit can be found
@@ -3708,7 +3905,7 @@ def wiki_copy(fetch: PageFetcher, api: str, guess: WikiGuess, attempts: list[str
 # A server that sends neither is still compared by the hash of `page.txt`, so an unchanged page
 # never becomes a new version. A changed one keeps its old text beside the new as `page-<date>.txt`.
 
-PAGE_FILES = (PAGE_HTML, PAGE_TEXT, PAGE_FULL_TEXT, PAGE_WIKI, PAGE_PDF, PAGE_MARKDOWN)
+PAGE_FILES = (PAGE_HTML, PAGE_TEXT, PAGE_FULL_TEXT, PAGE_WIKI, PAGE_PDF, PAGE_MARKDOWN, PAGE_IMAGES)
 
 
 def page_sha(entry: Path) -> str:
@@ -4963,6 +5160,11 @@ def build_parser() -> argparse.ArgumentParser:
     page.add_argument("--workers", type=int, default=4, help="with --from-list, hosts fetched at once (default: 4)")
     page.add_argument("--name", help="the entry under pages/ (default: <host>--<last path segment or title>)")
     page.add_argument("--raw-wiki", action="store_true", help="keep the response as text, unparsed")
+    page.add_argument(
+        "--no-images",
+        action="store_true",
+        help="skip the article's own images (kept by default in images/; never ads, banners or video)",
+    )
     rendering = page.add_mutually_exclusive_group()
     rendering.add_argument(
         "--render", action="store_true", help="read the page through Chrome (Playwright) straight away"

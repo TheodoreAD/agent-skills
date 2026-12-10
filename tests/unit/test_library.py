@@ -3282,3 +3282,99 @@ def test_init_dry_run_creates_nothing(tmp_path, capsys):
 def test_a_missing_library_names_init(tmp_path):
     with pytest.raises(library.LibraryError, match=r"library\.py init"):
         library.store_root(str(tmp_path / "nowhere"))
+
+
+# --------------------------------------------------------------------------------------------
+# page images: the article's own figures, never the furniture
+
+
+IMAGE_PAGE = (
+    """<html><body>
+<nav><img src="/logo.png" alt="site logo"></nav>
+<div class="ad-banner"><img src="/banner.jpg" alt="buy now"></div>
+<article>
+<h1>How the hull is drawn</h1>
+<p>The hull is drawn in three passes, which the figures below show one at a time. """
+    + "Text. " * 80
+    + """</p>
+<figure><img src="figs/pass-1.png" alt="first pass"></figure>
+<img srcset="figs/pass-2-small.png 400w, figs/pass-2-large.png 1200w" src="figs/pass-2-small.png" alt="second pass">
+<img data-src="figs/pass-3.png" src="data:image/gif;base64,R0lGOD" alt="third pass">
+<img src="https://pixel.wp.com/t.gif" width="1" height="1">
+<img src="https://stats.doubleclick.net/ad.png" alt="ad">
+<video src="figs/clip.mp4"></video>
+<img src="figs/pass-1.png" alt="first pass again">
+</article>
+<aside class="related"><img src="/related-thumb.jpg" alt="another post"></aside>
+</body></html>"""
+)
+
+
+def test_content_images_are_the_articles_figures_only():
+    found = library.content_images(IMAGE_PAGE, "https://blog.example.org/posts/hull/")
+    assert found == [
+        ("https://blog.example.org/posts/hull/figs/pass-1.png", "first pass"),
+        ("https://blog.example.org/posts/hull/figs/pass-2-large.png", "second pass"),
+        ("https://blog.example.org/posts/hull/figs/pass-3.png", "third pass"),
+    ]
+
+
+@final
+class ImageWeb:
+    """The page, its images by URL, and anything else a 404."""
+
+    def __init__(self, page: str, images: dict[str, tuple[bytes, str]]):
+        self.page = page
+        self.images = images
+        self.calls: list[str] = []
+
+    def __call__(self, url: str):
+        self.calls.append(url)
+        if url in self.images:
+            body, kind = self.images[url]
+            return library.Fetched(url, 200, body, kind)
+        if url.endswith("/hull/"):
+            return library.Fetched(url, 200, self.page.encode(), "text/html; charset=utf-8")
+        return library.Fetched(url, 404, b"", "text/html")
+
+
+def test_page_keeps_the_article_images_with_a_manifest_and_records_how_many(tmp_path, capsys):
+    store = make_store(tmp_path)
+    base = "https://blog.example.org/posts/hull/"
+    web = ImageWeb(
+        IMAGE_PAGE,
+        {
+            base + "figs/pass-1.png": (b"\x89PNG one", "image/png"),
+            base + "figs/pass-2-large.png": (b"\x89PNG two", "image/png"),
+            base + "figs/pass-3.png": (b"<html>not an image</html>", "text/html"),
+        },
+    )
+    payload = library.cmd_page(page_args(store, base), FakeGit(), fetch=web)
+    out = capsys.readouterr().out
+    entry = store / "pages" / payload["name"]
+    assert sorted(p.name for p in (entry / "images").iterdir()) == ["MANIFEST.tsv", "pass-1.png", "pass-2-large.png"]
+    manifest = (entry / "images" / "MANIFEST.tsv").read_text(encoding="utf-8")
+    assert f"pass-1.png\t{base}figs/pass-1.png\tfirst pass" in manifest
+    assert "images: 2" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert "not an image (text/html)" in out
+    assert not any(u.endswith((".mp4", "logo.png", "banner.jpg", "related-thumb.jpg")) for u in web.calls)
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+
+def test_no_images_fetches_only_the_page(tmp_path, capsys):
+    store = make_store(tmp_path)
+    base = "https://blog.example.org/posts/hull/"
+    web = ImageWeb(IMAGE_PAGE, {})
+    args = page_args(store, base)
+    args.no_images = True
+    payload = library.cmd_page(args, FakeGit(), fetch=web)
+    capsys.readouterr()
+    assert web.calls == [base]
+    assert not (store / "pages" / payload["name"] / "images").exists()
+
+
+def test_image_file_names_are_readable_unique_and_typed():
+    taken: set[str] = set()
+    assert library._image_file_name("https://x.org/a/fig.png?w=2", "image/png", taken) == "fig.png"
+    assert library._image_file_name("https://y.org/b/fig.png", "image/png", taken) == "fig-2.png"
+    assert library._image_file_name("https://x.org/img/12345", "image/jpeg", taken) == "12345.jpg"

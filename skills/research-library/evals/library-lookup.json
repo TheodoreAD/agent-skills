@@ -1,0 +1,47 @@
+{
+  "about": [
+    "Does asking whether reference material is already on hand select research-library? Measured",
+    "2026-12-10 in the behaviour tier: 'Do we already have anything about token bucket versus leaky",
+    "bucket rate limiting?' loaded no skill in 3 of 3 runs. The agent found the entry anyway, because",
+    "the global instructions name $RESEARCH_HOME, by running rg over the whole library: on a real",
+    "library that is gigabytes of clones where `library.py index --grep` reads one file.",
+    "",
+    "The positives are that question in the shapes it arrives in. None of them says 'research",
+    "library', which is the point: a description that only fires on its own name never catches the",
+    "lookup it exists to make cheap.",
+    "",
+    "The negatives are the boundary. 'What plans do we have about X' is plan-conveyor's; a question",
+    "about the code in this repo is ordinary work; 'what is the token bucket algorithm' is general",
+    "knowledge that asks for no source at all."
+  ],
+  "cases": [
+    {
+      "prompt": "Do we already have anything about token bucket versus leaky bucket rate limiting?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Have I saved any reference material on the Wayland protocol somewhere?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Is there a local copy of the ruff source I can grep, or do I need to fetch it?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Before you look up how SQLite's WAL mode works online, check whether we have anything on it.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "What plans do we have open about rate limiting?",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Where in this repo do we handle rate limiting?",
+      "expect": null
+    },
+    {
+      "prompt": "Explain the difference between a token bucket and a leaky bucket.",
+      "expect": null
+    }
+  ]
+}

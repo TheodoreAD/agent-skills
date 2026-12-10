@@ -1261,7 +1261,7 @@ def save_baseline(
         "models": rates_by_model(calls),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"\nbaseline written to {path}")
 
 
@@ -1274,7 +1274,9 @@ def dump_json(calls: list[Call], path: Path) -> None:
     `--session` run — the machine-readable form was missing in precisely the mode that wanted it.
     """
     path.write_text(
-        json.dumps([{**c.__dict__, "tags": sorted(c.tags)} for c in calls], indent=1, default=str), encoding="utf-8"
+        json.dumps([{**c.__dict__, "tags": sorted(c.tags)} for c in calls], indent=1, default=str),
+        encoding="utf-8",
+        newline="\n",
     )
     print(f"\nwrote {path}")
 

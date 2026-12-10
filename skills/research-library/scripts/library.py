@@ -398,7 +398,7 @@ def set_provenance_field(entry: Path, key: str, value: str) -> None:
             break
     else:
         lines.append(replacement)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def recorded_depth(entry: Path) -> str:
@@ -647,7 +647,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         licence=args.license or "",
         images=images,
     )
-    (target / PROVENANCE).write_text(body, encoding="utf-8")
+    (target / PROVENANCE).write_text(body, encoding="utf-8", newline="\n")
     on_disk = tree_size(target)
     payload |= {"provenance": body, "ref": ref, "origin": origin, "text_only": text_only, "on_disk_mb": mb(on_disk)}
 
@@ -766,7 +766,7 @@ def drop_provenance_field(entry: Path, key: str) -> None:
         return
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     kept = [line for line in lines if line.partition(":")[0].strip().lower() != key]
-    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
 
 
 def cmd_mode(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
@@ -836,7 +836,7 @@ def cmd_provenance(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         args.url, args.kind, args.ref or today(), today(), args.note or "", licence=args.license or ""
     )
     if not args.dry_run:
-        path.write_text(body, encoding="utf-8")
+        path.write_text(body, encoding="utf-8", newline="\n")
     if not args.json:
         print(f"{'would write' if args.dry_run else 'wrote'} {path}")
         for line in body.splitlines():
@@ -1496,7 +1496,9 @@ def cmd_index(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         if lines:
             sections.append(f"## {bucket}\n\n" + "\n".join(lines) + "\n")
     (root / INDEX_MD).write_text("\n".join(sections), encoding="utf-8", newline="\n")
-    (root / CATALOG).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    (root / CATALOG).write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n"
+    )
     payload["written"] = [str(root / INDEX_MD), str(root / CATALOG)]
     if not args.json:
         print(f"indexed {len(rows)} entries into {root / INDEX_MD} and {root / CATALOG}")
@@ -1821,7 +1823,7 @@ def cmd_unpack(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         shutil.rmtree(target, ignore_errors=True)
         raise LibraryError(f"{archive}: {error}") from error
     hoist_single_directory(target)
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     payload |= {"provenance": provenance, **tally.as_dict()}
     if not args.json:
         _print_tally(f"unpacked {archive} into {target}", tally)
@@ -2248,7 +2250,7 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
         moved = f"the tree moved from r{start} to r{end} during the walk, so files may mix the two"
         note = f"{note}; {moved}" if note else moved
     provenance = render_provenance(args.url, SNAPSHOT_KIND, f"r{start}", today(), note, text_only=True)
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     payload |= {"provenance": provenance, "revision": start, **tally.as_dict()}
     if not args.json:
         _print_tally(f"mirrored {args.url} at r{start} into {target}", tally)
@@ -2705,7 +2707,7 @@ def cmd_page(
     cadence = (REFRESH_FIELD, str(args.refresh)) if getattr(args, "refresh", None) else ("", "")
     extra = (*copy.extra, (SHA_FIELD, page_sha(target)), cadence)
     provenance = render_provenance(copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=extra)
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     text = (target / PAGE_TEXT).read_text(encoding="utf-8") if (target / PAGE_TEXT).is_file() else ""
     payload |= {
         "provenance": provenance,
@@ -2833,7 +2835,9 @@ def _report_list(root: Path, listed: Path, rows: list[tuple[str, str, str]], qui
     if failed:
         failures.parent.mkdir(exist_ok=True)
         body = "".join(f"# {' '.join(detail.split())}\n{url}\n" for url, detail in failed)
-        failures.write_text(f"# page --from-list {listed.name}: {len(failed)} failed\n{body}", encoding="utf-8")
+        failures.write_text(
+            f"# page --from-list {listed.name}: {len(failed)} failed\n{body}", encoding="utf-8", newline="\n"
+        )
     else:
         failures.unlink(missing_ok=True)
     payload: dict[str, Any] = {
@@ -3844,7 +3848,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     (target / PAGE_TEXT).write_text(readable, encoding="utf-8", newline="\n")
     extra = (("source", f"{args.source} ({API_SOURCES[args.source][1]})"), ("query", args.query))
     provenance = render_provenance(url, "site-mirror", today(), today(), args.note or "", extra=extra)
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     payload["provenance"] = provenance
     if not args.json:
         print(f"saved {args.source} for {args.query!r} into {target} ({len(text):,} characters)")
@@ -4094,7 +4098,7 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     (target / PAGE_TEXT).write_text(text, encoding="utf-8", newline="\n")
     extra = (("via", via), ("captions", kind), ("title", str(info.get("title", ""))))
     provenance = render_provenance(args.url, "site-mirror", today(), today(), args.note or "", extra=extra)
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     payload |= {"via": via, "captions": kind, "attempts": attempts, "provenance": provenance}
     if not args.json:
         print(f"saved the {kind} captions of {args.url} into {target} via {via}")
@@ -4215,7 +4219,7 @@ def write_manifest(target: Path, origins: dict[str, str]) -> int:
         relative = path.relative_to(target).as_posix()
         origin = known.get(relative, UNRECORDED).replace("\t", " ")
         rows.append(f"{relative}\t{path.stat().st_size}\t{_sha256(path)}\t{origin}")
-    (target / MANIFEST).write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (target / MANIFEST).write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
     return len(files)
 
 
@@ -4342,7 +4346,7 @@ def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = 
     for problem in keep_evidence(target, args.urls, page, fetch):
         tally.fail(problem)
 
-    (target / PROVENANCE).write_text(provenance, encoding="utf-8")
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     listed = write_manifest(target, origins)
     payload |= {"provenance": provenance, "unpacked": unpacked, "manifest_files": listed, **tally.as_dict()}
     if not args.json:

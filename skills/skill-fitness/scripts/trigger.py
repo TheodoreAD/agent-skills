@@ -205,6 +205,7 @@ def write_candidate(root: Path, name: str, description: str) -> str:
     (commands / f"{unique}.md").write_text(
         f"---\ndescription: |\n  {indented}\n---\n\n# {unique}\n\n{description}\n",
         encoding="utf-8",
+        newline="\n",
     )
     return unique
 

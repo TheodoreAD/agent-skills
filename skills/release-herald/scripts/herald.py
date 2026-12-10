@@ -1293,8 +1293,8 @@ def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | No
         "gh_calls": gh.calls,
     }
     cache.mkdir(parents=True, exist_ok=True)
-    Path(paths["json"]).write_text(json.dumps(collected, indent=2), encoding="utf-8")
-    Path(paths["digest"]).write_text(render_digest(collected), encoding="utf-8")
+    Path(paths["json"]).write_text(json.dumps(collected, indent=2), encoding="utf-8", newline="\n")
+    Path(paths["digest"]).write_text(render_digest(collected), encoding="utf-8", newline="\n")
     Path(paths["draft"]).parent.mkdir(parents=True, exist_ok=True)
     return collected
 
@@ -1872,7 +1872,7 @@ def accept_proposal(repo: Repo, proposal: Path) -> Path:
         raise HeraldError(f"{proposal}: " + "; ".join(problems))
     target = config_path(repo)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(text, encoding="utf-8", newline="\n")
     return target
 
 
@@ -1947,7 +1947,7 @@ def cmd_setup(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
     text, report = setup_proposal(gh, repo)
     target = repo_state_dir(repo) / "setup-proposal.toml"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(text, encoding="utf-8", newline="\n")
     if args.json:
         print(json.dumps({**report, "proposal": str(target)}, indent=2))
     else:

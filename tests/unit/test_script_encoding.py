@@ -68,8 +68,12 @@ def _subprocess_problem(call: ast.Call, func: ast.Attribute) -> str | None:
 
 def _open_problem(call: ast.Call, label: str, mode_position: int) -> str | None:
     mode = _mode(call, mode_position)
-    if mode is not None and "b" not in mode and "encoding" not in _keywords(call):
+    if mode is None or "b" in mode:
+        return None
+    if "encoding" not in _keywords(call):
         return f"{label} in text mode must name encoding="
+    if set(mode) & {"w", "a", "x"} and "newline" not in _keywords(call):
+        return f"{label} for writing must name newline= (newline='\\n' for LF on every OS)"
     return None
 
 
@@ -82,9 +86,14 @@ def _call_problem(call: ast.Call) -> str | None:
     if func.attr in FILE_TEXT_METHODS:
         # `read_text(encoding)` and `write_text(data, encoding)` may pass it positionally.
         positional = len(call.args) >= (1 if func.attr == "read_text" else 2)
-        if "encoding" in _keywords(call) or positional:
-            return None
-        return f".{func.attr}() must name encoding="
+        if not ("encoding" in _keywords(call) or positional):
+            return f".{func.attr}() must name encoding="
+        # Text mode translates "\n" to os.linesep on write, so on Windows every file a script
+        # writes came out CRLF: research-library's provenance files, manifests and catalog did,
+        # found 2026-12-10. `newline=` is in write_text from Python 3.10.
+        if func.attr == "write_text" and "newline" not in _keywords(call) and len(call.args) < 4:
+            return ".write_text() must name newline= (newline='\\n' for LF on every OS)"
+        return None
     if func.attr == "open" and not _owner_is(func, NOT_A_TEXT_OPEN):
         return _open_problem(call, ".open()", 0)
     return _subprocess_problem(call, func)
@@ -158,7 +167,9 @@ def test_the_check_catches_what_it_is_for(tmp_path: Path):
         "subprocess.run(['git'], capture_output=True, encoding='utf-8')\n"
         "p.read_text()\n"
         "open(p)\n"
-        "p.open('w')\n",
+        "p.open('w')\n"
+        "p.write_text(s, encoding='utf-8')\n"
+        "open(p, 'w', encoding='utf-8')\n",
         encoding="utf-8",
     )
     good = tmp_path / "skills" / "x" / "scripts" / "good.py"
@@ -169,8 +180,10 @@ def test_the_check_catches_what_it_is_for(tmp_path: Path):
         "p.read_text(encoding='utf-8')\n"
         "open(p, 'rb')\n"
         "p.open('rb')\n"
-        "os.open(p, 0)\n",
+        "os.open(p, 0)\n"
+        "p.write_text(s, encoding='utf-8', newline='\\n')\n"
+        "open(p, 'a', encoding='utf-8', newline='\\n')\n",
         encoding="utf-8",
     )
-    assert len(_findings(bad, tmp_path)) == 5
+    assert len(_findings(bad, tmp_path)) == 7
     assert _findings(good, tmp_path) == []

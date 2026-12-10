@@ -310,8 +310,8 @@ def _snapshot(api: Any, context: Any, url: str, out: Path) -> None:
     try:
         tab.goto(url, wait_until="domcontentloaded", timeout=60000)
         tab.wait_for_timeout(SETTLE_MS)
-        (out / "page.html").write_text(tab.content(), encoding="utf-8")
-        (out / "page.txt").write_text(f"{url}\n\n{tab.inner_text('body')}", encoding="utf-8")
+        (out / "page.html").write_text(tab.content(), encoding="utf-8", newline="\n")
+        (out / "page.txt").write_text(f"{url}\n\n{tab.inner_text('body')}", encoding="utf-8", newline="\n")
     except api.Error:
         pass  # the files are what was asked for; a missing snapshot shows as a missing file
     finally:
@@ -330,7 +330,7 @@ def write_sidecar(saved: Saved, steps: dict[str, Any], start: str, when: str) ->
         "saved_at": when,
     }
     sidecar = saved.path.with_name(saved.path.name + SIDECAR_SUFFIX)
-    sidecar.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    sidecar.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
     return sidecar
 
 

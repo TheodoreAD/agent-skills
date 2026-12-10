@@ -1660,7 +1660,7 @@ def save_derivable_baseline(rows: list[dict[str, Any]], path: Path) -> None:
         "skills": {str(r["skill"]): {"derivable": r["derivable"], "delegated": r["delegated"]} for r in rows},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 def compare_derivable(rows: list[dict[str, Any]], baseline_path: Path) -> dict[str, Any]:

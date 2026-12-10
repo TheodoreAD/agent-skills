@@ -1,6 +1,6 @@
 ---
 status: in-progress
-updated: 2026-09-27
+updated: 2026-12-10
 ---
 
 # Package health: report what a release actually ships
@@ -383,3 +383,31 @@ Against "What building it fully entails":
   power-user-linux-setup on 2026-09-27, as the store plan
   `github.com-personal/power-user-linux-setup/2026-09-27-install-rule-uses-package-health.md`. It is
   that repo's to do, and nothing here waits on it.
+
+## Second pass, 2026-12-10: reach and risk, and the library keeps the answer
+
+At the user's request ("make this functionality better and deeper and have it mine more information
+about packages, perhaps enriching their metadata in the library"):
+
+- **`package_health.py` reports reach and risk** (`03d9570`) on `pypi`, `npm` and `crates`, from
+  deps.dev, OSV, pypistats and npm's download counter, all keyless: dependents, last month's
+  downloads, the resolved dependency tree, known vulnerabilities at the judged version with severity
+  and fixing versions, SPDX licence, deprecation, provenance, OpenSSF Scorecard with its date and
+  zero-scoring checks, OSS-Fuzz coverage. `github` gains the Scorecard and what the repo publishes.
+  `--at <version>` judges the version you would pin.
+- **`library.py health`** (`1ae102d`) writes that snapshot into each repo entry's SOURCE.md, the
+  package inferred through deps.dev when `add` did not record one, a pinned entry judged at its own
+  version; INDEX.md shows `VULNERABLE: <n> at <version>`.
+- [PITFALL: deps.dev's default version is not the latest stable — httpx's is `1.0.0.dev6`. The
+  newest stable by publish date is used instead.]
+- [PITFALL: deps.dev counts dependents per version, and a release days old has none (httpx 0.29.0 on
+  2026-12-10). The newest older counted release is used, and the report names it.]
+- [PITFALL: a Scorecard is rerun irregularly; httpx's was 108 days old. The date and the zero checks
+  are printed, never the bare score.]
+
+[UNVERIFIED: whether "is version X of Y vulnerable?" triggers research-library. The description does
+not mention vulnerabilities or dependents; changing it is a trigger change to measure with
+`trigger.py candidate` first.]
+
+[NEEDS CLARIFICATION: run `library.py health` over the real library — 330 repo entries, about 7
+requests each to deps.dev and OSV, writing the health fields into each SOURCE.md.]

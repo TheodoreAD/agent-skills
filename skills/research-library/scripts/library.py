@@ -109,6 +109,7 @@ REQUIRED_FIELDS = ("url", "kind", "ref", "fetched")
 # Local `git` subprocesses in parallel during `check`: enough to hide process start-up on Windows,
 # few enough not to swamp a laptop's disk. 8 took 48 s to under 10 s on 687 entries (2026-12-10).
 CHECK_WORKERS = 8
+DUMB_HTTP = "dumb http transport does not support shallow"
 DEPTH_FIELD = "depth"
 FULL_DEPTH = "full"
 TEXT_ONLY_FIELD = "text-only"
@@ -628,9 +629,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         payload["needs_decision"] = True
         return payload
 
-    ran = runner(clone)
-    if not ran.ok:
-        raise LibraryError(clone_failure(target, ran))
+    dumb = _clone(runner, target, clone, depth, payload)
 
     moved = rename_to_canonical(runner, root, target, name)
     if moved != target:
@@ -646,13 +645,13 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     ref = args.ref or head_ref(runner, target)
     # Recorded at clone time when it is anything but the default, so `update` never has to guess
     # whether a deep entry was meant — the guess it would otherwise make is the one that truncates.
-    kept = FULL_DEPTH if args.full else (str(args.depth) if args.depth != 1 else "")
+    kept = FULL_DEPTH if args.full or dumb else (str(args.depth) if args.depth != 1 else "")
     body = render_provenance(
         origin,
         args.kind,
         ref,
         today(),
-        args.note or "",
+        args.note or ("the host serves dumb HTTP, which cannot clone shallow" if dumb else ""),
         depth=kept,
         text_only=text_only,
         licence=args.license or "",
@@ -694,6 +693,26 @@ def _already_here(runner: Runner, target: Path, name: str, payload: dict[str, An
     if not quiet:
         print(f"already in the library: {target} ({payload['ref']}) — `library.py update {name}` refreshes it")
     return payload
+
+
+def _clone(runner: Runner, target: Path, clone: list[str], depth: list[str], payload: dict[str, Any]) -> bool:
+    """Run the clone; True when the host forced a full one.
+
+    A host serving git over "dumb" HTTP (a plain web server, no git backend) can only hand over the
+    whole history: `fatal: dumb http transport does not support shallow capabilities`, seen 2026-11
+    on git.joeyh.name. One full clone is the only way in, and the entry records it as `depth: full`
+    so `update` never asks that host for a shallow fetch either.
+    """
+    ran = runner(clone)
+    dumb = not ran.ok and DUMB_HTTP in ran.err
+    if dumb:
+        _ = clone_failure(target, ran)  # clears anything the refused attempt left
+        clone = [part for part in clone if part not in (*depth, "--filter=blob:none")]
+        payload |= {"clone": clone, "dumb_http": True}
+        ran = runner(clone)
+    if not ran.ok:
+        raise LibraryError(clone_failure(target, ran))
+    return dumb
 
 
 def clone_failure(target: Path, ran: Ran) -> str:

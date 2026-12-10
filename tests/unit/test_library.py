@@ -229,6 +229,42 @@ def test_add_of_a_repo_already_here_is_an_answer_not_an_error(tmp_path, capsys):
     assert "already in the library" in capsys.readouterr().out
 
 
+def test_add_falls_back_to_a_full_clone_on_a_dumb_http_host(tmp_path):
+    """A plain web server serving git cannot clone shallow; the one way in is the whole history, and
+    the entry has to say so or `update` asks for a shallow fetch it will refuse again."""
+    store = make_store(tmp_path)
+    target = store / "repos" / "git.example.org--git--tool"
+    clones: list[list[str]] = []
+
+    def fake_clone(argv, cwd=None):
+        if argv[:2] == ["git", "clone"]:
+            clones.append(list(argv))
+            if len(clones) == 1:
+                return library.Ran(
+                    tuple(argv), 128, "", "fatal: dumb http transport does not support shallow capabilities"
+                )
+            (target / ".git").mkdir(parents=True)
+            return library.Ran(tuple(argv), 0, "", "")
+        return git(argv, cwd)
+
+    git = FakeGit(
+        {
+            "remote get-url origin": (0, "https://git.example.org/git/tool.git\n", ""),
+            "rev-parse --abbrev-ref HEAD": (0, "master\n", ""),
+            "rev-parse --short HEAD": (0, "abc1234\n", ""),
+        }
+    )
+    args = library.build_parser().parse_args(
+        ["add", "https://git.example.org/git/tool.git", "--all-files", "--root", str(store)]
+    )
+    payload = library.cmd_add(args, fake_clone)
+    assert len(clones) == 2
+    assert "--depth" not in clones[1]
+    assert "--filter=blob:none" not in clones[1]
+    assert payload["dumb_http"] is True
+    assert "depth: full" in (target / "SOURCE.md").read_text(encoding="utf-8")
+
+
 def test_add_still_refuses_a_path_holding_another_repo(tmp_path):
     store = make_store(tmp_path)
     make_clone(store, "github.com--encode--httpx")

@@ -148,8 +148,9 @@ made late in a long session.]
   reached for `rg` and `--help`, and found `search` alone. Checked again 2026-12-10, once the
   harness recorded `loaded`: capture, search, filing, gate and gate-late each loaded plan-conveyor,
   5 of 5 on Sonnet. research-library's tier found the opposite for one scenario, a pass with no
-  skill loaded (`plans/2026-12-10-research-library-improvements-from-a-three-way-review.md`), which
-  is why a pass now reports what loaded.
+  skill loaded (the retired research-library three-way review;
+  `plans.py archive --search three-way-review` reads it back), which is why a pass now reports what
+  loaded.
 - **A fixture must be built through the tool.** A plan placed in an identity-named store folder by
   hand is invisible to the family read without the link entry a real `new --for` records.
 

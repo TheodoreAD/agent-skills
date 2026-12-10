@@ -130,7 +130,8 @@ def test_without_playwright_the_error_names_the_command(monkeypatch):
         browser._playwright()
 
 
-# Found by the 2026-12-10 audit (plans/2026-12-10-research-library-improvements-from-a-three-way-review.md)
+# Found by the 2026-12-10 audit of research-library, a retired plan:
+# `plans.py archive --search three-way-review` reads it back.
 
 
 def test_staging_dir_stays_inside_downloads_whatever_the_url_encodes(tmp_path):

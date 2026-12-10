@@ -129,6 +129,11 @@ class Run:
         """The URLs the agent fetched through a web tool rather than a command."""
         return [str(t["input"].get("url", "")) for t in self.tools if t["name"] == "WebFetch"]
 
+    def loaded(self) -> list[str]:
+        """The skills the agent loaded through the Skill tool. A scenario whose skill never loaded
+        measures the trigger, not the instructions — the two need different fixes."""
+        return [str(t["input"].get("skill", "")) for t in self.tools if t["name"] == "Skill"]
+
     def guides(self) -> list[str]:
         """The skill's files the agent read, and each `<script> guide <moment>` it printed."""
         read = [t["input"].get("file_path", "") for t in self.tools if t["name"] == "Read"]
@@ -171,6 +176,7 @@ def record(mode: str, scenario: str, index: int, run: Run, passed: bool, notes: 
         "cost_usd": run.cost,
         "input_tokens": run.input_tokens,
         "context_per_call": run.context,
+        "loaded": run.loaded(),
         "guides": run.guides(),
         "commands": run.commands,
         "fetched": run.fetched(),

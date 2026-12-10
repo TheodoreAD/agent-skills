@@ -105,6 +105,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | is the library healthy? what does it hold | `check`, `size`, `index`; `fix` after an upgrade         |
 | bring it up to date                       | `update`, `update --pages --stale <days>`                |
 | judge a package before depending on it    | `package_health.py pypi\|npm\|crates\|apt\|github …`     |
+| record each clone's dependents, CVEs      | `health`, `health <entry>`, `health --dry-run`           |
 
 Every subcommand takes `--json`, and `<command> --help` ends with examples and the guide holding its
 procedure.

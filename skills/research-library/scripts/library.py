@@ -86,7 +86,7 @@ import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from html import escape as html_escape
 from html import unescape as html_unescape
 from html.parser import HTMLParser
@@ -1703,14 +1703,28 @@ def catalog(root: Path) -> list[dict[str, str]]:
                 "url": fields.get("original-url") or fields.get("url", ""),
                 "fetched": fields.get("fetched", ""),
                 "license": fields.get(LICENSE_FIELD, ""),
+                "package": fields.get(PACKAGE_FIELD, ""),
+                "health": _index_health(fields),
                 "summary": " ".join(entry_summary(entry, fields).split())[:200] if entry.is_dir() else "",
             }
         )
     return rows
 
 
+def _index_health(fields: dict[str, str]) -> str:
+    """What `health` recorded, as few words as tell a reader whether to look: the vulnerable case
+    loudly, the clean one only as the version it was judged at."""
+    vulns = fields.get("vulnerabilities", "")
+    if not vulns:
+        return ""
+    if vulns.startswith("none known"):
+        return f"no known vulnerability at {fields.get('health-version', '?')}, {fields.get(HEALTH_CHECKED, '')}"
+    return f"VULNERABLE: {vulns.split(':', 1)[0]}, {fields.get(HEALTH_CHECKED, '')}"
+
+
 def index_line(row: dict[str, str]) -> str:
-    facts = ", ".join(v for v in (row["kind"], row["fetched"], row["license"] and f"licence {row['license']}") if v)
+    licence = row["license"] and f"licence {row['license']}"
+    facts = ", ".join(v for v in (row["kind"], row["fetched"], licence, row.get("package"), row.get("health")) if v)
     summary = f" — {row['summary']}" if row["summary"] else ""
     return f"- `{row['bucket']}/{row['name']}`{summary} ({facts}) <{row['url']}>"
 
@@ -1758,6 +1772,149 @@ def cmd_fix(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
         if rows and not args.apply:
             print("run `library.py fix --apply` to convert them; nothing else in an entry is touched")
     return payload
+
+
+# --------------------------------------------------------------------------------------------
+# health: a dated snapshot of each repo entry's package, written into its SOURCE.md
+#
+# Added 2026-12-10. A clone says what the code is; it said nothing about how widely the package is
+# used, whether the version held here has a known vulnerability, or what OpenSSF Scorecard makes of
+# the project — the facts `package_health.py` now reads from deps.dev and OSV. `health` asks once
+# per entry and records the answer with its date, so `index --grep` and a reader find it offline. A
+# pinned entry (`version:`) is judged at its version, which is the case where a vulnerability
+# matters most: the code held here is the old code.
+
+HEALTH_CHECKED = "health-checked"
+HEALTH_FIELDS = (
+    HEALTH_CHECKED,
+    "health-version",
+    "dependents",
+    "downloads-month",
+    "vulnerabilities",
+    "scorecard",
+    "spdx",
+)
+PACKAGE_FROM = "package-from"
+HEALTH_STALE_DAYS = 30
+_DEPS_DEV_SOURCES = {"pypi": "pypi", "npm": "npm", "cargo": "crates"}
+
+
+def _normal(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.rsplit("/", 1)[-1].lower())
+
+
+def infer_package(publishes: Sequence[tuple[str, str, int]], repo: str) -> str:
+    """The one package deps.dev links to this repo, as `source:name`: the one named like the repo,
+    else the only one, else the one with the most versions; "" when it publishes nothing we read."""
+    ours = [(_DEPS_DEV_SOURCES[system], name) for system, name, _ in publishes if system in _DEPS_DEV_SOURCES]
+    if not ours:
+        return ""
+    short = _normal(repo)
+    named = [pair for pair in ours if _normal(pair[1]) == short]
+    source, name = (named or ours)[0]
+    return f"{source}:{name}"
+
+
+def health_fields(eco: Any) -> dict[str, str]:
+    """An `Ecosystem` as one-line provenance fields; a fact deps.dev or OSV did not answer is left
+    out rather than written as nothing, so an outage never reads as "none known"."""
+    fields = {HEALTH_CHECKED: today(), "health-version": eco.version or ""}
+    if eco.dependents_total is not None:
+        fields["dependents"] = (
+            f"{eco.dependents_direct or 0} direct, {eco.dependents_total} in all at {eco.dependents_at}"
+        )
+    if eco.downloads_month is not None:
+        fields["downloads-month"] = str(eco.downloads_month)
+    if eco.vulnerabilities is not None:
+        found = eco.vulnerabilities
+        listed = ", ".join(f"{v.id} ({v.severity or '?'})" for v in found[:6]) + (" …" if len(found) > 6 else "")
+        fields["vulnerabilities"] = (
+            f"{len(found)} at {eco.version}: {listed}" if found else f"none known at {eco.version}"
+        )
+    if eco.project and eco.project.scorecard:
+        fields["scorecard"] = f"{eco.project.scorecard.score} on {eco.project.scorecard.date}"
+    if eco.licenses:
+        fields["spdx"] = ", ".join(eco.licenses)
+    return fields
+
+
+def _health_due(fields: dict[str, str], stale_days: int) -> bool:
+    checked = fields.get(HEALTH_CHECKED, "")
+    try:
+        return (date.fromisoformat(today()) - date.fromisoformat(checked)).days >= stale_days
+    except ValueError:
+        return True
+
+
+def entry_health(entry: Path, fields: dict[str, str], health: Any, transport: Any) -> dict[str, Any]:
+    """One entry's snapshot, or why it has none. Writes nothing; `cmd_health` does."""
+    repo = health.repo_from_url(fields.get("url", ""))
+    package, inferred = fields.get(PACKAGE_FIELD, "").strip(), False
+    if not package:
+        if not repo:
+            return {"skipped": "not a GitHub repository, and no `package:` field names its package"}
+        facts = health.project_facts(transport, repo, [], now=datetime.now(UTC))
+        package, inferred = infer_package(facts.publishes, repo), True
+        if not package:
+            return {"skipped": "deps.dev links no PyPI, npm or crates.io package to this repository"}
+    source, _, name = package.partition(":")
+    if source not in health.ECOSYSTEMS:
+        return {"skipped": f"`package: {package}` names a registry health does not read"}
+    eco = health.ecosystem(transport, source, name, recorded_version(entry) or None, repo)
+    found = {PACKAGE_FIELD: package, PACKAGE_FROM: "deps.dev"} if inferred else {}
+    return {"package": package, "fields": found | health_fields(eco), "missing": list(eco.missing)}
+
+
+def cmd_health(args: argparse.Namespace, _runner: Runner, transport: Any = None) -> dict[str, Any]:
+    """Ask deps.dev and OSV about each repo entry's package and record the answer in its SOURCE.md."""
+    root = store_root(args.root)
+    health = health_module()
+    transport = transport or health.LiveTransport()
+    named = set(args.entries)
+    entries = [e for e in iter_entries(root) if e.parent.name == "repos" and (not named or e.name in named)]
+    if missing := named - {e.name for e in entries}:
+        raise LibraryError(f"no repo entry named {', '.join(sorted(missing))} under {root / 'repos'}")
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        fields = parse_provenance(provenance_path(entry).read_text(encoding="utf-8", errors="replace"))
+        row: dict[str, Any] = {"entry": entry.name}
+        if not named and not args.force and not _health_due(fields, args.stale_days):
+            rows.append(row | {"skipped": f"checked {fields.get(HEALTH_CHECKED)}, within {args.stale_days} days"})
+            continue
+        if args.limit and sum("fields" in r for r in rows) >= args.limit:
+            break
+        if args.dry_run:
+            rows.append(row | {"would": f"ask about {fields.get(PACKAGE_FIELD) or fields.get('url', '?')}"})
+            continue
+        row |= entry_health(entry, fields, health, transport)
+        for key, value in row.get("fields", {}).items():
+            set_provenance_field(entry, key, value)
+        stale = [key for key in HEALTH_FIELDS if key not in row.get("fields", {"": ""}) and key in fields]
+        for key in stale if "fields" in row else ():
+            drop_provenance_field(entry, key)
+        rows.append(row)
+    payload = {"root": str(root), "entries": rows}
+    if not args.json:
+        _print_health(rows, args.dry_run)
+    return payload
+
+
+def _print_health(rows: list[dict[str, Any]], dry_run: bool) -> None:
+    done = [row for row in rows if "fields" in row]
+    for row in rows:
+        if "fields" in row:
+            facts = row["fields"]
+            vulns = facts.get("vulnerabilities", "vulnerabilities not answered")
+            print(f"{row['entry']}: {row['package']} {facts.get('health-version', '?')} — {vulns}")
+            for gap in row["missing"]:
+                print(f"    not answered: {gap}")
+        elif "would" in row:
+            print(f"{row['entry']}: would {row['would']}")
+        elif not row.get("skipped", "").startswith("checked "):
+            print(f"{row['entry']}: skipped — {row['skipped']}")
+    fresh = sum(row.get("skipped", "").startswith("checked ") for row in rows)
+    verb = "would record" if dry_run else "recorded"
+    print(f"{verb} health for {len(done)} entr{'y' if len(done) == 1 else 'ies'}; {fresh} checked recently, left alone")
 
 
 def index_staleness(root: Path) -> str:
@@ -5848,6 +6005,22 @@ def build_parser() -> argparse.ArgumentParser:
         "fix", parents=[common], help="bring files an older version wrote up to the current standard (LF endings)"
     )
     fix.add_argument("--apply", action="store_true", help="convert them; without it, only list what would change")
+    health = subparsers.add_parser(
+        "health",
+        parents=[common],
+        help="record each repo entry's package health (dependents, vulnerabilities, Scorecard) in its SOURCE.md",
+    )
+    health.add_argument("entries", nargs="*", help="repo entries to check now; default: every one due")
+    health.add_argument(
+        "--stale-days",
+        type=int,
+        default=HEALTH_STALE_DAYS,
+        metavar="DAYS",
+        help=f"recheck an entry checked this many days ago or more (default {HEALTH_STALE_DAYS})",
+    )
+    health.add_argument("--force", action="store_true", help="recheck every entry, however recently checked")
+    health.add_argument("--limit", type=int, metavar="N", help="stop after recording N entries")
+    health.add_argument("--dry-run", action="store_true", help="say which entries would be asked about")
 
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
     guide.add_argument("moment", nargs="?", help="one of the moments `guide` alone lists")
@@ -5898,6 +6071,7 @@ COMMAND_GUIDES = {
     "index": "fetch",
     "map": "fetch",
     "size": "maintain",
+    "health": "dependency",
     "update": "maintain",
     "deepen": "maintain",
     "reshallow": "maintain",
@@ -5943,6 +6117,7 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "size": ("size", "size --ungreppable"),
     "cite-check": ("cite-check notes.md", "cite-check notes.md --save"),
     "fix": ("fix", "fix --apply", "fix --root /tmp/library-copy --apply"),
+    "health": ("health --dry-run", "health github.com--encode--httpx", "health --limit 20"),
     "init": ("init", "init --dry-run", "init --root ~/elsewhere/research"),
     "guide": ("guide", "guide add"),
 }
@@ -5994,6 +6169,7 @@ COMMANDS = {
     "manifest": cmd_manifest,
     "cite-check": cmd_cite_check,
     "fix": cmd_fix,
+    "health": cmd_health,
     "init": cmd_init,
     "guide": cmd_guide,
 }

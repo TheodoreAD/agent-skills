@@ -68,6 +68,15 @@ The axes every source reports where they apply, and what each is for:
   described the repo then, not now. Read the date and the zero checks, never the bare score.]
   `github <owner/repo>` adds the Scorecard and what the repo publishes, by each package's own source
   link (the Go proxy's mirror of every repo is left out).
+- **The library keeps the answer.** `library.py health` asks the same questions about every repo
+  entry's package and writes a dated snapshot into its `SOURCE.md` (dependents, last month's
+  downloads, vulnerabilities, Scorecard, SPDX licence), so `index --grep vulnerable` finds them
+  offline and `INDEX.md` shows each entry's package and verdict. The package is the entry's
+  `package:` field, which `add pypi:<name>` records, else the one deps.dev links to the repo, named
+  like it (`package-from: deps.dev` says so). A pinned entry (`version:`) is judged at its own
+  version: the code held there is the old code. Entries checked within `--stale-days` (30) are left
+  alone unless named or `--force`d; `--limit` and `--dry-run` bound a first run over a large
+  library.
 - **Upstream**, with `--upstream <owner/repo>` on `pypi` and `npm` — for a wrapper, name the project
   it repackages, which is not the wrapper's own repo. It reports upstream's latest stable GitHub
   release, the wrapper version spelled to match it and the lag in days, and that release's Linux

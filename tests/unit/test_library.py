@@ -3773,3 +3773,128 @@ def test_a_refused_paper_page_from_the_archive_still_keeps_its_pdf(tmp_path, cap
     assert (entry / "page.pdf").read_bytes() == b"%PDF-1.7 the paper"
     assert "## The paper, from page.pdf" in (entry / "page.txt").read_text(encoding="utf-8")
     assert "pdf-url: https://openreview.net/pdf?id=AbC" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------------------------
+# health: deps.dev and OSV's answer recorded into each repo entry, from payloads captured 2026-12-10
+
+HEALTH_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "package_health"
+
+
+def health_fixture(name: str):
+    return json.loads((HEALTH_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@final
+class DepsDev:
+    """deps.dev, OSV and pypistats as `package_health`'s `Transport.api` asks them; the most
+    specific URL prefix first, and anything uncaptured is that API's 404."""
+
+    def __init__(self, osv: dict[str, object] | None = None) -> None:
+        deps = "https://api.deps.dev/v3/systems/pypi/packages/httpx"
+        project = "https://api.deps.dev/v3/projects/github.com%2Fencode%2Fhttpx"
+        self.payloads: dict[str, object] = {
+            "https://api.deps.dev/v3alpha/systems/pypi/packages/httpx/versions/0.28.1:dependents": health_fixture(
+                "depsdev-httpx-0.28.1-dependents"
+            ),
+            f"{deps}/versions/0.28.1:dependencies": health_fixture("depsdev-httpx-0.28.1-dependencies"),
+            f"{deps}/versions/0.28.1": health_fixture("depsdev-httpx-0.28.1"),
+            deps: health_fixture("depsdev-httpx-versions"),
+            f"{project}:packageversions": health_fixture("depsdev-encode-httpx-packageversions"),
+            project: health_fixture("depsdev-encode-httpx-project"),
+            "https://pypistats.org/api/packages/httpx/recent": health_fixture("pypistats-httpx"),
+            "https://api.deps.dev/v3/systems/npm/packages/express/versions/4.17.1": health_fixture(
+                "depsdev-express-4.17.1"
+            ),
+        }
+        self.osv: dict[str, object] = (
+            {"httpx": {}, "express": health_fixture("osv-express-4.17.1")} if osv is None else osv
+        )
+        self.asked: list[str] = []
+
+    def api(self, url: str, body: dict[str, dict[str, str]] | None = None) -> object:
+        health = library.health_module()
+        self.asked.append(url)
+        if body is not None:
+            name = body["package"]["name"]
+            if name in self.osv:
+                return self.osv[name]
+            raise health.NotFound(f"{url} returned 404")
+        for prefix, payload in self.payloads.items():
+            if url.startswith(prefix):
+                return payload
+        raise health.NotFound(f"{url} returned 404")
+
+
+def health_args(store: Path, *extra: str) -> argparse.Namespace:
+    return library.build_parser().parse_args(["health", "--root", str(store), *extra])
+
+
+def test_health_finds_a_repos_package_through_deps_dev_and_records_it(tmp_path, capsys):
+    store = make_store(tmp_path)
+    entry = make_clone(store, "github.com--encode--httpx", "url: https://github.com/encode/httpx\nkind: repo-clone\n")
+    payload = library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert payload["entries"][0]["package"] == "pypi:httpx"
+    assert source["package"] == "pypi:httpx"
+    assert source["package-from"] == "deps.dev"
+    assert source["health-checked"] == library.today()
+    assert source["health-version"] == "0.28.1", "the newest stable, not deps.dev's dev default"
+    assert source["vulnerabilities"] == "none known at 0.28.1"
+    assert source["dependents"] == "46035 direct, 88842 in all at 0.28.1"
+    assert source["scorecard"] == "4.9 on 2026-08-24"
+    assert source["spdx"] == "BSD-3-Clause"
+    row = next(r for r in library.catalog(store) if r["name"] == entry.name)
+    assert "pypi:httpx, no known vulnerability at 0.28.1" in library.index_line(row)
+
+
+def test_a_pinned_entry_is_judged_at_its_own_version_and_the_index_says_vulnerable(tmp_path, capsys):
+    store = make_store(tmp_path)
+    provenance = "url: https://github.com/expressjs/express\nkind: repo-clone\npackage: npm:express\nversion: 4.17.1\n"
+    entry = make_clone(store, "github.com--expressjs--express@4.17.1", provenance)
+    library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert source["vulnerabilities"] == "2 at 4.17.1: GHSA-qw6h-vgh9-j6wx (LOW), GHSA-rv95-896h-c2vc (MODERATE)"
+    assert "package-from" not in source, "the package was recorded by `add`, not inferred"
+    assert library.cmd_index(index_args(store, "--grep", "vulnerable"), FakeGit())["entries"] == 1
+
+
+def index_args(store: Path, *extra: str) -> argparse.Namespace:
+    return library.build_parser().parse_args(["index", "--root", str(store), *extra])
+
+
+def test_a_recent_check_is_left_alone_unless_forced_or_named(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--encode--httpx", "url: https://github.com/encode/httpx\nkind: repo-clone\n")
+    library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
+    again = DepsDev()
+    payload = library.cmd_health(health_args(store), FakeGit(), transport=again)
+    assert payload["entries"][0]["skipped"].startswith("checked ")
+    assert again.asked == []
+    library.cmd_health(health_args(store, "github.com--encode--httpx"), FakeGit(), transport=again)
+    capsys.readouterr()
+    assert again.asked, "a named entry is checked however recent"
+
+
+def test_an_unanswered_osv_drops_the_old_verdict_rather_than_keep_or_invent_one(tmp_path, capsys):
+    store = make_store(tmp_path)
+    entry = make_clone(store, "github.com--encode--httpx", "url: https://github.com/encode/httpx\nkind: repo-clone\n")
+    library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
+    library.cmd_health(health_args(store, "--force"), FakeGit(), transport=DepsDev(osv={}))
+    out = capsys.readouterr().out
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+    assert "vulnerabilities" not in source
+    assert "not answered: OSV: not known there" in out
+    assert source["dependents"].startswith("46035 direct")
+
+
+def test_a_repo_deps_dev_links_no_package_to_is_skipped_and_says_why(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--someone--dotfiles", "url: https://github.com/someone/dotfiles\nkind: repo-clone\n")
+    payload = library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
+    capsys.readouterr()
+    assert "deps.dev links no" in payload["entries"][0]["skipped"]

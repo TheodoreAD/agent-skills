@@ -32,7 +32,14 @@
     "Measured 2026-09-27, candidate mode, 3 runs: 12/13. Each of the four new-source positives",
     "went 3/3 to the candidate wording and 0/3 to the incumbent, which is the adopt test; the old",
     "positives stayed with the incumbent twin, so the split was 12 fires each. All three negatives",
-    "stayed silent and db-defaults-taudelta kept its case. The one failure is the kept py.typed boundary."
+    "stayed silent and db-defaults-taudelta kept its case. The one failure is the kept py.typed boundary.",
+    "",
+    "2026-12-10: package_health.py gained reach and risk (dependents, vulnerabilities at a version)",
+    "and the description widened to name both. Three positives ask those questions the way they",
+    "arrive (a pinned old version, adoption by reach, a vendored version's CVE); two negatives are",
+    "security work that is not about a package (an app's own XSS, running npm audit fix).",
+    "Measured 2026-12-10, candidate mode, 3 runs: 18/18. Each new positive went 3/3 to the",
+    "candidate wording, both new negatives stayed silent, and the candidate won 24 of 36 fires."
   ],
   "cases": [
     {
@@ -85,6 +92,26 @@
     },
     {
       "prompt": "Add the Docker apt repository to this machine's sources and install docker-ce.",
+      "expect": null
+    },
+    {
+      "prompt": "One of our old services is still pinned to express 4.17.1. Does that version have known vulnerabilities, and which release fixes them?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Before we adopt httpx: how many other packages actually depend on it? I want to know it's widely used, not just starred.",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Is the pyyaml 5.3 we vendor affected by any CVE?",
+      "expect": "research-library"
+    },
+    {
+      "prompt": "Our login form reflects the username back into the page unescaped. How do I fix the XSS?",
+      "expect": null
+    },
+    {
+      "prompt": "Run npm audit fix in the frontend and commit whatever it changes.",
       "expect": null
     }
   ]

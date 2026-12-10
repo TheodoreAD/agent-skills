@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-11-27
+status: landed
+updated: 2026-12-10
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
 source_moment: 2026-11-25T10:08:22Z
@@ -86,9 +86,16 @@ ways.
    captions in the metadata so a text search still finds them. **The images kind is done** as
    `asset-pack` (f54efb5, 2026-11-27, at the user's request: "feel free to upgrade the library skill
    to allow it to store assets"): `library.py asset` keeps every byte under `assets/<host>--<slug>/`
-   and records a required `license`. Captions are not built; they fold into item 5's metadata.
+   and records a required `license`. Captions are not built; they fold into item 5's metadata. **The
+   other two kinds are done too, checked 2026-12-10**: `page` reads a MediaWiki page through the
+   wiki's API and records its `revision` (and `wiki` mirrors a whole wiki that way), and `page` on a
+   video saves its subtitles through yt-dlp as the entry's text (`captions:`, `via: yt-dlp`).
 5. **Searchable metadata:** `title`, `topics` and a one-line `summary` in `SOURCE.md`; a
    `library.py find <term>` over those fields, built on demand so there is no index to drift (the
    skill deliberately has none); and page folders named `<host>--<slug>` like repos, so duplicates
    of one page are visible. Today a grep for "multitile" finds content but not "which entries are
-   about pixel art".
+   about pixel art". **Done another way, checked 2026-12-10**: every entry carries a `summary:`,
+   `index` writes `INDEX.md` with a line per entry, and `index --grep <term>` matches name, URL and
+   summary — 3.8 s on the real library against 95 s for `rg` over it. Pages are named
+   `<host>--<slug>`. `topics` was not added: one summary line answered the "which entries are about
+   X" question without a second vocabulary to keep consistent.

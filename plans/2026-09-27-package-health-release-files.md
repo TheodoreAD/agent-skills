@@ -405,9 +405,13 @@ about packages, perhaps enriching their metadata in the library"):
 - [PITFALL: a Scorecard is rerun irregularly; httpx's was 108 days old. The date and the zero checks
   are printed, never the bare score.]
 
-[UNVERIFIED: whether "is version X of Y vulnerable?" triggers research-library. The description does
-not mention vulnerabilities or dependents; changing it is a trigger change to measure with
-`trigger.py candidate` first.]
+[DECISION: the description claims dependents and vulnerability questions (a30469c). Measured first
+with `trigger.py candidate`, 3 runs: 18/18, each new positive 3/3 to the new wording, both new
+negatives (an app's own XSS, `npm audit fix`) silent. (user: "Reword and measure", 2026-12-10)]
 
-[NEEDS CLARIFICATION: run `library.py health` over the real library — 330 repo entries, about 7
-requests each to deps.dev and OSV, writing the health fields into each SOURCE.md.]
+[DECISION: run `health` over the real library — yes (user, 2026-12-10). The first run inferred 111
+packages and about a third were wrong, which led to `60e0b1b`: a package is taken only when it is
+named like the repo and links back to it. The forced re-run (7.1 minutes) recorded 93 entries: 56
+PyPI, 28 npm, 9 crates.io. One is `VULNERABLE` (macroquad 0.4.16, RUSTSEC-2025-0035). 237 publish no
+package that passes, among them aider, whose `pypi:aider-chat` is not named like its repo and so
+needs `package:` set by hand. INDEX.md was rebuilt.]

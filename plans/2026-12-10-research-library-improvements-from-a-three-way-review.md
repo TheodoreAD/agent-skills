@@ -110,11 +110,13 @@ prior-art clones in `$RESEARCH_HOME/repos/`) was finished in the main session.
 
 Remaining, in order of value per token:
 
-1. **Run the behaviour tier three times per scenario** before calling the split settled; one run per
-   scenario is evidence, not a rate.
-2. **`add --update`** (ghq's `-u`): add-or-refresh in one call, so a list of URLs can be brought
-   current without sorting it into new and existing first.
-3. **Package-name `add`**, if the question above is answered yes.
-4. **`index` as the first route in practice:** in the lookup scenario the agent grepped the tree
-   rather than reading `INDEX.md`. It found the answer, so this is a cost, not a failure; measure it
-   over more runs before rewording the core.
+1. **The trigger, measured.** Three runs per scenario passed 15 of 15 on Sonnet ($2.03), but the
+   harness's new `loaded` field shows the lookup scenario ("do we already have anything about token
+   bucket rate limiting?") **never loaded the skill**, 0 of 3: the agent found the entry only because
+   the global instructions name `$RESEARCH_HOME`, and it ran`rg`over the whole library, which on
+   the real one is gigabytes of clones. The description matches "working with … the research
+   library", not "do we already have material on X". Score a candidate description with`skills/skill-fitness/scripts/trigger.py
+   candidate` against the installed set before adopting one; this repo's rule is not to reword a
+   description unmeasured.
+2. **Package-name `add`**, if the question above is answered yes.
+3. ~~`add --update`~~ — done 2026-12-10 (ghq's `get -u`).

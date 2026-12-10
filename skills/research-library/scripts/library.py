@@ -4037,8 +4037,8 @@ def page_copy(
     if refused and not args.no_render:
         copy = render_copy(render or live_renderer(args.channel, args.headed), args.url, attempts)
         if copy:
-            return copy
-    return None if args.no_archive else archive_copy(fetch, args.url, attempts)
+            return with_paper(fetch, copy, args.url, attempts)
+    return None if args.no_archive else with_paper(fetch, archive_copy(fetch, args.url, attempts), args.url, attempts)
 
 
 def saved_copy(path: Path) -> PageCopy:
@@ -4235,6 +4235,31 @@ def archive_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> PageCopy 
         note=f"an archived copy of {url} captured {captured}, not the live page; the live page refused or was gone",
         extra=(("original-url", url), ("captured", captured)),
     )
+
+
+def with_paper(fetch: PageFetcher, copy: PageCopy | None, url: str, attempts: list[str]) -> PageCopy | None:
+    """A landing page read through the browser or the Wayback Machine, with its paper's PDF when it
+    names one: asked directly, then from the Wayback Machine. A site that refuses its landing page to
+    this client often serves the PDF (openreview.net, 2026-12-10), and an archive keeps PDFs too."""
+    if copy is None or not copy.html or copy.pdf:
+        return copy
+    paper = citation_pdf(copy.html, url)
+    if not paper:
+        return copy
+    got = _try_get(fetch, paper, "the paper's PDF", attempts)
+    origin = paper
+    if got is None or not got.body.startswith(b"%PDF"):
+        found = wayback_snapshot(fetch, paper, attempts)
+        got = (
+            _try_get(fetch, f"{WAYBACK}{found[0]}id_/{found[1]}", "the paper's PDF, archived", attempts)
+            if found
+            else None
+        )
+        origin = f"{WAYBACK}{found[0]}/{found[1]}" if found else paper
+    if got is None or not got.body.startswith(b"%PDF") or len(got.body) > PAPER_MAX_BYTES:
+        attempts.append(f"the paper's PDF: not found as a PDF of at most {PAPER_MAX_BYTES // MB} MB ({paper})")
+        return copy
+    return replace(copy, pdf=got.body, extra=(*copy.extra, ("pdf-url", origin)))
 
 
 def render_copy(render: Renderer, url: str, attempts: list[str]) -> PageCopy | None:

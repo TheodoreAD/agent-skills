@@ -139,11 +139,13 @@ retries them and skips what was saved.
 `<meta name="citation_pdf_url">` — arXiv, OpenReview, ACM, bioRxiv and most journals do, for Google
 Scholar — `page` fetches that PDF too (up to 50 MB) into `page.pdf`, records `pdf-url:`, and
 `page.txt` holds the landing page's text and then, under `## The paper, from page.pdf`, the paper's,
-so one grep finds the abstract and the method alike. A page the site refuses comes back from the
-browser or the Wayback Machine without the PDF; `page <the PDF's own URL>` saves it then. Checked
-live 2026-12-10: `arxiv.org/abs/1706.03762` kept its 2.1 MB PDF and 39 KB of text. A page whose path
-names a view and whose query names the page (`forum?id=X`, `item?id=X`, `viewtopic.php?t=X`) is
-named with the id, so two of them never claim one entry.
+so one grep finds the abstract and the method alike. A landing page the site refuses and that comes
+back through the browser or the Wayback Machine still has its PDF followed: asked of the site
+directly, then of the Wayback Machine. Checked live 2026-12-10: `arxiv.org/abs/1706.03762` kept its
+2.1 MB PDF and 39 KB of text, and an OpenReview paper, whose landing page served a bot check, came
+from the archive with its 3.4 MB PDF. A page whose path names a view and whose query names the page
+(`forum?id=X`, `item?id=X`, `viewtopic.php?t=X`) is named with the id, so two of them never claim
+one entry.
 
 **A whole MediaWiki site is `wiki <any page of it>`**, into one `docs/<host>--wiki` entry: each
 article's wikitext as `pages/<title>.wiki`, `TITLES.tsv` mapping file to title, page id, revision

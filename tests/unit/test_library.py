@@ -3741,3 +3741,34 @@ def test_a_changed_page_with_figures_refreshes_them_and_a_text_only_one_stays_te
     update_pages(plain, web)
     capsys.readouterr()
     assert not (entry / "images").exists()
+
+
+def test_a_refused_paper_page_from_the_archive_still_keeps_its_pdf(tmp_path, capsys):
+    """openreview.net served this client a bot check for the landing page (2026-12-10); its
+    snapshot names the PDF, which the site itself or the archive still hands out."""
+    store = make_store(tmp_path)
+    url = "https://openreview.net/forum?id=AbC"
+    available = (
+        b'{"archived_snapshots": {"closest": {"available": true, "status": "200", "timestamp": "20250102030405",'
+        b' "url": "http://web.archive.org/web/20250102030405/https://openreview.net/forum?id=AbC"}}}'
+    )
+    landing = b'<html><head><meta name="citation_pdf_url" content="https://openreview.net/pdf?id=AbC"></head><body><p>Abstract.</p></body></html>'
+    web = FakeWeb(
+        {
+            "archive.org/wayback/available": available,
+            "web/20250102030405id_/https://openreview.net/forum?id=AbC": landing,
+            "openreview.net/pdf?id=AbC": b"%PDF-1.7 the paper",
+            url: (403, CHALLENGE),
+        }
+    )
+
+    def runner(argv, cwd=None):
+        return library.Ran(tuple(str(a) for a in argv), 0, "[page 1]\nThe method\n", "")
+
+    payload = library.cmd_page(page_args(store, url), runner, fetch=web, render=unrendered)
+    capsys.readouterr()
+    entry = store / "pages" / payload["name"]
+    assert payload["via"] == "Wayback Machine snapshot 20250102030405"
+    assert (entry / "page.pdf").read_bytes() == b"%PDF-1.7 the paper"
+    assert "## The paper, from page.pdf" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert "pdf-url: https://openreview.net/pdf?id=AbC" in (entry / "SOURCE.md").read_text(encoding="utf-8")

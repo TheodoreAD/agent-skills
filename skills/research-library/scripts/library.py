@@ -2608,6 +2608,186 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
 
 
 # --------------------------------------------------------------------------------------------
+# wiki: every article of a MediaWiki site, as wikitext, through its own API
+#
+# Asked for 2026-12-10: "wiki articles (or entire wikis if possible)". One `page` per article would
+# be one request each and one entry each; the API hands out 50 articles' wikitext per request with
+# a continue token, so a few thousand articles is a few dozen requests into one entry. A crawl, so
+# robots.txt is obeyed as in any batch, `maxlag` is sent so a busy wiki can ask us to wait, and the
+# continue token is saved after every batch so a stopped run resumes where it stopped. A wiki
+# larger than the cap is refused with its dumps named instead, which is what its operators publish
+# whole copies for.
+
+WIKI_MAX_ARTICLES = 20_000
+WIKI_BATCH = 50
+WIKI_STATE = ".wiki-continue.json"
+WIKI_TITLES = "TITLES.tsv"
+WIKI_PAGES = "pages"
+_WIKI_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _wiki_api_for(fetch: PageFetcher, url: str) -> str:
+    """The MediaWiki API behind any URL of the wiki: an article, `index.php`, or the bare site."""
+    guess = wiki_guess(url)
+    if guess is None:
+        parts = urllib.parse.urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        folder = parts.path.rstrip("/")
+        apis = (origin + "/w/api.php", origin + "/api.php")
+        if folder:
+            apis = (origin + folder + "/api.php", origin + folder + "/w/api.php", *apis)
+        guess = WikiGuess("", tuple(dict.fromkeys(apis)), known=False)
+    api = confirm_wiki_api(fetch, guess, [])
+    if not api:
+        tried = ", ".join(guess.apis)
+        raise LibraryError(f"{url}: no MediaWiki API answered ({tried}) — `wiki` reads MediaWiki sites only")
+    return api
+
+
+def _wiki_call(fetch: PageFetcher, api: str, params: dict[str, str]) -> dict[str, Any]:
+    """One API request, waiting out `maxlag` as the wiki asks rather than pressing on."""
+    query = urllib.parse.urlencode({**params, "format": "json", "formatversion": "2", "maxlag": "5"})
+    for _ in range(5):
+        try:
+            got = fetch_page(fetch, f"{api}?{query}")
+        except RobotsDisallowed as error:
+            # Wikipedia disallows its own API (`/w/`) to automated clients (seen 2026-12-10).
+            raise LibraryError(
+                f"{api}: robots.txt asks automated clients to stay off this wiki's API — use its dumps "
+                "(Wikimedia wikis: dumps.wikimedia.org), or `page` for the few articles you need"
+            ) from error
+        except OSError as error:
+            raise LibraryError(f"{api}: {error}") from error
+        try:
+            data = json.loads(got.text)
+        except ValueError as error:
+            raise LibraryError(f"{api}: HTTP {got.status}, and not the API's JSON") from error
+        error = data.get("error") or {}
+        if error.get("code") == "maxlag":
+            time.sleep(min(int(got.header("Retry-After") or "5"), 30))
+            continue
+        if error:
+            raise LibraryError(f"{api}: {error.get('code')}: {error.get('info')}")
+        return data
+    raise LibraryError(f"{api}: the wiki stayed too busy through five waits — run the same command later with --resume")
+
+
+def _wiki_file(title: str, taken: set[str]) -> str:
+    """A file name for a title, unique even on a case-insensitive disk. TITLES.tsv maps it back."""
+    stem = _WIKI_UNSAFE.sub("_", title.replace(" ", "_")).strip(". ")[:120] or "untitled"
+    name, counter = stem, 1
+    while name.lower() in taken:
+        counter += 1
+        name = f"{stem}~{counter}"
+    taken.add(name.lower())
+    return f"{name}.wiki"
+
+
+def wiki_entry_name(api: str) -> str:
+    parts = urllib.parse.urlsplit(api)
+    folder = parts.path.rsplit("/", 1)[0].removesuffix("/w").strip("/").replace("/", "--")
+    return entry_dir_name(f"{parts.netloc}--{folder}--wiki" if folder else f"{parts.netloc}--wiki")
+
+
+def _wiki_size(fetch: PageFetcher, api: str) -> tuple[int, str]:
+    data = _wiki_call(fetch, api, {"action": "query", "meta": "siteinfo", "siprop": "general|statistics"})
+    query = data.get("query", {})
+    return int(query.get("statistics", {}).get("articles", 0)), str(query.get("general", {}).get("sitename", ""))
+
+
+def _wiki_batches(fetch: PageFetcher, api: str, target: Path, limit: int | None, namespace: int) -> tuple[int, bool]:
+    """Write every article's wikitext under `pages/`, a batch at a time, saving the continue token
+    after each. Returns `(articles written this run, whether the wiki was read to its end)`."""
+    state_path = target / WIKI_STATE
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+    titles_path = target / WIKI_TITLES
+    taken = {line.split("\t", 1)[0].removesuffix(".wiki").lower() for line in _lines(titles_path)[1:]}
+    if not titles_path.is_file():
+        titles_path.write_text("file\ttitle\tpageid\trevid\ttimestamp\n", encoding="utf-8", newline="\n")
+    (target / WIKI_PAGES).mkdir(parents=True, exist_ok=True)
+    params = {
+        "action": "query",
+        "generator": "allpages",
+        "gapnamespace": str(namespace),
+        "gapfilterredir": "nonredirects",
+        "gaplimit": str(WIKI_BATCH),
+        "prop": "revisions",
+        "rvprop": "content|ids|timestamp",
+        "rvslots": "main",
+    }
+    written, cont = 0, state.get("continue") or {}
+    while limit is None or written < limit:
+        data = _wiki_call(fetch, api, {**params, **cont})
+        rows: list[str] = []
+        for page in data.get("query", {}).get("pages", []):
+            revision = (page.get("revisions") or [{}])[0]
+            content = revision.get("slots", {}).get("main", {}).get("content")
+            if content is None:
+                continue
+            file = _wiki_file(str(page["title"]), taken)
+            (target / WIKI_PAGES / file).write_text(content, encoding="utf-8", newline="\n")
+            cells = (
+                file,
+                page["title"],
+                page.get("pageid", ""),
+                revision.get("revid", ""),
+                revision.get("timestamp", ""),
+            )
+            rows.append("\t".join(str(cell).replace("\t", " ") for cell in cells))
+        with titles_path.open("a", encoding="utf-8", newline="\n") as titles:
+            titles.write("".join(row + "\n" for row in rows))
+        written += len(rows)
+        cont = data.get("continue")
+        if not cont:
+            state_path.unlink(missing_ok=True)
+            return written, True
+        state_path.write_text(json.dumps({"continue": cont}), encoding="utf-8", newline="\n")
+    return written, False
+
+
+def _lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def cmd_wiki(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+    """Mirror every article of a MediaWiki site into one `docs/` entry, as wikitext."""
+    root = store_root(args.root)
+    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0).get
+    api = _wiki_api_for(fetch, args.url)
+    articles, sitename = _wiki_size(fetch, api)
+    name = entry_dir_name(args.name) if args.name else wiki_entry_name(api)
+    target = root / "docs" / name
+    payload: dict[str, Any] = {"url": args.url, "api": api, "sitename": sitename, "articles": articles, "name": name}
+    if articles > args.max and not args.limit:
+        raise LibraryError(
+            f"{sitename or api} has {articles:,} articles, over the {args.max:,} this command reads through the API — "
+            "use the wiki's own dumps (Wikimedia wikis: dumps.wikimedia.org; others: Special:Export or a dump link "
+            "on Special:Statistics), or pass --limit or a higher --max if the wiki's operators allow it"
+        )
+    if target.exists() and not args.resume:
+        raise LibraryError(f"{target} already exists — pass --resume to continue it")
+    if args.dry_run:
+        if not args.json:
+            print(f"would mirror {articles:,} articles of {sitename or api} into {target}")
+        return payload | {"dry_run": True, "path": str(target)}
+    target.mkdir(parents=True, exist_ok=True)
+    written, finished = _wiki_batches(fetch, api, target, args.limit, args.namespace)
+    total = len(_lines(target / WIKI_TITLES)) - 1
+    note = args.note or ""
+    if not finished:
+        stopped = "stopped before the end; `wiki <url> --resume` continues"
+        note = f"{note}; {stopped}" if note else stopped
+    extra = (("api", api), ("articles", str(total)))
+    provenance = render_provenance(args.url, "site-mirror", today(), today(), note, extra=extra)
+    (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
+    payload |= {"path": str(target), "written": written, "total": total, "finished": finished}
+    if not args.json:
+        state = "the whole wiki" if finished else "stopped early; --resume continues"
+        print(f"mirrored {written} article(s) of {sitename or api} into {target} ({total} in all, {state})")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
 # page: one web page, as HTML and as text
 #
 # Most research is single articles, devlogs and wiki pages with no repository behind them. Until
@@ -5387,6 +5567,19 @@ def build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--prefix", help="keep URLs whose path starts here (default: what the feed's posts share)")
     discover.add_argument("--out", metavar="FILE", help="write the list here instead of printing it")
     discover.add_argument("--limit", type=int, help="at most this many posts")
+    wiki = subparsers.add_parser(
+        "wiki", parents=[common], help="mirror every article of a MediaWiki site into docs/, as wikitext"
+    )
+    wiki.add_argument("url", help="any page of the wiki, or the site itself")
+    wiki.add_argument("--name", help="the entry under docs/ (default: <host>--wiki)")
+    wiki.add_argument("--note")
+    wiki.add_argument("--limit", type=int, help="stop after this many articles (--resume continues)")
+    wiki.add_argument(
+        "--max", type=int, default=WIKI_MAX_ARTICLES, help=f"refuse a larger wiki (default: {WIKI_MAX_ARTICLES:,})"
+    )
+    wiki.add_argument("--namespace", type=int, default=0, help="the namespace to read (default: 0, the articles)")
+    wiki.add_argument("--resume", action="store_true", help="continue an entry from where it stopped")
+    wiki.add_argument("--dry-run", action="store_true", help="find the API and count the articles, write nothing")
     page = subparsers.add_parser(
         "page", parents=[common], help="mirror one web page into pages/: its HTML, its text and the provenance"
     )
@@ -5567,6 +5760,7 @@ GUIDES: dict[str, tuple[str, str]] = {
 GUIDE_ALIASES = {
     "page": "add",
     "discover": "add",
+    "wiki": "add",
     "clone": "add",
     "transcript": "add",
     "asset": "assets",
@@ -5593,6 +5787,7 @@ COMMAND_GUIDES = {
     "svn": "add",
     "page": "add",
     "discover": "add",
+    "wiki": "add",
     "transcript": "add",
     "screenshots": "assets",
     "api": "add",
@@ -5615,6 +5810,11 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "discover": (
         "discover https://example.org/blog/",
         "discover https://example.org/ --prefix /posts/ --out posts.txt",
+    ),
+    "wiki": (
+        "wiki https://wiki.example.org/ --dry-run",
+        "wiki https://wiki.example.org/wiki/Main_Page --limit 500",
+        "wiki https://wiki.example.org/ --resume",
     ),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
@@ -5668,6 +5868,7 @@ COMMANDS = {
     "svn": cmd_svn,
     "page": _page_command,
     "discover": cmd_discover,
+    "wiki": cmd_wiki,
     "transcript": cmd_transcript,
     "screenshots": cmd_screenshots,
     "api": cmd_api,

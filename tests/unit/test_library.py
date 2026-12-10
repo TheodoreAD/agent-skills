@@ -18,6 +18,7 @@ import io
 import json
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import date, timedelta
@@ -3498,3 +3499,120 @@ def test_a_page_with_one_figure_is_not_read_as_a_clone_that_keeps_images(tmp_pat
     entry = store / "pages" / payload["name"]
     assert "figures: 1" in (entry / "SOURCE.md").read_text(encoding="utf-8")
     assert library.recorded_images(entry) is False
+
+
+# --------------------------------------------------------------------------------------------
+# wiki: a whole MediaWiki site through its API
+
+
+@final
+class FakeWiki:
+    """A MediaWiki API with `pages` articles, `batch` to a request, and a continue token between."""
+
+    def __init__(self, titles: list[str], batch: int = 2, articles: int | None = None, lag_once: bool = False):
+        self.titles = titles
+        self.batch = batch
+        self.articles = len(titles) if articles is None else articles
+        self.lag_once = lag_once
+        self.calls: list[str] = []
+
+    def __call__(self, url: str):
+        self.calls.append(url)
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        if "meta" in query:
+            stats = {
+                "general": {"generator": "MediaWiki 1.41", "sitename": "Fake Wiki"},
+                "statistics": {"articles": self.articles},
+            }
+            return library.Fetched(url, 200, json.dumps({"query": stats}).encode(), "application/json")
+        if self.lag_once:
+            self.lag_once = False
+            body = {"error": {"code": "maxlag", "info": "waiting"}}
+            return library.Fetched(url, 200, json.dumps(body).encode(), "application/json", (("Retry-After", "0"),))
+        start = int(query.get("gapcontinue", "0"))
+        chunk = self.titles[start : start + self.batch]
+        pages = [
+            {
+                "pageid": start + i,
+                "title": t,
+                "revisions": [
+                    {
+                        "revid": 100 + start + i,
+                        "timestamp": "2026-12-01T00:00:00Z",
+                        "slots": {"main": {"content": f"text of {t}"}},
+                    }
+                ],
+            }
+            for i, t in enumerate(chunk)
+        ]
+        body: dict[str, object] = {"query": {"pages": pages}}
+        if start + self.batch < len(self.titles):
+            body["continue"] = {"gapcontinue": str(start + self.batch), "continue": "gapcontinue||"}
+        return library.Fetched(url, 200, json.dumps(body).encode(), "application/json")
+
+
+def wiki_args(store: Path, url: str, **extra: object) -> argparse.Namespace:
+    base = {"root": str(store), "url": url, "name": None, "note": None, "limit": None, "max": 20_000}
+    return argparse.Namespace(**{**base, "namespace": 0, "resume": False, "dry_run": False, "json": True, **extra})
+
+
+def test_wiki_mirrors_every_article_into_one_entry_with_a_title_index(tmp_path):
+    store = make_store(tmp_path)
+    wiki = FakeWiki(["Main Page", "Items/Sword", "Monsters", "MONSTERS"], lag_once=True)
+    payload = library.cmd_wiki(wiki_args(store, "https://wiki.example.org/wiki/Main_Page"), FakeGit(), fetch=wiki)
+    entry = store / "docs" / "wiki.example.org--wiki"
+    assert payload["finished"] is True
+    assert payload["total"] == 4
+    assert sorted(p.name for p in (entry / "pages").iterdir()) == [
+        "Items_Sword.wiki",
+        "MONSTERS~2.wiki",
+        "Main_Page.wiki",
+        "Monsters.wiki",
+    ]
+    assert (entry / "pages" / "Items_Sword.wiki").read_text(encoding="utf-8") == "text of Items/Sword"
+    assert "Items_Sword.wiki\tItems/Sword\t" in (entry / "TITLES.tsv").read_text(encoding="utf-8")
+    source = (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert "kind: site-mirror" in source
+    assert "articles: 4" in source
+    assert not (entry / ".wiki-continue.json").exists()
+    assert all("maxlag=5" in call for call in wiki.calls if "generator" in call)
+
+
+def test_wiki_stopped_by_limit_resumes_where_it_stopped(tmp_path):
+    store = make_store(tmp_path)
+    titles = [f"Page {n}" for n in range(5)]
+    first = library.cmd_wiki(wiki_args(store, "https://wiki.example.org/", limit=2), FakeGit(), fetch=FakeWiki(titles))
+    assert first["finished"] is False
+    entry = store / "docs" / "wiki.example.org--wiki"
+    assert "stopped before the end" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    second = library.cmd_wiki(
+        wiki_args(store, "https://wiki.example.org/", resume=True), FakeGit(), fetch=FakeWiki(titles)
+    )
+    assert second["finished"] is True
+    assert second["total"] == 5
+    assert len(list((entry / "pages").iterdir())) == 5
+
+
+def test_wiki_refuses_a_wiki_past_the_cap_and_names_its_dumps(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(library.LibraryError, match="dumps"):
+        library.cmd_wiki(
+            wiki_args(store, "https://wiki.example.org/"), FakeGit(), fetch=FakeWiki(["A"], articles=50_000)
+        )
+    assert not (store / "docs" / "wiki.example.org--wiki").exists()
+
+
+def test_wiki_refuses_a_site_that_is_no_mediawiki(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(library.LibraryError, match="MediaWiki sites only"):
+        library.cmd_wiki(wiki_args(store, "https://blog.example.org/"), FakeGit(), fetch=FakeWeb({}))
+
+
+def test_wiki_turns_a_robots_refusal_into_the_dumps_advice(tmp_path):
+    store = make_store(tmp_path)
+
+    def refuse(url: str):
+        raise library.RobotsDisallowed("robots.txt disallows it")
+
+    with pytest.raises(library.LibraryError, match=r"dumps\.wikimedia\.org"):
+        library.cmd_wiki(wiki_args(store, "https://en.wikipedia.org/wiki/Main_Page"), FakeGit(), fetch=refuse)

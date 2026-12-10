@@ -23,10 +23,11 @@ Every command, by what it touches. SKILL.md carries the summary.
   (and deletes the directory a clone that failed at checkout left behind, which nothing else had),
   `provenance` writes that file, `update` and `deepen` and `reshallow` change clones and their
   `depth:` field, `update --pages` replaces a changed page's files (its old text kept as
-  `page-<date>.txt`) and rewrites its SOURCE.md fields, `unpack` and `svn` write a new entry under
-  `docs/` and its provenance file, `page` writes one under `pages/` (`page.html`, `page.txt`,
-  `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`, and the article's own images in `images/`
-  with a `MANIFEST.tsv`, fetched from wherever the page links them), `transcript` one under `pages/`
+  `page-<date>.txt`) and rewrites its SOURCE.md fields, `unpack`, `svn` and `wiki` write a new entry
+  under `docs/` and its provenance file (`wiki` also a `.wiki-continue.json` while a run is
+  unfinished), `page` writes one under `pages/` (`page.html`, `page.txt`, `page-full.txt`,
+  `page.wiki` for a wiki, `SOURCE.md`, and the article's own images in `images/` with a
+  `MANIFEST.tsv`, fetched from wherever the page links them), `transcript` one under `pages/`
   (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory
   it deletes), and `asset` writes one under `assets/` (from URLs or from files already downloaded)
   with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and

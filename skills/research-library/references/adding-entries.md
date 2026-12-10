@@ -129,6 +129,16 @@ fail the second rather than overwrite the first. Failures go to
 `$RESEARCH_HOME/.batch/<list>-failures.txt`, itself a list: `page --from-list <that file> --resume`
 retries them and skips what was saved.
 
+**A whole MediaWiki site is `wiki <any page of it>`**, into one `docs/<host>--wiki` entry: each
+article's wikitext as `pages/<title>.wiki`, `TITLES.tsv` mapping file to title, page id, revision
+and timestamp, and `api:` and `articles:` in SOURCE.md. `--dry-run` finds the API and counts the
+articles first. It reads 50 articles a request through the API, sends `maxlag` and waits when the
+wiki asks, obeys robots.txt as any crawl does, and saves its place after every batch, so `--limit`
+or a stopped run continues with `--resume`. A wiki over 20,000 articles (`--max`) is refused with
+its dumps named, and so is one whose robots.txt keeps clients off its API, Wikipedia included: use
+the dumps, or `page` for the articles you need. Checked live 2026-12-10: RogueBasin (2,200 articles)
+and ArchWiki (4,476) counted, 150 RogueBasin articles in 7.7 s.
+
 **A whole blog is `discover`, then that list**: `library.py discover <blog url> --out posts.txt`,
 then `page --from-list posts.txt`. `discover` reads the blog's feed (its `<link rel="alternate">`,
 else `/feed`, `/rss`, `/atom.xml`, `/index.xml` and the like) and its sitemaps (robots.txt's

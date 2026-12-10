@@ -99,6 +99,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
+| save a whole wiki (MediaWiki)             | `wiki <url> --dry-run`, then `wiki <url>`                |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |
 | is the library healthy? what does it hold | `check`, `size`, `index`; `fix` after an upgrade         |

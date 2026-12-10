@@ -11011,7 +11011,31 @@ def _all_problems(ws: Workspace, unrouted: list[str], *, strict: bool = False) -
         + routing
         + link_problems(ws.config)
         + standard_problems(ws)
+        + dependency_problems(ws)
     )
+
+
+def dependency_problems(ws: Workspace) -> list[str]:
+    """A `depends_on` plan name nothing answers to: not a live plan anywhere in the family, and never
+    a file in the dependent plan's own repository's history.
+
+    `list --ready` reads a missing name as retired, because retiring deletes a plan, so a typo would
+    otherwise pass as "already done" in silence. A plan retired from a *different* repo is also
+    absent from this history; the message says so rather than guessing. Dependencies are rare, so
+    the one `git log` per unknown name costs nothing on a store without them.
+    """
+    open_entries = [entry for entry in ws.family_plans if entry.plan.group not in TERMINAL_STATUSES]
+    live = {entry.plan.path.stem for entry in ws.family_plans}
+    wanted = [(e, name) for e in open_entries for name in dict.fromkeys(plan_dependencies(e.plan)) if name not in live]
+    problems = []
+    for entry, name in sorted(wanted, key=lambda pair: (pair[0].plan.path.name, pair[1])):
+        held = git(["log", "-1", "--format=%h", "--all", "--", f":(glob)**/{name}.md"], entry.plan.path.parent)
+        if not held:
+            problems.append(
+                f"{entry.repo}/{entry.plan.path.name} depends on {name}, which no plan here is and this "
+                "repository never held — a typo, or a plan retired from another repo? list --ready reads it as done"
+            )
+    return problems
 
 
 # --------------------------------------------------------------------------------------------

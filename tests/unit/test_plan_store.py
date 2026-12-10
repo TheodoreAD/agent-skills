@@ -1713,6 +1713,28 @@ def test_drift_reads_plan_trailers_and_ignores_commits_to_the_plan_itself(ws, ca
     }
 
 
+def test_doctor_names_a_depends_on_plan_that_never_existed_but_not_a_retired_one(ws, capsys, monkeypatch):
+    monkeypatch.chdir(ws.personal)
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    folder = ws.personal / "plans"
+    folder.mkdir()
+    retired = folder / "2026-11-01-retired.md"
+    retired.write_text("---\nstatus: landed\nupdated: 2026-11-01\n---\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=ws.personal, check=True)
+    subprocess.run(["git", "commit", "-qm", "plan"], cwd=ws.personal, check=True)
+    subprocess.run(["git", "rm", "-q", str(retired)], cwd=ws.personal, check=True)
+    subprocess.run(["git", "commit", "-qm", "retire"], cwd=ws.personal, check=True)
+    folder.mkdir(exist_ok=True)  # git rm took the emptied directory with it
+    (folder / "2026-12-01-waits.md").write_text(
+        "---\nstatus: idea\nupdated: 2026-12-01\ndepends_on: [2026-11-01-retired, 2026-11-02-typo]\n---\n",
+        encoding="utf-8",
+    )
+    assert plans.main(["doctor", "--json", "--path", str(ws.personal)]) == 0
+    problems = [p for p in json.loads(capsys.readouterr().out)["problems"] if "depends on" in p]
+    assert len(problems) == 1
+    assert "depends on 2026-11-02-typo" in problems[0]
+
+
 def test_a_plan_dependency_is_not_reported_as_a_repo():
     plan = plans.PlanFile(
         path=Path("x.md"), where="repo", status="idea", updated="", tags=plans.Counter(),

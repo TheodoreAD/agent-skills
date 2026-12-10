@@ -96,7 +96,14 @@ Steps 1–4 landed on 2026-12-10, each pushed and reinstalled on Windows and in 
   (`5403ad7`); a page named by its query keeps the id, and the Playwright hint runs through uv
   (`35431fe`).
 
-What is left is step 5, the measured swaps, and one gap: a paper page the site refuses (OpenReview
+**trafilatura for `page.txt`: measured and declined** (`d0615a0`). Over the real library's 166 saved
+HTML pages, ours came out near-empty on 10 where trafilatura failed on 1, every one a wrapper around
+the whole page whose class carried a furniture word. A Readability-style second pass without the
+class rules fixed all 10, leaving ours at 0 such pages against trafilatura's 1, 133 of 166 within
+20% of its length, and more headings and list items kept. The 10 real pages' `page.txt` still hold
+the old extraction until re-extracted from their saved `page.html`.
+
+What is left is the protego half of step 5 and one gap: a paper page the site refuses (OpenReview
 served a bot check) comes back from the browser or the Wayback Machine without its PDF.
 
 ## Open questions

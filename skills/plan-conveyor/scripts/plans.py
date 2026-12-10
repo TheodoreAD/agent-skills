@@ -10844,7 +10844,13 @@ def stranded_sensitive_plans(cfg: Config) -> list[str]:
         return []
     stranded = store_plan_files(sensitive)
     if not stranded:
-        return []
+        # Usually `install` run before `activities` was answered, when the machine still read as a
+        # contractor device and both stores were made. Left unmentioned it looks like a store in use
+        # (2026-12-09); said here, deleting it is one informed step for the user.
+        return [
+            f"{sensitive.path} exists but holds no plan, and this personal machine keeps one store and never "
+            "reads it — likely made by install before `activities` was answered; safe to delete if you agree"
+        ]
     return [
         f"{sensitive.path} still holds {len(stranded)} plan(s), but this personal machine keeps one store "
         f"and no longer reads it — move them into {cfg.store.path} (and the repos.toml links with them)"

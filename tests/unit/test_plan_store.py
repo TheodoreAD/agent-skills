@@ -4389,6 +4389,15 @@ def test_doctor_names_plans_left_in_a_sensitive_store_a_personal_machine_stopped
     assert "still holds 1 plan(s), but this personal machine keeps one store" in capsys.readouterr().out
 
 
+def test_doctor_names_an_empty_sensitive_store_a_personal_machine_never_reads(ws, capsys):
+    """install made it while `activities` was unanswered; nothing else would ever mention it."""
+    write_config(ws, 'activities = ["public", "private"]\n')
+    ws.sensitive.mkdir(parents=True, exist_ok=True)
+
+    assert plans.main(["doctor", "--path", str(ws.personal)]) == 0
+    assert "exists but holds no plan" in capsys.readouterr().out
+
+
 def test_an_own_root_is_asked_its_activity_only_where_client_work_is_possible(ws, capsys):
     """An account holds public and private repos side by side, so the root is not split by
     visibility. Pointed out by the user 2026-11-25. Where client work is possible an own root may

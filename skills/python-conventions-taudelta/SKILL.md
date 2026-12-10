@@ -1,6 +1,6 @@
 ---
 name: python-conventions-taudelta
-description: "Use when writing, reviewing or refactoring Python and you want one settled answer rather than an evaluation — choosing between a dataclass, a Pydantic model, a NamedTuple, a TypedDict, attrs or msgspec; handling dates, times and timezones, including DST folds and gaps and where to convert to UTC; loading settings and secrets; when to use a guard clause, an early return or EAFP; designing an exception hierarchy; keeping type ignores honest; laying a package out under `src/`; building a CLI; async and concurrency; and how an HTTP client should handle sessions, timeouts and retries. Also when a module has accumulated global state, grown hard to follow, or needs restructuring — how far to break it up, when a module-level singleton with lazy properties is the right shape, and how to keep objects immutable and functions stateless. For tests see the Python testing skill; for MCP server internals see the MCP Python skill."
+description: "Use when writing, reviewing or refactoring Python and you want one settled answer rather than an evaluation — choosing between a dataclass, a Pydantic model, a NamedTuple, a TypedDict, attrs or msgspec; handling dates, times and timezones, including DST folds and gaps and where to convert to UTC; loading settings and secrets; when to use a guard clause, an early return or EAFP; designing an exception hierarchy; keeping type ignores honest; laying a package out under `src/`; setting `requires-python`; `uv tool install`; building a CLI, adding a flag or changing a tool's default; async; and HTTP sessions, timeouts and retries. Also when a module has accumulated global state or needs restructuring: how far to break it up, module-level singletons, immutability and statelessness. For tests see the Python testing skill; for MCP server internals see the MCP Python skill."
 ---
 
 # Python design and style defaults
@@ -281,6 +281,16 @@ rather than a call site.
   compete, and a new command belongs to whichever of those two it actually is.
 - Model default: **overrides.** Left alone a model writes `argparse`, because that is what the
   standard library offers and what most training data shows.
+
+## Versions, tool installs, flags and modes
+
+- **Read [`references/tools-and-packaging.md`](references/tools-and-packaging.md) first** when
+  setting or raising `requires-python`, wiring a `uv tool install` or a shared dependency, adding a
+  flag, changing a default, or designing a tool with modes. The flag and mode rules apply in any
+  language.
+- The floor turns on who picks the interpreter. A changed behavior is opt-in, never the new default.
+- Model default: **overrides.** Left alone a model picks the newest version as the floor and flips a
+  default when asked to.
 
 ## Type hygiene
 

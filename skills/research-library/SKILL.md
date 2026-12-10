@@ -12,10 +12,10 @@ snapshots, saved pages and assets. It exists to avoid two things: (1) agents rea
 third-party content ambiently just because it happens to sit inside a repo's working tree, and (2)
 every project re-cloning the same reference material into its own gitignored folder.
 
-**This skill assumes a library exists.** It is a plain directory — nothing installs it. If
-`$RESEARCH_HOME` is unset and `~/research` does not exist, say so and offer to create it rather than
-silently falling back to fetching from the web; setting `RESEARCH_HOME` in a shell profile is the
-only setup step.
+**No setup is needed beyond a directory.** The library is `$RESEARCH_HOME`, else `~/research`. When
+neither exists, a command says so: ask the user once, then `library.py init` creates it with its
+four buckets and an empty index. Never fall back to fetching from the web because the library is
+missing.
 
 This file is the part needed on every use. Each moment's full procedure is a reference, printed by
 `library.py guide <moment>` wherever the skill is installed — see "When you need more" below.
@@ -27,9 +27,10 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
   only when a page or video needs them; `apt-cache` for the apt source.
-- **Writes**: only inside `$RESEARCH_HOME` — new entries with their `SOURCE.md`, refreshed clones
-  and pages, `INDEX.md` and `catalog.jsonl`. `name`, `check`, `size`, `map` and `guide` write
-  nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project repo.
+- **Writes**: only inside `$RESEARCH_HOME` — the directory itself and its buckets through `init`,
+  new entries with their `SOURCE.md`, refreshed clones and pages, `INDEX.md` and `catalog.jsonl`.
+  `name`, `check`, `size`, `map` and `guide` write nothing, and `--dry-run` prints what would run.
+  Never a symlink or a copy into a project repo.
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
   `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 
@@ -78,6 +79,7 @@ python3 ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 
 | the moment                                | the command                                              |
 | ----------------------------------------- | -------------------------------------------------------- |
+| no library yet (ask the user first)       | `init`, `init --dry-run`                                 |
 | do we have it? what is in this entry?     | `index --grep <word>`, `map <entry>`                     |
 | clone a repo (text-only by default)       | `add <url>`, `add <url> --dry-run`                       |
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |

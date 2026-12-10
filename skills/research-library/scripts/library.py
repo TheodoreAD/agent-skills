@@ -285,8 +285,48 @@ def store_root(explicit: str | None = None) -> Path:
     raw = explicit or os.environ.get("RESEARCH_HOME") or str(Path.home() / "research")
     root = Path(raw).expanduser()
     if not root.is_dir():
-        raise LibraryError(f"no research library at {root} — set RESEARCH_HOME, or create it deliberately")
+        raise LibraryError(
+            f"no research library at {root} — `library.py init` creates it there (ask the user first), "
+            "or set RESEARCH_HOME to one that exists"
+        )
     return root
+
+
+def library_path(explicit: str | None = None) -> Path:
+    """Where the library is or would be, without requiring it to exist."""
+    return Path(explicit or os.environ.get("RESEARCH_HOME") or str(Path.home() / "research")).expanduser()
+
+
+def cmd_init(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Create the library and its four buckets, then an empty index. Idempotent: an existing library
+    is reported and left as it is, its missing buckets added.
+
+    Added 2026-12-10 so the skill works on a machine with no setup at all. Before it, a first use
+    met "create it deliberately" and nothing that did, so an agent either stopped or improvised a
+    layout the rest of the script would not recognise.
+    """
+    root = library_path(args.root)
+    existed = root.is_dir()
+    missing = [bucket for bucket in BUCKETS if not (root / bucket).is_dir()]
+    payload: dict[str, Any] = {"root": str(root), "existed": existed, "created": missing}
+    if args.dry_run:
+        if not args.json:
+            print(f"would create {root}" if not existed else f"{root} exists", end="")
+            print(f"; buckets to add: {', '.join(missing)}" if missing else "")
+        return payload
+    for bucket in missing:
+        (root / bucket).mkdir(parents=True, exist_ok=True)
+    quiet = argparse.Namespace(root=str(root), kind=None, grep=None, json=True)
+    cmd_index(quiet, runner)
+    default = root == Path.home() / "research"
+    payload["needs_env"] = not default and os.environ.get("RESEARCH_HOME") != str(root)
+    if not args.json:
+        print(f"{'library ready' if existed else 'created the research library'} at {root}")
+        if missing and existed:
+            print(f"  added the missing buckets: {', '.join(missing)}")
+        if payload["needs_env"]:
+            print(f"  not the default location: export RESEARCH_HOME={root} in your shell profile")
+    return payload
 
 
 # --------------------------------------------------------------------------------------------
@@ -5047,6 +5087,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DAYS",
         help="also list page entries due a refresh: past their own refresh: cadence, else DAYS since last checked",
     )
+    init = subparsers.add_parser("init", parents=[common], help="create the library and its buckets, once")
+    init.add_argument("--dry-run", action="store_true", help="say what it would create")
     fix = subparsers.add_parser(
         "fix", parents=[common], help="bring files an older version wrote up to the current standard (LF endings)"
     )
@@ -5112,6 +5154,7 @@ COMMAND_GUIDES = {
     "manifest": "assets",
     "cite-check": "fetch",
     "fix": "maintain",
+    "init": "maintain",
 }
 COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "name": ("name https://github.com/owner/repo",),
@@ -5132,6 +5175,7 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "size": ("size", "size --ungreppable"),
     "cite-check": ("cite-check notes.md", "cite-check notes.md --save"),
     "fix": ("fix", "fix --apply", "fix --root /tmp/library-copy --apply"),
+    "init": ("init", "init --dry-run", "init --root ~/elsewhere/research"),
     "guide": ("guide", "guide add"),
 }
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
@@ -5180,6 +5224,7 @@ COMMANDS = {
     "manifest": cmd_manifest,
     "cite-check": cmd_cite_check,
     "fix": cmd_fix,
+    "init": cmd_init,
     "guide": cmd_guide,
 }
 

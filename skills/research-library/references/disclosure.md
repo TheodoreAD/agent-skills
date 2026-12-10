@@ -18,16 +18,17 @@ Every command, by what it touches. SKILL.md carries the summary.
   and `uv run --with youtube-transcript-api` as its fallback; `page` on a PDF runs
   `uv run --with pypdf` (or pdfplumber), and `page --extract` runs a pinned `npx defuddle` or
   `uv run --with trafilatura` over the saved HTML.
-- **Writes**: only inside `$RESEARCH_HOME` — `add` clones and writes a provenance file (and deletes
-  the directory a clone that failed at checkout left behind, which nothing else had), `provenance`
-  writes that file, `update` and `deepen` and `reshallow` change clones and their `depth:` field,
-  `update --pages` replaces a changed page's files (its old text kept as `page-<date>.txt`) and
-  rewrites its SOURCE.md fields, `unpack` and `svn` write a new entry under `docs/` and its
-  provenance file, `page` writes one under `pages/` (`page.html`, `page.txt`, `page-full.txt`,
-  `page.wiki` for a wiki, `SOURCE.md`), `transcript` one under `pages/` (`transcript.vtt`,
-  `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory it deletes), and
-  `asset` writes one under `assets/` (from URLs or from files already downloaded) with its
-  `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
+- **Writes**: only inside `$RESEARCH_HOME` — `init` creates that directory, its four buckets and an
+  empty `INDEX.md`/`catalog.jsonl` when they are missing; `add` clones and writes a provenance file
+  (and deletes the directory a clone that failed at checkout left behind, which nothing else had),
+  `provenance` writes that file, `update` and `deepen` and `reshallow` change clones and their
+  `depth:` field, `update --pages` replaces a changed page's files (its old text kept as
+  `page-<date>.txt`) and rewrites its SOURCE.md fields, `unpack` and `svn` write a new entry under
+  `docs/` and its provenance file, `page` writes one under `pages/` (`page.html`, `page.txt`,
+  `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`), `transcript` one under `pages/`
+  (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory
+  it deletes), and `asset` writes one under `assets/` (from URLs or from files already downloaded)
+  with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
   `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
   per file and a page snapshot. `index` writes `INDEX.md` and `catalog.jsonl` at the store's root
   (with a filter, nothing). `mode` rewrites a clone's sparse list and its record, and `api` writes

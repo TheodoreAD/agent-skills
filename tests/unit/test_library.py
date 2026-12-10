@@ -3244,3 +3244,41 @@ def test_a_pinned_entry_is_left_alone_by_update_and_not_reported_by_check(tmp_pa
     payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), git)
     capsys.readouterr()
     assert payload["records"][0]["findings"] == []
+
+
+# --------------------------------------------------------------------------------------------
+# init: a machine with no library yet
+
+
+def test_init_creates_the_library_its_buckets_and_an_empty_index(tmp_path, capsys):
+    root = tmp_path / "research"
+    payload = library.cmd_init(library.build_parser().parse_args(["init", "--root", str(root)]), FakeGit())
+    out = capsys.readouterr().out
+    assert all((root / bucket).is_dir() for bucket in library.BUCKETS)
+    assert (root / "INDEX.md").is_file()
+    assert payload["existed"] is False
+    assert "created the research library" in out
+    assert "RESEARCH_HOME" in out, "a non-default location says how to make it stick"
+
+
+def test_init_on_an_existing_library_adds_only_what_is_missing(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_clone(store, "github.com--o--r")
+    (store / "assets").rmdir()
+    payload = library.cmd_init(library.build_parser().parse_args(["init", "--root", str(store)]), FakeGit())
+    capsys.readouterr()
+    assert payload["existed"] is True
+    assert payload["created"] == ["assets"]
+    assert (store / "repos" / "github.com--o--r").is_dir()
+
+
+def test_init_dry_run_creates_nothing(tmp_path, capsys):
+    root = tmp_path / "research"
+    library.cmd_init(library.build_parser().parse_args(["init", "--root", str(root), "--dry-run"]), FakeGit())
+    assert "would create" in capsys.readouterr().out
+    assert not root.exists()
+
+
+def test_a_missing_library_names_init(tmp_path):
+    with pytest.raises(library.LibraryError, match=r"library\.py init"):
+        library.store_root(str(tmp_path / "nowhere"))

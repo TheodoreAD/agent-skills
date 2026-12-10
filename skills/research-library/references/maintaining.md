@@ -74,6 +74,14 @@ such clone, and 51 entries that a cruder rule would have flagged as pinned when 
 exactly as this skill says. `check --remote` adds the one question that needs the network — whether
 the tracked branch is still the remote's default — and is off by default so the rest stays instant.
 
+## Before the first entry: `init`
+
+`library.py init` creates the library where every other command will look for it (`--root`, else
+`$RESEARCH_HOME`, else `~/research`), its four buckets and an empty index. On an existing library it
+adds only the buckets that are missing and touches no entry. Ask the user before the first `init`:
+the directory is theirs to place. A location other than `~/research` only sticks once
+`RESEARCH_HOME` is exported in their shell profile, and `init` says so.
+
 ## After upgrading the skill: `fix`
 
 **`check` names what an older version of this skill wrote that the current one would not, and `fix`

@@ -5997,12 +5997,22 @@ def resolve_question(text: str, line_number: int, answer: str, when: str) -> str
     Lossless on purpose: the question is the record of what was open and why, and a later reader
     deciding whether to reopen it needs it. The shape is the one these plans settled on by hand
     2026-11-29 ("The question as it stood: …").
+
+    A tag that is a list item keeps the question as a nested item under it. As a paragraph it split
+    the list in two and ran into the next item, which Markdown then read as the paragraph's
+    continuation (first real use, 2026-12-10, in a plan whose open questions were bullets).
     """
-    _, open_at, close_at = _tag_span(text, line_number)
+    line_start, open_at, close_at = _tag_span(text, line_number)
     inner = text[open_at + 1 : close_at - 1]
     question = " ".join(inner.split(":", 1)[1].split())
-    decision = f"[DECISION: {answer.strip()} (decided {when})]\n\nThe question as it stood: {question}"
-    return text[:open_at] + decision + text[close_at:]
+    decided = f"[DECISION: {answer.strip()} (decided {when})]"
+    marker = text[line_start:open_at]
+    if re.fullmatch(r"\s*[-*+] ", marker):
+        indent = " " * len(marker)
+        return text[:open_at] + f"{decided}\n{indent}- The question as it stood: {question}" + text[close_at:]
+    rest = text[close_at:]
+    gap = "" if rest.startswith("\n\n") or not rest.strip() else "\n"
+    return text[:open_at] + f"{decided}\n\nThe question as it stood: {question}{gap}" + rest
 
 
 def cmd_resolve(args: argparse.Namespace, ws: Workspace) -> int:

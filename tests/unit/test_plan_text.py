@@ -296,6 +296,25 @@ def test_resolving_a_wrapped_question_keeps_the_question_and_the_list_marker():
     assert plans.count_tags(out) == {"DECISION": 1, "DEFERRED": 1}
 
 
+def test_a_list_item_question_stays_nested_under_its_decision_and_the_list_stays_whole():
+    """First real use, 2026-12-10: the question became a paragraph between two bullets, and the
+    next bullet ran on as that paragraph's continuation."""
+    text = "## Open questions\n\n- [NEEDS CLARIFICATION: run it?]\n- [NEEDS CLARIFICATION: and this?]\n"
+    out = plans.resolve_question(text, 3, "yes", "2026-12-10")
+    assert out == (
+        "## Open questions\n\n"
+        "- [DECISION: yes (decided 2026-12-10)]\n"
+        "  - The question as it stood: run it?\n"
+        "- [NEEDS CLARIFICATION: and this?]\n"
+    )
+
+
+def test_a_paragraph_question_is_followed_by_a_blank_line_before_the_next_text():
+    text = "[NEEDS CLARIFICATION: run it?]\nNext paragraph.\n"
+    out = plans.resolve_question(text, 1, "yes", "2026-12-10")
+    assert out == "[DECISION: yes (decided 2026-12-10)]\n\nThe question as it stood: run it?\n\nNext paragraph.\n"
+
+
 def _plan(name: str, status: str = "idea", title: str = "") -> object:
     return plans.PlanFile(
         path=Path(name), where="repo", status=status, updated="2026-12-01", tags=plans.Counter(), title=title

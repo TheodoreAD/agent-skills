@@ -134,7 +134,13 @@ Remaining, in order of value per token:
    "Check `$RESEARCH_HOME/repos/` first", which power-user-linux-setup owns; a plan is filed there
    to route it through `library.py index --grep`. On this machine's real library that `rg` took 95 s
    against 3.8 s for the index. Nothing in this repo changes: the tier's lookup grade stays
-   answer-based, and its `loaded` field is what will show the fix landing.
+   answer-based, and its `loaded` field is what will show the fix landing. **Resolved the same day
+   the other way round**: the user's aim is that skills work with no global rule pushing them, so
+   the rule was retired rather than reworded (power-user-linux-setup `70d6fb5`). The description was
+   rewritten to claim "how does this library behave" (`90e0fb5`), and `init` (`f3ef55e`) removed the
+   last setup step. As a stranger (no global file, no `RESEARCH_HOME`), the tier passed 11 of 12 and
+   lookup loaded the skill 2 of 2. With the trimmed global file, lookup and the new `learn` scenario
+   passed 4 of 4, all loading the skill.
 2. ~~Package-name `add`~~ — done 2026-12-10, pinned versions included (`4251e49`).
 3. ~~`add --update`~~ — done 2026-12-10 (ghq's `get -u`).
 4. ~~CRLF in the real library~~ — `fix --apply` run 2026-12-10, 0 left.

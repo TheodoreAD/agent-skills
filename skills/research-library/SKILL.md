@@ -40,11 +40,13 @@ Every command, file by file: [`references/disclosure.md`](references/disclosure.
 
 **Stop at the first route that answers the question:**
 
-1. **What is already here.** Read `$RESEARCH_HOME/INDEX.md` first when it exists — one line per
-   entry (name, what it is, kind, date, licence, URL). `library.py index --grep <word>` and
-   `index --kind page|repo|doc|asset` print matching lines without rewriting anything. Then grep
-   inside the entry. **Before reading inside a big entry, `library.py map <entry>`**: its tree with
-   file counts and approximate tokens per directory, so you open the right files first.
+1. **What is already here. Ask the index, never grep the whole library**:
+   `library.py index --grep
+   <word>` prints the matching entries (name, what it is, kind, date,
+   licence, URL) from `$RESEARCH_HOME/INDEX.md`, and `index --kind page|repo|doc|asset` narrows by
+   bucket. The whole library is gigabytes of clones; grep inside the entry the index names. **Before
+   reading inside a big entry, `library.py map <entry>`**: its tree with file counts and approximate
+   tokens per directory, so you open the right files first.
 2. **A clone** (`add`) when the question is how something works: code, tests and changelogs answer
    what prose cannot. One clone beats any number of page fetches into the same project.
 3. **A site's own structured source**: `api` for Hacker News, arXiv, the Internet Archive and Steam;

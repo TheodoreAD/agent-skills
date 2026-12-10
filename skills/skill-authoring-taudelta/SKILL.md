@@ -431,9 +431,18 @@ resolved before it runs is a script that does not work for whoever installed the
    every `~/.claude/projects/*.jsonl` — Claude Code's own transcript store, so that one reads
    nothing on another harness — on `argparse`/`json`/`re`/`dataclasses`/`pathlib` alone. Simple YAML
    frontmatter does not justify PyYAML.
-2. **PEP 723 + `uv run`** if a dependency becomes genuinely necessary — a `# /// script` TOML block
-   inline in the file, which keeps it single-file and portable. This is the documented convention
-   for skill scripts, not a local invention.
+2. **PEP 723 + `uv run`** once a dependency is genuinely necessary, or once a skill's code has grown
+   to where hand-rolled stand-ins for libraries are a maintenance cost of their own —
+   research-library moved on 2026-12-10, at about 7,500 lines across three scripts. A `# /// script`
+   TOML block inline in the file keeps it single-file. The skill then commits to it whole: every
+   script gets a block (an empty `dependencies = []` included, because `uv run` on a script
+   **without** one runs it in whatever project the reader is standing in), every command in the
+   skill is spelled `uv run <path>`, `compatibility:` names uv, and a script that declares a
+   dependency ships `<script>.lock` from `uv lock --script`, so `skills update` moves the code and
+   the versions it was tested with together. Import the third-party module inside the command that
+   needs it, so a bare `python3` still runs the rest. `tests/unit/test_script_floor.py` gates all of
+   it. Measured on the day: about 0.35 s per call once uv's cache is warm, and about 4 s and the
+   network on the first.
 3. **A venv, a `requirements.txt` or a `pyproject.toml` inside a skill — no.** It makes the skill
    un-runnable until someone performs an install step the `skills` CLI does not perform.
 

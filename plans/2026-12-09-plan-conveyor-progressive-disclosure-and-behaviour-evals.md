@@ -206,8 +206,11 @@ The wider A/B above ran on that result.
     `015e5b1`. Re-run on Haiku, 2 runs: neither used it. One asked the user. One answered the
     question itself with `config set`, which no check can tell from the user's answer.
 
-[NEEDS CLARIFICATION: should the skill be held to Haiku as well as Sonnet? The lean is no: record
-Haiku's misses rather than design for them.]
+[DECISION: no: Sonnet is the bar, and Haiku's misses are recorded as evidence rather than designed
+for (decided 2026-12-10)]
+
+The question as it stood: should the skill be held to Haiku as well as Sonnet? The lean is no:
+record Haiku's misses rather than design for them.
 
 Three of Haiku's four failure kinds broke a rule the core already states plainly, which more
 emphasis is unlikely to fix in a model that skims it. The fourth was a real hole and is closed. A
@@ -222,7 +225,7 @@ moment still needs. A reference is loaded only when an agent asks for it, so the
 not per session. The step-1 plan to "delete rationale that `design-rationale.md` already holds"
 assumed copies, and there are none.
 
-**Still open:** the model question above, the only one left.
+**Still open:** nothing.
 
 1. **Adopt the slim structure, in this order:**
    - fix the scan contradiction in the moved text, and drop the in-body repeats;

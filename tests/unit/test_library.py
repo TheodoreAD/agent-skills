@@ -3897,4 +3897,48 @@ def test_a_repo_deps_dev_links_no_package_to_is_skipped_and_says_why(tmp_path, c
     make_clone(store, "github.com--someone--dotfiles", "url: https://github.com/someone/dotfiles\nkind: repo-clone\n")
     payload = library.cmd_health(health_args(store), FakeGit(), transport=DepsDev())
     capsys.readouterr()
-    assert "deps.dev links no" in payload["entries"][0]["skipped"]
+    assert "no PyPI, npm or crates.io package named like it" in payload["entries"][0]["skipped"]
+
+
+def test_a_package_that_merely_claims_the_repo_is_not_taken_and_an_old_guess_is_forgotten(tmp_path, capsys):
+    """A fork's package named modelcontextprotocol/servers as its source (real library, 2026-12-10)."""
+    store = make_store(tmp_path)
+    old = "url: https://github.com/acme/servers\nkind: repo-clone\npackage: npm:@someone/fork-thing\n"
+    old += "package-from: deps.dev\nhealth-checked: 2026-01-01\nvulnerabilities: none known at 1.0.0\n"
+    entry = make_clone(store, "github.com--acme--servers", old)
+    web = DepsDev()
+    claim = {"relationType": "SOURCE_REPO", "versionKey": {"system": "NPM", "name": "@someone/fork-thing"}}
+    web.payloads = {
+        "https://api.deps.dev/v3/projects/github.com%2Facme%2Fservers:packageversions": {"versions": [claim]}
+    }
+    payload = library.cmd_health(health_args(store), FakeGit(), transport=web)
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+
+    assert "npm:@someone/fork-thing" in payload["entries"][0]["skipped"]
+    assert "package" not in source
+    assert "vulnerabilities" not in source
+    assert "health-checked" not in source
+
+
+def test_a_package_missing_from_deps_devs_repo_list_is_found_by_name_and_verified_by_its_source_link(tmp_path, capsys):
+    """astral-sh/ruff's list offered only an npm wasm bundle; pypi:ruff names the repo itself."""
+    store = make_store(tmp_path)
+    entry = make_clone(
+        store, "github.com--astral-sh--ruff", "url: https://github.com/astral-sh/ruff\nkind: repo-clone\n"
+    )
+    web = DepsDev(osv={"ruff": {}})
+    bundle = {"relationType": "SOURCE_REPO", "versionKey": {"system": "NPM", "name": "@astral-sh/ruff-wasm-bundler"}}
+    linked = {"projectKey": {"id": "github.com/astral-sh/ruff"}, "relationType": "SOURCE_REPO"}
+    web.payloads = {
+        "https://api.deps.dev/v3/projects/github.com%2Fastral-sh%2Fruff:packageversions": {"versions": [bundle]},
+        "https://api.deps.dev/v3/systems/pypi/packages/ruff/versions/0.9.0": {"relatedProjects": [linked]},
+        "https://api.deps.dev/v3/systems/pypi/packages/ruff": {
+            "versions": [{"versionKey": {"version": "0.9.0"}, "publishedAt": "2025-01-01T00:00:00Z"}]
+        },
+    }
+    library.cmd_health(health_args(store), FakeGit(), transport=web)
+    capsys.readouterr()
+    source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
+    assert source["package"] == "pypi:ruff"
+    assert source["vulnerabilities"] == "none known at 0.9.0"

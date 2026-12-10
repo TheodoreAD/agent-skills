@@ -1804,15 +1804,49 @@ def _normal(name: str) -> str:
 
 
 def infer_package(publishes: Sequence[tuple[str, str, int]], repo: str) -> str:
-    """The one package deps.dev links to this repo, as `source:name`: the one named like the repo,
-    else the only one, else the one with the most versions; "" when it publishes nothing we read."""
-    ours = [(_DEPS_DEV_SOURCES[system], name) for system, name, _ in publishes if system in _DEPS_DEV_SOURCES]
-    if not ours:
-        return ""
+    """The package deps.dev links to this repo **and** named like it, as `source:name`, else "".
+
+    Name and link both, because either alone was wrong on the real library (2026-12-10, 111 entries
+    inferred): any package may name any repo as its source, so a fork's `@gotza02/sequential-thinking`
+    came back for modelcontextprotocol/servers and `nf-sauce-code-pro` for nerd-fonts; and the
+    per-repo list is incomplete, so astral-sh/ruff offered only an npm wasm bundle, never `pypi:ruff`.
+    """
     short = _normal(repo)
-    named = [pair for pair in ours if _normal(pair[1]) == short]
-    source, name = (named or ours)[0]
-    return f"{source}:{name}"
+    for system, name, _ in publishes:
+        if system in _DEPS_DEV_SOURCES and _normal(name) in _name_variants(short):
+            return f"{_DEPS_DEV_SOURCES[system]}:{name}"
+    return ""
+
+
+def _name_variants(short: str) -> list[str]:
+    """How a repo's name becomes its package's: as is, or without a language prefix or suffix
+    (`python-tcod` publishes `tcod`, `unfake.py` publishes `unfake`)."""
+    stripped = [short.removeprefix(p) for p in ("python-", "py-", "node-") if short.startswith(p)]
+    stripped += [short.removesuffix(s) for s in ("-py", "-js", "-rs") if short.endswith(s)]
+    return list(dict.fromkeys([short, *stripped]))
+
+
+def verified_package(health: Any, transport: Any, repo: str) -> str:
+    """Ask each registry deps.dev reads for a package named like the repo, and keep the first whose
+    newest stable version names this repo as its source. Catches what the per-repo list misses."""
+    want = f"github.com/{repo}".lower()
+    for system, source in _DEPS_DEV_SOURCES.items():
+        for name in _name_variants(_normal(repo)):
+            base = f"v3/systems/{system}/packages/{urllib.parse.quote(name, safe='')}"
+            listing = health._ask(transport, "", health.DEPS_DEV.format(path=base), [])
+            version = health.newest_stable(listing, source) if listing else None
+            if not version:
+                continue
+            at = f"{base}/versions/{urllib.parse.quote(version, safe='')}"
+            detail = health._ask(transport, "", health.DEPS_DEV.format(path=at), []) or {}
+            linked = {
+                str(p.get("projectKey", {}).get("id", "")).lower()
+                for p in detail.get("relatedProjects") or []
+                if p.get("relationType") == "SOURCE_REPO"
+            }
+            if want in linked:
+                return f"{source}:{name}"
+    return ""
 
 
 def health_fields(eco: Any) -> dict[str, str]:
@@ -1849,14 +1883,24 @@ def _health_due(fields: dict[str, str], stale_days: int) -> bool:
 def entry_health(entry: Path, fields: dict[str, str], health: Any, transport: Any) -> dict[str, Any]:
     """One entry's snapshot, or why it has none. Writes nothing; `cmd_health` does."""
     repo = health.repo_from_url(fields.get("url", ""))
-    package, inferred = fields.get(PACKAGE_FIELD, "").strip(), False
+    # A package `health` inferred last time is inferred again: only one a person or `add` recorded
+    # is taken as given, so a better inference replaces a worse one rather than being locked in.
+    given = not fields.get(PACKAGE_FROM)
+    package, inferred = (fields.get(PACKAGE_FIELD, "").strip() if given else ""), False
     if not package:
         if not repo:
             return {"skipped": "not a GitHub repository, and no `package:` field names its package"}
         facts = health.project_facts(transport, repo, [], now=datetime.now(UTC))
-        package, inferred = infer_package(facts.publishes, repo), True
+        package = infer_package(facts.publishes, repo) or verified_package(health, transport, repo)
+        inferred = True
         if not package:
-            return {"skipped": "deps.dev links no PyPI, npm or crates.io package to this repository"}
+            claims = [f"{_DEPS_DEV_SOURCES[s]}:{n}" for s, n, _ in facts.publishes if s in _DEPS_DEV_SOURCES][:4]
+            why = f"; packages claiming it, none named like it: {', '.join(claims)}" if claims else ""
+            return {
+                "skipped": f"no PyPI, npm or crates.io package named like it names it as its source{why}"
+                " — record `package: <registry>:<name>` by hand if one is",
+                "forget": not given,
+            }
     source, _, name = package.partition(":")
     if source not in health.ECOSYSTEMS:
         return {"skipped": f"`package: {package}` names a registry health does not read"}
@@ -1887,16 +1931,27 @@ def cmd_health(args: argparse.Namespace, _runner: Runner, transport: Any = None)
             rows.append(row | {"would": f"ask about {fields.get(PACKAGE_FIELD) or fields.get('url', '?')}"})
             continue
         row |= entry_health(entry, fields, health, transport)
-        for key, value in row.get("fields", {}).items():
-            set_provenance_field(entry, key, value)
-        stale = [key for key in HEALTH_FIELDS if key not in row.get("fields", {"": ""}) and key in fields]
-        for key in stale if "fields" in row else ():
-            drop_provenance_field(entry, key)
+        _record_health(entry, fields, row)
         rows.append(row)
     payload = {"root": str(root), "entries": rows}
     if not args.json:
         _print_health(rows, args.dry_run)
     return payload
+
+
+def _record_health(entry: Path, before: dict[str, str], row: dict[str, Any]) -> None:
+    """Write one entry's answer. A field the services did not answer this time is dropped, and an
+    earlier run's inference that no longer stands takes its package and its answers with it."""
+    if row.pop("forget", False):
+        for key in (PACKAGE_FIELD, PACKAGE_FROM, *HEALTH_FIELDS):
+            drop_provenance_field(entry, key)
+    if "fields" not in row:
+        return
+    for key, value in row["fields"].items():
+        set_provenance_field(entry, key, value)
+    for key in HEALTH_FIELDS:
+        if key in before and key not in row["fields"]:
+            drop_provenance_field(entry, key)
 
 
 def _print_health(rows: list[dict[str, Any]], dry_run: bool) -> None:

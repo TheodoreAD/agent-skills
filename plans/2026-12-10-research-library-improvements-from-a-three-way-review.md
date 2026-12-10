@@ -110,13 +110,17 @@ prior-art clones in `$RESEARCH_HOME/repos/`) was finished in the main session.
 
 Remaining, in order of value per token:
 
-1. **The trigger, measured.** Three runs per scenario passed 15 of 15 on Sonnet ($2.03), but the
+1. **The trigger, measured.** Three runs per scenario passed 15 of 15 on Sonnet (2.03 USD), but the
    harness's new `loaded` field shows the lookup scenario ("do we already have anything about token
-   bucket rate limiting?") **never loaded the skill**, 0 of 3: the agent found the entry only because
-   the global instructions name `$RESEARCH_HOME`, and it ran`rg`over the whole library, which on
-   the real one is gigabytes of clones. The description matches "working with … the research
-   library", not "do we already have material on X". Score a candidate description with`skills/skill-fitness/scripts/trigger.py
-   candidate` against the installed set before adopting one; this repo's rule is not to reword a
-   description unmeasured.
+   bucket rate limiting?") **never loaded the skill**, 0 of 3: the agent found the entry only
+   because the global instructions name the library's variable, and it ran `rg` over the whole
+   library, which on the real one is gigabytes of clones. **It is not the description**: the same
+   prompt in `skills/research-library/evals/library-lookup.json` selects research-library 7 of 7 in
+   a cold `trigger.py run` (2 runs each, plus 3 of 3 with the library variable set), and the tier's
+   `name` and `disk` scenarios load it. What differs in the tier is
+   `--permission-mode bypassPermissions`, a fixture working directory and an empty `ZDOTDIR`; which
+   of them sends the agent straight to `rg` (it searched `~/vaults` too, following the global notes
+   rule) is not isolated. Next: one variable at a time, lookup only, three runs each, about 0.50 USD
+   a variable.
 2. **Package-name `add`**, if the question above is answered yes.
 3. ~~`add --update`~~ — done 2026-12-10 (ghq's `get -u`).

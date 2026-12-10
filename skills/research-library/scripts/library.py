@@ -1453,13 +1453,15 @@ def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         record["findings"].extend(same.get(record["entry"], []))
     flagged = [r for r in records if r["findings"]]
     stale = index_staleness(root)
+    crlf = len(crlf_files(root))
     due = due_pages(root, args.stale) if getattr(args, "stale", None) is not None else []
     payload = {
         "root": str(root),
         "entries": len(records),
-        "flagged": len(flagged) + bool(stale),
+        "flagged": len(flagged) + bool(stale) + bool(crlf),
         "records": records,
         "index": stale,
+        "crlf": crlf,
         "due": due,
     }
     if args.json:
@@ -1467,6 +1469,10 @@ def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     print(f"{root}: {len(records)} entries, {len(flagged)} with findings")
     if stale:
         print(f"\n  {INDEX_MD}: {stale}")
+    if crlf:
+        print(
+            f"\n  line endings: {crlf} file(s) written with CRLF by an older version — `library.py fix` converts them"
+        )
     if args.stale is not None:
         print(f"\n  {len(due)} page(s) due a refresh (`update --pages --stale {args.stale}` asks them again)")
         for row in due:
@@ -1543,6 +1549,51 @@ def index_line(row: dict[str, str]) -> str:
     facts = ", ".join(v for v in (row["kind"], row["fetched"], row["license"] and f"licence {row['license']}") if v)
     summary = f" — {row['summary']}" if row["summary"] else ""
     return f"- `{row['bucket']}/{row['name']}`{summary} ({facts}) <{row['url']}>"
+
+
+# Text the library writes itself, and so may rewrite. What it keeps as it came — page.html, a wiki's
+# raw page.wiki, a transcript's .vtt, a clone's content, an asset's files — is never in this set.
+WRITTEN_TEXT = ("SOURCE.md", "MANIFEST.tsv", "page.txt", "page-full.txt", "page.md")
+
+
+def crlf_files(root: Path) -> list[Path]:
+    """The library's own text files that carry CRLF line endings.
+
+    Every write has passed `newline="\\n"` since 2026-12-10; before that, a store built on Windows
+    got CRLF, and the one on this machine held 798 of 799 such files. Beyond consistency, it broke
+    `check`'s duplicate test, which compares `page.txt` bytes: an old CRLF page never matched a new
+    LF copy of the same text.
+    """
+    candidates = [root / INDEX_MD, root / CATALOG]
+    for entry in iter_entries(root):
+        candidates.append(provenance_path(entry))
+        if entry.is_dir() and entry.parent.name != "repos":
+            candidates.extend(entry / name for name in WRITTEN_TEXT if name != PROVENANCE)
+    return [path for path in candidates if path.is_file() and b"\r\n" in path.read_bytes()]
+
+
+def cmd_fix(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
+    """Bring what an older version wrote up to the current standard: LF line endings, for now.
+
+    A dry run unless `--apply`. `--root <a copy>` rehearses it on a copy first.
+    """
+    root = store_root(args.root)
+    found = crlf_files(root)
+    rows = [path.relative_to(root).as_posix() for path in found]
+    if args.apply:
+        for path in found:
+            path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+    payload = {"root": str(root), "crlf": rows, "applied": bool(args.apply and found)}
+    if not args.json:
+        verb = "converted" if args.apply else "would convert"
+        print(f"{root}: {len(rows)} file(s) the library wrote with CRLF line endings; {verb} to LF")
+        for row in rows[:10]:
+            print(f"  {row}")
+        if len(rows) > 10:
+            print(f"  … and {len(rows) - 10} more (`library.py fix --json` lists every one)")
+        if rows and not args.apply:
+            print("run `library.py fix --apply` to convert them; nothing else in an entry is touched")
+    return payload
 
 
 def index_staleness(root: Path) -> str:
@@ -4858,6 +4909,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DAYS",
         help="also list page entries due a refresh: past their own refresh: cadence, else DAYS since last checked",
     )
+    fix = subparsers.add_parser(
+        "fix", parents=[common], help="bring files an older version wrote up to the current standard (LF endings)"
+    )
+    fix.add_argument("--apply", action="store_true", help="convert them; without it, only list what would change")
+
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
     guide.add_argument("moment", nargs="?", help="one of the moments `guide` alone lists")
 
@@ -4917,6 +4973,7 @@ COMMAND_GUIDES = {
     "asset": "assets",
     "manifest": "assets",
     "cite-check": "fetch",
+    "fix": "maintain",
 }
 COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "name": ("name https://github.com/owner/repo",),
@@ -4930,6 +4987,7 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "update": ("update --dry-run", "update github.com--owner--repo", "update --pages --stale 90"),
     "size": ("size", "size --ungreppable"),
     "cite-check": ("cite-check notes.md", "cite-check notes.md --save"),
+    "fix": ("fix", "fix --apply", "fix --root /tmp/library-copy --apply"),
     "guide": ("guide", "guide add"),
 }
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
@@ -4977,6 +5035,7 @@ COMMANDS = {
     "asset": cmd_asset,
     "manifest": cmd_manifest,
     "cite-check": cmd_cite_check,
+    "fix": cmd_fix,
     "guide": cmd_guide,
 }
 

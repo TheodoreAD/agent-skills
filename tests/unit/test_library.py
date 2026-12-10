@@ -3037,3 +3037,56 @@ def test_svn_resume_after_the_tree_moved_names_the_stranded_entry(tmp_path):
     with pytest.raises(library.LibraryError, match=r"left svn\.example\.org--repo--trunk-r10 unfinished"):
         library.cmd_svn(library.build_parser().parse_args([*argv, "--resume"]), library.LiveRunner(), fetch=fetch)
     assert [p.name for p in (root / "docs").iterdir()] == ["svn.example.org--repo--trunk-r10"]
+
+
+def _crlf_library(tmp_path: Path) -> Path:
+    """A store as an older version left it on Windows: its own text CRLF, what it kept as it came
+    carrying CRLF too, which must survive untouched."""
+    store = make_store(tmp_path)
+    clone = make_clone(store, "github.com--a--b", provenance=None)
+    (clone / "notes.txt").write_bytes(b"clone content\r\n")
+    (clone / "SOURCE.md").write_bytes(b"url: u\r\nkind: repo-clone\r\nref: r\r\nfetched: f\r\n")
+    page = store / "pages" / "example.org--post"
+    page.mkdir()
+    (page / "SOURCE.md").write_bytes(b"url: https://example.org/post\r\nkind: site-mirror\r\n")
+    (page / "page.txt").write_bytes(b"title\r\n\r\nbody\r\n")
+    (page / "page.html").write_bytes(b"<p>as read\r\n</p>")
+    asset = store / "assets" / "example.org--tiles"
+    asset.mkdir()
+    (asset / "MANIFEST.tsv").write_bytes(b"path\tbytes\tsha256\torigin\r\ntiles.txt\t3\tx\tu\r\n")
+    (asset / "tiles.txt").write_bytes(b"a\r\n")
+    (store / "INDEX.md").write_bytes(b"# index\r\n")
+    return store
+
+
+def test_fix_dry_run_lists_the_library_s_own_crlf_text_and_changes_nothing(tmp_path, capsys):
+    store = _crlf_library(tmp_path)
+    before = {p: p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    payload = library.cmd_fix(library.build_parser().parse_args(["fix", "--root", str(store)]), FakeGit())
+    assert sorted(payload["crlf"]) == [
+        "INDEX.md",
+        "assets/example.org--tiles/MANIFEST.tsv",
+        "pages/example.org--post/SOURCE.md",
+        "pages/example.org--post/page.txt",
+        "repos/github.com--a--b/SOURCE.md",
+    ]
+    assert {p: p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
+    assert "fix --apply" in capsys.readouterr().out
+
+
+def test_fix_apply_converts_only_what_the_library_wrote(tmp_path):
+    """page.html, a clone's files and an asset's files are kept as they came, CRLF and all."""
+    store = _crlf_library(tmp_path)
+    library.cmd_fix(library.build_parser().parse_args(["fix", "--root", str(store), "--apply"]), FakeGit())
+    assert (store / "pages" / "example.org--post" / "page.txt").read_bytes() == b"title\n\nbody\n"
+    assert library.crlf_files(store) == []
+    assert (store / "pages" / "example.org--post" / "page.html").read_bytes() == b"<p>as read\r\n</p>"
+    assert (store / "repos" / "github.com--a--b" / "notes.txt").read_bytes() == b"clone content\r\n"
+    assert (store / "assets" / "example.org--tiles" / "tiles.txt").read_bytes() == b"a\r\n"
+
+
+def test_check_reports_crlf_once_for_the_store(tmp_path, capsys):
+    store = _crlf_library(tmp_path)
+    payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), FakeGit())
+    assert payload["crlf"] == 5
+    assert "library.py fix" in capsys.readouterr().out

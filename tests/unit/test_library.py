@@ -2886,6 +2886,25 @@ def test_entry_name_drops_a_browser_url_s_query_and_fragment_and_reads_any_schem
     assert library.entry_name("HTTPS://github.com/encode/httpx") == "github.com--encode--httpx"
 
 
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://github.com/astral-sh/ruff/tree/main/crates", "github.com--astral-sh--ruff"),
+        ("https://github.com/astral-sh/ruff/blob/main/README.md", "github.com--astral-sh--ruff"),
+        ("https://codeberg.org/forgejo/forgejo/src/branch/forgejo", "codeberg.org--forgejo--forgejo"),
+        ("https://gitlab.com/group/sub/proj/-/tree/main/src", "gitlab.com--group--sub--proj"),
+        (
+            "https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/main.js",
+            "gitlab.gnome.org--GNOME--gnome-shell",
+        ),
+        ("https://gitlab.com/group/sub/proj", "gitlab.com--group--sub--proj"),  # a subgroup keeps every segment
+    ],
+)
+def test_entry_name_reads_the_repository_out_of_a_view_of_it(url: str, name: str):
+    """A browser's copy of a file or folder names a view of the repo; the entry is the repo."""
+    assert library.entry_name(url) == name
+
+
 def test_size_gate_asks_about_a_github_repo_whose_own_name_has_a_double_dash():
     calls = []
 
@@ -2895,7 +2914,9 @@ def test_size_gate_asks_about_a_github_repo_whose_own_name_has_a_double_dash():
 
     assert library.reported_size_mb(runner, "https://github.com/owner/foo--bar") == 977
     assert calls[0][2] == "repos/owner/foo--bar"
-    assert library.reported_size_mb(runner, "https://github.com/owner/repo/tree/main") is None
+    # A view of a repo is asked about as the repo it views (since 2026-12-10; it was skipped before).
+    assert library.reported_size_mb(runner, "https://github.com/owner/repo/tree/main") == 977
+    assert calls[-1][2] == "repos/owner/repo"
 
 
 def test_provenance_refuses_a_file_outside_the_library(tmp_path):

@@ -110,6 +110,8 @@ REQUIRED_FIELDS = ("url", "kind", "ref", "fetched")
 # few enough not to swamp a laptop's disk. 8 took 48 s to under 10 s on 687 entries (2026-12-10).
 CHECK_WORKERS = 8
 DUMB_HTTP = "dumb http transport does not support shallow"
+# Forges where a repository is always exactly owner/repo, so anything after is a view of it.
+OWNER_REPO_HOSTS = frozenset({"github.com", "codeberg.org", "bitbucket.org", "gitea.com", "git.sr.ht"})
 DEPTH_FIELD = "depth"
 FULL_DEPTH = "full"
 TEXT_ONLY_FIELD = "text-only"
@@ -333,6 +335,15 @@ def url_parts(url: str) -> tuple[str, list[str]]:
     path = path.strip("/")
     path = path.removesuffix(".git")
     segments = [s for s in path.split("/") if s and s != "~"]
+    # A browser's copy of a file or folder carries the view after the repository: GitHub's
+    # `/tree/main/crates`, GitLab's `/-/blob/main/x`. Named as given, `name` returned
+    # `github.com--astral-sh--ruff--tree--main--crates` (measured 2026-12-10). On a host that is
+    # always owner/repo, the first two segments are the repository; on any host, GitLab's `-`
+    # separator ends it, and nothing before it is cut, so a subgroup still keeps every segment.
+    if "-" in segments:
+        segments = segments[: segments.index("-")]
+    if host in OWNER_REPO_HOSTS:
+        segments = segments[:2]
     if not host or not segments:
         raise LibraryError(f"cannot read a host and path out of {url!r}")
     return host, segments

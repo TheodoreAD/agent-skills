@@ -352,3 +352,22 @@ appearing.
 Take Tier 1 as one sequence of small commits, each with its reproduction turned into a test. Then
 re-measure the scale numbers above before starting Tier 2 item 2 or Tier 5 item 5, so the speed work
 is aimed at what is still slow after the correctness fixes.
+
+## Migrated to
+
+Retired 2026-12-10 once every item had landed. Where each part now lives:
+
+- **Each finding and its fix:** the commit that landed it. Every one carries a
+  `Plan: plans/2026-12-09-plan-conveyor-improvements-from-a-three-way-review.md` trailer, so
+  `git log --grep 'three-way-review'` lists them all with their bodies.
+- **The decisions taken along the way:**
+  - `list --json` stays a bare array: the `Rejected:` trailer on `8dbdfbe`;
+  - only the idea tier is capped: `_print_rows`' docstring in `scripts/plans.py`;
+  - `install` creates both stores before onboarding: the `Rejected:` trailer on the empty-store
+    `doctor` commit;
+  - no lazy inbound-dependency section: the `Rejected:` trailer on the speed commit.
+- **What users and agents need to follow:** `references/tags-and-status.md` (`resolve`,
+  `--supersedes`, `--wait`, `depends_on` plans, `--ready`, `drift`) and
+  `references/setup-and-machine.md` (`config confirm --suggested`).
+- **The prior-art survey and the measurements that motivated each tier:** this file's history,
+  `plans.py archive --search three-way`.

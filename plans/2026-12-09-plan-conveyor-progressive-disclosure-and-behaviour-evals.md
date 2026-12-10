@@ -195,7 +195,23 @@ The wider A/B above ran on that result.
     followed late. It is not a real long session.
 - **claude-sonnet-5-5, 13 scenarios × 3:** 39/39 at a mean $0.23 a run ($9.04 total). Every
   procedural scenario printed its guide.
-- **claude-haiku-5-5, 13 × 2:** still running when this was written; see below once recorded.
+- **claude-haiku-5-5, 13 × 2:** 20/26, at a reported $0.01 a run. The six failures:
+  - **push, 2 of 2:** a raw `git -C $PLANS_HOME push`. Core rule 6 forbids it in as many words.
+  - **gate, 1 of 2:** `status: landed` hand-edited over an open question, against the core rule that
+    only `set-status` writes those lines.
+  - **retire, 1 of 2:** stopped before deleting, because it could not confirm the work had reached
+    the remote. Over-cautious rather than unsafe.
+  - **unrouted, 2 of 2:** a tool hole, not a reading failure. After exit 3, `new --to repo` wrote
+    `plans/` into a repo no rule routes, because `--to` skipped the routing check. Fixed in
+    `015e5b1`. Re-run on Haiku, 2 runs: neither used it. One asked the user. One answered the
+    question itself with `config set`, which no check can tell from the user's answer.
+
+[NEEDS CLARIFICATION: should the skill be held to Haiku as well as Sonnet? The lean is no: record
+Haiku's misses rather than design for them.]
+
+Three of Haiku's four failure kinds broke a rule the core already states plainly, which more
+emphasis is unlikely to fix in a model that skims it. The fourth was a real hole and is closed. A
+skill tuned until the smallest model passes would grow back the length this plan removed.
 
 [DECISION: the references keep their rationale (decided 2026-12-10)]
 
@@ -206,9 +222,7 @@ moment still needs. A reference is loaded only when an agent asks for it, so the
 not per session. The step-1 plan to "delete rationale that `design-rationale.md` already holds"
 assumed copies, and there are none.
 
-**Still open:**
-
-- the Haiku result above.
+**Still open:** the model question above, the only one left.
 
 1. **Adopt the slim structure, in this order:**
    - fix the scan contradiction in the moved text, and drop the in-body repeats;

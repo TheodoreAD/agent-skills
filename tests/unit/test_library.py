@@ -3649,3 +3649,17 @@ def test_citation_pdf_reads_the_tag_in_either_attribute_order():
     assert library.citation_pdf(first, "https://x.org/abs/1") == "https://x.org/pdf/1.pdf"
     assert library.citation_pdf(second, "https://x.org/") == "https://x.org/2.pdf"
     assert library.citation_pdf('<meta name="citation_title" content="t">', "https://x.org/") == ""
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://openreview.net/forum?id=YicbFdNTTy", "openreview.net--forum-YicbFdNTTy"),
+        ("https://news.ycombinator.com/item?id=123", "news.ycombinator.com--item-123"),
+        ("https://forum.example.org/viewtopic.php?t=55", "forum.example.org--viewtopic-55"),
+        ("https://wiki.example.org/index.php?title=Main_Page&oldid=4", "wiki.example.org--Main_Page"),
+        ("https://example.org/blog/a-post", "example.org--a-post"),
+    ],
+)
+def test_a_page_named_by_its_query_keeps_the_id_so_two_pages_never_share_an_entry(url, expected):
+    assert library.page_entry_name(url) == expected

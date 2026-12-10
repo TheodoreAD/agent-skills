@@ -3299,14 +3299,23 @@ def is_raw_wiki(url: str) -> bool:
     return "raw" in query.get("action", [])
 
 
+_PAGE_ID_KEYS = ("id", "p", "t", "v", "pid", "article", "story")
+
+
 def page_entry_name(url: str) -> str:
     """`<host>--<slug>`, like the other buckets, so two copies of one page collide visibly. The slug
     is the last path segment, or a wiki's `title=` when the path is only `index.php`."""
     parts = urllib.parse.urlsplit(url)
-    title = urllib.parse.parse_qs(parts.query).get("title", [""])[0]
+    query = urllib.parse.parse_qs(parts.query)
+    title = query.get("title", [""])[0]
     segments = [urllib.parse.unquote(s) for s in parts.path.split("/") if s]
     slug = title or (segments[-1] if segments else "")
     slug = re.sub(r"\.(html?|php|aspx?)$", "", slug, flags=re.IGNORECASE)
+    # `forum?id=X`, `item?id=X`, `viewtopic.php?t=X`: the path names the view and the query the page,
+    # so without the id every page of the site claims one entry (openreview.net, 2026-12-10).
+    identifier = next((query[key][0] for key in _PAGE_ID_KEYS if query.get(key)), "")
+    if identifier and not title:
+        slug = f"{slug}-{identifier}" if slug else identifier
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug).strip("-.")
     if not parts.hostname or not slug:
         raise LibraryError(f"cannot name an entry from {url!r} — pass --name")
@@ -4126,7 +4135,7 @@ def live_renderer(channel: str | None, headed: bool) -> Renderer:
             if "needs Playwright" in message:
                 message = (
                     "Playwright is not importable here; rerun as "
-                    f"`uv run --with playwright python {Path(__file__).name} page <url>` with Chrome installed "
+                    f"`uv run --with playwright {Path(__file__).resolve()} page <url>` with Chrome installed "
                     "(or `--channel msedge`, or `--channel ''` after `python -m playwright install chromium`)"
                 )
             raise RenderFailed(message) from error

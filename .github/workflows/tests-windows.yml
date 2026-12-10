@@ -7,9 +7,10 @@ name: Tests (Windows)
 # the Windows arms of the sweep's parsers. A separate workflow rather than a second job in ci.yml,
 # so that file stays byte-identical to the family template it is pulled from.
 #
-# Only pytest, deliberately: the quality gate's tools are pinned as Linux wheels in the dev group,
-# and `--no-project` keeps this leg from resolving any of them. The scripts under test are stdlib;
-# `typing-extensions` is the tests' own, for `override` on the 3.11 floor they develop at.
+# Only pytest and what the tests import, deliberately: the quality gate's tools are pinned as Linux
+# wheels in the dev group, and `--no-project` keeps this leg from resolving any of them.
+# `typing-extensions` is the tests' own, for `override` on the 3.11 floor they develop at;
+# `feedparser` and `protego` are research-library's script dependencies, imported in-process.
 #
 # The newest Python, deliberately, so that CI spans both ends: ci.yml runs the whole gate at the
 # 3.11 floor from `.python-version`, and this leg runs the suite on the release a consumer's ambient
@@ -39,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.2.0
-      - run: uv run --no-project --python 3.14 --with pytest --with typing-extensions pytest
+      - run: uv run --no-project --python 3.14 --with pytest --with typing-extensions --with feedparser --with protego pytest
       # The one live measurement a runner can make of the sweep's Windows arms: the suite pins the
       # PowerShell and netstat parsers to documented output, and this runs the two commands for
       # real. Without a transcript the sweep degrades and says so; both sections must still answer

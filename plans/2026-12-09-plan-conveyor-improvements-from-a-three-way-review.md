@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-10
 ---
 
@@ -303,16 +303,32 @@ session-harvest's `harvest.py` and a plan in power-user-linux-setup parse it tha
 The cap's docstring records why: a limit that can hide in-progress work makes the listing unsafe to
 trust. `--count` gives the size of a large store without the rows.
 
-**Still open:**
+Later the same day:
 
-- **Tier 2:** item 6's `--json` on `link`, `links`, `scan`, `install --explain` and `config`.
-- **Tier 3:** item 2, deriving ownership and bulk confirm, and item 4, creating stores only when
-  needed.
-- **Tier 4:** a `doctor` line for a `depends_on` plan name no plan answers to. `--ready` reads one
-  as retired, so a typo passes silently.
-- **Tier 5:** the rest of item 5 (memoising `clone_identity`, one read per plan in `doctor`, and a
-  lazy "waiting on this repo").
-- Trimming the references' rationale where `design-rationale.md` already holds it.
+- **Tier 2 item 6:** `--json` on `scan`, `link`, `links` and `config` (`install --explain` already
+  had it), with a test holding all 16 read commands to it.
+- **Tier 3:**
+  - item 2: decisions carry a `derived` value where every remote agrees, and
+    `config confirm --suggested 'ownership.*'` records them in one confirmed step;
+  - item 4: `doctor` names an empty sensitive store a personal machine never reads.
+- **Tier 4:** `doctor` names a `depends_on` plan that never existed in the dependent's history.
+- **Tier 5 item 5:**
+  - `first_commit` is read lazily, `_ownership_rule` checks for a plan without parsing every one,
+    and `sync_state` drops a redundant subprocess;
+  - repo `list` went from 0.42 to about 0.32 s and `doctor` from 1.25 to about 0.73 s.
+
+[DECISION: `install` still creates both stores before `activities` is answered (decided 2026-12-10)]
+
+Deferring the sensitive store was tried, and 40 tests failed. Commands run before onboarding
+finishes write into it, and a machine still read as a contractor's has to have it. `doctor` naming
+the leftover is the half that was safe to take.
+
+[DECISION: no lazy "waiting on this repo" section (decided 2026-12-10)]
+
+It is the inbound half of `depends_on`, the one a repo-scope `list` exists to show. With the
+identity lookups gone it costs the plain family read.
+
+**Still open:** nothing from this review.
 
 ## Open questions
 

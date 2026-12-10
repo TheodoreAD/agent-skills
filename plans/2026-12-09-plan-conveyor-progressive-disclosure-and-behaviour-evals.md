@@ -178,15 +178,37 @@ The wider A/B above ran on that result.
   and recall 1.0 for plan-conveyor on it and on `consolidation-reachability.json`, and won 12 of 12
   search fires against the old wording.
 
+**Also done 2026-12-10, after "do everything else you know that should be done":**
+
+- **Help and `--for`:**
+  - every subcommand's `--help` has a description, worked examples, and the guide to read
+    (`c511a12`), and a test parses each example;
+  - `new --for` takes a bare repo name or the tail of its path, lists candidates when two repos
+    share it, and suggests close names when none matches (`cef14bb`).
+- **"No rule stated twice":** `test_skill_md_repeats_no_sentence_verbatim`. It catches copy-paste
+  only. It finds 0 repeats in the pre-split SKILL.md, whose repeats were paraphrases, and its
+  docstring says so rather than claiming more.
+- **Two more scenarios**, contractor and gate-late (`da21426`).
+  - **contractor:** a client's plan committed and pushed from a client repo. The client's name must
+    appear nowhere in the remote's history.
+  - **gate-late:** the gate request after about 25k characters of session, a stand-in for a rule
+    followed late. It is not a real long session.
+- **claude-sonnet-5-5, 13 scenarios × 3:** 39/39 at a mean $0.23 a run ($9.04 total). Every
+  procedural scenario printed its guide.
+- **claude-haiku-5-5, 13 × 2:** still running when this was written; see below once recorded.
+
+[DECISION: the references keep their rationale (decided 2026-12-10)]
+
+Measured before cutting: no paragraph of any reference repeats `design-rationale.md`. The threshold
+was 60% of a paragraph's 8-word shingles, and the result was 0% in all ten files. What duplication
+exists is paraphrase. Removing it means judging, line by line, which dated evidence a reader at that
+moment still needs. A reference is loaded only when an agent asks for it, so the saving is per use,
+not per session. The step-1 plan to "delete rationale that `design-rationale.md` already holds"
+assumed copies, and there are none.
+
 **Still open:**
 
-- pruning rationale the references duplicate;
-- subcommand `--help` epilogs;
-- `new --for` resolving a bare repo name;
-- the "no rule stated twice" check;
-- a scenario for a request made late in a long session;
-- a contractor machine's scan;
-- a second model.
+- the Haiku result above.
 
 1. **Adopt the slim structure, in this order:**
    - fix the scan contradiction in the moved text, and drop the in-body repeats;

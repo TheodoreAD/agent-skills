@@ -127,8 +127,14 @@ Remaining, in order of value per token:
    `name` and `disk` scenarios load it. What differs in the tier is
    `--permission-mode bypassPermissions`, a fixture working directory and an empty `ZDOTDIR`; which
    of them sends the agent straight to `rg` (it searched `~/vaults` too, following the global notes
-   rule) is not isolated. Next: one variable at a time, lookup only, three runs each, about 0.50 USD
-   a variable.
+   rule) is not isolated. **Isolated 2026-12-10, and none of them is the cause**: one setting
+   changed at a time, three runs each (1.59 USD), the first call was `rg` over the library in 9 of 9
+   runs, and the skill loaded afterwards in 0 of 3 (default permissions), 2 of 3 (no `ZDOTDIR`) and
+   3 of 3 (home directory as cwd). What sends the agent to `rg` first is the global instruction
+   "Check `$RESEARCH_HOME/repos/` first", which power-user-linux-setup owns; a plan is filed there
+   to route it through `library.py index --grep`. On this machine's real library that `rg` took 95 s
+   against 3.8 s for the index. Nothing in this repo changes: the tier's lookup grade stays
+   answer-based, and its `loaded` field is what will show the fix landing.
 2. ~~Package-name `add`~~ — done 2026-12-10, pinned versions included (`4251e49`).
 3. ~~`add --update`~~ — done 2026-12-10 (ghq's `get -u`).
 4. ~~CRLF in the real library~~ — `fix --apply` run 2026-12-10, 0 left.

@@ -3680,3 +3680,23 @@ def test_a_wrapper_carrying_a_furniture_word_does_not_take_the_article_with_it()
     assert text.count("Pick a background") == 40
     assert "Store" not in text
     assert "Valve" not in text
+
+
+@pytest.mark.parametrize(
+    ("robots", "url", "allowed"),
+    [
+        # Two `User-agent: *` groups merge (RFC 9309 2.2.1); the stdlib parser kept only the first.
+        ("User-agent: *\nCrawl-delay: 10\n\nUser-agent: *\nDisallow: /administrator/\n", "/administrator/x", False),
+        # `*` matches any run of characters; the stdlib parser read it literally.
+        ("User-agent: *\nDisallow: /*?action=\n", "/wiki/Water_Chip?action=raw", False),
+        # `?` is a literal; the stdlib parser dropped it and refused all of /TR/.
+        ("User-agent: *\nDisallow: /TR/?\n", "/TR/skos-primer/", True),
+        # The most specific rule wins, not the first listed.
+        ("User-agent: *\nDisallow: /docs/\nAllow: /docs/public/\n", "/docs/public/a", True),
+    ],
+    ids=["merged-groups", "wildcard", "literal-question-mark", "longest-match"],
+)
+def test_robots_txt_is_read_the_way_rfc_9309_says(robots, url, allowed):
+    """Each case is one the stdlib parser got wrong on a host the library holds pages from (2026-12-10)."""
+    policy = library.Politeness(enforce=True, robots=lambda _url: (200, robots))
+    assert (policy.refusal("https://site.example.org" + url) == "") is allowed

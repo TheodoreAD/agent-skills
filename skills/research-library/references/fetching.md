@@ -5,14 +5,16 @@ that cites URLs.
 
 **Fetching many URLs obeys robots.txt; one URL a person named is fetched anyway, with a note.**
 Every command that reads more than one URL on its own (`svn`, `asset` with several URLs,
-`update --pages`, `cite-check`, `manifest --capture-page`) reads each host's robots.txt once per run
-and skips what it disallows (RFC 9309: a 4xx means no rules, a 5xx or no answer means disallow),
-asks robots.txt again before following a redirect, waits at least a second between requests to one
-host (longer when its `Crawl-delay` says so), and waits out a 429 or 503's `Retry-After` up to two
-minutes. `page` and `api` on a URL you named print the robots.txt note and fetch it. The User-Agent
-says which kind of fetch it is: `research-library/1 (User-Specified; ...)` for a URL a person named,
-`(Autonomous; ...)` for a crawl, a refresh or a cite-check. A skipped URL is reported as skipped,
-never as missing.
+`update --pages`, `cite-check`, `manifest --capture-page`, `wiki`, `page --from-list`) reads each
+host's robots.txt once per run and skips what it disallows (RFC 9309: a 4xx means no rules, a 5xx or
+no answer means disallow; `*` and `$` wildcards, the most specific rule winning, and two groups for
+one agent merged, all read by protego since 2026-12-10, after the stdlib parser got each of those
+wrong on hosts the library uses), asks robots.txt again before following a redirect, waits at least
+a second between requests to one host (longer when its `Crawl-delay` says so), and waits out a 429
+or 503's `Retry-After` up to two minutes. `page` and `api` on a URL you named print the robots.txt
+note and fetch it. The User-Agent says which kind of fetch it is:
+`research-library/1 (User-Specified; ...)` for a URL a person named, `(Autonomous; ...)` for a
+crawl, a refresh or a cite-check. A skipped URL is reported as skipped, never as missing.
 
 **Before handing over a note, plan or report that cites URLs, run `library.py cite-check <file>`.**
 It classifies every URL in it: `library` (with the entry's path; a URL below a cloned repo counts),

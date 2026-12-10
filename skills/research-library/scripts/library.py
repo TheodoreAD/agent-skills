@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["feedparser>=6.0.14,<7"]
+# dependencies = ["feedparser>=6.0.14,<7", "protego>=0.7,<1"]
 # ///
 """The research library's own conventions, as code: entry names, provenance files, and a check.
 
@@ -82,7 +82,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.robotparser
 import zipfile
 import zlib
 from collections.abc import Iterator, Sequence
@@ -2201,23 +2200,29 @@ class Politeness:
         self.clock: Any = clock or time.monotonic
         self.robots_txt: Any = robots  # url -> (status, text); LiveFetcher fills it in when None
         self.warn: Any = warn or (lambda line: print(line, file=sys.stderr))
-        self._rules: dict[str, urllib.robotparser.RobotFileParser | str] = {}
+        self._rules: dict[str, Any] = {}
         self._next: dict[str, float] = {}
         self._warned: set[str] = set()
         self._lock: threading.Lock = threading.Lock()
 
-    def rules(self, url: str) -> urllib.robotparser.RobotFileParser | str:
-        """The host's parsed robots.txt, or "allow" / "disallow: <why>" when there is none to parse."""
+    def rules(self, url: str) -> Any:
+        """The host's parsed robots.txt, or "allow" / "disallow: <why>" when there is none to parse.
+
+        Parsed by protego, never `urllib.robotparser`. Measured 2026-12-10 over the robots.txt of the
+        101 hosts the library holds pages from: the stdlib parser ignores `*` and `$` (51 of the 101
+        use them; fallout.wiki's `Disallow: /*?action=` let four `?action=raw` pages through), keeps
+        only the first of two `User-agent: *` groups where RFC 9309 merges them (irontowerstudio.com's
+        `Disallow` lines all ignored), and reads `Disallow: /TR/?` as all of `/TR/` (every W3C spec
+        refused). 2,512 probes disagreed in all; in each of those three, protego follows the RFC."""
         parts = urllib.parse.urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}".lower()
         with self._lock:
             if origin in self._rules:
                 return self._rules[origin]
         status, text = self.robots_txt(origin + "/robots.txt") if self.robots_txt else (404, "")
-        rules: urllib.robotparser.RobotFileParser | str
+        rules: Any
         if 200 <= status < 300:
-            rules = urllib.robotparser.RobotFileParser(origin + "/robots.txt")
-            rules.parse(text.splitlines())
+            rules = third_party("protego").Protego.parse(text)
         elif 400 <= status < 500:
             rules = "allow"
         else:
@@ -2232,7 +2237,7 @@ class Politeness:
         rules = self.rules(url)
         if isinstance(rules, str):
             return rules.removeprefix("disallow: ") if rules.startswith("disallow") else ""
-        return "" if rules.can_fetch(ROBOTS_AGENT, url) else "robots.txt disallows it for automated clients"
+        return "" if rules.can_fetch(url, ROBOTS_AGENT) else "robots.txt disallows it for automated clients"
 
     def admit(self, url: str) -> None:
         """Raise `RobotsDisallowed` when enforcing and refused; when advising, say so once per host."""

@@ -25,4 +25,5 @@ dev = [
   "pytest-socket",
   "pytest-timeout",
   "feedparser>=6.0.14",
+  "protego>=0.7.0",
 ]

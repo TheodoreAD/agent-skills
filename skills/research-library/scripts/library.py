@@ -1098,15 +1098,21 @@ def cmd_update(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         return cmd_update_pages(args, runner)
     root = store_root(args.root)
     chosen = [repo_entry(root, name) for name in args.entry] if args.entry else repo_entries(root)
-    results = [update_one(runner, root, entry, dry_run=args.dry_run) for entry in chosen]
+    # Fetches are network-bound and independent per clone, so several run at once; each result is
+    # printed as soon as it and every one before it are done, so a long run is never silent.
+    results: list[dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        for record in pool.map(lambda entry: update_one(runner, root, entry, dry_run=args.dry_run), chosen):
+            results.append(record)
+            if not args.json:
+                _print_update(record)
 
     payload = {"root": str(root), "updated": results}
     if args.json:
         return payload
-    for record in results:
-        _print_update(record)
     skipped = sum(1 for r in results if r.get("skipped"))
-    print(f"{len(results)} entr(ies), {skipped} skipped")
+    failed = sum(1 for r in results if r.get("error"))
+    print(f"{len(results)} entr(ies), {skipped} skipped, {failed} failed")
     return payload
 
 
@@ -4589,6 +4595,9 @@ def build_parser() -> argparse.ArgumentParser:
     update = subparsers.add_parser("update", parents=[common], help="refresh clones at their intended depth")
     update.add_argument("entry", nargs="*", help="entry names (default: every clone under repos/)")
     update.add_argument("--dry-run", action="store_true", help="print what each entry would run")
+    update.add_argument(
+        "--workers", type=int, default=CHECK_WORKERS, help=f"clones refreshed at once (default {CHECK_WORKERS})"
+    )
     update.add_argument(
         "--pages",
         action="store_true",

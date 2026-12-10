@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-10
 ---
 
@@ -112,7 +112,13 @@ the library holds pages from, 2,512 probe answers disagreed with the stdlib pars
 faults each seen on a library host: wildcards ignored (fallout.wiki), two `User-agent: *` groups not
 merged (irontowerstudio.com), and `Disallow: /TR/?` read as all of `/TR/` (w3.org).
 
-What is left is one gap: a paper page the site refuses (OpenReview served a bot check) comes back
-from the browser or the Wayback Machine without its PDF.
+**The last gaps, closed the same day.** A refused paper page read through the browser or the Wayback
+Machine now still follows its `citation_pdf_url` (`385acd6`; live, an OpenReview paper came from the
+archive with its 3.4 MB PDF). Refreshing a changed page with figures crashed, because `images/` is a
+directory, and now refetches them (`af3807d`). And `wiki` ran end to end on the whole of RogueBasin
+into a throwaway root: 2,377 articles, 8.6 MB, 0.9 minutes, no resume state left, and `check` clean
+but for the index, which needs a re-run after any new entry.
+
+Every step of the recommended direction has landed. Nothing here needs a decision.
 
 ## Open questions

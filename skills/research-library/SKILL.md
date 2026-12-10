@@ -81,7 +81,7 @@ python3 ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save one page, a video's captions         | `page <url>`, `transcript <url>`                         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |
-| is the library healthy? what does it hold | `check`, `size`, `index`                                 |
+| is the library healthy? what does it hold | `check`, `size`, `index`; `fix` after an upgrade         |
 | bring it up to date                       | `update`, `update --pages --stale <days>`                |
 | judge a package before depending on it    | `package_health.py pypi\|npm\|crates\|apt\|github …`     |
 

@@ -73,3 +73,13 @@ something years old. Confirmed 2026-09-02, the first run of `check` over a 52-en
 such clone, and 51 entries that a cruder rule would have flagged as pinned when they were cloned
 exactly as this skill says. `check --remote` adds the one question that needs the network — whether
 the tracked branch is still the remote's default — and is off by default so the rest stays instant.
+
+## After upgrading the skill: `fix`
+
+**`check` names what an older version of this skill wrote that the current one would not, and `fix`
+brings it up to date.** Today that is line endings: a library built on Windows before 2026-12-10
+holds its own text files (provenance, manifests, the index, extracted `page.txt`) with CRLF, which
+also stops `check` from spotting a duplicate page added since. `fix` lists them and changes nothing;
+`fix --apply` converts them. Rehearse on a copy first if the library matters:
+`fix --root <copy> --apply`. What an entry keeps as it came — `page.html`, a clone's files, an asset
+— is never touched.

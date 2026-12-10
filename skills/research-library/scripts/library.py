@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["feedparser>=6.0.14,<7"]
 # ///
 """The research library's own conventions, as code: entry names, provenance files, and a check.
 
@@ -65,6 +65,7 @@ import email.utils
 import functools
 import gzip
 import hashlib
+import importlib
 import importlib.util
 import io
 import json
@@ -92,6 +93,7 @@ from html import unescape as html_unescape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
+from xml.etree import ElementTree
 
 NEEDS_DECISION = 3
 
@@ -3265,6 +3267,231 @@ def _print_page(
 
 
 # --------------------------------------------------------------------------------------------
+# discover: a blog's posts, from its feed and its sitemap, as a list for `page --from-list`
+#
+# Asked for 2026-12-10: keep whole blogs, not one post at a time. A feed names a site's recent posts
+# and is usually capped at ten to fifty; a sitemap names every page, posts and tag pages alike. So
+# both are read: the feed's links say what a post's URL looks like (their shared path prefix), and
+# that prefix picks the posts out of the sitemap. Nothing is saved here — the list is what
+# `page --from-list` reads, so the batch keeps its own politeness, resume and one entry per post.
+
+
+def third_party(module: str, distribution: str | None = None) -> Any:
+    """Import a dependency the script's block declares, or say how to run the script so it is there."""
+    try:
+        return importlib.import_module(module)
+    except ImportError as error:
+        raise LibraryError(
+            f"this command needs {distribution or module}, which `uv run` installs from the script's own "
+            f"block — run it as `uv run {Path(__file__).resolve()} …` rather than with python3"
+        ) from error
+
+
+FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+json", "application/xml")
+FEED_GUESSES = ("feed", "feed.xml", "rss", "rss.xml", "atom.xml", "index.xml", "feeds/posts/default")
+SITEMAP_GUESSES = ("sitemap.xml", "sitemap_index.xml", "wp-sitemap.xml")
+SITEMAP_LIMIT = 50  # sitemap files read, an index's children included
+FEED_PAGES = 100  # feed pages followed when no sitemap lists the posts
+_SITEMAP_NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+# A sitemap lists every page; these are the ones that are never a post.
+_NOT_A_POST = re.compile(r"/(tags?|categor(y|ies)|authors?|page|feed|wp-content|comments)/", re.IGNORECASE)
+# Within a sitemap index, the child sitemaps of posts, where a site splits them out (WordPress core,
+# Yoast, Rank Math, Hugo's per-section ones).
+_POST_SITEMAP = re.compile(r"posts?[-_.]|[-_]post[-_]|/posts?/", re.IGNORECASE)
+
+
+class _FeedLinks(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.feeds: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        found = dict(attrs)
+        rel = (found.get("rel") or "").lower().split()
+        if tag == "link" and "alternate" in rel and (found.get("type") or "").lower() in FEED_TYPES:
+            self.feeds.append(found.get("href") or "")
+
+
+def _web_url(url: str) -> bool:
+    """An absolute http(s) URL. A robots.txt has been seen declaring `Sitemap: {{ … }}`, a template
+    nobody filled in (danluu.com, 2026-12-10), and urllib raises on it rather than answering."""
+    return urllib.parse.urlsplit(url).scheme in ("http", "https")
+
+
+def _get(fetch: PageFetcher, url: str) -> Fetched | None:
+    """A 2xx answer, or None for anything else — discovery tries guesses, and a miss is normal."""
+    if not _web_url(url):
+        return None
+    try:
+        got = fetch_page(fetch, url)
+    except (OSError, ValueError, LibraryError):
+        return None
+    return got if 200 <= got.status < 300 and got.body else None
+
+
+@dataclass(frozen=True)
+class FeedPage:
+    links: list[str]
+    next_url: str | None  # RFC 5005 paging, or WordPress's `?paged=`
+
+
+def _feed_page(fetch: PageFetcher, url: str, page: int = 1) -> FeedPage | None:
+    """The entry links of the feed at `url`, and where its next page is, or None when it is not a feed."""
+    got = _get(fetch, url)
+    if got is None:
+        return None
+    parsed = third_party("feedparser").parse(got.body)
+    links = [urllib.parse.urljoin(got.url or url, str(e.get("link") or "")) for e in parsed.entries if e.get("link")]
+    if not links:
+        return None
+    feed = parsed.get("feed", {})
+    next_url = next((str(link.get("href")) for link in feed.get("links", []) if link.get("rel") == "next"), None)
+    if next_url is None and "wordpress" in str(feed.get("generator", "")).lower():
+        parts = urllib.parse.urlsplit(url)
+        query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query) if k != "paged"] + [("paged", str(page + 1))]
+        next_url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+    return FeedPage(links, next_url)
+
+
+def _feed_archive(fetch: PageFetcher, first: FeedPage, notes: list[str]) -> list[str]:
+    """Every page of a paged feed: the way to a blog's old posts when it has no sitemap."""
+    links, page, current = list(first.links), 1, first
+    while current.next_url and page < FEED_PAGES:
+        page += 1
+        following = _feed_page(fetch, current.next_url, page)
+        if following is None or not set(following.links) - set(links):
+            return links
+        links.extend(link for link in following.links if link not in links)
+        current = following
+    if current.next_url:
+        notes.append(f"stopped after {FEED_PAGES} feed pages")
+    return links
+
+
+def _sitemap_urls(fetch: PageFetcher, start: list[str], notes: list[str]) -> list[str]:
+    """Every `<loc>` of the sitemaps reachable from `start`, an index followed, capped. From an
+    index that splits posts out, only the posts' sitemaps are read."""
+    queue, seen, pages = list(start), set[str](), list[str]()
+    while queue and len(seen) < SITEMAP_LIMIT:
+        url = queue.pop(0)
+        if url in seen:
+            continue
+        seen.add(url)
+        got = _get(fetch, url)
+        if got is None:
+            continue
+        try:
+            body = gzip.decompress(got.body) if got.body[:2] == GZIP_MAGIC else got.body  # a sitemap.xml.gz
+            root = ElementTree.fromstring(body)
+        except (ElementTree.ParseError, OSError, EOFError):
+            continue
+        locs = [loc for node in root.iter(f"{_SITEMAP_NS}loc") if _web_url(loc := (node.text or "").strip())]
+        if root.tag == f"{_SITEMAP_NS}sitemapindex":
+            posts = [loc for loc in locs if _POST_SITEMAP.search(urllib.parse.urlsplit(loc).path)]
+            queue.extend(posts or locs)
+        else:
+            pages.extend(locs)
+    if queue:
+        notes.append(f"stopped after {SITEMAP_LIMIT} sitemap files; {len(queue)} more not read")
+    return pages
+
+
+def _shared_prefix(urls: list[str]) -> str:
+    """The longest path prefix, ending at a `/`, that every URL shares — `/` when they share none."""
+    folders = [urllib.parse.urlsplit(url).path.split("/")[:-1] for url in urls]
+    shared: list[str] = []
+    for parts in zip(*folders, strict=False):
+        if len(set(parts)) != 1:
+            break
+        shared.append(parts[0])
+    return "/".join(shared) + "/" if shared else "/"
+
+
+def _find_feed(fetch: PageFetcher, home: Fetched | None, base: str) -> tuple[str | None, FeedPage | None]:
+    parser = _FeedLinks()
+    if home is not None:
+        parser.feed(home.text)
+    folder = base if base.endswith("/") else base + "/"
+    candidates = [urllib.parse.urljoin(base, href) for href in parser.feeds if href]
+    candidates += [urllib.parse.urljoin(folder, guess) for guess in FEED_GUESSES]
+    for candidate in dict.fromkeys(candidates):
+        found = _feed_page(fetch, candidate)
+        if found:
+            return candidate, found
+    return None, None
+
+
+def _sitemap_starts(fetch: PageFetcher, base: str) -> list[str]:
+    """robots.txt's `Sitemap:` lines, then the usual names at the site's root and in its folder — a
+    blog installed under `/blog/` keeps its sitemap there (gridsagegames.com, 2026-12-10)."""
+    parts = urllib.parse.urlsplit(base)
+    origin = f"{parts.scheme}://{parts.netloc}/"
+    robots = _get(fetch, origin + "robots.txt")
+    declared = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots.text) if robots else []
+    folder = origin + parts.path.strip("/") + "/" if parts.path.strip("/") else origin
+    guesses = [folder + guess for guess in SITEMAP_GUESSES] + [origin + guess for guess in SITEMAP_GUESSES]
+    return list(dict.fromkeys(url for url in [*declared, *guesses] if _web_url(url)))
+
+
+def discover_posts(fetch: PageFetcher, site: str, prefix: str | None) -> dict[str, Any]:
+    """The posts a site lists, from its feed and its sitemap, under `prefix` or the feed's own."""
+    notes: list[str] = []
+    home = _get(fetch, site)
+    base = home.url if home and home.url else site
+    feed_url, first = _find_feed(fetch, home, base)
+    feed_posts = first.links if first else []
+    chosen = prefix or (_shared_prefix(feed_posts) if len(feed_posts) > 1 else urllib.parse.urlsplit(base).path or "/")
+    host = urllib.parse.urlsplit(base).netloc
+
+    def keep(urls: list[str]) -> list[str]:
+        return [
+            url
+            for url in dict.fromkeys(urls)
+            if urllib.parse.urlsplit(url).netloc == host
+            and urllib.parse.urlsplit(url).path.startswith(chosen)
+            and urllib.parse.urlsplit(url).path.rstrip("/") != chosen.rstrip("/")
+            and not _NOT_A_POST.search(urllib.parse.urlsplit(url).path)
+        ]
+
+    sitemap_posts = _sitemap_urls(fetch, _sitemap_starts(fetch, base), notes)
+    posts = keep([*feed_posts, *sitemap_posts])
+    paged = 0
+    if first and first.next_url and len(posts) <= len(feed_posts):
+        archive = _feed_archive(fetch, first, notes)
+        paged = len(archive) - len(feed_posts)
+        posts = keep([*archive, *sitemap_posts])
+    if not feed_url and not sitemap_posts:
+        notes.append("no feed and no sitemap found — list the posts by hand for `page --from-list`")
+    return {
+        "site": base,
+        "feed": feed_url,
+        "feed_pages_added": paged,
+        "sitemap_urls": len(sitemap_posts),
+        "prefix": chosen,
+        "posts": posts,
+        "notes": notes,
+    }
+
+
+def cmd_discover(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+    found = discover_posts(fetch or polite_fetcher(batch=False).get, args.url, args.prefix)
+    posts = found["posts"][: args.limit] if args.limit else found["posts"]
+    if args.out:
+        Path(args.out).write_text("".join(post + "\n" for post in posts), encoding="utf-8", newline="\n")
+    if not args.json:
+        print(f"{len(posts)} post(s) under {found['prefix']} on {found['site']}")
+        print(f"  feed: {found['feed'] or 'none found'}; sitemap: {found['sitemap_urls']} URL(s)")
+        for note in found["notes"]:
+            print(f"  {note}")
+        if args.out:
+            print(f"  wrote {args.out} — next: page --from-list {args.out}")
+        else:
+            for post in posts:
+                print(post)
+    return {**found, "posts": posts, "out": args.out}
+
+
+# --------------------------------------------------------------------------------------------
 # page --from-list: many pages, one entry each
 #
 # One entry per URL, never a list in one entry, so every entry's `url` stays true (the reason `page`
@@ -5150,6 +5377,15 @@ def build_parser() -> argparse.ArgumentParser:
     svn.add_argument("--resume", action="store_true", help="continue into an existing entry, fetching what it lacks")
     svn.add_argument("--dry-run", action="store_true", help="read the revision and name the entry, fetch no files")
 
+    discover = subparsers.add_parser(
+        "discover",
+        parents=[common],
+        help="list a blog's posts from its feed and sitemap, one URL a line, for page --from-list",
+    )
+    discover.add_argument("url", help="the blog's home page, e.g. https://example.org/blog/")
+    discover.add_argument("--prefix", help="keep URLs whose path starts here (default: what the feed's posts share)")
+    discover.add_argument("--out", metavar="FILE", help="write the list here instead of printing it")
+    discover.add_argument("--limit", type=int, help="at most this many posts")
     page = subparsers.add_parser(
         "page", parents=[common], help="mirror one web page into pages/: its HTML, its text and the provenance"
     )
@@ -5329,6 +5565,7 @@ GUIDES: dict[str, tuple[str, str]] = {
 }
 GUIDE_ALIASES = {
     "page": "add",
+    "discover": "add",
     "clone": "add",
     "transcript": "add",
     "asset": "assets",
@@ -5354,6 +5591,7 @@ COMMAND_GUIDES = {
     "unpack": "add",
     "svn": "add",
     "page": "add",
+    "discover": "add",
     "transcript": "add",
     "screenshots": "assets",
     "api": "add",
@@ -5373,6 +5611,10 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "add npm:zod@3.22.0",
     ),
     "page": ("page https://example.org/post", "page https://example.org/post --extract defuddle"),
+    "discover": (
+        "discover https://example.org/blog/",
+        "discover https://example.org/ --prefix /posts/ --out posts.txt",
+    ),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
@@ -5424,6 +5666,7 @@ COMMANDS = {
     "unpack": cmd_unpack,
     "svn": cmd_svn,
     "page": _page_command,
+    "discover": cmd_discover,
     "transcript": cmd_transcript,
     "screenshots": cmd_screenshots,
     "api": cmd_api,

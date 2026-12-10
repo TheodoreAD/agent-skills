@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 
 [[package]]
@@ -34,6 +34,7 @@ dev = [
     { name = "actionlint-py" },
     { name = "basedpyright" },
     { name = "dprint-py" },
+    { name = "feedparser" },
     { name = "hadolint-py" },
     { name = "invoke-stubs" },
     { name = "pytest" },
@@ -55,6 +56,7 @@ dev = [
     { name = "actionlint-py" },
     { name = "basedpyright", specifier = ">=1.39.10" },
     { name = "dprint-py" },
+    { name = "feedparser", specifier = ">=6.0.14" },
     { name = "hadolint-py", specifier = "!=2.15.1.2" },
     { name = "invoke-stubs", git = "https://github.com/TheodoreAD/invoke-stubs" },
     { name = "pytest" },
@@ -220,6 +222,27 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/59/6b/4c0b65489daac6ecc3f0d844f709be03e49c8175d26183a40daf630cd515/dprint_py-0.65.0.0-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:2dc3b06bbd4ef1ffaf3343e75b7323ba4305533d8dac0ce5a542aa9e3b26c143", size = 30656118, upload-time = "2026-11-17T05:20:44.433Z" },
     { url = "https://files.pythonhosted.org/packages/be/f8/71b51e36fb46d999a5543413035302d9cd718e8096391591591b2e1126fc/dprint_py-0.65.0.0-py3-none-win_amd64.whl", hash = "sha256:9787f69fb9a0e31a421dd81960a61a734fc88267ce4136c2fd9086b8a79139b6", size = 34445461, upload-time = "2026-11-17T05:20:48.914Z" },
     { url = "https://files.pythonhosted.org/packages/a0/3f/af7463c038c9198582262baab3c64528691877f08bbe3f9a57d897b64fbd/dprint_py-0.65.0.0-py3-none-win_arm64.whl", hash = "sha256:d58d0d204cbd823edf28a8c71bd8e3a527716e9ad39c232d14e5aae94ce342e7", size = 26697877, upload-time = "2026-11-17T05:20:52.732Z" },
+]
+
+[[package]]
+name = "feedparser"
+version = "6.0.14"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "feedparser-sgmllib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/37/8a/a53da4a77352045d277978a2df322d5379369f9deb1707178899ff7e1121/feedparser-6.0.14.tar.gz", hash = "sha256:088679b0c4b543ee211a820dd544698c76a402122eae7473c04a43425f283d06", size = 286108, upload-time = "2026-07-30T14:07:40.491Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7f/61/f04912e63702e73fb2a378f9c0a1ad9eb17a334a11a6b3fe1daa593903c2/feedparser-6.0.14-py3-none-any.whl", hash = "sha256:e35e3f760151b0c3b22cac9684155cae186a233e16c49bcbc6c49e91e3131137", size = 80668, upload-time = "2026-07-30T14:07:39.175Z" },
+]
+
+[[package]]
+name = "feedparser-sgmllib"
+version = "2.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/df/38596299216e5c22d60ed7f97902bb2bc72cfb95f732400f4fa976fd2e62/feedparser_sgmllib-2.1.0.tar.gz", hash = "sha256:61facf2918c4389b5b00714f76c5e03431ffcd94cd1f51d657edd6cd7c396579", size = 26845, upload-time = "2026-08-02T21:27:53.891Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/85/a0/79a31f898092e145bd66e2b338fb0656979acb2bbbcae8220940fbfcd820/feedparser_sgmllib-2.1.0-py3-none-any.whl", hash = "sha256:2cab2d43b95a954f920f18aebce7a4dbbb3f539780b127e2aa114f579821e01d", size = 11652, upload-time = "2026-08-02T21:27:52.894Z" },
 ]
 
 [[package]]

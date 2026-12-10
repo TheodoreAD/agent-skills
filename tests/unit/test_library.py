@@ -3378,3 +3378,110 @@ def test_image_file_names_are_readable_unique_and_typed():
     assert library._image_file_name("https://x.org/a/fig.png?w=2", "image/png", taken) == "fig.png"
     assert library._image_file_name("https://y.org/b/fig.png", "image/png", taken) == "fig-2.png"
     assert library._image_file_name("https://x.org/img/12345", "image/jpeg", taken) == "12345.jpg"
+
+
+# --------------------------------------------------------------------------------------------
+# discover: a blog's posts from its feed and sitemap
+
+BLOG_HOME = """<html><head>
+<link rel="alternate" type="application/rss+xml" href="/blog/feed.xml">
+</head><body>a blog</body></html>"""
+BLOG_FEED = """<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><title>a</title><link>https://ex.org/blog/2024/a/</link></item>
+<item><title>b</title><link>https://ex.org/blog/2023/b/</link></item>
+</channel></rss>"""
+SITEMAP_INDEX = """<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<sitemap><loc>https://ex.org/posts.xml</loc></sitemap></sitemapindex>"""
+SITEMAP_POSTS = """<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://ex.org/blog/2024/a/</loc></url>
+<url><loc>https://ex.org/blog/2019/old/</loc></url>
+<url><loc>https://ex.org/tags/python/</loc></url>
+<url><loc>https://other.org/blog/x/</loc></url>
+</urlset>"""
+
+
+def blog_web() -> FakeWeb:
+    return FakeWeb(
+        {
+            "robots.txt": b"User-agent: *\nSitemap: https://ex.org/sitemap_index.xml\n",
+            "sitemap_index.xml": SITEMAP_INDEX.encode(),
+            "posts.xml": SITEMAP_POSTS.encode(),
+            "feed.xml": BLOG_FEED.encode(),
+            "ex.org/blog/": BLOG_HOME.encode(),
+        }
+    )
+
+
+def discover_args(url: str, **extra: object) -> argparse.Namespace:
+    return argparse.Namespace(**{"url": url, "prefix": None, "out": None, "limit": None, "json": True, **extra})
+
+
+def test_discover_takes_the_feed_and_the_sitemap_under_the_posts_shared_prefix():
+    """The feed names the recent posts and the shape of a post's URL; the sitemap names the old ones.
+    Tag pages and other hosts in the sitemap are not posts."""
+    found = library.cmd_discover(discover_args("https://ex.org/blog/"), FakeGit(), fetch=blog_web())
+    assert found["feed"] == "https://ex.org/blog/feed.xml"
+    assert found["prefix"] == "/blog/"
+    assert found["posts"] == [
+        "https://ex.org/blog/2024/a/",
+        "https://ex.org/blog/2023/b/",
+        "https://ex.org/blog/2019/old/",
+    ]
+
+
+def test_discover_writes_the_list_page_from_list_reads(tmp_path):
+    out = tmp_path / "posts.txt"
+    library.cmd_discover(discover_args("https://ex.org/blog/", out=str(out), limit=2), FakeGit(), fetch=blog_web())
+    assert out.read_text(encoding="utf-8") == "https://ex.org/blog/2024/a/\nhttps://ex.org/blog/2023/b/\n"
+
+
+def test_discover_says_so_when_a_site_has_neither_feed_nor_sitemap():
+    found = library.cmd_discover(
+        discover_args("https://ex.org/blog/"), FakeGit(), fetch=FakeWeb({"ex.org/blog/": b"<p>hi</p>"})
+    )
+    assert found["posts"] == []
+    assert any("no feed and no sitemap" in note for note in found["notes"])
+
+
+def test_shared_prefix_is_a_folder_never_part_of_a_name():
+    assert library._shared_prefix(["https://x/blog/a/", "https://x/blog/b/"]) == "/blog/"
+    assert library._shared_prefix(["https://x/2024/a", "https://x/2023/b"]) == "/"
+    assert library._shared_prefix(["https://x/posts/alpha", "https://x/posts/alps"]) == "/posts/"
+
+
+def test_discover_pages_a_wordpress_feed_when_no_sitemap_lists_the_posts():
+    """A feed is capped at its newest posts; WordPress serves the rest as `?paged=2`, `?paged=3`."""
+
+    def feed(*slugs: str) -> bytes:
+        items = "".join(f"<item><title>{s}</title><link>https://wp.org/blog/{s}/</link></item>" for s in slugs)
+        return f'<rss version="2.0"><channel><generator>https://wordpress.org/?v=6.7</generator>{items}</channel></rss>'.encode()
+
+    web = FakeWeb(
+        {
+            "robots.txt": b"Sitemap: {{ site.url }}/sitemap.xml\n",
+            "feed/?paged=2": feed("c", "d"),
+            "feed/?paged=3": feed("c", "d"),
+            "blog/feed/": feed("a", "b"),
+            "wp.org/blog/": b'<link rel="alternate" type="application/rss+xml" href="/blog/feed/">',
+        }
+    )
+    found = library.cmd_discover(discover_args("https://wp.org/blog/"), FakeGit(), fetch=web)
+    assert found["posts"] == [f"https://wp.org/blog/{s}/" for s in "abcd"]
+    assert found["feed_pages_added"] == 2
+    assert not any("{{" in call for call in web.calls)
+
+
+def test_discover_reads_only_the_posts_sitemaps_of_an_index_that_splits_them_out():
+    web = FakeWeb(
+        {
+            "robots.txt": b"",
+            "wp-sitemap.xml": b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<sitemap><loc>https://ex.org/wp-sitemap-posts-post-1.xml</loc></sitemap>"
+            b"<sitemap><loc>https://ex.org/wp-sitemap-taxonomies-category-1.xml</loc></sitemap></sitemapindex>",
+            "posts-post-1.xml": b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://ex.org/a-post/</loc></url></urlset>",
+        }
+    )
+    found = library.cmd_discover(discover_args("https://ex.org/"), FakeGit(), fetch=web)
+    assert found["posts"] == ["https://ex.org/a-post/"]
+    assert not any("taxonomies" in call for call in web.calls)

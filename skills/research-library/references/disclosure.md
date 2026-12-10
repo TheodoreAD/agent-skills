@@ -34,8 +34,9 @@ Every command, by what it touches. SKILL.md carries the summary.
   per file and a page snapshot. `index` writes `INDEX.md` and `catalog.jsonl` at the store's root
   (with a filter, nothing). `mode` rewrites a clone's sparse list and its record, and `api` writes
   one entry under `pages/`, as `cite-check --save` does per live URL. `name`, `check`, `size` and
-  `cite-check` without `--save` write nothing, and `--dry-run` prints what would run. Never a
-  symlink or a copy into a project repo, and nothing outside the store is ever touched.
+  `cite-check` without `--save` write nothing, `discover` writes only the list file `--out` names,
+  and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and nothing
+  outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page

@@ -129,6 +129,18 @@ fail the second rather than overwrite the first. Failures go to
 `$RESEARCH_HOME/.batch/<list>-failures.txt`, itself a list: `page --from-list <that file> --resume`
 retries them and skips what was saved.
 
+**A whole blog is `discover`, then that list**: `library.py discover <blog url> --out posts.txt`,
+then `page --from-list posts.txt`. `discover` reads the blog's feed (its `<link rel="alternate">`,
+else `/feed`, `/rss`, `/atom.xml`, `/index.xml` and the like) and its sitemaps (robots.txt's
+`Sitemap:` lines, else the usual names at the root **and in the blog's own folder**, an index's
+posts sitemaps preferred), keeps the URLs on the blog's host under the path the feed's posts share,
+and drops tag, category, author and paging pages. A feed alone names only the newest posts, so when
+no sitemap lists more, it follows the feed's own paging (RFC 5005 `rel="next"`, WordPress
+`?paged=N`). `--prefix /posts/` overrides the path, `--limit` caps the list. It saves nothing
+itself, so the batch keeps its politeness, resume and one entry per post. Checked live 2026-12-10:
+danluu.com 153 posts, gridsagegames.com/blog 227 (its sitemap sits under `/blog/`), jvns.ca 618, in
+6 to 16 s each. It reads feeds with feedparser, which `uv run` installs from the script's block.
+
 **`--extract defuddle` or `--extract trafilatura` adds a Markdown `page.md`**, for a page whose
 tables, code or links matter more than `page.txt` keeps. Both read the **saved** `page.html`, never
 the URL, so the entry holds what was extracted from: defuddle through `npx` at a pinned version

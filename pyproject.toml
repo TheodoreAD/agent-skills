@@ -24,4 +24,5 @@ dev = [
   "typing-extensions>=4.4",
   "pytest-socket",
   "pytest-timeout",
+  "feedparser>=6.0.14",
 ]

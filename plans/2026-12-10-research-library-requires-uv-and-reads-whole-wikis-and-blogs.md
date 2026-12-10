@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-12-10
 ---
 
@@ -79,5 +79,24 @@ add up. Not worth it.
 4. **Papers**: an `arxiv.org/abs/<id>` URL also saves the PDF.
 5. **Measured swaps**, each its own commit and only on evidence: trafilatura for `page.txt`, protego
    for robots.txt.
+
+## Progress
+
+Steps 1–4 landed on 2026-12-10, each pushed and reinstalled on Windows and in WSL:
+
+- **The runner**: `0cafdf1` (the repo rule and gate), `002ee01` (the switch), and the global rule in
+  power-user-linux-setup `2f13460`.
+- **Blogs**: `474b22a`. Live: danluu.com 153 posts, gridsagegames.com/blog 227, jvns.ca 618.
+- **Wikis**: `fc0ab75`. Live: RogueBasin 2,200 and ArchWiki 4,476 articles counted, 150 mirrored in
+  7.7 s, Wikipedia refused by its robots.txt with the dumps named. A whole run to the end of a
+  multi-thousand-article wiki has not been done.
+- **Papers**: `cfe08de`, through `citation_pdf_url` rather than an arXiv special case. Live:
+  arxiv.org/abs/1706.03762 kept its 2.1 MB PDF.
+- **Fixes found on the way**: a page's image count is `figures:`, never the clone flag `images:`
+  (`5403ad7`); a page named by its query keeps the id, and the Playwright hint runs through uv
+  (`35431fe`).
+
+What is left is step 5, the measured swaps, and one gap: a paper page the site refuses (OpenReview
+served a bot check) comes back from the browser or the Wayback Machine without its PDF.
 
 ## Open questions

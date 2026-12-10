@@ -265,6 +265,22 @@ def test_add_falls_back_to_a_full_clone_on_a_dumb_http_host(tmp_path):
     assert "depth: full" in (target / "SOURCE.md").read_text(encoding="utf-8")
 
 
+def test_add_update_refreshes_a_repo_already_here(tmp_path, capsys):
+    """ghq's `get -u`: a list of URLs brought current in one call, whether each is new or not."""
+    store = make_store(tmp_path)
+    entry = make_clone(store, "github.com--encode--httpx")
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/encode/httpx\n", "")})
+    args = library.build_parser().parse_args(
+        ["add", "https://github.com/encode/httpx", "--update", "--dry-run", "--root", str(store)]
+    )
+    payload = library.cmd_add(args, git)
+    assert payload["exists"] is True
+    assert payload["updated"]["entry"] == "repos/github.com--encode--httpx"
+    assert not any(call[:2] == ["git", "clone"] for call in git.calls)
+    assert entry.is_dir()
+    assert "already in the library" not in capsys.readouterr().out  # the update line says it instead
+
+
 def test_add_still_refuses_a_path_holding_another_repo(tmp_path):
     store = make_store(tmp_path)
     make_clone(store, "github.com--encode--httpx")

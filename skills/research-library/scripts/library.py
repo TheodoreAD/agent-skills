@@ -630,7 +630,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone}
 
     if target.exists():
-        return _already_here(runner, target, name, payload, quiet=args.json)
+        return _already_here(runner, root, target, name, payload, args)
 
     if args.dry_run:
         # Before the size probe, deliberately: a dry run runs nothing at all, which is a contract
@@ -708,19 +708,26 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     return payload
 
 
-def _already_here(runner: Runner, target: Path, name: str, payload: dict[str, Any], *, quiet: bool) -> dict[str, Any]:
-    """The same repo already here is the answer, not an error.
+def _already_here(
+    runner: Runner, root: Path, target: Path, name: str, payload: dict[str, Any], args: argparse.Namespace
+) -> dict[str, Any]:
+    """The same repo already here is the answer, not an error — and with `--update`, a refresh.
 
     Agents add a list of repos in a loop, and three such loops broke on one entry an earlier session
     had added (transcripts, 2026-11-25..12-10). Anything else at the path — a half-made clone,
-    another origin — still refuses, because adding over it would hide what is wrong.
+    another origin — still refuses, because adding over it would hide what is wrong. `--update` is
+    ghq's `get -u`: one call brings a list of URLs current, whether each is new or not.
     """
     origin = clone_origin(runner, target) if (target / ".git").exists() else None
     if not origin or entry_name(origin) != name:
         raise LibraryError(f"{target} already exists — refresh it instead of re-adding it")
     payload |= {"exists": True, "ref": head_ref(runner, target)}
-    if not quiet:
-        print(f"already in the library: {target} ({payload['ref']}) — `library.py update {name}` refreshes it")
+    if args.update:
+        payload["updated"] = update_one(runner, root, target, dry_run=args.dry_run)
+        if not args.json:
+            _print_update(payload["updated"])
+    elif not args.json:
+        print(f"already in the library: {target} ({payload['ref']}) — `add --update` or `update {name}` refreshes it")
     return payload
 
 
@@ -4671,6 +4678,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add.add_argument("--yes", action="store_true", help="clone without asking the host how big it is")
     add.add_argument("--dry-run", action="store_true", help="print the clone and the provenance file, write nothing")
+    add.add_argument(
+        "--update", action="store_true", help="when the repo is already here, refresh it (as `update` would) instead"
+    )
     text = add.add_mutually_exclusive_group()
     text.add_argument(
         "--text-only",
@@ -4977,7 +4987,11 @@ COMMAND_GUIDES = {
 }
 COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "name": ("name https://github.com/owner/repo",),
-    "add": ("add https://github.com/owner/repo", "add https://github.com/owner/repo --dry-run"),
+    "add": (
+        "add https://github.com/owner/repo",
+        "add https://github.com/owner/repo --dry-run",
+        "add https://github.com/owner/repo --update",
+    ),
     "page": ("page https://example.org/post", "page https://example.org/post --extract defuddle"),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),

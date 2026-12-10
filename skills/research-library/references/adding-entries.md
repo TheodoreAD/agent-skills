@@ -30,6 +30,11 @@ python3 $S/scripts/library.py check                 # every entry against these 
 python3 $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```
 
+**`add` of a repo already in the library is an answer, not an error**: it names the entry and its
+ref and exits 0, and `add --update` refreshes it the way `update` would, so a list of URLs is
+brought current in one loop whether each is new or not. A browser's copy of a folder or file
+(`…/tree/main/src`, GitLab's `…/-/blob/…`) is read as the repository it views.
+
 `S=~/.agents/skills/research-library`. `add` re-derives the name from the clone's own remote after
 cloning and renames the entry when they disagree; it records `ref` as the branch and short sha it
 actually got, and it clones **text-only** unless told otherwise — see below for what that leaves out

@@ -43,10 +43,12 @@ harness-specific rules directory — does not belong in this repo even as a conv
   frontmatter.
 - **`tests/behaviour/` drives a real agent and is never part of the gate.** It costs money (about
   $0.25 a run), needs a signed-in Claude Code on Linux, and is collected only when named:
-  `PLAN_CONVEYOR_BEHAVIOUR=swap-installed pytest tests/behaviour -m behaviour`. `swap-installed`
-  replaces the user-wide plan-conveyor with this checkout's for the run, because the user-wide copy
-  is the one an agent loads (above), so run it only in disposable WSL. Run it after a change to what
-  plan-conveyor's SKILL.md or a reference tells an agent to do; the module docstring has the knobs.
+  `PLAN_CONVEYOR_BEHAVIOUR=swap-installed pytest tests/behaviour -m behaviour`, and
+  `RESEARCH_LIBRARY_BEHAVIOUR=…` for research-library's. `swap-installed` replaces the user-wide
+  skill with this checkout's for the run, because the user-wide copy is the one an agent loads
+  (above), so run it only in disposable WSL. Run a skill's tier after a change to what its SKILL.md
+  or a reference tells an agent to do. Both share `tests/behaviour/agent_harness.py`, whose
+  docstring has the knobs; a new skill's tier is a fixture and a dict of graded scenarios.
 
 ## Authoring a skill
 

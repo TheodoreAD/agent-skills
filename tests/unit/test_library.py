@@ -2905,6 +2905,20 @@ def test_entry_name_reads_the_repository_out_of_a_view_of_it(url: str, name: str
     assert library.entry_name(url) == name
 
 
+@pytest.mark.parametrize(
+    ("url", "clone"),
+    [
+        ("https://github.com/astral-sh/ruff/tree/main/crates", "https://github.com/astral-sh/ruff"),
+        ("https://gitlab.com/group/sub/proj/-/blob/main/x.py", "https://gitlab.com/group/sub/proj"),
+        ("https://github.com/encode/httpx.git", "https://github.com/encode/httpx.git"),  # already a repo
+        ("https://github.com/encode/httpx?tab=readme", "https://github.com/encode/httpx"),
+        ("git@github.com:encode/httpx.git", "git@github.com:encode/httpx.git"),
+    ],
+)
+def test_add_clones_the_repository_a_browser_url_views(url: str, clone: str):
+    assert library.repository_url(url) == clone
+
+
 def test_size_gate_asks_about_a_github_repo_whose_own_name_has_a_double_dash():
     calls = []
 

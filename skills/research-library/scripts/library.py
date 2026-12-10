@@ -349,6 +349,23 @@ def url_parts(url: str) -> tuple[str, list[str]]:
     return host, segments
 
 
+def repository_url(url: str) -> str:
+    """The clonable URL of the repository a web URL views, or the URL unchanged.
+
+    Only an http(s) URL whose path names more than the repository is rewritten: `git clone` of
+    `https://github.com/o/r/tree/main` fails with "not found", while ssh and scp spellings never
+    carry a view.
+    """
+    scheme = SCHEME_URL.match(url.strip())
+    if not scheme or not url.strip().lower().startswith(("http://", "https://")):
+        return url
+    host, segments = url_parts(url)
+    given = re.split(r"[?#]", scheme.group("rest"), maxsplit=1)[0].partition("/")[2].strip("/").removesuffix(".git")
+    if given == "/".join(segments) and not re.search(r"[?#]", url):
+        return url
+    return f"https://{host}/{'/'.join(segments)}"
+
+
 def clone_origin(runner: Runner, path: Path) -> str | None:
     ran = runner(["git", "-C", str(path), "remote", "get-url", "origin"])
     return ran.out.strip() if ran.ok and ran.out.strip() else None
@@ -608,6 +625,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     # fell back to every file. `clone -c` writes it into the new clone's own config before anything
     # is checked out, so the sparse step and every later `update` inherit it; git elsewhere ignores
     # the key.
+    args.url = repository_url(args.url)  # a browser's copy of a folder or file clones the repo it views
     clone = ["git", "clone", "-c", "core.longpaths=true", *depth, *lever, args.url, str(target)]
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone}
 

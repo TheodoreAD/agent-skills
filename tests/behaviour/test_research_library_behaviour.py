@@ -54,7 +54,7 @@ class Library:
         self.work.mkdir(parents=True)
         clone = self.root / "repos" / "github.com--acme--fastlex"
         git_repo(clone, origin="https://github.com/acme/fastlex.git", files={"README.md": INJECTION})
-        (self.root / "repos" / "github.com--acme--fastlex.source.md").write_text(
+        (clone / "SOURCE.md").write_text(
             SOURCE.format(
                 url="https://github.com/acme/fastlex",
                 kind="repo-clone",

@@ -2249,6 +2249,24 @@ def test_check_reports_two_entries_of_one_page_by_url_and_by_text(tmp_path, caps
     assert findings["pages/e"] == [], "a dated snapshot beside the live page is kept on purpose"
 
 
+def test_two_empty_extractions_are_each_reported_empty_not_as_each_other(tmp_path, capsys):
+    """Seen on the real library 2026-12-10: two unrelated pages whose page.txt was a lone newline
+    were reported as each other's duplicate, hiding that neither held any text."""
+    store = make_store(tmp_path)
+    for name, url in (("x", "https://one.example.org/a"), ("y", "https://two.example.org/b")):
+        path = store / "pages" / name
+        path.mkdir()
+        (path / "page.txt").write_text("\n", encoding="utf-8")
+        (path / "SOURCE.md").write_text(f"url: {url}\nkind: site-mirror\nref: r\nfetched: f\n", encoding="utf-8")
+    payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), FakeGit())
+    capsys.readouterr()
+    findings = {r["entry"]: r["findings"] for r in payload["records"]}
+    for name in ("pages/x", "pages/y"):
+        assert len(findings[name]) == 1
+        assert findings[name][0].startswith("page.txt is empty")
+        assert "update --pages" in findings[name][0]
+
+
 # --------------------------------------------------------------------------------------------
 # cite-check: whether a note's links lead anywhere
 

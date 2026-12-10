@@ -3821,6 +3821,11 @@ def _wiki_title(title: str) -> str:
     return urllib.parse.quote(title.replace(" ", "_"), safe="/:()_,!'*-.~@$;=&+")
 
 
+def _empty_page(entry: Path) -> bool:
+    text = entry / PAGE_TEXT
+    return entry.is_dir() and text.is_file() and not text.read_bytes().strip()
+
+
 def duplicates(root: Path) -> dict[str, list[str]]:
     """Entries that are copies of one another, as findings keyed by entry path: the same canonical
     URL (what the entry stands for, so a snapshot by its `original-url`), or a byte-identical
@@ -3828,14 +3833,24 @@ def duplicates(root: Path) -> dict[str, list[str]]:
     so only identical text pairs it with one."""
     by_url: dict[str, list[tuple[str, bool]]] = {}
     by_text: dict[str, list[str]] = {}
+    findings_empty = [e.relative_to(root).as_posix() for e in iter_entries(root) if _empty_page(e)]
     for entry in iter_entries(root):
         fields, path = _fields(entry), entry.relative_to(root).as_posix()
         identity = fields.get("original-url") or fields.get("url") or ""
         if is_web_url(identity):
             by_url.setdefault(canonical_url(identity), []).append((path, bool(fields.get("original-url"))))
-        if entry.is_dir() and (sha := page_sha(entry)):
+        # An empty extraction is not a copy of another empty extraction: two pages whose text came
+        # out blank were reported as each other's duplicate (sha256 of "\n", 2026-12-10), which
+        # hid the real fault, that neither holds any text. That is its own finding.
+        if entry.is_dir() and not _empty_page(entry) and (sha := page_sha(entry)):
             by_text.setdefault(sha, []).append(path)
-    findings: dict[str, list[str]] = {}
+    findings: dict[str, list[str]] = {
+        path: [
+            f"{PAGE_TEXT} is empty — the extraction found no text; `update --pages {path.split('/', 1)[1]}` "
+            "asks the page again, and a JS-only page needs `page --from-file` with a browser-saved copy"
+        ]
+        for path in findings_empty
+    }
     for url, holders in by_url.items():
         for path, snapshot in holders:
             others = [p for p, other_snapshot in holders if p != path and other_snapshot == snapshot]

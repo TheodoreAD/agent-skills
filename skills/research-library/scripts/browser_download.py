@@ -115,7 +115,10 @@ def staging_dir(url: str, root: str | None) -> Path:
     segments = [urllib.parse.unquote(s) for s in parts.path.split("/") if s and s != "purchase"]
     if not parts.hostname:
         raise DownloadError(f"not a web page: {url!r}")
-    name = f"{parts.hostname}--{segments[-1]}" if segments else parts.hostname
+    # Unquoted, a `%2f` is a separator and `..` a parent: `…/..%2f..%2fx` staged outside the library
+    # (audit, 2026-12-10). One flat name, whatever the URL spelled.
+    last = re.sub(r"[\\/]+", "-", segments[-1]).strip(".-") if segments else ""
+    name = f"{parts.hostname}--{last}" if last else parts.hostname
     return store / STAGING / name
 
 
@@ -262,9 +265,33 @@ def _save(api: Any, tab: Any, selector: str, index: int, wait_ms: int, out: Path
     except api.TimeoutError:
         return None
     download = info.value
-    target = out / Path(download.suggested_filename).name
+    target = free_name(out, download.suggested_filename)
     download.save_as(target)
     return Saved(target, download.url)
+
+
+# What `_snapshot` writes beside the downloads; a download may not take either name.
+SNAPSHOT_FILES = frozenset({"page.html", "page.txt"})
+
+
+def free_name(out: Path, suggested: str) -> Path:
+    """Where a download the server named `suggested` is saved: one file inside `out`, never a name
+    already taken there, and never one the page snapshot writes.
+
+    Saved as given, a second `tiles.zip` overwrote the first, a download called `page.html` was
+    overwritten by the snapshot, and a name of `..` pointed at `out`'s parent (audit, 2026-12-10).
+    """
+    name = Path(suggested.replace("\\", "/")).name.strip()
+    if name in ("", ".", ".."):
+        name = "download"
+    if name.lower() in SNAPSHOT_FILES:
+        name = f"download-{name}"
+    stem, suffix = Path(name).stem, Path(name).suffix
+    target, count = out / name, 1
+    while target.exists():
+        count += 1
+        target = out / f"{stem}-{count}{suffix}"
+    return target
 
 
 def _download_all(api: Any, context: Any, start: str, steps: dict[str, Any], out: Path) -> tuple[list[Saved], Any]:

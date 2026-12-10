@@ -128,3 +128,21 @@ def test_without_playwright_the_error_names_the_command(monkeypatch):
     monkeypatch.setattr(browser.importlib, "import_module", missing)
     with pytest.raises(browser.DownloadError, match="uv run --with playwright"):
         browser._playwright()
+
+
+# Found by the 2026-12-10 audit (plans/2026-12-10-research-library-improvements-from-a-three-way-review.md)
+
+
+def test_staging_dir_stays_inside_downloads_whatever_the_url_encodes(tmp_path):
+    root = tmp_path / "store"
+    for url in ("https://someone.itch.io/..%2f..%2f..%2fescaped", "https://someone.itch.io/a%5cb", "https://h.io/.."):
+        staged = browser.staging_dir(url, str(root)).resolve()
+        assert staged.parent == (root / browser.STAGING).resolve(), url
+
+
+def test_free_name_keeps_every_download_and_the_snapshot_apart(tmp_path):
+    (tmp_path / "tiles.zip").write_bytes(b"first")
+    assert browser.free_name(tmp_path, "tiles.zip").name == "tiles-2.zip"
+    assert browser.free_name(tmp_path, "page.html").name == "download-page.html"
+    assert browser.free_name(tmp_path, "..").name == "download"
+    assert browser.free_name(tmp_path, "..\\..\\evil.zip").parent == tmp_path

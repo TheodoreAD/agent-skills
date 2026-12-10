@@ -15,10 +15,13 @@ produced a wrong number in a real comparison before it was known.
 # pyright: reportAny=false
 
 import importlib.util
+import io
 import json
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import final
 
 import pytest
 from typing_extensions import override
@@ -1420,3 +1423,98 @@ def test_the_apt_subcommand_runs_end_to_end_without_running_apt(capsys):
     assert "apt-cache:policy ripgrep" in transport.asked
     # Launchpad is asked by the source package's name, which apt-cache show names.
     assert any("source_name=rust-ripgrep" in ask for ask in transport.asked)
+
+
+# --------------------------------------------------------------------------------------------
+# Found by the 2026-12-10 audit (plans/2026-12-10-research-library-improvements-from-a-three-way-review.md)
+
+
+@final
+class _Releases:
+    """A transport that answers one releases listing, a repository with issues, and records what it was asked."""
+
+    def __init__(self, releases: Sequence[object]) -> None:
+        self.releases = releases
+        self.asked: list[str] = []
+
+    def github(self, path: str) -> object:
+        self.asked.append(path)
+        if "/releases" in path:
+            return self.releases
+        return {"full_name": "o/r", "has_issues": True} if path == "repos/o/r" else []
+
+
+def _release(tag, when):
+    return {"tag_name": tag, "published_at": when, "prerelease": False, "draft": False}
+
+
+@pytest.mark.parametrize(
+    ("spec", "version", "met"),
+    [
+        (">16", "16.20.0", False),
+        (">16", "17.0.0", True),
+        ("<=20", "20.11.1", True),
+        ("<=20", "21.0.0", False),
+        ("16 - 18", "18.5.0", True),
+        (">=14 <=18", "18.19.0", True),
+        (">1.2", "1.2.9", False),
+    ],
+)
+def test_node_ranges_read_a_partial_version_as_the_whole_range(spec, version, met):
+    assert health.node_range_met(spec, version) is met
+
+
+def test_a_github_tag_with_a_patch_letter_is_a_release_not_an_alpha():
+    now = health.datetime(2026, 12, 1, tzinfo=health.UTC)
+    tags = _Releases([_release("3.5a", "2024-10-10T00:00:00Z"), _release("3.4", "2024-02-13T00:00:00Z")])
+    assert health.release_list(tags, "tmux/tmux", now=now).cadence.releases == 2
+    assert health.is_prerelease("3.5a")  # PyPI's reading is unchanged
+
+
+def test_apt_upstream_compares_versions_not_dates_or_widths():
+    backport = _Releases([_release("v14.1.1", "2026-03-01T00:00:00Z"), _release("v15.0.0", "2026-01-15T00:00:00Z")])
+    assert health.apt_upstream(backport, "o/r", "test", "14.1.0").latest == "15.0.0"
+    same = _Releases([_release("v1.7.0", "2025-06-01T00:00:00Z")])
+    assert health.apt_upstream(same, "o/r", "test", "1.7").newer_releases == 0
+    assert health.debian_upstream_version("1.0~rc1-1") == "1.0~rc1"
+    assert health.apt_upstream(same, "o/r", "test", health.debian_upstream_version("1:1.7~rc1-2")).newer_releases == 1
+    lettered = _Releases([_release("3.5a", "2024-10-10T00:00:00Z"), _release("3.5", "2024-09-27T00:00:00Z")])
+    assert health.apt_upstream(lettered, "tmux/tmux", "test", "3.4").latest == "3.5a"
+
+
+def test_a_missing_or_garbled_gh_is_an_error_line(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "not found", "gh")
+
+    monkeypatch.setattr(health.subprocess, "run", missing)
+    with pytest.raises(health.HealthError, match="gh is not on PATH"):
+        health.LiveTransport().github("repos/o/r")
+    monkeypatch.setattr(
+        health.subprocess, "run", lambda *a, **k: health.subprocess.CompletedProcess(a, 0, stdout="", stderr="")
+    )
+    with pytest.raises(health.HealthError, match="not JSON"):
+        health.LiveTransport().github("repos/o/r")
+
+
+def test_a_registry_read_timeout_is_an_error_line(monkeypatch):
+    class Response(io.BytesIO):
+        @override
+        def read(self, *args):
+            raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(health.urllib.request, "urlopen", lambda *a, **k: Response())
+    with pytest.raises(health.HealthError, match="did not answer"):
+        health.LiveTransport().pypi("httpx")
+
+
+def test_only_a_404_is_explained_as_a_repo_with_no_releases():
+    limited = health.LatestRelease(repo="o/r", error="gh api repos/o/r/releases/latest failed: HTTP 403: rate limit")
+    assert "publishes tags only" not in "\n".join(health._latest_release_lines(limited, "h"))
+    missing = health.LatestRelease(repo="o/r", error="gh api repos/o/r/releases/latest failed: HTTP 404: Not Found")
+    assert "publishes tags only" in "\n".join(health._latest_release_lines(missing, "h"))
+
+
+def test_the_issue_sample_asks_for_the_most_recently_updated():
+    asked = _Releases([])
+    health.maintenance(asked, "o/r", now=health.datetime(2026, 12, 1, tzinfo=health.UTC))
+    assert any("sort=updated" in p for p in asked.asked if "/issues" in p)

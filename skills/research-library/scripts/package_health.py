@@ -216,21 +216,33 @@ class LiveTransport:
             raise kind(f"{registry} returned {error.code} for {name!r} — check the name") from error
         except urllib.error.URLError as error:
             raise HealthError(f"{registry} unreachable: {error.reason}") from error
+        # A read that times out after the headers arrived, or a body that is not JSON (a captive
+        # portal, a proxy's error page), escaped as a traceback (audit, 2026-12-10).
+        except (TimeoutError, OSError) as error:
+            raise HealthError(f"{registry} did not answer for {name!r}: {error}") from error
+        except json.JSONDecodeError as error:
+            raise HealthError(f"{registry} answered {name!r} with something that is not JSON") from error
 
     def github(self, path: str) -> Any:
-        result = subprocess.run(
-            ["gh", "api", path],
-            capture_output=True,
-            text=True,
-            # gh writes UTF-8 and the locale default is cp1252 on Windows: a repo description with
-            # one emoji crashed this, measured 2026-11-27 and 2026-11-28.
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["gh", "api", path],
+                capture_output=True,
+                text=True,
+                # gh writes UTF-8 and the locale default is cp1252 on Windows: a repo description with
+                # one emoji crashed this, measured 2026-11-27 and 2026-11-28.
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+        except FileNotFoundError as error:
+            raise HealthError("gh is not on PATH — GitHub sources need the GitHub CLI, signed in") from error
         if result.returncode != 0:
             raise HealthError(f"gh api {path} failed: {result.stderr.strip() or result.returncode}")
-        return json.loads(result.stdout)
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise HealthError(f"gh api {path} returned something that is not JSON") from error
 
 
 class HealthError(Exception):
@@ -320,6 +332,29 @@ class Cadence:
 def is_prerelease(version: str) -> bool:
     """PEP 440's pre-release and dev markers, by their spelling. `.post` is a real release."""
     return bool(PRERELEASE_RE.search(version))
+
+
+# One letter straight after the numbers, as tmux (`3.5a`) and OpenSSL (`1.1.1a`) spell a patch
+# release. PEP 440 reads `3.5a` as an alpha, which is right on PyPI and wrong for a GitHub tag.
+TAG_PATCH_LETTER_RE = re.compile(r"^\d+(?:\.\d+)*([a-z])$", re.IGNORECASE)
+
+
+def is_tag_prerelease(version: str) -> bool:
+    """`is_prerelease` for a version read off a GitHub tag: a lone patch letter is a release.
+
+    Found 2026-12-10: tmux's `3.5a` and `3.3a` counted as pre-releases, so its cadence read one
+    stable release in three and apt's upstream comparison named `3.5` as the newest.
+    """
+    return not TAG_PATCH_LETTER_RE.match(version) and is_prerelease(version)
+
+
+def release_key(version: str) -> tuple[tuple[int, ...], int, str]:
+    """An order on tag and packaged versions: numbers zero-padded, so `1.7` equals `1.7.0`; then a
+    pre-release (Debian's `1.0~rc1`, or a spelled marker) before the release; then the patch letter."""
+    numbers = version_tuple(version) or (0,)
+    letter = match.group(1).lower() if (match := TAG_PATCH_LETTER_RE.match(version)) else ""
+    released = 0 if "~" in version or is_tag_prerelease(version) else 1
+    return (numbers + (0,) * (8 - len(numbers)), released, letter)
 
 
 def cadence(
@@ -942,7 +977,9 @@ def release_list(transport: Transport, repo: str, *, now: datetime | None = None
     releases = releases if isinstance(releases, list) else []
     dates, flagged = github_release_dates(releases)
     return ReleaseList(
-        cadence=cadence(dates, [], now=now, prerelease=lambda tag: tag in flagged or is_prerelease(tag_version(tag))),
+        cadence=cadence(
+            dates, [], now=now, prerelease=lambda tag: tag in flagged or is_tag_prerelease(tag_version(tag))
+        ),
         read=len(releases),
         drafts=sum(1 for release in releases if isinstance(release, dict) and release.get("draft")),
         truncated=len(releases) >= RELEASE_PAGE_SIZE,
@@ -1049,6 +1086,12 @@ def _node_comparator(token: str, have: tuple[int, ...]) -> bool | None:
             return True
         # An X-range or a partial version means every version under that prefix.
         return have[: len(parts)] == parts if wild < 3 or len(given) < 3 else _compare("==", have, parts)
+    if op in (">", "<=") and parts and len(parts) < 3:
+        # A partial version names the whole range under it, so `>16` is `>=17.0.0` and `<=20` is
+        # `<21.0.0` — node-semver's rule. Padding with zeros instead read `>16` as admitting 16.20.0
+        # and `<=20` as refusing 20.11.1 (audit, 2026-12-10).
+        bumped = (*parts[:-1], parts[-1] + 1)
+        return _compare(">=" if op == ">" else "<", have, bumped)
     if op in (">=", ">", "<=", "<"):
         return _compare(op, have, parts or (0,))
     if op == "^":
@@ -1682,12 +1725,19 @@ def parse_apt_show(text: str, version: str | None) -> dict[str, str]:
 
 
 def debian_upstream_version(version: str) -> str:
-    """`1:8.5.0-2ubuntu10.15` → `8.5.0`: drop the epoch, the Debian revision and any `+dfsg`/`~` suffix."""
+    """`1:8.5.0-2ubuntu10.15` → `8.5.0`: drop the epoch, the Debian revision and any `+dfsg` suffix.
+
+    A `~` pre-release is kept (`1.0~rc1-1` → `1.0~rc1`): Debian sorts it before `1.0`, and dropped
+    it read as the release itself, so `release_key` called a release candidate up to date.
+    """
     bare = re.sub(r"^\d+:", "", version)
     if "-" in bare:
         bare = bare.rsplit("-", 1)[0]
     match = re.match(r"\d+(?:\.\d+)*", bare)
-    return match.group(0) if match else bare
+    if not match:
+        return bare
+    tilde = re.match(r"~[A-Za-z0-9.]+", bare[match.end() :])
+    return match.group(0) + (tilde.group(0) if tilde else "")
 
 
 @dataclass(frozen=True)
@@ -1761,15 +1811,17 @@ def apt_upstream(transport: Transport, repo: str, origin: str, packaged: str) ->
     stable = {
         tag_version(tag): stamp
         for tag, stamp in dates.items()
-        if tag not in flagged and not is_prerelease(tag_version(tag))
+        if tag not in flagged and not is_tag_prerelease(tag_version(tag))
     }
     if not stable:
         return AptUpstream(repo, origin, packaged, error="no stable GitHub releases to compare with")
-    latest = max(stable, key=lambda version: stable[version])
+    # By version, not by date: a backport published after a major release (14.1.1 after 15.0.0) was
+    # named the newest (audit, 2026-12-10).
+    latest = max(stable, key=release_key)
     match = wrapper_match(packaged, stable)
     packaged_stamp = stable.get(match) if match else None
-    have = version_tuple(packaged) or (0,)
-    newer = sum(1 for version in stable if (version_tuple(version) or (0,)) > have)
+    have = release_key(packaged)
+    newer = sum(1 for version in stable if release_key(version) > have)
     return AptUpstream(
         repo,
         origin,
@@ -2192,7 +2244,12 @@ def maintenance(
     people = _contributor_window(transport, repo, now=now)
     issues = None
     if repo_facts.has_issues:
-        issues = issue_sample(transport.github(f"repos/{repo}/issues?state=closed&per_page={ISSUE_SAMPLE}"))
+        # `sort=updated`: GitHub's default is newest *created*, which drops an old issue closed last
+        # week and so flatters a slow project's time to close (audit, 2026-12-10). The API has no
+        # sort by close date; a close updates the issue, so this is the nearest order it offers.
+        issues = issue_sample(
+            transport.github(f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page={ISSUE_SAMPLE}")
+        )
     return repo_facts, people, issues
 
 
@@ -2570,7 +2627,10 @@ def _latest_release_lines(release: LatestRelease, heading: str) -> list[str]:
     lines = [heading]
     if release.error:
         lines.append(f"  latest release   none readable — {release.error}")
-        lines.append("                   (a repo that publishes tags only has no releases/latest)")
+        # Only a 404 means "no latest release"; a rate limit or an auth error was explained the
+        # same way, as if the repo published no releases (audit, 2026-12-10).
+        if "404" in release.error or "Not Found" in release.error:
+            lines.append("                   (a repo that publishes tags only has no releases/latest)")
         return lines
     lines.append(
         f"  latest release   {release.tag} ({release.version}), {release.published or '?'}"

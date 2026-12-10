@@ -4507,12 +4507,18 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
             set_provenance_field(entry, CHECKED_FIELD, today())
             return record | {"action": "unchanged: the same text"}
         kept = _keep_old_text(entry, fields)
-        for name in PAGE_FILES:
-            (entry / name).unlink(missing_ok=True)
+        had_figures = (entry / PAGE_IMAGES).is_dir()
+        _clear_page_files(entry)
         for path in work.iterdir():
             path.replace(entry / path.name)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    # The new page's own figures, only where the entry kept figures before: a page saved with
+    # `--no-images`, or before images were kept, stays text-only rather than gaining them in a sweep.
+    figures = 0
+    if had_figures and copy.html:
+        figures, left_out = save_images(entry, copy.html, copy.url or fields["url"], fetch)
+        attempts.extend(f"image left out: {line}" for line in left_out)
     extractor = fields.get("extracted-by", "")
     if extractor in EXTRACTORS:
         # page.md was the old page's; extracted again from the new one, or the record stops claiming it.
@@ -4530,10 +4536,25 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
         SHA_FIELD: new_sha,
         CHECKED_FIELD: today(),
         "extracted-by": extractor,
+        FIGURES_FIELD: str(figures) if figures else "",
     }
-    keys = (ETAG_FIELD, MODIFIED_FIELD, "revision", "title", "fetched", "ref", SHA_FIELD, CHECKED_FIELD, "extracted-by")
+    keys = (
+        *(ETAG_FIELD, MODIFIED_FIELD, "revision", "title", "fetched", "ref", SHA_FIELD, CHECKED_FIELD, "extracted-by"),
+        *(FIGURES_FIELD, "pdf-url"),
+    )
     _set_fields(entry, values, keys)
     return record | {"action": f"changed: the old text kept as {kept}", "attempts": attempts}
+
+
+def _clear_page_files(entry: Path) -> None:
+    """Remove a page's own files before the new copy moves in. `images/` is a directory: unlinked
+    like the files, a changed page with figures crashed its own refresh (found 2026-12-10)."""
+    for name in PAGE_FILES:
+        old = entry / name
+        if old.is_dir():
+            shutil.rmtree(old)
+        else:
+            old.unlink(missing_ok=True)
 
 
 def _set_fields(entry: Path, values: dict[str, str], keys: Sequence[str]) -> None:

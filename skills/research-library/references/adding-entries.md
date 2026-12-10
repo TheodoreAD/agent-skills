@@ -78,10 +78,11 @@ region `page.txt` is cut from, so the rules that drop menus, banners, sidebars, 
 "related" blocks from the text drop their images too. On top of that, tracking pixels, ad and
 analytics hosts, `data:` URIs and any answer that is not an image are left out. Video and audio are
 never fetched. Each image is capped at 15 MB and a page at 150 images, and the run lists what it
-left out and why. `--no-images` keeps the text only. A page saved with `--from-file` or read through
-the browser keeps no images: the first promises to fetch nothing, and the second came from a site
-that refused direct requests. Checked live 2026-12-10: a Wikipedia article kept its 9 figures and
-none of its icons, and two blog posts kept their 24 and 4 diagrams with captions.
+left out and why. `--no-images` keeps the text only. `update --pages` on a changed page replaces its
+figures with the new page's, and a page that kept none gains none. A page saved with `--from-file`
+or read through the browser keeps no images: the first promises to fetch nothing, and the second
+came from a site that refused direct requests. Checked live 2026-12-10: a Wikipedia article kept its
+9 figures and none of its icons, and two blog posts kept their 24 and 4 diagrams with captions.
 
 It tries four routes in order and stops at the first that works, printing why each earlier one
 failed:

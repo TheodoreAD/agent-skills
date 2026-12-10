@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
-from typing import final
+from typing import Protocol, final
 
 import pytest
 
@@ -2000,7 +2000,13 @@ def days_ago(days: int) -> str:
     return (date.fromisoformat(library.today()) - timedelta(days=days)).isoformat()
 
 
-def saved_page(store: Path, web: ConditionalWeb, *extra: str, age: int = 10) -> Path:
+class Web(Protocol):
+    """A fake site a page is saved from and refreshed against."""
+
+    def __call__(self, url: str, headers: dict[str, str] | None = None) -> object: ...
+
+
+def saved_page(store: Path, web: Web, *extra: str, age: int = 10) -> Path:
     library.cmd_page(page_args(store, ARTICLE_URL, "--no-render", "--no-archive", *extra), FakeGit(), fetch=web)
     entry = store / "pages" / ARTICLE_ENTRY
     source = (entry / "SOURCE.md").read_text(encoding="utf-8")
@@ -3700,3 +3706,38 @@ def test_robots_txt_is_read_the_way_rfc_9309_says(robots, url, allowed):
     """Each case is one the stdlib parser got wrong on a host the library holds pages from (2026-12-10)."""
     policy = library.Politeness(enforce=True, robots=lambda _url: (200, robots))
     assert (policy.refusal("https://site.example.org" + url) == "") is allowed
+
+
+def test_a_changed_page_with_figures_refreshes_them_and_a_text_only_one_stays_text_only(tmp_path, capsys):
+    """`images/` is a directory: deleted as a file, a changed page with figures crashed its own
+    refresh. A page that kept no figures gains none from a refresh sweep."""
+    store = make_store(tmp_path)
+
+    @final
+    class Changing:
+        def __init__(self) -> None:
+            self.page = b'<article><h1>Loop</h1><p>The salvage loop.</p><img src="/a.png" alt="old"></article>'
+
+        def __call__(self, url: str, headers: dict[str, str] | None = None) -> object:
+            if url.endswith(".png"):
+                return library.Fetched(url, 200, b"\x89PNG", "image/png")
+            return library.Fetched(url, 200, self.page, "text/html; charset=utf-8")
+
+    web = Changing()
+    entry = saved_page(store, web, age=12)
+    assert (entry / "images" / "a.png").is_file()
+    web.page = b'<article><h1>Loop</h1><p>The salvage loop, rebalanced.</p><img src="/b.png" alt="new"></article>'
+    payload = update_pages(store, web)
+    capsys.readouterr()
+    assert payload["updated"][0]["action"].startswith("changed")
+    assert sorted(p.name for p in (entry / "images").iterdir()) == ["MANIFEST.tsv", "b.png"]
+    assert "figures: 1" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert library.check_entry(FakeGit(), store, entry)["findings"] == []
+
+    plain = make_store(tmp_path / "plain")
+    web = Changing()
+    entry = saved_page(plain, web, "--no-images", age=12)
+    web.page = web.page.replace(b"salvage loop", b"salvage loop, rebalanced")
+    update_pages(plain, web)
+    capsys.readouterr()
+    assert not (entry / "images").exists()

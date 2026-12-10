@@ -83,7 +83,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 from urllib.parse import urlsplit
 
 NEEDS_DECISION = 3
@@ -1794,7 +1794,7 @@ def _ownership_rule(cfg: Config, rel: str | None, remote: Remote | None) -> Rule
     if kind == SHARED:
         foreign = cfg.ownership.get(rel.split("/")[0]) == OWN
         return RuleMatch(store_only, OWNERSHIP_FOREIGN_SOURCE if foreign else OWNERSHIP_SHARED_SOURCE)
-    if plans_in(cfg.projects_root / rel / "plans", "repo"):
+    if holds_plans(cfg.projects_root / rel / "plans"):
         return RuleMatch(Rule(("repo",), "repo"), OWNERSHIP_EXISTING_SOURCE)
     return RuleMatch(None, OWNERSHIP_UNDECIDED_SOURCE)
 
@@ -1926,7 +1926,16 @@ class CloneIdentity:
     root: Path  # the checkout, or the main checkout when this is a linked worktree
     origin: str | None  # `origin`'s identity, when it names a hosted repository
     remotes: tuple[tuple[str, str], ...]  # every other hosted remote as (name, identity), sorted
-    first_commit: str | None  # `local:<sha>`, or None with no commits yet
+    # `local:<sha>`, or None with no commits yet. Read on first use, not at construction: it costs a
+    # `git rev-list` (about 30 ms on Windows), and a clone with an `origin` almost never needs it.
+    # Measured 2026-12-10: six such calls were 0.18 s of a 0.35 s repo `list`, and none was used.
+    _first_commit: object = field(default=None, compare=False, repr=False)
+
+    @property
+    def first_commit(self) -> str | None:
+        if self._first_commit is None:
+            object.__setattr__(self, "_first_commit", first_commit_identity(self.root) or "")
+        return cast("str", self._first_commit) or None
 
     @property
     def fallback(self) -> str:
@@ -1957,7 +1966,7 @@ def clone_identity(start: Path) -> CloneIdentity | None:
     root = linked_worktree_of(top) or top
     hosted = {name: remote_identity(remote) for name, url in remote_urls(root).items() if (remote := parse_remote(url))}
     origin = hosted.pop("origin", None)
-    return CloneIdentity(root, origin, tuple(sorted(hosted.items())), first_commit_identity(root))
+    return CloneIdentity(root, origin, tuple(sorted(hosted.items())))
 
 
 class LinkMatch(NamedTuple):
@@ -3523,6 +3532,12 @@ def heading_of(text: str) -> str:
         if line.startswith("# "):
             return line[2:].strip()
     return ""
+
+
+def holds_plans(directory: Path) -> bool:
+    """Whether a directory has a plan file in it, without reading any: `plans_in` parses every file,
+    and asking this through it was 0.16 s of `doctor`'s 0.83 s on this machine (2026-12-10)."""
+    return directory.is_dir() and any(path.name != "README.md" for path in directory.glob("*.md"))
 
 
 def plans_in(directory: Path, where: str) -> list[PlanFile]:
@@ -9372,10 +9387,12 @@ def hours_since_fetch(root: Path) -> int | None:
 def sync_state(root: Path) -> str:
     """Behind and ahead of the remote as of the last fetch, and when that was — for `doctor`."""
     upstream = store_upstream(root)
-    if upstream is None or git(["rev-parse", "--verify", "--quiet", upstream.ref], root) is None:
+    # `rev-list` fails on an upstream ref that was never fetched, which is the case a separate
+    # `rev-parse --verify` used to test for at the price of one more subprocess.
+    counts = git(["rev-list", "--left-right", "--count", f"{upstream.ref}...HEAD"], root) if upstream else None
+    if not counts:
         return ""
-    counts = git(["rev-list", "--left-right", "--count", f"{upstream.ref}...HEAD"], root)
-    behind, _, ahead = (counts or "0\t0").partition("\t")
+    behind, _, ahead = counts.partition("\t")
     age = hours_since_fetch(root)
     fetched = "never fetched" if age is None else f"fetched {age}h ago"
     return f"{behind} behind, {ahead} ahead, {fetched}"

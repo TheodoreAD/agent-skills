@@ -145,7 +145,11 @@ made late in a long session.]
   real `~/plans`: Claude Code's shell re-read PULSE's `~/.zshenv`, which exports `PLANS_HOME`. Only
   a check of where the file actually landed caught it. The harness now gives zsh an empty `ZDOTDIR`.
 - **The description does not mention searching.** The first search run never loaded the skill: it
-  reached for `rg` and `--help`, and found `search` alone.
+  reached for `rg` and `--help`, and found `search` alone. Checked again 2026-12-10, once the
+  harness recorded `loaded`: capture, search, filing, gate and gate-late each loaded plan-conveyor,
+  5 of 5 on Sonnet. research-library's tier found the opposite for one scenario, a pass with no
+  skill loaded (`plans/2026-12-10-research-library-improvements-from-a-three-way-review.md`), which
+  is why a pass now reports what loaded.
 - **A fixture must be built through the tool.** A plan placed in an identity-named store folder by
   hand is invisible to the family read without the link entry a real `new --for` records.
 

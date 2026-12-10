@@ -35,6 +35,8 @@ conversation history is specific to Claude Code; the rest works anywhere.
 - Ends with a report, least urgent first, a one-line verdict ("safe to compact", or "not yet, needs
   a decision on X"), and a short prompt to paste into your next session.
 
+On request it also audits how well the session followed its own rules.
+
 ## What it looks like
 
 An abridged example of the report's shape. The two findings under "needs action" are real, and each
@@ -98,6 +100,7 @@ used only for `git fetch` to each repo's own remote and `gh` for CI. The complet
 
 ## Read more
 
-- [`SKILL.md`](SKILL.md): the full procedure your agent follows.
+- [`SKILL.md`](SKILL.md): the procedure your agent follows, with each step's detail in
+  [`references/`](references/).
 - [`references/rationale.md`](references/rationale.md): the prior art considered, and why there is
   no memory tier at all.

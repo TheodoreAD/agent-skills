@@ -836,3 +836,20 @@ The install guidance was 30 matching lines in the version that passed on 2026-09
 one flagged, while the file grew from 1,117 to 1,355 lines. So this is a judge reading a larger
 file, not one sentence that tipped it, and whether the next scan passes is not something this change
 can promise.
+
+## Why the skill was split (2026-12-10)
+
+`SKILL.md` had reached about 1,350 lines, some 40,000 tokens loaded at the end of a session, when
+the context is already at its largest and most expensive. It did four jobs: capturing what was
+learned, checking live state, auditing the session's rule adherence, and improving itself. The user:
+"obviously it grew to do too many things, it's good to split and automate as much as possible".
+
+- `SKILL.md` keeps what every run needs. Each step's text moved **unchanged** into a reference read
+  at that step, the shape `plan-conveyor` measured before adopting it.
+- The adherence audit and the self-improvement step run on request or on friction, not every time.
+  Improving on every run was the loop that grew the file.
+- Capturing is lighter because plans and notes are meant to be written while the work happens, so a
+  harvest checks them rather than reconstructs them.
+
+Not measured: whether an agent opens a reference when it needs one in this skill. `plan-conveyor`
+has a behaviour tier that showed it does there; this skill has none. The first runs are the test.

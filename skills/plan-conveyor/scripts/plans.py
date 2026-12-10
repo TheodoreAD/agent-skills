@@ -63,6 +63,7 @@ import argparse
 import codecs
 import contextlib
 import difflib
+import fnmatch
 import getpass
 import hashlib
 import json
@@ -10183,6 +10184,9 @@ class Decision:
     cost: str
     # The date the user answered it, from `[answered]`; None while it is open.
     answered: str | None = None
+    # The value the machine itself answers with, when it does unambiguously — what
+    # `config confirm --suggested` records. Empty where the suggestion is advice rather than a value.
+    derived: str = ""
 
 
 def open_decisions(ws: Workspace) -> list[Decision]:
@@ -10392,6 +10396,11 @@ def _root_classification_decisions(ws: Workspace) -> list[Decision]:
             hint = f"own — {mine} of {len(remotes)} remote(s) here are your accounts"
         else:
             hint = f"shared — {mine} of {len(remotes)} remote(s) here are your accounts"
+        # Derived only when every remote agrees. A mixed root is a real question, and `own` on
+        # somebody else's organisation is the costly mistake, so a majority is advice, not an answer.
+        derived = ""
+        if cfg.own_accounts and remotes:
+            derived = OWN if mine == len(remotes) else SHARED if mine == 0 else ""
         decisions.append(
             Decision(
                 key=f"ownership.{name}",
@@ -10403,6 +10412,7 @@ def _root_classification_decisions(ws: Workspace) -> list[Decision]:
                 current=cfg.ownership.get(name, "(unanswered)"),
                 suggest=hint,
                 cost="`own` on someone else's organisation lets plans/ be committed into their repositories",
+                derived=derived,
             )
         )
         # Implied, and so not asked: every root on a corporate machine, and an `own` root wherever
@@ -10549,6 +10559,7 @@ def explain_install(ws: Workspace, *, as_json: bool = False, everything: bool = 
                 "what": d.what,
                 "current": d.current,
                 "suggest": d.suggest,
+                "derived": d.derived or None,
                 "cost": d.cost,
                 "record": f"plans.py config set {d.key} <value>",
                 "keep": f"plans.py config confirm {d.key}",
@@ -10589,16 +10600,15 @@ def explain_install(ws: Workspace, *, as_json: bool = False, everything: bool = 
     )
     shown = decisions if everything or not cfg.onboarded else pending
     for decision in shown:
-        print(f"\ndecision: {decision.key}")
-        print(f"  answered: {decision.answered or 'no — ask'}")
-        print(f"  what:    {decision.what}")
-        print(f"  current: {decision.current}")
-        print(f"  suggest: {decision.suggest}")
-        print(f"  cost:    {decision.cost}")
-        if decision.answered is None:
-            print(f"  record:  plans.py config set {decision.key} <value>   (or config confirm {decision.key})")
+        _print_decision(decision)
     if len(shown) < len(decisions):
         print(f"\n{len(decisions) - len(shown)} answered decision(s) not shown — --all to see them")
+    derivable = [d for d in pending if d.derived]
+    if derivable:
+        print(
+            f"\n{len(derivable)} open decision(s) are answered by this machine's own remotes. With the user's "
+            "agreement, record them all at once: plans.py config confirm --suggested 'ownership.*'"
+        )
     state = f"onboarded {cfg.onboarded}" if cfg.onboarded else "not onboarded"
     if pending:
         print(f"\nnothing was written. This machine is {state}; run `install` once every decision is answered.")
@@ -11904,6 +11914,8 @@ def cmd_config(args: argparse.Namespace, ws: Workspace) -> int:
         print(f"{action}:  {args.key}")
         print(f"config:  {path}")
         return 0
+    if args.action == "confirm" and args.suggested:
+        return confirm_derived(ws, path, args.key or "*")
     if args.action == "confirm":
         return confirm_decision(ws, path, args.key)
 
@@ -11949,6 +11961,41 @@ def confirm_decision(ws: Workspace, path: Path, key: str | None) -> int:
     set_config_value(path, f"answered.{recorded}", today())
     print(f"confirmed: {recorded} = {decision.current}")
     print(f"config:    {path}")
+    return 0
+
+
+def _print_decision(decision: Decision) -> None:
+    print(f"\ndecision: {decision.key}")
+    print(f"  answered: {decision.answered or 'no — ask'}")
+    print(f"  what:    {decision.what}")
+    print(f"  current: {decision.current}")
+    print(f"  suggest: {decision.suggest}")
+    print(f"  cost:    {decision.cost}")
+    if decision.answered is None:
+        print(f"  record:  plans.py config set {decision.key} <value>   (or config confirm {decision.key})")
+        if decision.derived:
+            print(f"  derived: {decision.derived} — every remote here says so")
+
+
+def confirm_derived(ws: Workspace, path: Path, pattern: str) -> int:
+    """Record every open decision the machine answers by itself, among those matching `pattern`.
+
+    For the case onboarding measured at its worst: a flat layout of 30 repos asked ownership 30
+    times, each time after printing the answer its own remotes already gave (2026-12-09). Only a
+    `derived` value is taken, never a suggestion written as advice, and each one is printed, so the
+    user sees what was recorded on their behalf and can `config set` any of it back.
+    """
+    if not path.exists():
+        raise PlanError(f"no config at {path} — run: plans.py install")
+    chosen = [d for d in open_decisions(ws) if d.derived and fnmatch.fnmatchcase(d.key, pattern)]
+    for decision in chosen:
+        set_config_value(path, decision.key, decision.derived)
+        _mark_answered(path, decision.key)
+        print(f"recorded: {decision.key} = {decision.derived}   ({decision.suggest})")
+    # A fresh workspace: this one cached the config as it was before the writes above, and building
+    # the new one's config also fails here, next to the change, if anything written does not parse.
+    left = [d.key for d in open_decisions(Workspace(ws.path)) if fnmatch.fnmatchcase(d.key, pattern)]
+    print(f"{len(chosen)} decision(s) recorded from what this machine shows; {len(left)} still need the user")
     return 0
 
 
@@ -12453,6 +12500,11 @@ def build_parser() -> argparse.ArgumentParser:
         "key", nargs="?", help="set/confirm: e.g. activities, ownership.<root>, view.idea_limit, roots.<root>"
     )
     config.add_argument("value", nargs="?", help="set: a TOML literal, or a bare string")
+    config.add_argument(
+        "--suggested",
+        action="store_true",
+        help="confirm: record every open decision the machine answers by itself (key is a glob: 'ownership.*')",
+    )
     config.set_defaults(func=cmd_config)
 
     return parser

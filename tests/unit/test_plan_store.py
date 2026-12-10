@@ -4528,6 +4528,29 @@ def test_a_flat_layout_classifies_each_repo_as_its_own_root(flat_machine):
     assert not keys & {"public_roots", "shareable_roots"}
 
 
+def test_confirm_suggested_records_only_ownership_every_remote_agrees_on(flat_machine, capsys):
+    ws, flat, head = flat_machine
+    make_repo(flat / "unhosted")
+    git = ["git", "remote"]
+    subprocess.run(
+        [*git, "set-url", "origin", "git@example.com:acme/clientapi.git"], cwd=flat / "clientapi", check=True
+    )
+    subprocess.run([*git, "remove", "origin"], cwd=flat / "unhosted", check=True)
+    ws.config.write_text(head + 'activities = ["public", "private"]\nown_accounts = ["x"]\n', encoding="utf-8")
+
+    assert plans.main(["install", "--explain", "--path", str(flat / "mytool")]) == 0
+    assert "config confirm --suggested 'ownership.*'" in capsys.readouterr().out
+    assert plans.main(["config", "confirm", "ownership.*", "--suggested", "--path", str(flat / "mytool")]) == 0
+    out = capsys.readouterr().out
+    assert "recorded: ownership.mytool = own" in out
+    assert "recorded: ownership.clientapi = shared" in out
+    assert "ownership.unhosted" not in out  # no remote says whose it is: a real question
+
+    open_keys = {d.key for d in plans.open_decisions(plans.Workspace(flat / "mytool"))}
+    assert "ownership.unhosted" in open_keys
+    assert not open_keys & {"ownership.mytool", "ownership.clientapi"}
+
+
 def test_a_flat_client_repo_is_its_own_compartment(flat_machine):
     ws, _, head = flat_machine
     ws.config.write_text(

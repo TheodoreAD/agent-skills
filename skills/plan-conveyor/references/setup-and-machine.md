@@ -386,7 +386,12 @@ surface:
    the value shown. Both note the answer under `[answered]`. Never edit the TOML by hand. On a
    machine with no config yet, the first `config set` writes the skeleton, so answers can be
    recorded before `install`. A list-valued key takes `a, b` as well as `'["a", "b"]'`.
-   `install --explain --json` gives each open decision with the exact command recording it.
+   `install --explain --json` gives each open decision with the exact command recording it. **Where
+   every remote under a root already says whose it is** — all of them `own_accounts`, or none — the
+   decision carries a `derived` value, and once `own_accounts` itself is confirmed,
+   `config confirm --suggested 'ownership.*'` records all of those in one call and prints each one.
+   Put that to the user as one question ("record ownership from the remotes for these N roots?"),
+   not N. A root with no remote, or a mix, stays open and is asked as before.
 4. `python3 <path> install` — idempotent: writes the config skeleton if there isn't one (never over
    an existing one), creates **both stores** as git repositories, adds neither a remote, creates the
    repo-less area, and **writes `onboarded` once no decision is open**.

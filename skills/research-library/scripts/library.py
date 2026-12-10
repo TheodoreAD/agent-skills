@@ -216,7 +216,7 @@ WILDCARD_REFSPEC = re.compile(r"^\+?refs/heads/\*:refs/remotes/origin/\*$")
 # a slash, or `ftp://host/owner/repo` parses as host `ftp` with a path of `//host/owner/repo` and
 # yields a plausible, wrong entry name instead of an error.
 SCP_URL = re.compile(r"^(?:(?P<user>[\w.-]+)@)?(?P<host>[\w-]+(?:\.[\w-]+)+):(?P<path>[\w.~-][\w./~-]*)$")
-SCHEME_URL = re.compile(r"^(?:git\+)?(?P<scheme>https?|ssh|git)://(?:[\w.-]+(?::[^@]*)?@)?(?P<rest>.+)$")
+SCHEME_URL = re.compile(r"^(?:git\+)?(?P<scheme>https?|ssh|git)://(?:[\w.-]+(?::[^@]*)?@)?(?P<rest>.+)$", re.IGNORECASE)
 
 
 class LibraryError(Exception):
@@ -288,7 +288,13 @@ def store_root(explicit: str | None = None) -> Path:
 
 
 def entry_name(url: str) -> str:
-    """`<host>--<owner>--<repo>`, for every host, with no special case for the popular one.
+    """`<host>--<owner>--<repo>`, for every host, with no special case for the popular one."""
+    host, segments = url_parts(url)
+    return "--".join([host, *segments])
+
+
+def url_parts(url: str) -> tuple[str, list[str]]:
+    """The host and the path segments naming a repository, which `entry_name` joins with `--`.
 
     Handles the three spellings a remote actually arrives in — `https://host/owner/repo(.git)`,
     the scp-style `git@host:owner/repo.git`, and `ssh://git@host/owner/repo` — plus a `git+` prefix,
@@ -303,7 +309,8 @@ def entry_name(url: str) -> str:
     and a rename would orphan every `AGENTS.md` pointing at it. The host itself is lowercased, since
     DNS is case-insensitive and two spellings of one host are the same host.
     """
-    raw = url.strip().rstrip("/")
+    # A browser's copy of a repo URL carries ?tab=… or #readme, which name a view, not a repository.
+    raw = re.split(r"[?#]", url.strip(), maxsplit=1)[0].rstrip("/")
     if not raw:
         raise LibraryError("empty URL")
 
@@ -324,7 +331,7 @@ def entry_name(url: str) -> str:
     segments = [s for s in path.split("/") if s and s != "~"]
     if not host or not segments:
         raise LibraryError(f"cannot read a host and path out of {url!r}")
-    return "--".join([host, *segments])
+    return host, segments
 
 
 def clone_origin(runner: Runner, path: Path) -> str | None:
@@ -554,11 +561,12 @@ def reported_size_mb(runner: Runner, url: str) -> int | None:
     and not even an upper bound — so the warning below says a repo is large and refuses to predict by
     how much. Quoting a figure would have been wrong by 4x in the reassuring direction on `cpython`.
     """
-    name = entry_name(url)
-    host, _, rest = name.partition("--")
-    owner, _, repo = rest.partition("--")
-    if host != "github.com" or not owner or not repo or "--" in repo:
+    # From the URL's own segments, not the joined name: a repo may itself be named `a--b`, which the
+    # name cannot tell from a deeper path, so such a repo was never asked about (audit, 2026-12-10).
+    host, segments = url_parts(url)
+    if host != "github.com" or len(segments) != 2:
         return None
+    owner, repo = segments
     ran = runner(["gh", "api", f"repos/{owner}/{repo}", "--jq", ".size"])
     return round(int(ran.out.strip()) / 1024) if ran.ok and ran.out.strip().isdigit() else None
 
@@ -824,6 +832,7 @@ def cmd_provenance(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     entry = Path(args.entry)
     if not entry.is_absolute():
         entry = root / entry
+    entry = inside_library(root, entry)
     if not entry.exists():
         raise LibraryError(f"{entry} does not exist — add the entry first, then record where it came from")
     if args.kind not in KINDS:
@@ -1652,6 +1661,26 @@ def safe_relative(name: str) -> PurePosixPath | None:
     return path
 
 
+def entry_dir_name(name: str, flag: str = "--name") -> str:
+    """`name` as one directory name inside the library, or an error naming the flag.
+
+    Archive members were always held inside their entry by `safe_relative`, but the entry name
+    itself was not: `unpack --name ../../../x` wrote outside the library (audit, 2026-12-10).
+    """
+    path = safe_relative(name)
+    if path is None or len(path.parts) != 1 or path.parts[0] in (".", ""):
+        raise LibraryError(f"{flag} {name!r} must be one directory name, with no separator and no '..'")
+    return path.parts[0]
+
+
+def inside_library(root: Path, path: Path) -> Path:
+    """`path`, resolved, when it lies inside the library at `root`; an error otherwise."""
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root.resolve()):
+        raise LibraryError(f"{path} is outside the library at {root} — this command writes only inside it")
+    return resolved
+
+
 def _archive_kind(data: bytes) -> str:
     if zipfile.is_zipfile(io.BytesIO(data)):
         return "zip"
@@ -1791,7 +1820,7 @@ def cmd_unpack(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     archive = Path(args.archive)
     if not archive.is_file():
         raise LibraryError(f"{archive} is not a file — download the archive first, then unpack it")
-    target = root / "docs" / args.name
+    target = root / "docs" / entry_dir_name(args.name)
     if target.exists():
         raise LibraryError(f"{target} already exists — remove it to unpack again")
     payload: dict[str, Any] = {"archive": str(archive), "path": str(target)}
@@ -1819,7 +1848,9 @@ def cmd_unpack(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     target.mkdir(parents=True)
     try:
         unpack_into(archive, target, "", args.skip or [], tally)
-    except (LibraryError, tarfile.TarError, zipfile.BadZipFile) as error:
+    # EOFError and OSError (gzip.BadGzipFile) are what a truncated .tar.gz raises; uncaught, they
+    # left a half-unpacked entry with no SOURCE.md (audit, 2026-12-10).
+    except (LibraryError, tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as error:
         shutil.rmtree(target, ignore_errors=True)
         raise LibraryError(f"{archive}: {error}") from error
     hoist_single_directory(target)
@@ -2130,6 +2161,8 @@ def decode_text(body: bytes, content_type: str = "") -> str:
     candidates: list[str] = []
     if body.startswith(b"\xef\xbb\xbf"):
         candidates.append("utf-8-sig")
+    elif body.startswith((b"\xff\xfe", b"\xfe\xff")):
+        candidates.append("utf-16")  # the codec reads the BOM for byte order; browsers trust it first too
     declared = re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9_.:-]+)", content_type or "", re.IGNORECASE)
     if declared:
         candidates.append(declared.group(1))
@@ -2218,6 +2251,23 @@ def _svn_file(base: str, path: str, target: Path, fetch: Fetcher, tally: Tally) 
     write_member(target, relative, data, tally)
 
 
+def _refuse_a_resume_across_revisions(root: Path, url: str, revision: str) -> None:
+    """`--resume` after the tree moved: the revision in the name moved with it, and a resume started
+    a second entry beside the unfinished one (audit, 2026-12-10).
+
+    A per-file failure writes SOURCE.md before raising, so "unfinished" cannot be read off the entry;
+    that --resume was asked for and only an older revision's entry exists is what says it. Finishing it
+    would mix two revisions, so name it instead of guessing.
+    """
+    stem = svn_entry_name(url, revision).removesuffix(f"-r{revision}")
+    stranded = sorted(p.name for p in (root / "docs").glob(f"{stem}-r*") if p.is_dir())
+    if stranded:
+        raise LibraryError(
+            f"{url} is now at r{revision}, and the interrupted run left {', '.join(stranded)} unfinished. "
+            "A resume cannot finish it without mixing revisions: remove it and run again without --resume."
+        )
+
+
 def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
     """Mirror one path of a Subversion repository over its HTTP view, text-only, with no svn client."""
     root = store_root(args.root)
@@ -2228,10 +2278,12 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
         revision = svn_revision(fetch(base).decode("utf-8", "replace"))
     except OSError as error:
         raise LibraryError(f"{args.url}: {error}") from error
-    name = args.name or svn_entry_name(args.url, revision)
+    name = entry_dir_name(args.name) if args.name else svn_entry_name(args.url, revision)
     target = root / "docs" / name
     if target.exists() and not args.resume:
         raise LibraryError(f"{target} already exists — pass --resume to fetch only what it is missing")
+    if args.resume and not target.exists() and not args.name:
+        _refuse_a_resume_across_revisions(root, args.url, revision)
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "revision": revision}
     if args.dry_run:
         payload["dry_run"] = True
@@ -2665,7 +2717,7 @@ def cmd_page(
     # Fetched, named and recorded without its fragment or tracking tags, a mobile wiki host as its
     # desktop one: the entry is the page, not the link someone happened to share.
     args.url = clean_url(given)
-    name = args.name or page_entry_name(args.url)
+    name = entry_dir_name(args.name) if args.name else page_entry_name(args.url)
     target = root / "pages" / name
     raw = args.raw_wiki or is_raw_wiki(args.url)
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "raw_wiki": raw}
@@ -2814,12 +2866,16 @@ def _save_listed(
             return "skipped", f"already saved as {target.name}"
         return "failed", f"{target.name} already exists" + (" — --resume skips saved entries" if saved else "")
     # Page files and no SOURCE.md is what an interrupted run leaves; anything else was refused above.
-    shutil.rmtree(target, ignore_errors=True)
+    # A dry run removes nothing, and it read `via`, which only a real save sets (audit, 2026-12-10).
+    if not args.dry_run:
+        shutil.rmtree(target, ignore_errors=True)
     one = argparse.Namespace(**{**vars(args), "url": url, "name": None, "from_list": None, "json": True})
     try:
         payload = cmd_page(one, runner, fetch=fetch, render=render)
     except (LibraryError, OSError) as error:
         return "failed", str(error)
+    if payload.get("dry_run"):
+        return "saved", f"would save {payload['name']}"
     return "saved", f"{payload['name']} via {payload['via']}"
 
 
@@ -3596,6 +3652,8 @@ def clean_url(url: str) -> str:
     scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
     if mobile := _MOBILE_WIKI.match(host):
         host = f"{mobile['lang']}.{mobile['site']}.org"
+    if ":" in host:
+        host = f"[{host}]"  # `hostname` strips an IPv6 literal's brackets; the netloc needs them back
     port = f":{parts.port}" if parts.port and (scheme, parts.port) not in (("http", 80), ("https", 443)) else ""
     # Filtered as text, never re-encoded: a server may care about `?flag` against `?flag=`, or `/`
     # against `%2F`, and the cleaned URL must still be the one it answers.
@@ -3816,7 +3874,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     url = api_url(args.source, args.query)
     host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", args.query).strip("-.")[:60] or "query"
-    name = args.name or f"{host}--{args.source}-{slug}"
+    name = entry_dir_name(args.name) if args.name else f"{host}--{args.source}-{slug}"
     target = root / "pages" / name
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to ask again")
@@ -4051,7 +4109,11 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     root = store_root(args.root)
     video = _youtube_id(args.url)
     host = (urllib.parse.urlsplit(args.url).hostname or "").lower().removeprefix("www.").removeprefix("m.")
-    name = args.name or (f"{'youtube.com' if video else host}--{video}" if video else page_entry_name(args.url))
+    name = (
+        entry_dir_name(args.name)
+        if args.name
+        else (f"{'youtube.com' if video else host}--{video}" if video else page_entry_name(args.url))
+    )
     target = root / "pages" / name
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to fetch the transcript again")
@@ -4311,7 +4373,7 @@ def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = 
     # Named by a person, so its User-Agent says so; more than one URL is a batch, and obeys robots.txt.
     fetch = fetch or polite_fetcher(batch=len(urls) > 1, attempts=6, pause=5.0)
     page = args.page or args.urls[0]
-    name = args.name or asset_entry_name(page)
+    name = entry_dir_name(args.name) if args.name else asset_entry_name(page)
     target = root / "assets" / name
     if target.exists() and not args.resume:
         raise LibraryError(f"{target} already exists — pass --resume to fetch only what it is missing")
@@ -4383,15 +4445,19 @@ def cmd_manifest(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None
     """Write or verify `MANIFEST.tsv` for entries stored without one, and optionally capture the
     page now, under a dated name so nobody mistakes it for the page as it was at download time."""
     root = store_root(args.root)
-    names = args.entry or [p.name for p in sorted((root / "assets").iterdir()) if p.is_dir()]
+    assets = root / "assets"
+    names = args.entry or ([p.name for p in sorted(assets.iterdir()) if p.is_dir()] if assets.is_dir() else [])
     records: list[dict[str, Any]] = []
     for name in names:
-        target = root / "assets" / name
+        target = assets / name
         if not (target / PROVENANCE).is_file():
             records.append({"entry": name, "error": "no such asset entry"})
             continue
         if args.verify:
-            records.append({"entry": name, "changed": _verify_manifest(target)})
+            if not (target / MANIFEST).is_file():
+                records.append({"entry": name, "error": "no MANIFEST.tsv to verify — run manifest without --verify"})
+            else:
+                records.append({"entry": name, "changed": _verify_manifest(target)})
             continue
         listed = write_manifest(target, infer_origins(target) if not (target / MANIFEST).is_file() else {})
         record: dict[str, Any] = {"entry": name, "files": listed}

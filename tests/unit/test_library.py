@@ -2811,3 +2811,131 @@ def test_page_takes_a_url_or_a_list_never_both(tmp_path):
         library._page_command(both, FakeGit())
     with pytest.raises(library.LibraryError, match="pass a URL"):
         library._page_command(parse(["page", "--root", str(tmp_path)]), FakeGit())
+
+
+# --------------------------------------------------------------------------------------------
+# Found by the 2026-12-10 audit (plans/2026-12-10-research-library-improvements-from-a-three-way-review.md)
+
+
+def test_entry_name_drops_a_browser_url_s_query_and_fragment_and_reads_any_scheme_case():
+    assert library.entry_name("https://github.com/encode/httpx?tab=readme-ov-file") == "github.com--encode--httpx"
+    assert library.entry_name("https://github.com/encode/httpx#readme") == "github.com--encode--httpx"
+    assert library.entry_name("HTTPS://github.com/encode/httpx") == "github.com--encode--httpx"
+
+
+def test_size_gate_asks_about_a_github_repo_whose_own_name_has_a_double_dash():
+    calls = []
+
+    def runner(argv, cwd=None):
+        calls.append(argv)
+        return library.Ran(tuple(argv), 0, "999999", "")
+
+    assert library.reported_size_mb(runner, "https://github.com/owner/foo--bar") == 977
+    assert calls[0][2] == "repos/owner/foo--bar"
+    assert library.reported_size_mb(runner, "https://github.com/owner/repo/tree/main") is None
+
+
+def test_provenance_refuses_a_file_outside_the_library(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"x")
+    argv = ["provenance", str(outside), "--url", "https://e.org/x", "--kind", "site-mirror", "--root", str(root)]
+    assert library.main(argv) == 1
+    assert not (tmp_path / "outside.bin.source.md").exists()
+
+
+def test_provenance_is_written_with_lf_on_every_os(tmp_path):
+    root = tmp_path / "root"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "x.pdf").write_bytes(b"%PDF")
+    argv = ["provenance", "docs/x.pdf", "--url", "https://e.org/x.pdf", "--kind", "site-mirror", "--root", str(root)]
+    assert library.main(argv) == 0
+    assert b"\r\n" not in (root / "docs" / "x.pdf.source.md").read_bytes()
+
+
+@pytest.mark.parametrize("name", ["../../../escaped", "a/b", "..", "C:evil"])
+def test_unpack_refuses_a_name_that_is_not_one_directory(tmp_path, name):
+    root = tmp_path / "a" / "b" / "root"
+    root.mkdir(parents=True)
+    archive = tmp_path / "src.tar"
+    with tarfile.open(archive, "w") as tar:
+        data = b"print('hi')\n"
+        info = tarfile.TarInfo("pkg/main.py")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    argv = ["unpack", str(archive), "--name", name, "--url", "u", "--ref", "1", "--root", str(root)]
+    assert library.main(argv) == 1
+    assert not (tmp_path / "a" / "escaped").exists()
+
+
+def test_unpack_of_a_truncated_targz_leaves_nothing_behind(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for i in range(30):
+            data = (str(i) * 40000).encode()
+            info = tarfile.TarInfo(f"pkg/f{i}.txt")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    archive = tmp_path / "cut.tar.gz"
+    archive.write_bytes(buf.getvalue()[: len(buf.getvalue()) // 2])
+    assert library.main(["unpack", str(archive), "--name", "cut", "--url", "u", "--ref", "1", "--root", str(root)]) == 1
+    assert not (root / "docs" / "cut").exists()
+
+
+def test_page_from_list_dry_run_reports_and_removes_nothing(tmp_path, capsys):
+    root = tmp_path / "root"
+    interrupted = root / "pages" / "h.example--a"
+    interrupted.mkdir(parents=True)
+    (interrupted / "page.html").write_text("<p>half</p>", encoding="utf-8")
+    listing = tmp_path / "urls.txt"
+    listing.write_text("https://h.example/a\nhttps://h.example/b\n", encoding="utf-8")
+    library.main(["page", "--from-list", str(listing), "--dry-run", "--root", str(root)])
+    assert "Traceback" not in capsys.readouterr().err
+    assert (interrupted / "page.html").is_file()
+
+
+def test_manifest_with_no_assets_directory_and_verify_with_no_manifest(tmp_path, capsys):
+    root = tmp_path / "root"
+    root.mkdir()
+    assert library.main(["manifest", "--root", str(root)]) == 0
+    entry = root / "assets" / "h--p"
+    entry.mkdir(parents=True)
+    (entry / "SOURCE.md").write_text(
+        "url: https://h/p\nkind: asset-pack\nref: x\nfetched: 2026-01-01\nlicense: CC0\n", encoding="utf-8"
+    )
+    assert library.main(["manifest", "h--p", "--verify", "--root", str(root)]) == 0
+    assert "no MANIFEST.tsv to verify" in capsys.readouterr().out
+
+
+def test_decode_text_reads_a_utf16_byte_order_mark():
+    assert library.decode_text(b"\xff\xfe" + "<p>café</p>".encode("utf-16-le")) == "<p>café</p>"
+    assert library.decode_text(b"\xfe\xff" + "<p>café</p>".encode("utf-16-be")) == "<p>café</p>"
+
+
+def test_clean_url_keeps_an_ipv6_literal_s_brackets():
+    assert library.clean_url("http://[::1]:8000/page") == "http://[::1]:8000/page"
+
+
+def test_svn_resume_after_the_tree_moved_names_the_stranded_entry(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    state = {"rev": "10", "fail": True}
+
+    def fetch(url):
+        if url.endswith("/trunk/"):
+            listing = '<li><a href="a.c">a.c</a></li><li><a href="b.c">b.c</a></li>'
+            return f"<h2>Revision {state['rev']}: /trunk</h2><ul>{listing}</ul>".encode()
+        if url.endswith("b.c") and state["fail"]:
+            raise OSError("connection dropped")
+        return b"int x;\n"
+
+    argv = ["svn", "https://svn.example.org/repo/trunk/", "--root", str(root), "--json"]
+    with pytest.raises(library.LibraryError):
+        library.cmd_svn(library.build_parser().parse_args(argv), library.LiveRunner(), fetch=fetch)
+    state.update(rev="11", fail=False)
+    with pytest.raises(library.LibraryError, match=r"left svn\.example\.org--repo--trunk-r10 unfinished"):
+        library.cmd_svn(library.build_parser().parse_args([*argv, "--resume"]), library.LiveRunner(), fetch=fetch)
+    assert [p.name for p in (root / "docs").iterdir()] == ["svn.example.org--repo--trunk-r10"]

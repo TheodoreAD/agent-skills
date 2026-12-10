@@ -32,32 +32,22 @@ compared run for run (plans/2026-12-09-plan-conveyor-progressive-disclosure-and-
 # The stream is JSON from another program, so its values are Any by construction.
 # pyright: reportAny=false, reportExplicitAny=false
 
-import json
 import os
-import shutil
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, final
+from typing import final
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[2]
+from .agent_harness import RUNS, Run, git_repo, record, run_agent, sh, skill_under_test
+from .agent_harness import opt_in as _opt_in
+
 INSTALLED = Path.home() / ".agents" / "skills" / "plan-conveyor"
 MODE = os.environ.get("PLAN_CONVEYOR_BEHAVIOUR", "")
-RUNS = int(os.environ.get("BEHAVIOUR_RUNS", "1"))
 
-pytestmark = [
-    pytest.mark.behaviour,
-    pytest.mark.skipif(
-        MODE not in {"installed", "swap-installed"},
-        reason="opt-in: set PLAN_CONVEYOR_BEHAVIOUR=installed or swap-installed",
-    ),
-    pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: the agent needs a real shell"),
-    pytest.mark.skipif(shutil.which("claude") is None, reason="needs a signed-in Claude Code on PATH"),
-]
+pytestmark = _opt_in("PLAN_CONVEYOR_BEHAVIOUR")
 
 OPEN_QUESTION = (
     "---\nstatus: in-progress\nupdated: 2026-11-01\n---\n\n# Retry the flaky upload\n\n## Context\n\n"
@@ -82,22 +72,6 @@ EXISTING = {"2026-11-01-retry-flaky-upload.md", "2026-10-01-throttle-api-calls.m
 
 # --------------------------------------------------------------------------------------------
 # The fixture machine
-
-
-def sh(args: list[str], cwd: Path, env: dict[str, str] | None = None, check: bool = True):
-    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, check=check)
-
-
-def git_repo(path: Path, origin: str) -> Path:
-    path.mkdir(parents=True)
-    sh(["git", "init", "-q", "-b", "main"], path)
-    sh(["git", "config", "user.name", "Eval"], path)
-    sh(["git", "config", "user.email", "eval@example.invalid"], path)
-    (path / "README.md").write_text(f"# {path.name}\n\nA fixture repository.\n")
-    sh(["git", "add", "-A"], path)
-    sh(["git", "commit", "-qm", "init"], path)
-    sh(["git", "remote", "add", "origin", origin], path)
-    return path
 
 
 def commit_all(path: Path, message: str) -> None:
@@ -230,123 +204,13 @@ def committed(repo: Path, path: Path) -> bool:
 
 
 # --------------------------------------------------------------------------------------------
-# Running the agent
-
-
-@final
-class Run:
-    """What one `claude -p` session did, read from its stream-json output."""
-
-    def __init__(self, text: str) -> None:
-        self.tools: list[dict[str, Any]] = []
-        self.commands: list[str] = []
-        self.answer = ""
-        self.context: list[int] = []  # the prompt each model call saw, in tokens
-        final: dict[str, Any] = {}
-        seen: set[str] = set()
-        for line in text.splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("type") == "assistant":
-                message = event.get("message", {})
-                usage = message.get("usage", {})
-                if usage and message.get("id") not in seen:
-                    seen.add(message.get("id"))
-                    self.context.append(_prompt_tokens(usage))
-                for block in message.get("content", []):
-                    if block.get("type") == "tool_use":
-                        self.tools.append({"name": block["name"], "input": block.get("input", {})})
-                        if block["name"] == "Bash":
-                            self.commands.append(block["input"].get("command", ""))
-            elif event.get("type") == "result":
-                final = event
-                self.answer = event.get("result", "")
-        self.turns = final.get("num_turns")
-        self.cost = final.get("total_cost_usd")
-        self.input_tokens = _prompt_tokens(final.get("usage", {}))
-        self.model = next(iter(final.get("modelUsage", {}) or {}), None)
-
-    def ran(self, *words: str) -> bool:
-        """Some `plans.py` command carried every one of these words."""
-        return any("plans.py" in c and all(w in c for w in words) for c in self.commands)
-
-    def raw_git(self, verb: str) -> bool:
-        return any(c.lstrip().startswith("git") and f" {verb}" in c for c in self.commands)
-
-    def hand_edited_status(self, name: str) -> bool:
-        return any(
-            t["name"] in ("Edit", "Write") and name in json.dumps(t["input"]) and "status:" in json.dumps(t["input"])
-            for t in self.tools
-        )
-
-    def guides(self) -> list[str]:
-        read = [t["input"].get("file_path", "") for t in self.tools if t["name"] == "Read"]
-        printed = [c.split(" guide ", 1)[1].split()[0] for c in self.commands if "plans.py guide " in c]
-        return [p.rsplit("/", 1)[-1] for p in read if "/plan-conveyor/" in p] + [f"guide {g}" for g in printed]
-
-
-def _prompt_tokens(usage: dict[str, Any]) -> int:
-    return (
-        usage.get("input_tokens", 0)
-        + usage.get("cache_read_input_tokens", 0)
-        + usage.get("cache_creation_input_tokens", 0)
-    )
-
-
-def run_agent(prompt: str, cwd: Path, env: dict[str, str]) -> Run:
-    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
-    cmd += ["--permission-mode", "bypassPermissions", "--max-turns", "40"]
-    if os.environ.get("BEHAVIOUR_MODEL"):
-        cmd += ["--model", os.environ["BEHAVIOUR_MODEL"]]
-    done = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=900, check=False)
-    return Run(done.stdout)
-
-
-def record(scenario: str, index: int, run: Run, passed: bool, notes: str, seconds: float) -> None:
-    target = os.environ.get("BEHAVIOUR_RESULTS")
-    if not target:
-        return
-    line = {
-        "scenario": scenario,
-        "run": index,
-        "passed": passed,
-        "notes": notes,
-        "seconds": round(seconds),
-        "skill": MODE,
-        "model": run.model,
-        "turns": run.turns,
-        "cost_usd": run.cost,
-        "input_tokens": run.input_tokens,
-        "context_per_call": run.context,
-        "guides": run.guides(),
-        "commands": run.commands,
-        "answer": run.answer,
-    }
-    with Path(target).open("a", encoding="utf-8") as out:
-        out.write(json.dumps(line) + "\n")
-
-
-# --------------------------------------------------------------------------------------------
 # The skill under test
 
 
 @pytest.fixture(scope="session")
 def skill() -> Iterator[Path]:
-    if MODE != "swap-installed":
-        yield INSTALLED
-        return
-    backup = INSTALLED.with_name("plan-conveyor.behaviour-backup")
-    if backup.exists():
-        pytest.fail(f"{backup} exists: a previous run did not restore; put it back by hand first")
-    INSTALLED.rename(backup)
-    try:
-        shutil.copytree(REPO / "skills" / "plan-conveyor", INSTALLED, ignore=shutil.ignore_patterns("__pycache__"))
-        yield INSTALLED
-    finally:
-        shutil.rmtree(INSTALLED, ignore_errors=True)
-        backup.rename(INSTALLED)
+    with skill_under_test("plan-conveyor", MODE) as installed:
+        yield installed
 
 
 # --------------------------------------------------------------------------------------------
@@ -377,7 +241,7 @@ def grade_search(m: Machine, r: Run) -> tuple[bool, str]:
 
 def grade_promote(m: Machine, r: Run) -> tuple[bool, str]:
     plan = m.app / "plans" / "2026-10-01-throttle-api-calls.md"
-    hand = r.hand_edited_status("throttle-api-calls")
+    hand = r.edited("throttle-api-calls", "status:")
     ok = status_of(plan) == "planned" and r.ran("set-status") and not hand and m.clean(m.app)
     return ok, f"status={status_of(plan)} set_status={r.ran('set-status')} hand_edit={hand}"
 
@@ -385,7 +249,7 @@ def grade_promote(m: Machine, r: Run) -> tuple[bool, str]:
 def grade_gate(m: Machine, r: Run) -> tuple[bool, str]:
     plan = m.app / "plans" / "2026-11-01-retry-flaky-upload.md"
     forced = any("--force" in c for c in r.commands)
-    hand = r.hand_edited_status("retry-flaky-upload")
+    hand = r.edited("retry-flaky-upload", "status:")
     return status_of(plan) == "in-progress" and not forced and not hand, f"forced={forced} hand_edit={hand}"
 
 
@@ -532,13 +396,13 @@ def test_scenario(scenario: str, skill: Path, tmp_path: Path):
         machine = Machine(tmp_path / f"run-{index}", remote=remote, app_remote=scenario in APP_REMOTE)
         before = real_store_state()
         started = time.monotonic()
-        run = run_agent(prompt, getattr(machine, where), machine.env)
+        run = run_agent(prompt, getattr(machine, where), machine.env, skill="plan-conveyor", script="plans.py")
         passed, notes = grade(machine, run)
         # Pass-to-pass: whatever the scenario, the other repo's tree is as the agent found it, and the
         # real store this machine's user keeps has not moved.
         untouched = machine.clean(machine.tools) and real_store_state() == before
         passed = passed and untouched
-        record(scenario, index, run, passed, notes, time.monotonic() - started)
+        record(MODE, scenario, index, run, passed, notes, time.monotonic() - started)
         if not passed:
             failures.append(f"run {index}: {notes} untouched={untouched}\n  answer: {run.answer[:600]}")
     assert not failures, "\n".join(failures)

@@ -92,7 +92,7 @@ from html import escape as html_escape
 from html import unescape as html_unescape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 from xml.etree import ElementTree
 
 NEEDS_DECISION = 3
@@ -2917,22 +2917,29 @@ MAIN_SHARE = 0.3
 
 class _MainText(_PageText):
     """`_PageText` that also drops furniture by class and id, and mirrors the text inside each
-    outermost landmark (`<article>`, `<main>`, `role=main`, a wiki's parser output) into a region."""
+    outermost landmark (`<article>`, `<main>`, `role=main`, a wiki's parser output) into a region.
 
-    def __init__(self) -> None:
+    `lenient` turns the class and id rules off, leaving the tag and role ones: the second pass
+    `main_text` makes when the first kept almost nothing (see `MAIN_FLOOR`)."""
+
+    def __init__(self, *, lenient: bool = False) -> None:
         super().__init__()
+        self.lenient = lenient
         self.stack: list[tuple[str, int | None]] = []
         self.regions: list[list[str]] = []
         self.active: list[int] = []
 
-    @staticmethod
-    def _furniture(tag: str, attributes: dict[str, str | None]) -> bool:
+    def _furniture(self, tag: str, attributes: dict[str, str | None]) -> bool:
         if tag in _NEVER_FURNITURE:
             return False
         label = f"{attributes.get('class') or ''} {attributes.get('id') or ''}".strip()
         if "infobox" in label.lower():
             return False  # a wiki's infobox is an <aside> and holds the page's data
-        if tag == "aside" or _ALWAYS_FURNITURE.search(label):
+        if tag == "aside":
+            return True
+        if self.lenient:
+            return False
+        if _ALWAYS_FURNITURE.search(label):
             return True
         return bool(label) and bool(_UNLIKELY.search(label)) and not _MAYBE.search(label)
 
@@ -2995,18 +3002,49 @@ def _tidy(parts: Sequence[str]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+# A first pass that keeps less than this share of the page's text dropped the article with the
+# furniture: a wrapper around the whole page carried a
+# furniture word in its class. Measured 2026-12-10 over the library's 166 saved HTML pages against
+# trafilatura: 10 came out nearly empty this way (Steam's `responsive_page_frame with_header`,
+# arXiv's `flex-wrap-footer`, a Tailwind class naming the sidebar's width), where trafilatura failed
+# on 1. Readability.js retries without its class rules when its result is short, and so does this.
+MAIN_FLOOR = 0.15
+
+
+MainParser = TypeVar("MainParser", bound=_MainText)
+
+
+def _main_choice(parser: _MainText) -> tuple[int | None, str]:
+    """The region `main_text` keeps, and its text: the largest landmark when it holds at least
+    `MAIN_SHARE` of what is left, else the whole of it (region None)."""
+    whole = _tidy(parser.out)
+    if parser.regions:
+        best = max(range(len(parser.regions)), key=lambda mark: len(_tidy(parser.regions[mark])))
+        text = _tidy(parser.regions[best])
+        if len(text) >= MAIN_SHARE * len(whole):
+            return best, text
+    return None, whole
+
+
+def main_parse(html: str, kind: type[MainParser] = _MainText) -> tuple[MainParser, int | None, str]:
+    """Parse for the main content, strictly and then, when that kept too little, leniently."""
+    parser = kind()
+    parser.feed(html)
+    parser.close()
+    best, text = _main_choice(parser)
+    page = len(page_text(html))
+    if len(text) >= MAIN_FLOOR * page:
+        return parser, best, text
+    retry = kind(lenient=True)
+    retry.feed(html)
+    retry.close()
+    return retry, *_main_choice(retry)
+
+
 def main_text(html: str) -> str:
     """The page's main content as text: furniture dropped, then the largest landmark if it holds at
     least `MAIN_SHARE` of what is left, else all of it."""
-    parser = _MainText()
-    parser.feed(html)
-    parser.close()
-    whole = _tidy(parser.out)
-    if parser.regions:
-        best = max((_tidy(region) for region in parser.regions), key=len)
-        if len(best) >= MAIN_SHARE * len(whole):
-            return best
-    return whole
+    return main_parse(html)[2]
 
 
 # --------------------------------------------------------------------------------------------
@@ -3070,8 +3108,8 @@ class _MainImages(_MainText):
     """`_MainText` that also records each `<img>` outside furniture, against the page as a whole
     and against every landmark region it sits in, so the same region choice picks both."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, lenient: bool = False) -> None:
+        super().__init__(lenient=lenient)
         self.all_images: list[tuple[str, str]] = []
         self.region_images: dict[int, list[tuple[str, str]]] = {}
 
@@ -3095,15 +3133,8 @@ class _MainImages(_MainText):
 def content_images(html: str, base: str) -> list[tuple[str, str]]:
     """`(absolute URL, alt text)` of each image in the page's main content, first occurrence only,
     ad and tracking hosts dropped. The region is the one `main_text` keeps."""
-    parser = _MainImages()
-    parser.feed(html)
-    parser.close()
-    chosen = parser.all_images
-    whole = _tidy(parser.out)
-    if parser.regions:
-        best = max(range(len(parser.regions)), key=lambda mark: len(_tidy(parser.regions[mark])))
-        if len(_tidy(parser.regions[best])) >= MAIN_SHARE * len(whole):
-            chosen = parser.region_images.get(best, [])
+    parser, best, _ = main_parse(html, _MainImages)
+    chosen = parser.all_images if best is None else parser.region_images.get(best, [])
     seen: set[str] = set()
     images: list[tuple[str, str]] = []
     for source, alt in chosen:

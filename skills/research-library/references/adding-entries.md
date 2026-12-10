@@ -64,8 +64,13 @@ writes `pages/<host>--<slug>/` and the `site-mirror` provenance in one step: `pa
 `page.txt` (a header of what the page says about itself — title, canonical URL, site, description,
 type, dates, author — then the main content, with menus, consent banners, sidebars, related links
 and comments dropped) and `page-full.txt`, the whole page's text, for a grep that must miss nothing.
-Make one call per page, so every entry's `url` stays true. Added 2026-11-29, after a research
-subagent wrote its own fetcher to save eleven pages.
+When dropping furniture by class name leaves under 15% of the page's text — a wrapper around the
+whole page whose class carries a furniture word, as Steam's and arXiv's do — a second pass drops it
+by tag and role only. Measured 2026-12-10 over the library's 166 saved HTML pages against
+trafilatura: 0 pages near-empty with the second pass (10 without it) against trafilatura's 1, and
+more headings and list items kept (1,986 and 7,497 against 1,484 and 4,721), so the parser stays and
+trafilatura remains the opt-in `--extract`. Make one call per page, so every entry's `url` stays
+true. Added 2026-11-29, after a research subagent wrote its own fetcher to save eleven pages.
 
 **The article's own images are kept in `images/`**, with `images/MANIFEST.tsv` giving each file's
 URL and alt text, and `figures: <n>` in SOURCE.md. "Its own" means inside the same main-content

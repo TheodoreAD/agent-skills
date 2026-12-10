@@ -3663,3 +3663,20 @@ def test_citation_pdf_reads_the_tag_in_either_attribute_order():
 )
 def test_a_page_named_by_its_query_keeps_the_id_so_two_pages_never_share_an_entry(url, expected):
     assert library.page_entry_name(url) == expected
+
+
+def test_a_wrapper_carrying_a_furniture_word_does_not_take_the_article_with_it():
+    """Steam wraps every page in `responsive_page_frame with_header`, arXiv in `flex-wrap-footer`:
+    the class rules dropped the whole page. Measured 2026-12-10, 10 of the library's 166 saved HTML
+    pages came out nearly empty; a short result now gets a second pass without the class rules."""
+    article = "<h2>Character creation</h2>" + "<p>Pick a background that fits the stats you need.</p>" * 40
+    html = (
+        '<html><body><div class="responsive_page_frame with_header">'
+        f'<nav><a href="/">Store</a></nav><div class="guide">{article}</div>'
+        "<footer>Valve</footer></div></body></html>"
+    )
+    text = library.main_text(html)
+    assert "## Character creation" in text
+    assert text.count("Pick a background") == 40
+    assert "Store" not in text
+    assert "Valve" not in text

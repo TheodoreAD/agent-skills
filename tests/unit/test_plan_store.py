@@ -1589,6 +1589,7 @@ def test_resolve_names_a_question_by_its_words_and_lifts_the_gate_when_none_is_l
     capsys.readouterr()
     assert plans.main(["set-status", "two-questions", "planned", *at]) == 0
     text = plan.read_text(encoding="utf-8")
+    assert text.startswith("---\nstatus: ")  # resolve once moved `updated` above it
     assert "[DECISION: 300 seconds (decided " in text
     assert "The question as it stood: which TTL?" in text
     assert "The question as it stood: cache 404s?" in text

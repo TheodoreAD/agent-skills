@@ -6029,7 +6029,9 @@ def cmd_resolve(args: argparse.Namespace, ws: Workspace) -> int:
         raise PlanError(f"{what}; name one by its line number or by words in it:\n{listed}")
     number = chosen[0][0]
     resolved = resolve_question(text, number, args.answer, today())
-    resolved = rewrite_frontmatter(resolved, {"updated": today()}, lead=("status", "updated"))
+    # In place, no `lead`: `lead` puts the keys it is *given* first, so naming `status` there while
+    # passing only `updated` moved `updated` above `status` (caught on this repo's own plan, 2026-12-10).
+    resolved = rewrite_frontmatter(resolved, {"updated": today()})
     plan.path.write_text(resolved, encoding="utf-8", newline="\n")
     left = len(open_questions) - 1
     print(f"resolved: {plan.path}:{number}")

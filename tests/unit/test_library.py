@@ -2919,8 +2919,8 @@ def test_page_takes_a_url_or_a_list_never_both(tmp_path):
 
 
 # --------------------------------------------------------------------------------------------
-# Found by the 2026-12-10 audit of research-library, a retired plan:
-# `plans.py archive --search three-way-review` reads it back.
+# Found by the 2026-12-10 audit of research-library, a retired plan read back by `plans.py archive`:
+# `--show 2026-12-10-research-library-improvements-from-a-three-way-review.md`.
 
 
 def test_entry_name_drops_a_browser_url_s_query_and_fragment_and_reads_any_scheme_case():

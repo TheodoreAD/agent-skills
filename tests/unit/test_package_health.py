@@ -1426,8 +1426,8 @@ def test_the_apt_subcommand_runs_end_to_end_without_running_apt(capsys):
 
 
 # --------------------------------------------------------------------------------------------
-# Found by the 2026-12-10 audit of research-library, a retired plan:
-# `plans.py archive --search three-way-review` reads it back.
+# Found by the 2026-12-10 audit of research-library, a retired plan read back by `plans.py archive`:
+# `--show 2026-12-10-research-library-improvements-from-a-three-way-review.md`.
 
 
 @final

@@ -3616,3 +3616,36 @@ def test_wiki_turns_a_robots_refusal_into_the_dumps_advice(tmp_path):
 
     with pytest.raises(library.LibraryError, match=r"dumps\.wikimedia\.org"):
         library.cmd_wiki(wiki_args(store, "https://en.wikipedia.org/wiki/Main_Page"), FakeGit(), fetch=refuse)
+
+
+def test_a_paper_landing_page_keeps_its_pdf_and_one_text_holds_both(tmp_path, capsys):
+    """An arXiv abstract URL saved the abstract and never the paper. A landing page that names its
+    PDF in `citation_pdf_url` (arXiv, OpenReview, ACM, most journals) now keeps both."""
+    store = make_store(tmp_path)
+    url = "https://arxiv.org/abs/2401.00001"
+    landing = (
+        '<html><head><meta name="citation_title" content="Belts">'
+        '<meta content="https://arxiv.org/pdf/2401.00001" name="citation_pdf_url"></head>'
+        "<body><article><h1>Belts</h1><p>Abstract: salvage in the belt.</p></article></body></html>"
+    )
+    web = FakeWeb({"arxiv.org/pdf/2401.00001": b"%PDF-1.7 paper", "arxiv.org/abs/2401.00001": landing.encode()})
+
+    def runner(argv, cwd=None):
+        return library.Ran(tuple(str(a) for a in argv), 0, "[page 1]\nThe full method\n", "")
+
+    payload = library.cmd_page(page_args(store, url), runner, fetch=web, render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / payload["name"]
+    assert payload["via"] == "direct, with its paper's PDF"
+    assert (entry / "page.pdf").read_bytes() == b"%PDF-1.7 paper"
+    text = (entry / "page.txt").read_text(encoding="utf-8")
+    assert text.index("Abstract: salvage") < text.index("## The paper, from page.pdf") < text.index("The full method")
+    assert "pdf-url: https://arxiv.org/pdf/2401.00001" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+
+
+def test_citation_pdf_reads_the_tag_in_either_attribute_order():
+    first = '<meta name="citation_pdf_url" content="/pdf/1.pdf">'
+    second = "<meta content='https://x.org/2.pdf' name='citation_pdf_url'>"
+    assert library.citation_pdf(first, "https://x.org/abs/1") == "https://x.org/pdf/1.pdf"
+    assert library.citation_pdf(second, "https://x.org/") == "https://x.org/2.pdf"
+    assert library.citation_pdf('<meta name="citation_title" content="t">', "https://x.org/") == ""

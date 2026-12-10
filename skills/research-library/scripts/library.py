@@ -3938,9 +3938,12 @@ def write_page(target: Path, copy: PageCopy, runner: Runner | None = None) -> li
     else:
         written = []
     if copy.html:
+        paper = files.get(PAGE_TEXT, "")
         files[PAGE_HTML] = copy.html
         files[PAGE_TEXT] = page_main_text(copy.html)
         files[PAGE_FULL_TEXT] = page_text(copy.html)
+        if paper:  # a paper's landing page and its PDF: one grep finds the abstract and the body
+            files[PAGE_TEXT] += f"\n\n## The paper, from {PAGE_PDF}\n\n{paper}"
     if copy.wikitext:
         files[PAGE_WIKI] = copy.wikitext
         files.setdefault(PAGE_TEXT, copy.wikitext)
@@ -4053,7 +4056,31 @@ def served_copy(fetch: PageFetcher, got: Fetched, url: str, attempts: list[str])
     alternate = markdown_alternate(got.text, got.url or url)
     if alternate and (md := _try_get(fetch, alternate, "Markdown alternate", attempts)):
         return PageCopy("direct, with its Markdown alternate", html=got.text, markdown=md.text, extra=validators)
+    paper = citation_pdf(got.text, got.url or url)
+    if paper and (pdf := _try_get(fetch, paper, "the paper's PDF", attempts)):
+        if pdf.body.startswith(b"%PDF") and len(pdf.body) <= PAPER_MAX_BYTES:
+            return PageCopy(
+                "direct, with its paper's PDF", html=got.text, pdf=pdf.body, extra=(*validators, ("pdf-url", paper))
+            )
+        attempts.append(f"the paper's PDF: not a PDF of at most {PAPER_MAX_BYTES // MB} MB ({paper})")
     return PageCopy("direct", html=got.text, extra=validators)
+
+
+# A paper's landing page names its PDF for Google Scholar: arXiv, OpenReview, ACM, bioRxiv and most
+# journals carry `<meta name="citation_pdf_url">` (Highwire Press tags). Asked for 2026-12-10: an
+# arXiv abstract URL saved the abstract and never the paper.
+_META = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
+PAPER_MAX_BYTES = 50 * MB
+
+
+def citation_pdf(html: str, base: str) -> str:
+    """The PDF a paper's landing page names in `citation_pdf_url`, or ""."""
+    for tag in _META.findall(html[:300000]):
+        if re.search(r"""name\s*=\s*["']?citation_pdf_url\b""", tag, re.IGNORECASE):
+            content = re.search(r"""content\s*=\s*["']([^"']+)""", tag, re.IGNORECASE)
+            if content:
+                return urllib.parse.urljoin(base, html_unescape(content.group(1)))
+    return ""
 
 
 @dataclass(frozen=True)

@@ -129,6 +129,14 @@ fail the second rather than overwrite the first. Failures go to
 `$RESEARCH_HOME/.batch/<list>-failures.txt`, itself a list: `page --from-list <that file> --resume`
 retries them and skips what was saved.
 
+**A paper's landing page keeps the paper.** When the page names its PDF in
+`<meta name="citation_pdf_url">` — arXiv, OpenReview, ACM, bioRxiv and most journals do, for Google
+Scholar — `page` fetches that PDF too (up to 50 MB) into `page.pdf`, records `pdf-url:`, and
+`page.txt` holds the landing page's text and then, under `## The paper, from page.pdf`, the paper's,
+so one grep finds the abstract and the method alike. A page the site refuses comes back from the
+browser or the Wayback Machine without the PDF; `page <the PDF's own URL>` saves it then. Checked
+live 2026-12-10: `arxiv.org/abs/1706.03762` kept its 2.1 MB PDF and 39 KB of text.
+
 **A whole MediaWiki site is `wiki <any page of it>`**, into one `docs/<host>--wiki` entry: each
 article's wikitext as `pages/<title>.wiki`, `TITLES.tsv` mapping file to title, page id, revision
 and timestamp, and `api:` and `articles:` in SOURCE.md. `--dry-run` finds the API and counts the

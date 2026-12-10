@@ -22,6 +22,7 @@ import urllib.request
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
+from typing import final
 
 import pytest
 
@@ -3124,3 +3125,122 @@ def test_check_reports_crlf_once_for_the_store(tmp_path, capsys):
     payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), FakeGit())
     assert payload["crlf"] == 5
     assert "library.py fix" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------------------------
+# a package name as the source
+
+
+@final
+class _Registry:
+    """Registry metadata in the shapes package_health reads, keyed by ecosystem and name."""
+
+    def __init__(self, docs: dict[tuple[str, str], dict[str, object]]):
+        self.docs = docs
+
+    def pypi(self, name: str) -> dict[str, object]:
+        return self.docs[("pypi", name)]
+
+    def npm(self, name: str) -> dict[str, object]:
+        return self.docs[("npm", name)]
+
+    def crates(self, name: str) -> dict[str, object]:
+        return self.docs[("crates", name)]
+
+
+REGISTRY = _Registry(
+    {
+        ("pypi", "httpx"): {"info": {"project_urls": {"Source": "https://github.com/encode/httpx"}}},
+        ("npm", "zod"): {"repository": {"type": "git", "url": "git+https://github.com/colinhacks/zod.git"}},
+        ("pypi", "nosource"): {"info": {"project_urls": {}, "home_page": "https://example.org"}},
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("spec", "parts"),
+    [
+        ("pypi:httpx", ("pypi", "httpx", None)),
+        ("npm:zod@3.22.0", ("npm", "zod", "3.22.0")),
+        ("npm:@biomejs/biome@1.9.0", ("npm", "@biomejs/biome", "1.9.0")),
+        ("npm:@biomejs/biome", ("npm", "@biomejs/biome", None)),
+        ("crates:serde@1.0.200", ("crates", "serde", "1.0.200")),
+    ],
+)
+def test_a_package_spec_reads_its_ecosystem_name_and_version(spec, parts):
+    match = library.PACKAGE_SPEC.match(spec)
+    assert match is not None
+    assert (match["eco"], match["name"], match["version"]) == parts
+
+
+def _cloning(git: "FakeGit", clones: list[list[str]]):
+    def runner(argv, cwd=None):
+        if argv[:2] == ["git", "clone"]:
+            clones.append(list(argv))
+            (Path(argv[-1]) / ".git").mkdir(parents=True)
+            return library.Ran(tuple(argv), 0, "", "")
+        return git(argv, cwd)
+
+    return runner
+
+
+def test_add_a_package_clones_the_repository_its_registry_names(tmp_path):
+    store = make_store(tmp_path)
+    clones: list[list[str]] = []
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/encode/httpx\n", "")})
+    args = library.build_parser().parse_args(["add", "pypi:httpx", "--yes", "--root", str(store)])
+    payload = library.cmd_add(args, _cloning(git, clones), transport=REGISTRY)
+    assert clones[0][-2] == "https://github.com/encode/httpx"
+    assert payload["name"] == "github.com--encode--httpx"
+    written = (store / "repos" / "github.com--encode--httpx" / "SOURCE.md").read_text(encoding="utf-8")
+    assert "package: pypi:httpx" in written
+    assert "version:" not in written
+
+
+def test_add_a_package_version_clones_its_tag_as_a_pinned_entry_of_its_own(tmp_path):
+    store = make_store(tmp_path)
+    clones: list[list[str]] = []
+    git = FakeGit(
+        {
+            "ls-remote --tags": (0, "abc\trefs/tags/v3.21.4\ndef\trefs/tags/v3.22.0\n", ""),
+            "remote get-url origin": (0, "https://github.com/colinhacks/zod\n", ""),
+        }
+    )
+    args = library.build_parser().parse_args(["add", "npm:zod@3.22.0", "--yes", "--root", str(store)])
+    payload = library.cmd_add(args, _cloning(git, clones), transport=REGISTRY)
+    assert clones[0][clones[0].index("--branch") + 1] == "v3.22.0"
+    assert payload["name"] == "github.com--colinhacks--zod@3.22.0"
+    entry = store / "repos" / "github.com--colinhacks--zod@3.22.0"
+    assert "version: 3.22.0" in (entry / "SOURCE.md").read_text(encoding="utf-8")
+    assert library.recorded_version(entry) == "3.22.0"
+
+
+def test_a_version_no_tag_names_is_refused_with_the_nearest_tags(tmp_path):
+    store = make_store(tmp_path)
+    git = FakeGit({"ls-remote --tags": (0, "abc\trefs/tags/zod-3.22.0-beta\n", "")})
+    args = library.build_parser().parse_args(["add", "npm:zod@3.22.0", "--yes", "--root", str(store)])
+    with pytest.raises(library.LibraryError, match=r"zod-3\.22\.0-beta"):
+        library.cmd_add(args, git, transport=REGISTRY)
+
+
+def test_a_package_whose_registry_names_no_repository_asks_for_the_url(tmp_path):
+    store = make_store(tmp_path)
+    args = library.build_parser().parse_args(["add", "pypi:nosource", "--root", str(store)])
+    with pytest.raises(library.LibraryError, match="pass the repository's URL"):
+        library.cmd_add(args, FakeGit(), transport=REGISTRY)
+
+
+def test_a_pinned_entry_is_left_alone_by_update_and_not_reported_by_check(tmp_path, capsys):
+    store = make_store(tmp_path)
+    entry = make_clone(
+        store,
+        "github.com--colinhacks--zod@3.22.0",
+        provenance="url: u\nkind: repo-clone\nref: v3.22.0\nfetched: f\npackage: npm:zod\nversion: 3.22.0\n",
+    )
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/colinhacks/zod\n", "")})
+    steps, why = library.refresh_plan(git, entry)
+    assert steps is None
+    assert "pinned to version 3.22.0" in why
+    payload = library.cmd_check(library.build_parser().parse_args(["check", "--root", str(store)]), git)
+    capsys.readouterr()
+    assert payload["records"][0]["findings"] == []

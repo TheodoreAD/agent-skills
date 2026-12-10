@@ -349,6 +349,104 @@ def url_parts(url: str) -> tuple[str, list[str]]:
     return host, segments
 
 
+# --------------------------------------------------------------------------------------------
+# a package name as the source: `add pypi:httpx`, `add npm:zod@3.22.0`
+#
+# opensrc (vercel-labs) resolves a package through its registry and clones its source at the
+# version's tag; research-library already resolves a package's repository for `package_health.py`,
+# so `add` reuses that resolution rather than a second copy of it. Without a version the entry is an
+# ordinary clone that tracks the default branch. With one it is a separate entry per version,
+# `<name>@<version>`, cloned at that version's tag and **pinned on purpose**: `update` skips it and
+# `check` does not report its detached HEAD, because `version:` in its provenance says it was meant.
+# Decided by the user 2026-12-10 ("pinned versions too"), knowing the pinned-tag refresh trap in
+# references/rationale.md is exactly what such an entry is — which is why the record says so.
+
+PACKAGE_SPEC = re.compile(r"^(?P<eco>pypi|npm|crates):(?P<name>(?:@[^/@\s]+/)?[^@\s]+?)(?:@(?P<version>[^@\s]+))?$")
+VERSION_FIELD = "version"
+PACKAGE_FIELD = "package"
+
+
+@dataclass(frozen=True)
+class AddSource:
+    """What a package spec adds to an ordinary `add`; all empty for a URL."""
+
+    suffix: str = ""
+    clone_args: tuple[str, ...] = ()
+    fields: str = ""
+
+
+@functools.cache
+def health_module() -> Any:
+    """`package_health.py`, the sibling that owns every registry call, loaded by path."""
+    path = Path(__file__).with_name("package_health.py")
+    spec = importlib.util.spec_from_file_location("research_library_health", path)
+    if spec is None or spec.loader is None:  # pragma: no cover — the file ships beside this one
+        raise LibraryError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def package_repository(eco: str, name: str, transport: Any = None) -> str:
+    """The GitHub repository a registry names for a package, as a clonable URL."""
+    health = health_module()
+    transport = transport or health.LiveTransport()
+    try:
+        meta = getattr(transport, eco)(name)
+    except health.HealthError as error:
+        raise LibraryError(f"{eco}:{name}: {error}") from error
+    readers = {
+        "pypi": lambda: health.pypi_repo(meta.get("info") or {}),
+        "npm": lambda: health.npm_repo(meta),
+        "crates": lambda: health.crates_repo(meta.get("crate") or {}),
+    }
+    choice = readers[eco]()
+    if not choice.repo:
+        raise LibraryError(f"{eco}:{name}: {choice.origin} — pass the repository's URL to `add` instead")
+    return f"https://github.com/{choice.repo}"
+
+
+def version_tag(runner: Runner, url: str, name: str, version: str) -> str:
+    """The tag a project cut for `version`, by the spellings projects actually use."""
+    ran = runner(["git", "ls-remote", "--tags", "--refs", url])
+    if not ran.ok:
+        raise LibraryError(f"could not list the tags of {url}: {ran.err.strip() or ran.code}")
+    tags = {line.split("refs/tags/", 1)[1].strip() for line in ran.out.splitlines() if "refs/tags/" in line}
+    short = name.rsplit("/", 1)[-1]
+    spellings = (f"v{version}", version, f"{name}@{version}", f"{short}@{version}", f"{short}-v{version}")
+    spellings += (f"{short}-{version}", f"{short}/v{version}", f"release-{version}")
+    if found := next((tag for tag in spellings if tag in tags), None):
+        return found
+    near = sorted(tag for tag in tags if version in tag)[:5]
+    raise LibraryError(
+        f"no tag of {url} names {version} (tried {', '.join(spellings[:3])}, …); "
+        f"tags containing it: {', '.join(near) or 'none'}"
+    )
+
+
+def add_source(args: argparse.Namespace, runner: Runner, transport: Any = None) -> AddSource:
+    """Turn a package spec in `args.url` into its repository URL, and say what pinning adds."""
+    spec = PACKAGE_SPEC.match(args.url.strip())
+    if not spec:
+        return AddSource()
+    eco, name, version = spec["eco"], spec["name"], spec["version"]
+    args.url = package_repository(eco, name, transport)
+    fields = f"{PACKAGE_FIELD}: {eco}:{name}\n"
+    if not version:
+        return AddSource(fields=fields)
+    tag = f"<the tag naming {version}>" if args.dry_run else version_tag(runner, args.url, name, version)
+    return AddSource(f"@{version}", ("--branch", tag), fields + f"{VERSION_FIELD}: {version}\n")
+
+
+def recorded_version(entry: Path) -> str:
+    """The version a package entry is pinned to, or "" for an entry that tracks its branch."""
+    path = provenance_path(entry)
+    if not path.is_file():
+        return ""
+    return parse_provenance(path.read_text(encoding="utf-8", errors="replace")).get(VERSION_FIELD, "").strip()
+
+
 def repository_url(url: str) -> str:
     """The clonable URL of the repository a web URL views, or the URL unchanged.
 
@@ -603,9 +701,10 @@ def reported_size_mb(runner: Runner, url: str) -> int | None:
     return round(int(ran.out.strip()) / 1024) if ran.ok and ran.out.strip().isdigit() else None
 
 
-def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> dict[str, Any]:
     root = store_root(args.root)
-    name = entry_name(args.url)
+    source = add_source(args, runner, transport)  # `pypi:httpx` becomes its repository's URL
+    name = entry_name(args.url) + source.suffix
     target = root / "repos" / name
     depth = [] if args.full else ["--depth", str(args.depth)]
     text_only = wants_text_only(args)
@@ -626,7 +725,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     # is checked out, so the sparse step and every later `update` inherit it; git elsewhere ignores
     # the key.
     args.url = repository_url(args.url)  # a browser's copy of a folder or file clones the repo it views
-    clone = ["git", "clone", "-c", "core.longpaths=true", *depth, *lever, args.url, str(target)]
+    clone = ["git", "clone", "-c", "core.longpaths=true", *depth, *lever, *source.clone_args, args.url, str(target)]
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone}
 
     if target.exists():
@@ -660,7 +759,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
 
     dumb = _clone(runner, target, clone, depth, payload)
 
-    moved = rename_to_canonical(runner, root, target, name)
+    moved = rename_to_canonical(runner, root, target, name, suffix=source.suffix)
     if moved != target:
         target = moved
         payload |= {"renamed_from": name, "name": target.name, "path": str(target)}
@@ -686,6 +785,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         licence=args.license or "",
         images=images,
     )
+    body += source.fields
     (target / PROVENANCE).write_text(body, encoding="utf-8", newline="\n")
     on_disk = tree_size(target)
     payload |= {"provenance": body, "ref": ref, "origin": origin, "text_only": text_only, "on_disk_mb": mb(on_disk)}
@@ -719,7 +819,7 @@ def _already_here(
     ghq's `get -u`: one call brings a list of URLs current, whether each is new or not.
     """
     origin = clone_origin(runner, target) if (target / ".git").exists() else None
-    if not origin or entry_name(origin) != name:
+    if not origin or entry_name(origin) != name.partition("@")[0]:  # a pinned entry is `<name>@<version>`
         raise LibraryError(f"{target} already exists — refresh it instead of re-adding it")
     payload |= {"exists": True, "ref": head_ref(runner, target)}
     if args.update:
@@ -804,14 +904,15 @@ def _dry_run(
     return payload
 
 
-def rename_to_canonical(runner: Runner, root: Path, target: Path, name: str) -> Path:
+def rename_to_canonical(runner: Runner, root: Path, target: Path, name: str, suffix: str = "") -> Path:
     """Where this entry belongs once its own remote has been asked, which may not be where it landed.
 
     The name is re-derived from the clone's `origin` rather than from the URL that was passed: a
     redirect (a repo renamed or transferred) resolves silently, and the entry would otherwise carry
-    a name nothing else on the machine agrees with.
+    a name nothing else on the machine agrees with. A pinned package entry keeps its `@<version>`.
     """
-    real = canonical_name(runner, target) or name
+    canonical = canonical_name(runner, target)
+    real = canonical + suffix if canonical else name
     if real == name:
         return target
     destination = root / "repos" / real
@@ -892,6 +993,9 @@ def head_ref(runner: Runner, path: Path) -> str:
     """`<branch>@<sha>` for a clone — the `ref` field's documented content for a repo entry."""
     branch = runner(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"]).out.strip()
     sha = runner(["git", "-C", str(path), "rev-parse", "--short", "HEAD"]).out.strip()
+    if branch == "HEAD":  # detached at a tag (a pinned package entry): name the tag, not "HEAD"
+        tag = runner(["git", "-C", str(path), "describe", "--tags", "--exact-match", "HEAD"])
+        branch = tag.out.strip() if tag.ok and tag.out.strip() else branch
     return f"{branch}@{sha}" if branch and sha else (branch or sha or "unknown")
 
 
@@ -1136,6 +1240,11 @@ def refresh_plan(runner: Runner, entry: Path) -> tuple[list[list[str]] | None, s
     was deep, it was deepened on purpose to read a dependency's constraint history, and the loop that
     refreshes every entry with `fetch --depth 1` would have destroyed that silently.
     """
+    if pinned := recorded_version(entry):
+        return (
+            None,
+            f"pinned to version {pinned} on purpose — a newer version is a new entry (`add <package>@<version>`)",
+        )
     depth = recorded_depth(entry)
     commits = commit_count(runner, entry)
     if depth and depth != "1":
@@ -1349,12 +1458,14 @@ def check_entry(runner: Runner, root: Path, entry: Path, remote: bool = False) -
 
     # One read of origin: `canonical_name` would read it a second time.
     record["origin"] = origin = clone_origin(runner, entry)
-    real = entry_name(origin) if origin else None
+    pinned = recorded_version(entry)
+    real = entry_name(origin) + (f"@{pinned}" if pinned else "") if origin else None
     if real and real != entry.name:
         findings.append(f"name does not match its own origin: is {entry.name}, should be {real}")
 
     findings.extend(_sparse_findings(runner, entry))
-    findings.extend(_refresh_findings(runner, entry, remote=remote))
+    if not pinned:  # a package entry at a version's tag is detached on purpose, and says so
+        findings.extend(_refresh_findings(runner, entry, remote=remote))
     return record
 
 
@@ -1489,7 +1600,7 @@ def cmd_check(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         for finding in record["findings"]:
             print(f"    - {finding}")
     if not flagged:
-        print("  every entry carries its provenance, matches its own remote, and tracks a moving branch")
+        print("  every entry carries its provenance, matches its own remote, and tracks a branch or a pinned version")
     return payload
 
 
@@ -4678,7 +4789,9 @@ def build_parser() -> argparse.ArgumentParser:
     name.add_argument("--from-clone", help="read the name from an existing clone's own origin remote")
 
     add = subparsers.add_parser("add", parents=[common], help="clone a repo into the library and record it")
-    add.add_argument("url")
+    add.add_argument(
+        "url", help="a repository URL, or a package: pypi:<name>, npm:<name>, crates:<name>, each optionally @<version>"
+    )
     add.add_argument("--kind", default="repo-clone", choices=KINDS)
     add.add_argument("--ref", help="what to record as ref (default: the cloned branch and short sha)")
     add.add_argument("--note", help="only when non-obvious, per the store's README")
@@ -5006,6 +5119,8 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "add https://github.com/owner/repo",
         "add https://github.com/owner/repo --dry-run",
         "add https://github.com/owner/repo --update",
+        "add pypi:httpx",
+        "add npm:zod@3.22.0",
     ),
     "page": ("page https://example.org/post", "page https://example.org/post --extract defuddle"),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),

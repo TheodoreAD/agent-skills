@@ -35,6 +35,16 @@ ref and exits 0, and `add --update` refreshes it the way `update` would, so a li
 brought current in one loop whether each is new or not. A browser's copy of a folder or file
 (`…/tree/main/src`, GitLab's `…/-/blob/…`) is read as the repository it views.
 
+**`add` also takes a package name**, `pypi:<name>`, `npm:<name>` or `crates:<name>`, and clones the
+repository the registry names for it, the same lookup `package_health.py` makes. Without a version
+that is an ordinary entry tracking the default branch, with `package:` recorded. With one —
+`add npm:zod@3.22.0` — it is **a separate entry per version**, `github.com--colinhacks--zod@3.22.0`,
+cloned at the tag naming that version and recording `version:`. Such an entry is pinned on purpose:
+`update` skips it, `check` does not report its detached HEAD, and a newer version is another `add`.
+A version no tag names is refused with the tags that contain it, and a package whose registry names
+no repository is refused with the advice to pass the URL. Read the code at the version you depend on
+rather than at `main` when the question is how _your_ version behaves.
+
 `S=~/.agents/skills/research-library`. `add` re-derives the name from the clone's own remote after
 cloning and renames the entry when they disagree; it records `ref` as the branch and short sha it
 actually got, and it clones **text-only** unless told otherwise — see below for what that leaves out

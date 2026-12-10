@@ -7,7 +7,9 @@ Every command, by what it touches. SKILL.md carries the summary.
   first 8 KB.
 - **Runs**: `git clone`/`fetch`/`reset`/`sparse-checkout`/`tag -d`/`reflog expire`/`gc` inside
   library clones only, and `gh api` for package health (repo stats, commits, issues, the releases
-  list and the latest release) and for a repo's reported size before `add` clones it.
+  list and the latest release) and for a repo's reported size before `add` clones it. `add` of a
+  package name (`pypi:`/`npm:`/`crates:`) asks that registry's public JSON API which repository the
+  package names, and `git ls-remote --tags` on that repository when a version is given.
   `package_health.py` also runs `node --version` when node is on `PATH`, to compare a floor, and for
   its `apt` source `apt-cache policy` and `apt-cache show`, which only read this machine's apt
   cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's

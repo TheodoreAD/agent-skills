@@ -30,8 +30,8 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 - **Writes**: only inside `$RESEARCH_HOME` — new entries with their `SOURCE.md`, refreshed clones
   and pages, `INDEX.md` and `catalog.jsonl`. `name`, `check`, `size`, `map` and `guide` write
   nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project repo.
-- **Network**: only the URLs you give and the registries and GitHub for package health, each host's
-  `robots.txt` first; nothing is uploaded.
+- **Network**: only the URLs you give, and the registries and GitHub for package health and for
+  `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 
 Every command, file by file: [`references/disclosure.md`](references/disclosure.md)
 (`guide disclosure`).
@@ -80,6 +80,7 @@ python3 ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | ----------------------------------------- | -------------------------------------------------------- |
 | do we have it? what is in this entry?     | `index --grep <word>`, `map <entry>`                     |
 | clone a repo (text-only by default)       | `add <url>`, `add <url> --dry-run`                       |
+| a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page, a video's captions         | `page <url>`, `transcript <url>`                         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |

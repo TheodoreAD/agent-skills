@@ -1,6 +1,6 @@
 ---
 name: python-testing-conventions-taudelta
-description: "Use when writing or restructuring Python tests — deciding how much duplication a test should carry before it stops being readable, what a fixture should cover and at what scope, when to parametrize instead of writing another test, whether a dependency should be doubled or run for real, and what belongs in a fast default suite versus a slower marked tier. Also for pytest specifics: fixtures, conftest placement, parametrize ids, markers, and keeping a suite from writing into the real home directory. Gives the default answer per question rather than an evaluation, so choices stay consistent across projects instead of drifting session to session, and each entry says whether it overrides a model's own instinct or just confirms it."
+description: "Use when writing or restructuring Python tests — deciding how much duplication a test should carry before it stops being readable, what a fixture should cover and at what scope, when to parametrize instead of writing another test, whether a dependency should be doubled or run for real, and what belongs in a fast default suite versus a slower marked tier. Also for pytest specifics: fixtures, conftest placement, parametrize ids, markers, and keeping a suite from writing into the real home directory. Also for which tests to run for a change, a suite grown slow, and several agents sharing one machine's CPU. Gives the default answer per question rather than an evaluation, so choices stay consistent across projects instead of drifting session to session, and each entry says whether it overrides a model's own instinct or just confirms it."
 ---
 
 # Python testing defaults
@@ -98,6 +98,14 @@ thing.
   would otherwise open a file or a socket; patching is the shape most training data shows, and
   "tests shouldn't touch the disk" reads as the disciplined choice. It is the wrong instinct
   wherever the suite could simply own the real thing.
+
+## Which tests to run, and how many at once
+
+Run the tests the change reaches, not the whole suite, and the whole suite once before a push. Keep
+the slow files on a heavy list, and let parallel agents share the machine through a ledger rather
+than a fixed worker count. A plain `pytest` of a whole serial suite to check a two-file change is
+the default mistake. The measurements, the ledger and what selection cannot see are in
+[`references/selecting-and-limiting-test-runs.md`](references/selecting-and-limiting-test-runs.md).
 
 ## Full rationale
 

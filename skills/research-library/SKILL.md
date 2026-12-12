@@ -34,18 +34,19 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 
 ## What this skill reads, runs and writes
 
-- **Reads**: `$RESEARCH_HOME` and its entries, a repo's `AGENTS.md` for pointers, and a file you
-  name to `cite-check`.
+- **Reads**: `$RESEARCH_HOME`, the other roots in `roots.toml` and their entries, a repo's
+  `AGENTS.md` for pointers, and a file you name to `cite-check`.
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
   only when a page or video needs them; `apt-cache` for the apt source.
-- **Writes**: only inside `$RESEARCH_HOME` — the directory itself and its buckets through `init`,
-  new entries with their `SOURCE.md`, refreshed clones and pages, `INDEX.md` and `catalog.jsonl`;
-  `export` writes the directory you name with `--to` (never inside the library), and `dossier.py`
-  writes its dossier files under the folder you name, beside the registry by default. `name`,
-  `check`, `size`, `map`, `wiki-info` and `guide` write nothing, and `--dry-run` prints what would
-  run. Never a symlink or a copy into a project repo, except an `export` the user asked for into a
-  folder that repo gitignores (it refuses any other).
+- **Writes**: only inside the configured roots (`$RESEARCH_HOME` and any added by `roots add`) — the
+  directory itself and its buckets through `init`, new entries with their `SOURCE.md`, refreshed
+  clones and pages, `INDEX.md` and `catalog.jsonl`; `export` writes the directory you name with
+  `--to` (never inside the library), and `dossier.py` writes its dossier files under the folder you
+  name, beside the registry by default. `name`, `check`, `size`, `map`, `wiki-info` and `guide`
+  write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project
+  repo, except an `export` the user asked for into a folder that repo gitignores (it refuses any
+  other).
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
   `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 
@@ -105,6 +106,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
 | move holdings to a folder or a machine    | `export --to <dir> --glob …`, `import <dir>`             |
+| several drives: roots, bulk, move, prune  | `roots`, `archive add <url>`, `move`, `prune --dry-run`  |
 | gather what is known about a subject      | `dossier.py gather --registry <file> --slug <s>`         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |
@@ -155,6 +157,7 @@ Print the procedure for the moment you are in — `library.py guide <moment>` �
 | `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones | [`references/adding-entries.md`](references/adding-entries.md)             |
 | `guide assets`     | keeping art and other files for their bytes, licences, manifests   | [`references/assets.md`](references/assets.md)                             |
 | `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences     | [`references/wikis.md`](references/wikis.md)                               |
+| `guide roots`      | several roots on several drives; bulk root; archive, move, prune   | [`references/roots.md`](references/roots.md)                               |
 | `guide move`       | exporting holdings to a folder, project or machine; importing      | [`references/moving.md`](references/moving.md)                             |
 | `guide dossier`    | gathering what is known about a subject; the registry and dossier  | [`references/dossiers.md`](references/dossiers.md)                         |
 | `guide maintain`   | what the library costs; updating, deepening, getting disk back     | [`references/maintaining.md`](references/maintaining.md)                   |

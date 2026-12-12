@@ -49,6 +49,11 @@ Cursor, Copilot, Gemini CLI and others.
 - Holdings that move. `export` copies chosen entries to another folder, project or disk with their
   licences and manifests, `--link` hard-links instead of copying, and `import` merges a tree back
   into a library without overwriting anything it disagrees with.
+- Several drives. A library can be several roots read as one: a primary on the fast drive for repos
+  and small things, a bulk root on a bigger one for mirrored wikis and archives, an archive root for
+  cold storage. `archive` grabs something large into the bulk root, `prune` drops what is not needed
+  and records what it dropped, `move` sends an entry between roots with its provenance, and a root
+  that is unplugged is reported plainly instead of failing every command.
 - One dossier per subject. `dossier.py` gathers a game's or product's store page and screenshots,
   its most helpful reviews mined by keyword, its Wikipedia and fan-wiki pages, and the professional
   reviews a project lists, with each quote checked against the saved page, into a file of YAML front

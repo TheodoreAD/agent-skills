@@ -61,6 +61,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 
 import argparse
 import concurrent.futures
+import ctypes
 import email.utils
 import fnmatch
 import functools
@@ -72,6 +73,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -80,6 +82,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -6671,13 +6674,599 @@ def cmd_import(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # n
 
 
 # --------------------------------------------------------------------------------------------
+# roots: several libraries read as one, and written by rule
+
+ROOTS_ENV = "RESEARCH_ROOTS_CONFIG"
+ROOT_KINDS = ("primary", "bulk", "archive")
+ROOT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+PRUNED_TSV = "PRUNED.tsv"
+PRUNED_HEADER = "path\tbytes\tsha256\treason\tdate"
+# Files an entry keeps whatever a prune rule says: its provenance and per-file records are what
+# stops the same bytes being fetched blindly again.
+PRUNE_PROTECTED = (
+    *(PROVENANCE, "MANIFEST.tsv", "FILES.tsv", "TITLES.tsv", "WIKI.json", PRUNED_TSV),
+    *(".wiki-continue.json", ".wiki-files-continue.json"),  # a run stopped here still resumes
+)
+# Commands that look across every root, and the ones that name one entry and so find its root.
+ROOTS_FANOUT = frozenset({"index", "size", "check", "update"})
+ROOTS_BY_ENTRY = frozenset({"update", "deepen", "reshallow", "provenance", "mode", "map", "manifest"})
+ROOTS_UNROUTED = frozenset({"roots", "guide", "wiki-info", "name", "init", "move", "prune", "archive"})
+CLOUD_MARKERS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "mobile documents", "pcloud")
+
+
+@dataclass(frozen=True)
+class Root:
+    name: str
+    path: Path
+    kind: str
+
+    @property
+    def online(self) -> bool:
+        return self.path.is_dir()
+
+
+def roots_config_path() -> Path:
+    """Where the list of roots lives: `$RESEARCH_ROOTS_CONFIG`, else the user's config directory."""
+    explicit = os.environ.get(ROOTS_ENV)
+    if explicit:
+        return Path(explicit).expanduser()
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "research-library" / "roots.toml"
+
+
+def _config_roots(config: Path) -> list[Root]:
+    if not config.is_file():
+        return []
+    try:
+        data = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise LibraryError(f"{config} is not readable TOML: {error}") from error
+    roots: list[Root] = []
+    for item in data.get("root", []):
+        name, kind, path = str(item.get("name", "")), str(item.get("kind", "bulk")), str(item.get("path", ""))
+        if not ROOT_NAME.fullmatch(name):
+            raise LibraryError(f"{config}: root name {name!r} must be lower-case letters, digits, - or _")
+        if kind not in ROOT_KINDS:
+            raise LibraryError(f"{config}: root {name} has kind {kind!r}; one of {', '.join(ROOT_KINDS)}")
+        if not path:
+            raise LibraryError(f"{config}: root {name} has no path")
+        roots.append(Root(name, Path(path).expanduser(), kind))
+    if len({r.name for r in roots}) != len(roots):
+        raise LibraryError(f"{config}: two roots share a name")
+    if sum(r.kind == "primary" for r in roots) > 1:
+        raise LibraryError(f"{config}: more than one root has kind primary")
+    return roots
+
+
+def configured_roots() -> list[Root]:
+    """The ordered roots. With no config this is the one root the library always had. `$RESEARCH_HOME`
+    stays the primary: it replaces the primary's path when a config names one."""
+    roots = _config_roots(roots_config_path())
+    home = os.environ.get("RESEARCH_HOME")
+    primary = next((r for r in roots if r.kind == "primary"), None)
+    if primary is None:
+        if roots and not home:
+            raise LibraryError(f"{roots_config_path()} names no primary root; `roots kind NAME primary` sets one")
+        primary = Root("primary", library_path(None), "primary")
+        roots = [primary, *roots]
+    elif home:
+        roots = [replace(r, path=Path(home).expanduser()) if r is primary else r for r in roots]
+    return roots
+
+
+def _write_roots(roots: list[Root], config: Path) -> None:
+    lines = ["# research-library roots, in reading order; the first root that holds an entry wins.\n"]
+    lines.extend(
+        f"\n[[root]]\nname = {json.dumps(r.name)}\nkind = {json.dumps(r.kind)}\npath = {json.dumps(str(r.path))}\n"
+        for r in roots
+    )
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("".join(lines), encoding="utf-8", newline="\n")
+
+
+def cloud_warning(path: Path) -> str:
+    """A note when the path sits inside a cloud-synced folder, where a library's many small files
+    and a clone's `.git` are synced, locked and sometimes rewritten, or "" """
+    lowered = [part.lower() for part in path.parts]
+    hit = next((m for m in CLOUD_MARKERS if any(m in part for part in lowered)), "")
+    if not hit:
+        return ""
+    return f"{path} looks cloud-synced ({hit}): a sync client can lock, duplicate or evict a library's files"
+
+
+def _cache_path(root: Root) -> Path:
+    return roots_config_path().with_name("catalog-cache") / f"{root.name}.jsonl"
+
+
+def save_cache(root: Root, rows: list[dict[str, str]]) -> None:
+    """The root's last catalog, kept beside the config, so its entries can be named while it is away."""
+    path = _cache_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n")
+
+
+def read_cache(root: Root) -> list[dict[str, str]]:
+    path = _cache_path(root)
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def detect_drives() -> list[dict[str, Any]]:
+    """The machine's drives and their free space, read only. Nothing is created or chosen."""
+    if os.name == "nt":
+        kinds = {2: "removable", 3: "fixed", 4: "network", 5: "optical", 6: "ram"}
+        found = []
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            path = Path(f"{letter}:\\")
+            if path.exists():
+                kind = kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(path)), "other")  # type: ignore[attr-defined]
+                found.append((path, kind))
+    else:
+        found = [(Path("/"), "fixed")]
+        for base in ("/mnt", "/media", "/Volumes"):
+            found += [(p, "mounted") for p in sorted(Path(base).glob("*")) if p.is_dir()]
+    rows = []
+    for path, kind in found:
+        try:
+            usage = shutil.disk_usage(path)
+        except OSError:
+            continue
+        rows.append(
+            {"drive": str(path), "kind": kind, "free_gb": round(usage.free / 1024**3, 1),
+             "total_gb": round(usage.total / 1024**3, 1)}
+        )  # fmt: skip
+    return rows
+
+
+def _root_row(root: Root, want_size: bool) -> dict[str, Any]:
+    row: dict[str, Any] = {"name": root.name, "kind": root.kind, "path": str(root.path), "online": root.online}
+    if root.online:
+        rows = catalog(root.path)
+        save_cache(root, rows)
+        row["entries"] = len(rows)
+        if want_size:
+            row["size_mb"] = mb(tree_size(root.path))
+        try:
+            usage = shutil.disk_usage(root.path)
+            row["free_gb"], row["volume_gb"] = round(usage.free / 1024**3, 1), round(usage.total / 1024**3, 1)
+        except OSError:
+            pass
+    else:
+        row["entries"] = len(read_cache(root))
+        row["note"] = "offline: its entries are known only from the last index"
+    warning = cloud_warning(root.path)
+    if warning:
+        row["warning"] = warning
+    return row
+
+
+def cmd_roots(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # noqa: C901 — one verb per branch
+    """List, add, remove and retype the library's roots; show the drives the machine has."""
+    config = roots_config_path()
+    roots = configured_roots()
+    if args.action == "drives":
+        drives = detect_drives()
+        if not args.json:
+            for d in drives:
+                print(f"{d['drive']:<10} {d['kind']:<10} {d['free_gb']:>8} GB free of {d['total_gb']} GB")
+            print("nothing was written or chosen; `roots add NAME PATH --kind bulk` takes the path you pick")
+        return {"drives": drives}
+    if args.action == "list":
+        rows = [_root_row(r, not args.no_size) for r in roots]
+        if not args.json:
+            print(f"{config if config.is_file() else '(no config: the one default root)'}")
+            for row in rows:
+                state = "" if row["online"] else "  OFFLINE"
+                size = f", {row['size_mb']} MB" if "size_mb" in row else ""
+                free = f", {row['free_gb']} GB free" if "free_gb" in row else ""
+                head = f"  {row['name']:<10} {row['kind']:<8} {row['entries']:>5} entries"
+                print(f"{head}{size}{free}{state}  {row['path']}")
+                if "warning" in row:
+                    print(f"    warning: {row['warning']}")
+        return {"config": str(config), "roots": rows}
+    if not args.name:
+        raise LibraryError(f"roots {args.action} needs a NAME")
+    existing = next((r for r in roots if r.name == args.name), None)
+    if args.action == "add":
+        return _roots_add(args, roots, existing, config)
+    if existing is None:
+        raise LibraryError(f"no root named {args.name}; `roots list` shows them")
+    if args.action == "remove":
+        if existing.kind == "primary":
+            raise LibraryError("the primary root is not removed; make another root primary first")
+        kept = [r for r in roots if r is not existing]
+        if not args.dry_run:
+            _write_roots(kept, config)
+        if not args.json:
+            print(f"removed {args.name} from {config}; its files at {existing.path} are untouched")
+        return {"removed": args.name, "files_touched": 0}
+    if args.action == "kind":
+        if args.kind not in ROOT_KINDS:
+            raise LibraryError(f"roots kind NAME --kind {'|'.join(ROOT_KINDS)}")
+        if args.kind == "primary" and any(r.kind == "primary" and r is not existing for r in roots):
+            raise LibraryError("another root is primary; set that one to bulk or archive first")
+        updated = [replace(r, kind=args.kind) if r is existing else r for r in roots]
+        if not any(r.kind == "primary" for r in updated):
+            raise LibraryError("that would leave no primary root")
+        if not args.dry_run:
+            _write_roots(updated, config)
+        if not args.json:
+            print(f"{args.name} is now {args.kind}")
+        return {"name": args.name, "kind": args.kind}
+    raise LibraryError(f"unknown roots action {args.action}")
+
+
+def _roots_add(args: argparse.Namespace, roots: list[Root], existing: Root | None, config: Path) -> dict[str, Any]:  # noqa: C901 — one branch per verb
+    if existing is not None:
+        raise LibraryError(f"{args.name} already exists at {existing.path}")
+    if not ROOT_NAME.fullmatch(args.name):
+        raise LibraryError("a root name is lower-case letters, digits, - or _")
+    if not args.path:
+        raise LibraryError("roots add NAME PATH: the path is yours to choose; `roots drives` shows what is there")
+    path = Path(args.path).expanduser()
+    if not path.is_absolute():
+        raise LibraryError(
+            f"{path} is not absolute: a root is named by its full path so a changed directory moves nothing"
+        )
+    kind = args.kind or "bulk"
+    if kind == "primary" and any(r.kind == "primary" for r in roots):
+        raise LibraryError("there is a primary root already; `roots kind` changes which")
+    for other in roots:
+        a, b = path.resolve(), other.path.resolve()
+        if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+            raise LibraryError(f"{path} overlaps the root {other.name} at {other.path}")
+    if not path.is_dir() and not args.create:
+        raise LibraryError(f"{path} does not exist; `--create` makes it with the library's four buckets")
+    warning = cloud_warning(path)
+    payload: dict[str, Any] = {"name": args.name, "kind": kind, "path": str(path), "warning": warning}
+    if args.dry_run:
+        return payload
+    for bucket in BUCKETS if args.create else ():
+        (path / bucket).mkdir(parents=True, exist_ok=True)
+    _write_roots([*roots, Root(args.name, path, kind)], config)
+    if not args.json:
+        print(f"added {args.name} ({kind}) at {path}; config {config}")
+        if warning:
+            print(f"warning: {warning}")
+    return payload
+
+
+def _fan_out(args: argparse.Namespace, roots: list[Root], runner: Runner) -> dict[str, Any]:  # noqa: C901 — one branch per verb
+    """Run a listing command over every online root, one after another, and say what is offline."""
+    results: dict[str, Any] = {}
+    offline: list[dict[str, Any]] = []
+    for root in roots:
+        if not root.online:
+            cached = read_cache(root)
+            offline.append({"name": root.name, "path": str(root.path), "entries_on_offline_root": len(cached)})
+            if not args.json:
+                print(
+                    f"== {root.name} ({root.kind}) is offline at {root.path}: skipped; "
+                    f"{len(cached)} entries last indexed there are on an offline root"
+                )
+            continue
+        if not args.json:
+            print(f"== {root.name} ({root.kind}) {root.path}")
+        sub = argparse.Namespace(**{**vars(args), "root": str(root.path)})
+        results[root.name] = COMMANDS[args.command](sub, runner)
+        if args.command == "index" and not (args.kind or args.grep):
+            save_cache(root, results[root.name]["rows"])
+    seen: dict[str, list[str]] = {}
+    for root in roots:
+        rows = catalog(root.path) if root.online else read_cache(root)
+        for row in rows:
+            seen.setdefault(f"{row['bucket']}/{row['name']}", []).append(root.name)
+    same = {entry: names for entry, names in seen.items() if len(names) > 1}
+    if args.command == "index" and (args.kind or args.grep) and not args.json:
+        for root in roots:
+            if root.online:
+                continue
+            needle = (args.grep or "").lower()
+            for row in read_cache(root):
+                if (not args.kind or args.kind in (row["bucket"], row["kind"])) and needle in " ".join(
+                    row.values()
+                ).lower():
+                    print(f"{index_line(row)}  [on an offline root: {root.name}]")
+    if same and not args.json and args.command in ("check", "index"):
+        print(f"\nheld by more than one root (the first wins): {len(same)}")
+        for entry, names in sorted(same.items())[:20]:
+            print(f"  {entry}: {', '.join(names)}")
+    combined: dict[str, Any] = {"roots": results, "offline": offline, "held_twice": same}
+    for key in ("entries", "flagged", "total_mb"):
+        values = [r[key] for r in results.values() if isinstance(r.get(key), int)]
+        if values:
+            combined[key] = sum(values)
+    combined["exit"] = max((int(r.get("exit") or 0) for r in results.values()), default=0)
+    combined["needs_decision"] = any(r.get("needs_decision") for r in results.values())
+    return combined
+
+
+def locate_entry(roots: list[Root], name: str) -> Root | None:
+    """The first online root holding `name`; a plain error naming the root when only an offline one's
+    last index has it."""
+    for root in roots:
+        if root.online:
+            try:
+                entry_by_name(root.path, name)
+            except LibraryError:
+                continue
+            return root
+    base = name.rsplit("/", maxsplit=1)[-1]
+    for root in roots:
+        if not root.online and any(row["name"] == base for row in read_cache(root)):
+            raise LibraryError(f"{name} is on an offline root: {root.name} ({root.path}); connect it and retry")
+    return None
+
+
+def dispatch(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # noqa: C901 — routing is one decision list
+    """Choose the root or roots a command works on, then run it. Writes go to one root: the one named
+    by `--root NAME`, the bulk root for `--bulk` (and for `wiki --images`), else the primary. An entry
+    named on the command line is looked up across every root, first match winning."""
+    command = args.command
+    if command in ROOTS_UNROUTED or not hasattr(args, "root"):
+        return COMMANDS[command](args, runner)
+    roots = configured_roots()
+    by_name = {r.name: r for r in roots}
+    if args.root and args.root not in by_name:
+        return COMMANDS[command](args, runner)  # a path, as before
+    target = by_name.get(args.root) if args.root else None
+    if target is None and getattr(args, "bulk", False):
+        target = next((r for r in roots if r.kind == "bulk"), None)
+        if target is None:
+            raise LibraryError("--bulk: no root has kind bulk; `roots add NAME PATH --kind bulk` adds one")
+    if target is None and command == "wiki" and getattr(args, "images", False) and not getattr(args, "dry_run", False):
+        target = next((r for r in roots if r.kind == "bulk" and r.online), None)
+        if target is not None and not args.json:
+            print(f"note: wiki files are large; writing to the bulk root {target.name} ({target.path})")
+    if target is None and command in ROOTS_BY_ENTRY:
+        wanted = getattr(args, "entry", None)
+        names = [wanted] if isinstance(wanted, str) else list(wanted or [])
+        homes = {}
+        for name in names:
+            if Path(name).is_absolute():
+                continue
+            home = locate_entry(roots, name)
+            if home is not None:
+                homes.setdefault(home.name, []).append(name)
+        if len(homes) == 1:
+            target = by_name[next(iter(homes))]
+        elif len(homes) > 1:
+            parts = {}
+            for rootname, entries in homes.items():
+                sub = argparse.Namespace(**{**vars(args), "root": str(by_name[rootname].path), "entry": entries})
+                parts[rootname] = COMMANDS[command](sub, runner)
+            return {"roots": parts}
+    if target is None and command in ROOTS_FANOUT and len(roots) > 1 and not getattr(args, "entry", None):
+        return _fan_out(args, roots, runner)
+    chosen = target or next(r for r in roots if r.kind == "primary")
+    if not chosen.online and command != "init":
+        raise LibraryError(f"root {chosen.name} is offline: {chosen.path} is not there; connect it or choose another")
+    args.root = str(chosen.path)
+    payload = COMMANDS[command](args, runner)
+    if command == "index" and not (args.kind or args.grep):
+        save_cache(chosen, payload["rows"])
+    return payload
+
+
+def _entry_path(root: Path, name: str) -> Path:
+    """An entry, directory or flat file, given as `<name>` or `<bucket>/<name>`."""
+    bucket, _, rest = name.partition("/")
+    wanted = [(bucket, rest)] if rest and bucket in BUCKETS else [(b, name) for b in BUCKETS]
+    found = [root / b / n for b, n in wanted if (root / b / n).exists()]
+    if len(found) != 1:
+        raise LibraryError(f"{name}: {'no such entry' if not found else 'in several buckets; name the bucket'}")
+    return found[0]
+
+
+def _same_volume(a: Path, b: Path) -> bool:
+    """Whether a rename between the two cannot cross a drive: hard links and renames work only here."""
+    return a.stat().st_dev == b.stat().st_dev
+
+
+def _remove_tree(path: Path) -> None:
+    def writable(function: Any, target: str, _info: Any) -> None:
+        Path(target).chmod(0o700)  # git's objects are read-only on Windows
+        function(target)
+
+    if path.is_dir():
+        shutil.rmtree(path, onerror=writable)
+    else:
+        path.unlink()
+
+
+def cmd_move(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # noqa: C901 — one branch per verb
+    """Move one entry from the root that holds it to another root, with its SOURCE.md and manifests."""
+    roots = configured_roots()
+    by_name = {r.name: r for r in roots}
+    if args.to not in by_name:
+        raise LibraryError(f"no root named {args.to}; one of {', '.join(by_name)}")
+    destination = by_name[args.to]
+    if not destination.online:
+        raise LibraryError(f"root {args.to} is offline: {destination.path}")
+    if args.source:
+        if args.source not in by_name or not by_name[args.source].online:
+            raise LibraryError(f"--from {args.source}: not a root, or offline")
+        home: Root | None = by_name[args.source]
+    else:
+        home = locate_entry(roots, args.entry.split("/")[-1] if "/" in args.entry else args.entry)
+    if home is None:
+        raise LibraryError(f"{args.entry}: no such entry in any online root")
+    if home.name == destination.name:
+        raise LibraryError(f"{args.entry} is already in {destination.name}")
+    source = _entry_path(home.path, args.entry)
+    bucket = source.parent.name
+    target = destination.path / bucket / source.name
+    payload: dict[str, Any] = {"entry": f"{bucket}/{source.name}", "from": home.name, "to": destination.name}
+    if target.exists():
+        raise LibraryError(
+            f"{destination.name} already holds {bucket}/{source.name}; remove one first, or `check` shows both"
+        )
+    same_volume = _same_volume(source, destination.path)
+    payload["method"] = "rename" if same_volume else "copy, verify, delete"
+    if args.dry_run:
+        payload["bytes"] = tree_size(source) if source.is_dir() else source.stat().st_size
+        if not args.json:
+            route = f"from {home.name} to {destination.name}"
+            print(f"would move {payload['entry']} {route} ({payload['method']}, {mb(payload['bytes'])} MB)")
+        return payload
+    (destination.path / bucket).mkdir(exist_ok=True)
+    if same_volume:
+        source.replace(target)
+        if source.suffix and provenance_path(source).is_file():  # a flat entry's record beside it
+            provenance_path(source).replace(provenance_path(target))
+    else:
+        if source.is_dir():
+            tally = transfer_tree(source, target, overwrite=False)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tally, _ = transfer_flat(source, target.parent, "copy", False, False)
+        if tally.conflicts:
+            raise LibraryError("not moved, the source is kept: " + "; ".join(tally.conflicts))
+        _remove_tree(source)
+        if not source.is_dir() and provenance_path(source).is_file():
+            provenance_path(source).unlink()
+    for root in (home, destination):
+        index_args = argparse.Namespace(root=str(root.path), kind=None, grep=None, json=True)
+        save_cache(root, cmd_index(index_args, runner)["rows"])
+    if not args.json:
+        print(f"moved {payload['entry']} from {home.name} to {destination.name} ({payload['method']})")
+    return payload
+
+
+def _prune_rules(args: argparse.Namespace) -> tuple[list[str], list[str], set[str]]:
+    """Keep globs, drop globs and an explicit keep list, from the options and a rules file. A rules
+    file has one rule a line: `keep GLOB`, `drop GLOB`, `list FILE` (paths, one a line); `#` comments."""
+    keep, drop = list(args.keep or []), list(args.drop or [])
+    rules: list[tuple[str, str]] = [("list", args.keep_list)] if args.keep_list else []
+    if args.rules:
+        for line in Path(args.rules).read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.lstrip().startswith("#"):
+                verb, _, value = line.strip().partition(" ")
+                rules.append((verb, value.strip()))
+    listed: set[str] = set()
+    for verb, value in rules:
+        if verb == "keep" and value:
+            keep.append(value)
+        elif verb == "drop" and value:
+            drop.append(value)
+        elif verb == "list" and value:
+            lines = Path(value).read_text(encoding="utf-8").splitlines()
+            listed |= {ln.strip().replace("\\", "/") for ln in lines if ln.strip()}
+        else:
+            raise LibraryError(f"rules: {verb} {value}".strip() + " is not `keep GLOB`, `drop GLOB` or `list FILE`")
+    return keep, drop, listed
+
+
+def _glob_hit(relative: str, patterns: list[str]) -> bool:
+    return any(
+        fnmatch.fnmatchcase(relative, p) or ("/" not in p and fnmatch.fnmatchcase(relative.rsplit("/", 1)[-1], p))
+        for p in patterns
+    )
+
+
+def cmd_prune(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # noqa: C901 — one branch per verb
+    """Delete what an entry does not need to keep, and write down what was dropped and why."""
+    roots = configured_roots()
+    by_name = {r.name: r for r in roots}
+    if args.root:
+        root = by_name[args.root].path if args.root in by_name else store_root(args.root)
+    else:
+        home = locate_entry(roots, args.entry.split("/")[-1])
+        root = home.path if home else store_root(None)
+    entry = _entry_path(root, args.entry)
+    if not entry.is_dir() or (entry / ".git").exists():
+        raise LibraryError(f"{args.entry}: prune works on a directory entry that is not a git clone")
+    keep, drop, listed = _prune_rules(args)
+    if not (keep or drop or listed or args.drop_all):
+        raise LibraryError("prune needs a rule: --keep, --drop, --keep-list, --rules or --drop-all")
+    have_keep = bool(keep or listed)
+    reason = args.reason or ("drop-all" if args.drop_all else "pruned by rule")
+    dropped: list[tuple[str, Path, int]] = []
+    kept = kept_bytes = 0
+    for relative, path in _entry_files(entry, skip_git=True):
+        size = path.stat().st_size
+        protected = relative in PRUNE_PROTECTED or relative.startswith("_origin/")
+        wanted = protected or (
+            not args.drop_all
+            and not _glob_hit(relative, drop)
+            and (not have_keep or relative in listed or _glob_hit(relative, keep))
+        )
+        if wanted:
+            kept += 1
+            kept_bytes += size
+        else:
+            dropped.append((relative, path, size))
+    total = sum(size for _, _, size in dropped)
+    payload: dict[str, Any] = {
+        "entry": args.entry, "root": str(root), "dropped": len(dropped), "dropped_mb": round(total / MB, 1),
+        "kept": kept, "kept_mb": round(kept_bytes / MB, 1), "reason": reason, "dry_run": args.dry_run,
+    }  # fmt: skip
+    if args.dry_run:
+        payload["sample"] = [relative for relative, _, _ in dropped[:20]]
+        if not args.json:
+            would = f"drop {len(dropped)} files ({payload['dropped_mb']} MB), keep {kept} ({payload['kept_mb']} MB)"
+            print(f"{args.entry}: would {would}")
+            for relative in payload["sample"]:
+                print(f"  drop {relative}")
+        return payload
+    record = entry / PRUNED_TSV
+    fresh = not record.is_file()
+    stamp = today()
+    with record.open("a", encoding="utf-8", newline="\n") as handle:
+        if fresh:
+            handle.write(PRUNED_HEADER + "\n")
+        for relative, path, size in dropped:
+            handle.write(f"{relative}\t{size}\t{_sha256(path)}\t{reason}\t{stamp}\n")
+            path.unlink()
+    for directory in sorted((p for p in entry.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+    with (entry / PROVENANCE).open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            f"pruned: {stamp}; {len(dropped)} files, {payload['dropped_mb']} MB dropped ({reason}); see {PRUNED_TSV}\n"
+        )
+    if not args.json:
+        done = f"dropped {len(dropped)} files ({payload['dropped_mb']} MB), kept {kept}"
+        print(f"{args.entry}: {done}; recorded in {PRUNED_TSV}")
+    return payload
+
+
+def cmd_archive(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Pull something large into the bulk root by the command that already does it: `wiki --images`
+    for a wiki, `asset` for a file or archive."""
+    target = args.target
+    kind = args.kind or (
+        "asset"
+        if re.search(r"\.(zip|tar|tgz|7z|gz|bz2|xz)\b", target, re.IGNORECASE) or Path(target).exists()
+        else "wiki"
+    )
+    extra = shlex.split(args.args or "")
+    argv = ["wiki", target, "--images", "--bulk"] if kind == "wiki" else ["asset", target, "--bulk"]
+    if args.dry_run and kind == "wiki":
+        argv.append("--dry-run")
+    parsed = build_parser().parse_args([*argv, *extra, *(["--json"] if args.json else [])])
+    if not args.json:
+        print(f"archive: library.py {' '.join(argv)} {' '.join(extra)}".rstrip())
+    return dispatch(parsed, runner)
+
+
+# --------------------------------------------------------------------------------------------
 # cli
 
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="machine-readable output")
-    common.add_argument("--root", help="the library root (default: $RESEARCH_HOME, else ~/research)")
+    common.add_argument(
+        "--root", help="the library root: a path, or a root's name from `roots list` (default: the primary root)"
+    )
+    common.add_argument(
+        "--bulk", action="store_true", help="write to the bulk root (`roots add NAME PATH --kind bulk`)"
+    )
 
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -7005,6 +7594,46 @@ def build_parser() -> argparse.ArgumentParser:
     mapping.add_argument("entry", help="a name in any bucket, <bucket>/<name>, or a path")
     mapping.add_argument("--depth", type=int, default=2, help="directory levels shown (default: 2)")
 
+    roots = subparsers.add_parser(
+        "roots", parents=[common], help="the library's roots: list, add, remove, kind, drives"
+    )
+    roots.add_argument("action", choices=("list", "add", "remove", "kind", "drives"), nargs="?", default="list")
+    roots.add_argument("name", nargs="?", help="a root's name (lower case)")
+    roots.add_argument("path", nargs="?", help="add: the root's full path, chosen by you")
+    roots.add_argument(
+        "--kind", choices=ROOT_KINDS, help="add or kind: primary, bulk or archive (default for add: bulk)"
+    )
+    roots.add_argument("--create", action="store_true", help="add: create the directory and the four buckets")
+    roots.add_argument("--no-size", action="store_true", help="list: skip walking each root for its size")
+    roots.add_argument("--dry-run", action="store_true")
+
+    move = subparsers.add_parser("move", parents=[common], help="move one entry to another root, keeping its record")
+    move.add_argument("entry", help="a name, or <bucket>/<name>")
+    move.add_argument("--to", required=True, help="the destination root's name")
+    move.add_argument("--from", dest="source", help="the root it is in (default: the first that has it)")
+    move.add_argument("--dry-run", action="store_true")
+
+    prune = subparsers.add_parser("prune", parents=[common], help="drop what an entry need not keep, and record it")
+    prune.add_argument("entry", help="a name, or <bucket>/<name>")
+    prune.add_argument("--keep", action="append", metavar="GLOB", help="keep only files matching (repeatable)")
+    prune.add_argument(
+        "--drop", action="append", metavar="GLOB", help="drop files matching (repeatable; wins over keep)"
+    )
+    prune.add_argument("--keep-list", metavar="FILE", help="a file of paths to keep, one a line (a manifest list)")
+    prune.add_argument("--rules", metavar="FILE", help="rules, one a line: keep GLOB, drop GLOB, list FILE")
+    prune.add_argument("--drop-all", action="store_true", help="drop everything but the record of what was here")
+    prune.add_argument("--reason", help="written beside each dropped file in PRUNED.tsv")
+    prune.add_argument("--dry-run", action="store_true", help="count and list; delete nothing")
+
+    archive = subparsers.add_parser("archive", parents=[common], help="pull a large wiki or archive into the bulk root")
+    archive.add_argument("action", choices=("add",))
+    archive.add_argument("target", help="a wiki URL, or an archive URL or file")
+    archive.add_argument(
+        "--as", dest="kind", choices=("wiki", "asset"), help="default: an archive name or file is an asset, else a wiki"
+    )
+    archive.add_argument("--args", help="extra options for wiki or asset, one string, e.g. '--max-images 500'")
+    archive.add_argument("--dry-run", action="store_true")
+
     export = subparsers.add_parser(
         "export",
         parents=[common],
@@ -7108,6 +7737,7 @@ GUIDES: dict[str, tuple[str, str]] = {
     "add": ("adding-entries", "adding a clone, a page, a transcript, a snapshot; text-only clones"),
     "wiki": ("wikis", "mirroring a MediaWiki site: its articles and files, filters, licences, resuming"),
     "move": ("moving", "exporting holdings to another folder, project or machine; importing them back"),
+    "roots": ("roots", "several libraries on several drives: roots, bulk root, move, prune, archive"),
     "dossier": ("dossiers", "gathering what is known about a subject: store page, reviews, wikis, critics"),
     "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
     "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
@@ -7151,6 +7781,10 @@ COMMAND_GUIDES = {
     "wiki-info": "wiki",
     "export": "move",
     "import": "move",
+    "roots": "roots",
+    "move": "roots",
+    "prune": "roots",
+    "archive": "roots",
     "transcript": "add",
     "screenshots": "assets",
     "api": "add",
@@ -7188,6 +7822,16 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "export --to /mnt/usb/research --all --link",
     ),
     "import": ("import ../study --dry-run", "import /mnt/usb/research"),
+    "roots": ("roots", "roots drives", "roots add bulk /path/you/chose --kind bulk --create", "roots remove bulk"),
+    "move": ("move docs/www.example.org--wiki --to bulk --dry-run", "move docs/www.example.org--wiki --to bulk"),
+    "prune": (
+        "prune docs/www.example.org--wiki --keep 'files/*sprite*' --keep 'pages/*' --dry-run",
+        "prune docs/www.example.org--wiki --rules rules.txt --reason 'study set only'",
+    ),
+    "archive": (
+        "archive add https://wiki.example.org/ --args '--max-images 500'",
+        "archive add ./pack.zip --args '--license CC0'",
+    ),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
@@ -7245,6 +7889,10 @@ COMMANDS = {
     "wiki-info": cmd_wiki_info,
     "export": cmd_export,
     "import": cmd_import,
+    "roots": cmd_roots,
+    "move": cmd_move,
+    "prune": cmd_prune,
+    "archive": cmd_archive,
     "transcript": cmd_transcript,
     "screenshots": cmd_screenshots,
     "api": cmd_api,
@@ -7261,7 +7909,7 @@ COMMANDS = {
 def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        payload = COMMANDS[args.command](args, runner or LiveRunner())
+        payload = dispatch(args, runner or LiveRunner())
     except LibraryError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

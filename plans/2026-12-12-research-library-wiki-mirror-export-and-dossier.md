@@ -130,3 +130,38 @@ problem."
   says so.
 - **Screenshots are scarce** (the user's remark): the wiki mirror is the new source of in-game
   pictures; `export --glob` then puts a chosen subset into a project's gitignored study folder.
+
+## Multiple roots (second approved piece, 2026-12-12)
+
+The user: "you can grab large archives and then discard what we don't need, and if we run out of
+space we can always have a separate archive on another drive ... several locations instead of just
+one it can union from, and one of them to contain large artifacts or sites. the repos should stay on
+the main user ssd."
+
+- **Built** (branch `research-library-multiple-roots`): `roots` (list, add, remove, kind, drives),
+  `--root NAME` and `--bulk` on every command, `move ENTRY --to ROOT`, `prune ENTRY` with keep and
+  drop globs, a keep list or a rules file and a `PRUNED.tsv` record, `archive add URL`. Config is
+  `roots.toml` in the user's config directory (`$RESEARCH_ROOTS_CONFIG` overrides it);
+  `$RESEARCH_HOME` stays the primary. Guide: `references/roots.md`.
+- **Union is by dispatch, not by rewriting every command**: `dispatch()` in `main` resolves the root
+  for each command. Listing commands (`index`, `size`, `check`, `update` with no entry) run on every
+  online root; commands that name an entry find the first root holding it; writes go to one root
+  (`--root`, `--bulk`, `wiki --images` to bulk when one is online, else the primary).
+- **Offline roots** are skipped with a notice; their last catalog is cached beside the config so
+  their entries are named as "on an offline root" and a lookup says which root to connect.
+- **Not done, by design or for scope**: `page`, `asset`, `screenshots` and `manifest` look only in
+  the root they write to (they do not skip a fetch because another root holds the page); there is no
+  file-level sha1 dedupe between roots (a hard link cannot cross a drive; entries held twice are
+  reported by `check` and `index`); no automatic routing of an entry to bulk by size, only the
+  explicit flag, `wiki --images` and `archive`; the offline cache is refreshed by `index`, `roots`
+  and `move`, so an entry added since is not named while its root is away.
+- **Drives seen on the author's machine, read only** (`roots drives`): six fixed volumes, sizes from
+  100 GB to a network-sized 11 TB; none was chosen or written.
+
+## Handoff, multiple roots
+
+- Push `research-library-multiple-roots` after the outgoing scan, then reinstall the skill.
+- The user must choose the bulk drive: `roots drives` lists the candidates and
+  `roots add bulk <path> --kind bulk --create` registers one. Nothing was added to any real config.
+- After the roots exist, a mirrored wiki already in the primary can be sent with
+  `move docs/<host>--wiki --to bulk`.

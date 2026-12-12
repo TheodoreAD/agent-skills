@@ -62,6 +62,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 import argparse
 import concurrent.futures
 import email.utils
+import fnmatch
 import functools
 import gzip
 import hashlib
@@ -2540,9 +2541,14 @@ class LiveFetcher:
         self.sleep: Any = sleep or time.sleep
         self.policy: Politeness | None = policy
         self.user_agent: str = user_agent
+        # robots.txt is read through an opener that does not ask robots.txt about its own redirects:
+        # dwarffortresswiki.org answers /robots.txt with a 301, `PoliteRedirect` then asked the same
+        # host's rules, which fetched /robots.txt again — a RecursionError (seen 2026-12-12).
+        self._robots_opener: Any = opener
         if opener is None and policy is not None:
             opener = urllib.request.build_opener(PoliteRedirect(policy)).open
         self.opener: Any = opener or urllib.request.urlopen
+        self._robots_opener = self._robots_opener or (urllib.request.build_opener().open if policy else self.opener)
         if policy is not None and policy.robots_txt is None:
             policy.robots_txt = self.robots_txt
 
@@ -2550,7 +2556,7 @@ class LiveFetcher:
         """A host's robots.txt as `(status, text)`; status 0 when nothing answered."""
         request = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
         try:
-            with self.opener(request, timeout=30) as response:
+            with self._robots_opener(request, timeout=30) as response:
                 body: bytes = response.read()
                 return int(getattr(response, "status", 200) or 200), decode_text(decode_body(body))
         except urllib.error.HTTPError as error:
@@ -2825,7 +2831,7 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
 
 
 # --------------------------------------------------------------------------------------------
-# wiki: every article of a MediaWiki site, as wikitext, through its own API
+# wiki: every article of a MediaWiki site, and optionally its files, through its own API
 #
 # Asked for 2026-12-10: "wiki articles (or entire wikis if possible)". One `page` per article would
 # be one request each and one entry each; the API hands out 50 articles' wikitext per request with
@@ -2834,13 +2840,57 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
 # continue token is saved after every batch so a stopped run resumes where it stopped. A wiki
 # larger than the cap is refused with its dumps named instead, which is what its operators publish
 # whole copies for.
+#
+# Extended 2026-12-12 with `--images`: "downloading an entire wiki, which for a lot of pixel games
+# has a lot of the assets". The files are listed through `list=allimages` (500 to a request, with
+# url, size, mime and sha1), filtered before anything is downloaded, fetched one at a time through
+# the polite fetcher, checked against the sha1 the wiki states, and recorded one row each in
+# FILES.tsv with the licence the wiki's own metadata gives or `unknown`. `wiki-info` and `--dry-run`
+# count and estimate bytes first, because a pixel-game wiki can hold tens of gigabytes of files.
 
 WIKI_MAX_ARTICLES = 20_000
 WIKI_BATCH = 50
 WIKI_STATE = ".wiki-continue.json"
+WIKI_FILES_STATE = ".wiki-files-continue.json"
 WIKI_TITLES = "TITLES.tsv"
+WIKI_TITLES_HEADER = "file\ttitle\tpageid\trevid\ttimestamp\turl"
 WIKI_PAGES = "pages"
+WIKI_FILES = "files"
+WIKI_FILES_TSV = "FILES.tsv"
+WIKI_FILES_HEADER = (
+    "file\ttitle\turl\tbytes\tsha1\tmime\twidth\theight\ttimestamp\tlicence\tuse\tartist\tdescription_url\tfetched"
+)
+WIKI_SITE = "WIKI.json"
+WIKI_IMAGE_LIST = 500  # `list=allimages` allows 500 for an ordinary client
+WIKI_SCAN_IMAGES = 20_000  # what a dry run lists at most: 40 requests
+WIKI_DEFAULT_MIMES = ("image/png", "image/gif", "image/jpeg", "image/webp")
+WIKI_MAX_FILE_MB = 20
+WIKI_FAILURE_RUN = 5  # this many downloads failing one after another stops the run
+WIKI_STUDY_NOTE = (
+    "study only, not for shipping unless a file's own licence in FILES.tsv says otherwise; "
+    "the wiki's rights text is in the license field"
+)
 _WIKI_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Names that say a file is furniture, not art. `icon` is deliberately absent: in a pixel game an
+# "icon" is often a 16x16 sprite, and the size rule is what separates the two.
+_WIKI_ART_SKIP = re.compile(
+    r"logo|wordmark|favicon|flag[_ -]|avatar|userbox|banner|button|badge|signature|placeholder|"
+    r"wiki\.png|site[_ -]?(?:notice|logo)|navbox|ribbon|stub|infobox[_ -]?bg|background[_ -]?wiki|"
+    r"gravatar|emoji|donate|patreon|discord|twitter|youtube|facebook",
+    re.IGNORECASE,
+)
+_WIKI_ART_PREFER = re.compile(
+    r"sprite|tile|screenshot|screen|concept|artwork|\bart\b|render|portrait|texture|sheet|animation|"
+    r"character|enemy|monster|npc|building|map|ui|interface|icon|item|weapon|unit|terrain|biome",
+    re.IGNORECASE,
+)
+_WIKI_FREE = re.compile(r"public domain|\bcc0\b|\bpd\b|cc[- ]zero", re.IGNORECASE)
+_WIKI_LICENCE_TEMPLATE = re.compile(
+    r"\{\{\s*([^|}\n]*(?:licen[cs]|cc-|cc0|\bpd\b|pd-|public ?domain|copyright|fair ?use|non-?free|permission)"
+    r"[^|}\n]*)",
+    re.IGNORECASE,
+)
+_HTML_TAG = re.compile(r"<[^>]+>")
 
 
 def _wiki_api_for(fetch: PageFetcher, url: str) -> str:
@@ -2850,11 +2900,14 @@ def _wiki_api_for(fetch: PageFetcher, url: str) -> str:
         parts = urllib.parse.urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         folder = parts.path.rstrip("/")
-        apis = (origin + "/w/api.php", origin + "/api.php")
+        apis = (origin + "/w/api.php", origin + "/api.php", origin + "/mediawiki/api.php")
         if folder:
             apis = (origin + folder + "/api.php", origin + folder + "/w/api.php", *apis)
         guess = WikiGuess("", tuple(dict.fromkeys(apis)), known=False)
-    api = confirm_wiki_api(fetch, guess, [])
+    try:
+        api = confirm_wiki_api(fetch, guess, [])
+    except (RobotsDisallowed, OSError) as error:
+        raise LibraryError(f"{url}: the wiki's API could not be asked: {error}") from error
     if not api:
         tried = ", ".join(guess.apis)
         raise LibraryError(f"{url}: no MediaWiki API answered ({tried}) — `wiki` reads MediaWiki sites only")
@@ -2875,6 +2928,8 @@ def _wiki_call(fetch: PageFetcher, api: str, params: dict[str, str]) -> dict[str
             ) from error
         except OSError as error:
             raise LibraryError(f"{api}: {error}") from error
+        if got.status == 429:
+            raise WikiRateLimited(f"{api}: HTTP 429 — the wiki asked for fewer requests; stopped, resume later")
         try:
             data = json.loads(got.text)
         except ValueError as error:
@@ -2889,7 +2944,11 @@ def _wiki_call(fetch: PageFetcher, api: str, params: dict[str, str]) -> dict[str
     raise LibraryError(f"{api}: the wiki stayed too busy through five waits — run the same command later with --resume")
 
 
-def _wiki_file(title: str, taken: set[str]) -> str:
+class WikiRateLimited(LibraryError):
+    """The wiki answered 429 after the polite fetcher's own waits: stop, never press on."""
+
+
+def _wiki_file(title: str, taken: set[str], suffix: str = ".wiki") -> str:
     """A file name for a title, unique even on a case-insensitive disk. TITLES.tsv maps it back."""
     stem = _WIKI_UNSAFE.sub("_", title.replace(" ", "_")).strip(". ")[:120] or "untitled"
     name, counter = stem, 1
@@ -2897,7 +2956,7 @@ def _wiki_file(title: str, taken: set[str]) -> str:
         counter += 1
         name = f"{stem}~{counter}"
     taken.add(name.lower())
-    return f"{name}.wiki"
+    return f"{name}{suffix}"
 
 
 def wiki_entry_name(api: str) -> str:
@@ -2906,101 +2965,653 @@ def wiki_entry_name(api: str) -> str:
     return entry_dir_name(f"{parts.netloc}--{folder}--wiki" if folder else f"{parts.netloc}--wiki")
 
 
-def _wiki_size(fetch: PageFetcher, api: str) -> tuple[int, str]:
-    data = _wiki_call(fetch, api, {"action": "query", "meta": "siteinfo", "siprop": "general|statistics"})
+def _wiki_site(fetch: PageFetcher, api: str) -> dict[str, Any]:
+    """What `wiki-info` reports and a mirror records: the name, size and licence terms of the site."""
+    data = _wiki_call(fetch, api, {"action": "query", "meta": "siteinfo", "siprop": "general|statistics|rightsinfo"})
     query = data.get("query", {})
-    return int(query.get("statistics", {}).get("articles", 0)), str(query.get("general", {}).get("sitename", ""))
-
-
-def _wiki_batches(fetch: PageFetcher, api: str, target: Path, limit: int | None, namespace: int) -> tuple[int, bool]:
-    """Write every article's wikitext under `pages/`, a batch at a time, saving the continue token
-    after each. Returns `(articles written this run, whether the wiki was read to its end)`."""
-    state_path = target / WIKI_STATE
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-    titles_path = target / WIKI_TITLES
-    taken = {line.split("\t", 1)[0].removesuffix(".wiki").lower() for line in _lines(titles_path)[1:]}
-    if not titles_path.is_file():
-        titles_path.write_text("file\ttitle\tpageid\trevid\ttimestamp\n", encoding="utf-8", newline="\n")
-    (target / WIKI_PAGES).mkdir(parents=True, exist_ok=True)
-    params = {
-        "action": "query",
-        "generator": "allpages",
-        "gapnamespace": str(namespace),
-        "gapfilterredir": "nonredirects",
-        "gaplimit": str(WIKI_BATCH),
-        "prop": "revisions",
-        "rvprop": "content|ids|timestamp",
-        "rvslots": "main",
+    general = query.get("general", {})
+    stats = query.get("statistics", {})
+    rights = query.get("rightsinfo", {})
+    article_path = str(general.get("articlepath") or "")
+    return {
+        "api": api,
+        "sitename": str(general.get("sitename", "")),
+        "generator": str(general.get("generator", "")),
+        "language": str(general.get("lang", "")),
+        "article_base": urllib.parse.urljoin(api, article_path.replace("$1", "")) if article_path else "",
+        "articles": int(stats.get("articles", 0)),
+        "pages": int(stats.get("pages", 0)),
+        "files": int(stats.get("images", 0)),
+        "edits": int(stats.get("edits", 0)),
+        "licence": str(rights.get("text") or general.get("rights") or "").strip() or "unknown",
+        "licence_url": str(rights.get("url") or ""),
     }
-    written, cont = 0, state.get("continue") or {}
-    while limit is None or written < limit:
-        data = _wiki_call(fetch, api, {**params, **cont})
-        rows: list[str] = []
-        for page in data.get("query", {}).get("pages", []):
-            revision = (page.get("revisions") or [{}])[0]
-            content = revision.get("slots", {}).get("main", {}).get("content")
-            if content is None:
-                continue
-            file = _wiki_file(str(page["title"]), taken)
-            (target / WIKI_PAGES / file).write_text(content, encoding="utf-8", newline="\n")
-            cells = (
-                file,
-                page["title"],
-                page.get("pageid", ""),
-                revision.get("revid", ""),
-                revision.get("timestamp", ""),
-            )
-            rows.append("\t".join(str(cell).replace("\t", " ") for cell in cells))
-        with titles_path.open("a", encoding="utf-8", newline="\n") as titles:
-            titles.write("".join(row + "\n" for row in rows))
-        written += len(rows)
-        cont = data.get("continue")
-        if not cont:
-            state_path.unlink(missing_ok=True)
-            return written, True
-        state_path.write_text(json.dumps({"continue": cont}), encoding="utf-8", newline="\n")
-    return written, False
+
+
+def _wiki_state(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def _wiki_categories(values: Sequence[str] | None) -> list[str | None]:
+    """`Category:`-prefixed names, or [None] for the whole wiki."""
+    names = [v if v.lower().startswith("category:") else f"Category:{v}" for v in values or ()]
+    return [name.replace("_", " ") for name in names] or [None]
+
+
+def _wiki_titles_read(target: Path) -> dict[str, list[str]]:
+    rows: dict[str, list[str]] = {}
+    for line in _lines(target / WIKI_TITLES)[1:]:
+        cells = line.split("\t")
+        cells += [""] * (6 - len(cells))
+        rows[cells[1]] = cells
+    return rows
+
+
+def _wiki_titles_write(target: Path, rows: dict[str, list[str]]) -> None:
+    body = "".join("\t".join(cells) + "\n" for cells in rows.values())
+    (target / WIKI_TITLES).write_text(WIKI_TITLES_HEADER + "\n" + body, encoding="utf-8", newline="\n")
+
+
+def _wiki_pages(
+    fetch: PageFetcher,
+    site: dict[str, Any],
+    target: Path,
+    limit: int | None,
+    namespace: int,
+    categories: Sequence[str] | None,
+    since: str,
+) -> tuple[int, bool]:
+    """Write every article's wikitext under `pages/`, a batch at a time, saving the continue token
+    after each. A page already held at the same revision is left alone, so running it again on a
+    finished wiki rewrites only what changed. Returns `(articles written or updated this run,
+    whether the wiki was read to its end)`."""
+    api = site["api"]
+    state_path = target / WIKI_STATE
+    state = _wiki_state(state_path)
+    rows = _wiki_titles_read(target)
+    taken = {cells[0].removesuffix(".wiki").lower() for cells in rows.values()}
+    (target / WIKI_PAGES).mkdir(parents=True, exist_ok=True)
+    jobs = _wiki_categories(categories)
+    job, cont, written = int(state.get("job", 0)), state.get("continue") or {}, 0
+    while job < len(jobs):
+        if jobs[job] is None:
+            params = {"action": "query", "generator": "allpages", "gapnamespace": str(namespace)}
+            params |= {"gapfilterredir": "nonredirects", "gaplimit": str(WIKI_BATCH)}
+        else:
+            params = {"action": "query", "generator": "categorymembers", "gcmtitle": str(jobs[job])}
+            params |= {"gcmnamespace": str(namespace), "gcmlimit": str(WIKI_BATCH), "gcmtype": "page"}
+        params |= {"prop": "revisions", "rvprop": "content|ids|timestamp", "rvslots": "main"}
+        while limit is None or written < limit:
+            # Ask for no more than the limit leaves, so `--limit 30` writes 30 and not a batch of 50.
+            size = str(min(WIKI_BATCH, limit - written) if limit is not None else WIKI_BATCH)
+            sized = {key: size if key in ("gaplimit", "gcmlimit") else value for key, value in params.items()}
+            data = _wiki_call(fetch, api, {**sized, **cont})
+            for page in data.get("query", {}).get("pages", []):
+                revision = (page.get("revisions") or [{}])[0]
+                content = revision.get("slots", {}).get("main", {}).get("content")
+                title = str(page["title"])
+                stamp = str(revision.get("timestamp", ""))
+                if content is None or (since and stamp and stamp < since):
+                    continue
+                held = rows.get(title)
+                if held and held[3] == str(revision.get("revid", "")) and (target / WIKI_PAGES / held[0]).is_file():
+                    continue
+                file = held[0] if held else _wiki_file(title, taken)
+                (target / WIKI_PAGES / file).write_text(content, encoding="utf-8", newline="\n")
+                link = (
+                    site["article_base"] + urllib.parse.quote(title.replace(" ", "_")) if site["article_base"] else ""
+                )
+                cells = (file, title, page.get("pageid", ""), revision.get("revid", ""), stamp, link)
+                rows[title] = [str(cell).replace("\t", " ") for cell in cells]
+                written += 1
+            _wiki_titles_write(target, rows)
+            cont = data.get("continue") or {}
+            if not cont:
+                break
+            state_path.write_text(json.dumps({"job": job, "continue": cont}), encoding="utf-8", newline="\n")
+        else:
+            return written, False  # the limit ended it, with this job's token saved
+        job, cont = job + 1, {}
+    state_path.unlink(missing_ok=True)
+    return written, True
 
 
 def _lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
 
 
-def cmd_wiki(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
-    """Mirror every article of a MediaWiki site into one `docs/` entry, as wikitext."""
-    root = store_root(args.root)
+# -- files --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class WikiFileRules:
+    """Which of a wiki's files are worth their bytes. Every refusal has a name, so a dry run can
+    say what it left out and why."""
+
+    mimes: tuple[str, ...] = WIKI_DEFAULT_MIMES
+    min_side: int = 0  # the shorter side in pixels
+    min_bytes: int = 0
+    max_bytes: int = WIKI_MAX_FILE_MB * MB
+    art: bool = False  # sprite sheets and screenshots preferred; logos and the like left out
+
+    def refusal(self, image: dict[str, Any]) -> str:
+        mime = str(image.get("mime") or "")
+        if self.mimes and not any(mime == m or (m.endswith("/") and mime.startswith(m)) for m in self.mimes):
+            return "mime"
+        size = int(image.get("size") or 0)
+        if size > self.max_bytes:
+            return "too-big"
+        if size < self.min_bytes:
+            return "too-small-bytes"
+        width, height = int(image.get("width") or 0), int(image.get("height") or 0)
+        if width and height and min(width, height) < self.min_side:
+            return "too-small-side"
+        if self.art:
+            name = str(image.get("title") or "")
+            if _WIKI_ART_SKIP.search(name):
+                return "furniture"
+            if not (_WIKI_ART_PREFER.search(name) or (min(width, height) >= 64 if width and height else False)):
+                return "not-art"
+        return ""
+
+
+def _wiki_image_records(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The API's file records, from `list=allimages` or from a category's `prop=imageinfo`, as one shape."""
+    query = data.get("query", {})
+    records: list[dict[str, Any]] = []
+    records.extend(
+        {
+            "title": str(item.get("title") or f"File:{item.get('name', '')}"),
+            "url": str(item.get("url", "")),
+            "size": int(item.get("size") or 0),
+            "width": int(item.get("width") or 0),
+            "height": int(item.get("height") or 0),
+            "mime": str(item.get("mime", "")),
+            "sha1": str(item.get("sha1", "")),
+            "timestamp": str(item.get("timestamp", "")),
+            "description_url": str(item.get("descriptionurl", "")),
+            "extmetadata": None,
+        }
+        for item in query.get("allimages", [])
+    )
+    for page in query.get("pages", []):
+        info = (page.get("imageinfo") or [None])[0]
+        if not info:
+            continue
+        records.append(
+            {
+                "title": str(page["title"]),
+                "url": str(info.get("url", "")),
+                "size": int(info.get("size") or 0),
+                "width": int(info.get("width") or 0),
+                "height": int(info.get("height") or 0),
+                "mime": str(info.get("mime", "")),
+                "sha1": str(info.get("sha1", "")),
+                "timestamp": str(info.get("timestamp", "")),
+                "description_url": str(info.get("descriptionurl", "")),
+                "extmetadata": info.get("extmetadata") or {},
+            }
+        )
+    return records
+
+
+def _wiki_image_params(category: str | None, since: str) -> dict[str, str]:
+    if category is not None:
+        return {
+            "action": "query",
+            "generator": "categorymembers",
+            "gcmtitle": category,
+            "gcmnamespace": "6",
+            "gcmtype": "file",
+            "gcmlimit": str(WIKI_BATCH),
+            "prop": "imageinfo",
+            "iiprop": "url|size|mime|sha1|timestamp|extmetadata",
+        }
+    params = {"action": "query", "list": "allimages", "ailimit": str(WIKI_IMAGE_LIST)}
+    params["aiprop"] = "timestamp|url|size|mime|sha1"
+    if since:
+        params |= {"aisort": "timestamp", "aidir": "newer", "aistart": since}
+    return params
+
+
+def _plain(value: str) -> str:
+    return " ".join(html_unescape(_HTML_TAG.sub(" ", value)).split())
+
+
+def wiki_file_licence(extmetadata: dict[str, Any] | None, page_text: str) -> tuple[str, str]:
+    """`(licence, artist)` for one file, never guessed. The wiki's own extmetadata first
+    (`LicenseShortName`, else `UsageTerms`; Wikimedia Commons and wikis with the CommonsMetadata
+    extension have it), then a licence template or a "Licensing" section on the file's description
+    page, quoted as found; `unknown` when neither says anything."""
+    ext = extmetadata or {}
+
+    def value(key: str) -> str:
+        item = ext.get(key)
+        return _plain(str(item.get("value", ""))) if isinstance(item, dict) else ""
+
+    artist = " / ".join(part for part in (value("Artist"), value("Credit")) if part)[:200]
+    found = value("LicenseShortName") or value("UsageTerms")
+    if found:
+        return found, artist
+    if template := _WIKI_LICENCE_TEMPLATE.search(page_text or ""):
+        return f"file page template: {' '.join(template.group(1).split())[:80]}", artist
+    heading = re.search(
+        r"==+\s*(?:licen[cs]ing|licen[cs]e|copyright)\s*==+\s*\n+([^\n=]{3,200})", page_text or "", re.IGNORECASE
+    )
+    if heading:
+        return f"file page says: {_plain(heading.group(1))[:120]}", artist
+    return "unknown", artist
+
+
+def _wiki_file_details(fetch: PageFetcher, api: str, titles: Sequence[str]) -> dict[str, tuple[dict[str, Any], str]]:
+    """`title -> (extmetadata, description page wikitext)` for the files about to be kept, 50 a request."""
+    out: dict[str, tuple[dict[str, Any], str]] = {}
+    for start in range(0, len(titles), WIKI_BATCH):
+        chunk = list(titles[start : start + WIKI_BATCH])
+        params = {"action": "query", "titles": "|".join(chunk), "prop": "imageinfo|revisions"}
+        params |= {"iiprop": "extmetadata", "rvprop": "content", "rvslots": "main"}
+        data = _wiki_call(fetch, api, params)
+        for page in data.get("query", {}).get("pages", []):
+            info = (page.get("imageinfo") or [{}])[0]
+            text = ((page.get("revisions") or [{}])[0].get("slots", {}).get("main", {}).get("content")) or ""
+            out[str(page.get("title", ""))] = (info.get("extmetadata") or {}, str(text)[:4000])
+    return out
+
+
+def _wiki_files_read(target: Path) -> dict[str, list[str]]:
+    rows: dict[str, list[str]] = {}
+    for line in _lines(target / WIKI_FILES_TSV)[1:]:
+        cells = line.split("\t")
+        cells += [""] * (len(WIKI_FILES_HEADER.split("\t")) - len(cells))
+        rows[cells[1]] = cells
+    return rows
+
+
+@dataclass
+class WikiFilesResult:
+    stored: int = 0
+    stored_bytes: int = 0
+    kept: int = 0  # held from an earlier run
+    duplicates: int = 0
+    refused: dict[str, int] | None = None
+    failed: list[str] | None = None
+    finished: bool = False
+    stopped: str = ""
+
+    def refuse(self, why: str) -> None:
+        if self.refused is None:
+            self.refused = {}
+        self.refused[why] = self.refused.get(why, 0) + 1
+
+    def fail(self, line: str) -> None:
+        if self.failed is None:
+            self.failed = []
+        self.failed.append(line)
+
+
+def _wiki_files(  # noqa: C901 — one resumable download loop with its stop conditions
+    fetch: PageFetcher,
+    fetch_bytes: Fetcher,
+    site: dict[str, Any],
+    target: Path,
+    rules: WikiFileRules,
+    *,
+    max_images: int | None,
+    max_total: int | None,
+    categories: Sequence[str] | None,
+    since: str,
+) -> WikiFilesResult:
+    """Download the files that pass `rules`, into `files/`, recording each in FILES.tsv as it lands.
+    Held files (by title, and by sha1 under another title) are skipped, so running it again is
+    free. A 429 or a run of failures ends it with the continue token saved at the start of the
+    batch it was in, which `--resume` re-reads without re-downloading anything held."""
+    api = site["api"]
+    result = WikiFilesResult()
+    state_path = target / WIKI_FILES_STATE
+    state = _wiki_state(state_path)
+    rows = _wiki_files_read(target)
+    held_sha = {cells[4] for cells in rows.values() if cells[4]}
+    taken = {cells[0].lower() for cells in rows.values()}
+    taken = {name.rsplit(".", 1)[0] if "." in name else name for name in taken}
+    (target / WIKI_FILES).mkdir(parents=True, exist_ok=True)
+    tsv = target / WIKI_FILES_TSV
+    if not tsv.is_file():
+        tsv.write_text(WIKI_FILES_HEADER + "\n", encoding="utf-8", newline="\n")
+    jobs = _wiki_categories(categories)
+    job, cont, in_a_row = int(state.get("job", 0)), state.get("continue") or {}, 0
+
+    def save(token: dict[str, Any], at_job: int) -> None:
+        state_path.write_text(json.dumps({"job": at_job, "continue": token}), encoding="utf-8", newline="\n")
+
+    while job < len(jobs):
+        params = _wiki_image_params(jobs[job], since)
+        while True:
+            if max_images is not None and result.stored >= max_images:
+                result.stopped = f"--max-images {max_images} reached"
+                save(cont, job)
+                return result
+            try:
+                data = _wiki_call(fetch, api, {**params, **cont})
+            except WikiRateLimited as error:
+                result.stopped = str(error)
+                return result
+            batch_start, tally = cont, Tally()
+            todo: list[dict[str, Any]] = []
+            for image in _wiki_image_records(data):
+                if why := rules.refusal(image):
+                    result.refuse(why)
+                    continue
+                if image["title"] in rows and (target / WIKI_FILES / rows[image["title"]][0]).is_file():
+                    result.kept += 1
+                    continue
+                if image["sha1"] and image["sha1"] in held_sha:
+                    result.duplicates += 1
+                    continue
+                if image["sha1"]:
+                    held_sha.add(image["sha1"])  # a second copy in this batch is the same file
+                todo.append(image)
+            wanted = [
+                i["title"] for i in todo if not i["extmetadata"] or not (i["extmetadata"].get("LicenseShortName"))
+            ]
+            try:
+                details = _wiki_file_details(fetch, api, wanted) if wanted else {}
+            except WikiRateLimited as error:
+                result.stopped = str(error)
+                save(batch_start, job)
+                return result
+            for image in todo:
+                if max_images is not None and result.stored >= max_images:
+                    result.stopped = f"--max-images {max_images} reached"
+                if max_total is not None and result.stored_bytes + image["size"] > max_total:
+                    result.stopped = f"--max-bytes {max_total:,} would be passed"
+                if result.stopped:
+                    save(batch_start, job)
+                    return result
+                try:
+                    body = fetch_bytes(image["url"])
+                except urllib.error.HTTPError as error:
+                    if error.code == 429:
+                        result.stopped = "the host answered 429 — stopped, `--resume` later"
+                        save(batch_start, job)
+                        return result
+                    in_a_row += 1
+                    result.fail(f"{image['title']}: HTTP {error.code}")
+                    held_sha.discard(image["sha1"])
+                except (OSError, RobotsDisallowed) as error:
+                    in_a_row += 1
+                    result.fail(f"{image['title']}: {error}")
+                    held_sha.discard(image["sha1"])
+                else:
+                    in_a_row = 0
+                    if image["sha1"] and hashlib.sha1(body, usedforsecurity=False).hexdigest() != image["sha1"]:
+                        result.fail(f"{image['title']}: the bytes do not match the sha1 the wiki states, not kept")
+                        held_sha.discard(image["sha1"])
+                        continue
+                    ext, text = details.get(image["title"], (image["extmetadata"] or {}, ""))
+                    licence, artist = wiki_file_licence(ext, text)
+                    suffix = PurePosixPath(image["url"].split("?")[0]).suffix.lower() or ".bin"
+                    base = image["title"].split(":", 1)[-1]
+                    base = base[: -len(suffix)] if base.lower().endswith(suffix) else base
+                    file = _wiki_file(base, taken, suffix)
+                    write_member(target / WIKI_FILES, PurePosixPath(file), body, tally)
+                    if not tally.kept:
+                        result.fail(f"{image['title']}: {(tally.failed or ['not written'])[-1]}")
+                        held_sha.discard(image["sha1"])
+                        continue
+                    use = "free-licence-check-file-page" if _WIKI_FREE.search(licence) else "study-only"
+                    cells = (
+                        file, image["title"], image["url"], len(body), image["sha1"], image["mime"], image["width"],
+                        image["height"], image["timestamp"], licence, use, artist, image["description_url"], today(),
+                    )  # fmt: skip
+                    cleaned = [str(cell).replace("\t", " ").replace("\n", " ") for cell in cells]
+                    rows[image["title"]] = cleaned
+                    with tsv.open("a", encoding="utf-8", newline="\n") as handle:
+                        handle.write("\t".join(cleaned) + "\n")
+                    result.stored += 1
+                    result.stored_bytes += len(body)
+                if in_a_row >= WIKI_FAILURE_RUN:
+                    result.stopped = f"{WIKI_FAILURE_RUN} downloads in a row failed — stopped"
+                    save(batch_start, job)
+                    return result
+            cont = data.get("continue") or {}
+            if not cont:
+                break
+            save(cont, job)
+        job, cont = job + 1, {}
+    state_path.unlink(missing_ok=True)
+    result.finished = True
+    return result
+
+
+def _wiki_plan(
+    fetch: PageFetcher,
+    site: dict[str, Any],
+    rules: WikiFileRules,
+    *,
+    pages: bool,
+    images: bool,
+    max_images: int | None,
+    categories: Sequence[str] | None,
+    since: str,
+) -> dict[str, Any]:
+    """What a real run would take, counted without downloading a file: the files that pass the
+    rules (listed through the API, at most `WIKI_SCAN_IMAGES` of them), their bytes, what was left
+    out and why, and an estimate of the article text from one batch."""
+    api = site["api"]
+    plan: dict[str, Any] = {}
+    if pages:
+        params = {"action": "query", "generator": "allpages", "gapnamespace": "0", "gaplimit": str(WIKI_BATCH)}
+        params |= {"gapfilterredir": "nonredirects", "prop": "revisions", "rvprop": "content", "rvslots": "main"}
+        sample = [
+            len((p.get("revisions") or [{}])[0].get("slots", {}).get("main", {}).get("content") or "")
+            for p in _wiki_call(fetch, api, params).get("query", {}).get("pages", [])
+        ]
+        average = sum(sample) / len(sample) if sample else 0
+        plan["pages_estimated_bytes"] = int(average * site["articles"])
+        plan["pages_sample"] = len(sample)
+    if images:
+        refused: dict[str, int] = {}
+        matched = scanned = total = 0
+        seen: set[str] = set()
+        mimes: dict[str, int] = {}
+        duplicates = 0
+        done = False
+        for category in _wiki_categories(categories):
+            cont: dict[str, Any] = {}
+            while not done:
+                data = _wiki_call(fetch, api, {**_wiki_image_params(category, since), **cont})
+                for image in _wiki_image_records(data):
+                    scanned += 1
+                    if why := rules.refusal(image):
+                        refused[why] = refused.get(why, 0) + 1
+                    elif image["sha1"] and image["sha1"] in seen:
+                        duplicates += 1
+                    else:
+                        seen.add(image["sha1"])
+                        matched += 1
+                        total += image["size"]
+                        mimes[image["mime"]] = mimes.get(image["mime"], 0) + 1
+                    if (max_images is not None and matched >= max_images) or scanned >= WIKI_SCAN_IMAGES:
+                        done = True
+                        break
+                cont = data.get("continue") or {}
+                if not cont:
+                    break
+        plan |= {
+            "files_scanned": scanned,
+            "files_matching": matched,
+            "files_matching_bytes": total,
+            "files_duplicates": duplicates,
+            "files_refused": refused,
+            "files_by_mime": mimes,
+            "scan_complete": not done,
+        }
+    return plan
+
+
+def _mb(count: int | float) -> str:
+    return f"{count / MB:,.1f} MB"
+
+
+def _wiki_rules(args: argparse.Namespace) -> WikiFileRules:
+    art = getattr(args, "select", "all") == "art"
+    mimes = tuple(m.strip() for raw in (getattr(args, "mime", None) or []) for m in raw.split(",") if m.strip())
+    min_size = getattr(args, "min_size", None)
+    return WikiFileRules(
+        mimes=mimes or WIKI_DEFAULT_MIMES,
+        min_side=min_size if min_size is not None else (16 if art else 0),
+        min_bytes=getattr(args, "min_bytes", 0) or 0,
+        max_bytes=int((getattr(args, "max_file_mb", None) or WIKI_MAX_FILE_MB) * MB),
+        art=art,
+    )
+
+
+def cmd_wiki_info(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
+    """A MediaWiki site's size and licence, before anything is downloaded. Reads only."""
     fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0).get
     api = _wiki_api_for(fetch, args.url)
-    articles, sitename = _wiki_size(fetch, api)
+    site = _wiki_site(fetch, api)
+    site["entry"] = wiki_entry_name(api)
+    if args.categories:
+        listing = _wiki_call(
+            fetch, api, {"action": "query", "list": "allcategories", "aclimit": str(args.categories), "acprop": "size"}
+        )
+        site["categories"] = [
+            {"title": str(c.get("category", c.get("title", ""))), "pages": c.get("pages"), "files": c.get("files")}
+            for c in listing.get("query", {}).get("allcategories", [])
+        ]
+    if not args.json:
+        print(f"{site['sitename'] or api} ({site['generator'] or 'MediaWiki'}), API {api}")
+        counts = f"articles {site['articles']:,}, pages {site['pages']:,}, files {site['files']:,}"
+        print(f"  {counts}, edits {site['edits']:,}")
+        print(f"  licence: {site['licence']} {site['licence_url']}".rstrip())
+        print(f"  would be stored as docs/{site['entry']}; `wiki <url> --images --dry-run` estimates the bytes")
+        for category in site.get("categories", []):
+            print(f"  category {category['title']}: {category['pages']} pages, {category['files']} files")
+    return site
+
+
+def cmd_wiki(  # noqa: C901 — one command, pages and files
+    args: argparse.Namespace,
+    _runner: Runner,
+    fetch: PageFetcher | None = None,
+    fetch_bytes: Fetcher | None = None,
+) -> dict[str, Any]:
+    """Mirror a MediaWiki site into one `docs/` entry: wikitext, and with `--images` its files."""
+    root = store_root(args.root)
+    if fetch is None:
+        live = polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0)
+        fetch, fetch_bytes = live.get, fetch_bytes or live
+    if fetch_bytes is None:
+        page_fetch = fetch
+
+        def fetch_bytes(url: str) -> bytes:
+            got = fetch_page(page_fetch, url)
+            if got.status >= 400:
+                raise urllib.error.HTTPError(url, got.status, "refused", None, None)  # type: ignore[arg-type]
+            return got.body
+
+    images = bool(getattr(args, "images", False))
+    pages = not getattr(args, "no_pages", False)
+    if not pages and not images:
+        raise LibraryError("--no-pages without --images asks for nothing")
+    categories = getattr(args, "category", None)
+    since = getattr(args, "since", None) or ""
+    api = _wiki_api_for(fetch, args.url)
+    site = _wiki_site(fetch, api)
+    sitename, articles = site["sitename"], site["articles"]
     name = entry_dir_name(args.name) if args.name else wiki_entry_name(api)
     target = root / "docs" / name
     payload: dict[str, Any] = {"url": args.url, "api": api, "sitename": sitename, "articles": articles, "name": name}
-    if articles > args.max and not args.limit:
+    payload |= {"licence": site["licence"], "files_on_wiki": site["files"]}
+    if pages and articles > args.max and not args.limit and not categories:
         raise LibraryError(
             f"{sitename or api} has {articles:,} articles, over the {args.max:,} this command reads through the API — "
             "use the wiki's own dumps (Wikimedia wikis: dumps.wikimedia.org; others: Special:Export or a dump link "
-            "on Special:Statistics), or pass --limit or a higher --max if the wiki's operators allow it"
+            "on Special:Statistics), or pass --limit (--max-pages), --category or a higher --max if the wiki's "
+            "operators allow it"
         )
     if target.exists() and not args.resume:
         raise LibraryError(f"{target} already exists — pass --resume to continue it")
+    rules = _wiki_rules(args)
+    max_images = getattr(args, "max_images", None)
     if args.dry_run:
+        plan = _wiki_plan(
+            fetch, site, rules, pages=pages, images=images, max_images=max_images, categories=categories, since=since
+        )
+        payload |= {"dry_run": True, "path": str(target), "plan": plan}
         if not args.json:
-            print(f"would mirror {articles:,} articles of {sitename or api} into {target}")
-        return payload | {"dry_run": True, "path": str(target)}
+            print(f"would mirror {sitename or api} into {target}; licence: {site['licence']}")
+            if pages:
+                print(
+                    f"  pages: {articles:,} articles, about {_mb(plan['pages_estimated_bytes'])} of wikitext "
+                    f"(estimated from {plan['pages_sample']} pages)"
+                )
+            if images:
+                end = "" if plan["scan_complete"] else f" (stopped at {plan['files_scanned']:,} listed)"
+                print(
+                    f"  files: {plan['files_matching']:,} would be kept, {_mb(plan['files_matching_bytes'])}{end}; "
+                    f"{plan['files_duplicates']} duplicates; left out {plan['files_refused'] or 'nothing'}"
+                )
+        return payload
     target.mkdir(parents=True, exist_ok=True)
-    written, finished = _wiki_batches(fetch, api, target, args.limit, args.namespace)
-    total = len(_lines(target / WIKI_TITLES)) - 1
+    (target / WIKI_SITE).write_text(
+        json.dumps({**site, "fetched": today(), "notice": WIKI_STUDY_NOTE}, indent=1, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    written, finished, files = 0, True, None
+    try:
+        if pages:
+            written, finished = _wiki_pages(fetch, site, target, args.limit, args.namespace, categories, since)
+        if images:
+            total_cap = getattr(args, "max_bytes", None)
+            files = _wiki_files(
+                fetch, fetch_bytes, site, target, rules,
+                max_images=max_images, max_total=int(total_cap * MB) if total_cap else None,
+                categories=categories, since=since,
+            )  # fmt: skip
+    except WikiRateLimited as error:
+        finished = False
+        payload["stopped"] = str(error)
+    total = len(_wiki_titles_read(target))
+    held_files = len(_wiki_files_read(target))
     note = args.note or ""
-    if not finished:
-        stopped = "stopped before the end; `wiki <url> --resume` continues"
-        note = f"{note}; {stopped}" if note else stopped
-    extra = (("api", api), ("articles", str(total)))
-    provenance = render_provenance(args.url, "site-mirror", today(), today(), note, extra=extra)
+    stops = [s for s in (payload.get("stopped", ""), files.stopped if files else "") if s]
+    if not finished or (files and not files.finished):
+        stops = stops or ["stopped before the end; `wiki <url> --resume` continues"]
+        note = "; ".join(filter(None, [note, *stops]))
+    note = "; ".join(filter(None, [note, WIKI_STUDY_NOTE]))
+    extra = (("api", api), ("articles", str(total) if total else ""), ("files", str(held_files) if held_files else ""))
+    provenance = render_provenance(
+        args.url, "site-mirror", today(), today(), note, licence=site["licence"], extra=extra
+    )
     (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
-    payload |= {"path": str(target), "written": written, "total": total, "finished": finished}
+    payload |= {
+        "path": str(target),
+        "written": written,
+        "total": total,
+        "finished": finished and (not files or files.finished),
+    }
+    if files:
+        payload["files"] = {
+            "stored": files.stored, "bytes": files.stored_bytes, "held": held_files, "kept": files.kept,
+            "duplicates": files.duplicates, "refused": files.refused or {}, "failed": files.failed or [],
+            "stopped": files.stopped, "finished": files.finished,
+        }  # fmt: skip
     if not args.json:
-        state = "the whole wiki" if finished else "stopped early; --resume continues"
-        print(f"mirrored {written} article(s) of {sitename or api} into {target} ({total} in all, {state})")
+        done = "the whole wiki" if payload["finished"] else "stopped early; --resume continues"
+        if pages:
+            print(f"mirrored {written} article(s) of {sitename or api} into {target} ({total} in all, {done})")
+        if files:
+            print(
+                f"files: stored {files.stored} ({_mb(files.stored_bytes)}), {held_files} held in all, "
+                f"{files.kept} already held, {files.duplicates} duplicates, left out {files.refused or 'nothing'}"
+            )
+            for line in files.failed or []:
+                print(f"  failed: {line}")
+            if files.stopped:
+                print(f"  {files.stopped}")
     return payload
 
 
@@ -5749,6 +6360,317 @@ def _print_tally(headline: str, tally: Tally) -> None:
 
 
 # --------------------------------------------------------------------------------------------
+# export / import: move holdings between libraries, projects and machines
+#
+# Asked for 2026-12-12: "enhance it to download or copy things it already contains to other places,
+# so we can put all the things we've learned into it without having to maintain it here". An
+# export is a tree in the library's own layout (`<bucket>/<entry>/…`) plus `EXPORT.json` and
+# `EXPORT.tsv`, so it is itself a library that `import` merges into another one. Nothing is
+# converted: an entry's SOURCE.md, MANIFEST.tsv, FILES.tsv and `_origin/` travel with its files,
+# which is how each file's licence and origin travel with it. Files are matched by sha256, so
+# both commands are idempotent and a second run copies nothing.
+
+EXPORT_JSON = "EXPORT.json"
+EXPORT_TSV = "EXPORT.tsv"
+EXPORT_TSV_HEADER = "bucket\tentry\tpath\tbytes\tsha256\tlicence"
+EXPORT_NOTE = (
+    "Each entry's SOURCE.md names where it came from and under what licence; per-file records are in "
+    "its MANIFEST.tsv or FILES.tsv. Material marked study-only is kept to look at, never to ship."
+)
+
+
+@dataclass
+class TransferTally:
+    """What a copy did, file by file."""
+
+    copied: int = 0
+    copied_bytes: int = 0
+    linked: int = 0
+    kept: int = 0  # already there with the same content
+    updated: int = 0  # there with other content, replaced (export, or import --overwrite)
+    conflicts: list[str] | None = None  # there with other content, left alone (import)
+    skipped: list[str] | None = None
+    rows: list[tuple[str, int, str]] | None = None  # (path inside the entry, bytes, sha256)
+
+    def conflict(self, line: str) -> None:
+        self.conflicts = [*(self.conflicts or []), line]
+
+    def skip(self, line: str) -> None:
+        self.skipped = [*(self.skipped or []), line]
+
+    def add(self, other: TransferTally) -> None:
+        for name in ("copied", "copied_bytes", "linked", "kept", "updated"):
+            setattr(self, name, getattr(self, name) + getattr(other, name))
+        self.conflicts = [*(self.conflicts or []), *(other.conflicts or [])] or None
+        self.skipped = [*(self.skipped or []), *(other.skipped or [])] or None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "copied": self.copied,
+            "copied_mb": round(self.copied_bytes / MB, 1),
+            "linked": self.linked,
+            "kept": self.kept,
+            "updated": self.updated,
+            "conflicts": list(self.conflicts or []),
+            "skipped": list(self.skipped or []),
+        }
+
+
+def _entry_files(entry: Path, skip_git: bool) -> Iterator[tuple[str, Path]]:
+    """Every regular file of a directory entry as `(path inside it, path)`; symlinks are never
+    followed or copied, and `.git` is left out on request."""
+    for path in sorted(entry.rglob("*")):
+        relative = path.relative_to(entry)
+        if path.is_symlink() or not path.is_file() or (skip_git and ".git" in relative.parts):
+            continue
+        yield relative.as_posix(), path
+
+
+def _copy_file(source: Path, destination: Path, how: str, tally: TransferTally, on_link: Path | None) -> None:
+    """One file into place, through a `.part` name for a copy so an interruption leaves nothing
+    half-written. `how` is `copy`, or `link` for a hard link (copy when the volume forbids it);
+    `on_link` is an earlier file in this run with identical content to link to instead."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if how == "link" or on_link is not None:
+        try:
+            if destination.exists():
+                destination.unlink()
+            os.link(on_link or source, destination)
+        except OSError:
+            pass  # another volume, or a filesystem with no hard links: copy instead
+        else:
+            tally.linked += 1
+            return
+    partial = destination.with_name(destination.name + ".part")
+    shutil.copyfile(source, partial)
+    partial.replace(destination)
+    tally.copied += 1
+    tally.copied_bytes += source.stat().st_size
+
+
+def transfer_tree(
+    source: Path,
+    destination: Path,
+    *,
+    how: str = "copy",
+    dedupe: bool = False,
+    overwrite: bool = True,
+    skip_git: bool = False,
+    dry_run: bool = False,
+    seen: dict[str, Path] | None = None,
+) -> TransferTally:
+    """Merge the files of one entry into another directory. A file with the same sha256 at the same
+    path is left alone; one with other content is replaced when `overwrite` and reported as a
+    conflict when not; a file whose content an earlier copy in this run already placed is hard
+    linked to it when `dedupe`."""
+    tally = TransferTally(rows=[])
+    seen = seen if seen is not None else {}
+    for relative, path in _entry_files(source, skip_git):
+        digest = _sha256(path)
+        size = path.stat().st_size
+        assert tally.rows is not None
+        tally.rows.append((relative, size, digest))
+        target = destination.joinpath(*relative.split("/"))
+        if target.is_file() and not target.is_symlink():
+            if target.stat().st_size == size and _sha256(target) == digest:
+                tally.kept += 1
+                seen.setdefault(digest, target)
+                continue
+            if not overwrite:
+                tally.conflict(f"{relative}: held with other content, kept")
+                continue
+            tally.updated += 1
+        if dry_run:
+            tally.copied += 1
+            tally.copied_bytes += size
+            continue
+        twin = seen.get(digest) if dedupe and size else None
+        _copy_file(path, target, how, tally, twin)
+        seen.setdefault(digest, target)
+    return tally
+
+
+def transfer_flat(
+    entry: Path, destination: Path, how: str, overwrite: bool, dry_run: bool
+) -> tuple[TransferTally, list[tuple[str, int, str]]]:
+    """A flat entry (a file with its .source.md beside it) into destination, by the same rules."""
+    tally, rows = TransferTally(), []
+    for item in (entry, provenance_path(entry)):
+        if not item.is_file():
+            continue
+        digest, size = _sha256(item), item.stat().st_size
+        rows.append((item.name, size, digest))
+        place = destination / item.name
+        if place.is_file() and _sha256(place) == digest:
+            tally.kept += 1
+        elif place.is_file() and not overwrite:
+            tally.conflict(f"{item.name}: held with other content, kept")
+        elif dry_run:
+            tally.copied += 1
+            tally.copied_bytes += size
+        else:
+            _copy_file(item, place, how, tally, None)
+    return tally, rows
+
+
+def _selected_entries(root: Path, args: argparse.Namespace) -> list[dict[str, str]]:
+    """Catalog rows chosen by bucket, kind, glob (on `bucket/name` or the name), words and names."""
+    rows = catalog(root)
+    if args.bucket:
+        bucket = _BUCKET_ALIASES.get(args.bucket, args.bucket)
+        rows = [r for r in rows if r["bucket"] == bucket]
+    if args.kind:
+        rows = [r for r in rows if r["kind"] == args.kind]
+    if args.glob:
+        rows = [
+            r
+            for r in rows
+            if any(
+                fnmatch.fnmatchcase(r["name"], g) or fnmatch.fnmatchcase(f"{r['bucket']}/{r['name']}", g)
+                for g in args.glob
+            )
+        ]
+    if args.grep:
+        needle = args.grep.lower()
+        rows = [r for r in rows if needle in " ".join(r.values()).lower()]
+    if args.entry:
+        wanted = set(args.entry)
+        rows = [r for r in rows if r["name"] in wanted or f"{r['bucket']}/{r['name']}" in wanted]
+    return rows
+
+
+def _destination_problem(destination: Path, runner: Runner) -> str:
+    """Why `destination` must not receive a library's files, or "". Inside the library itself, no.
+    Inside a git working tree, only when the folder is gitignored: this library's whole reason is
+    to keep third-party material out of every repo's read path and history."""
+    probe = destination
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    top = runner(["git", "-C", str(probe), "rev-parse", "--show-toplevel"])
+    if not top.ok:
+        return ""
+    ignored = runner(["git", "-C", str(probe), "check-ignore", "-q", str(destination / "x")])
+    if ignored.ok:
+        return ""
+    return (
+        f"{destination} is inside the git working tree {top.out.strip()} and is not gitignored — an export would "
+        "land in that repo's history. Add the folder to .gitignore first, or pass --allow-tracked"
+    )
+
+
+def cmd_export(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Copy chosen entries into another directory, in the library's own layout, with a manifest."""
+    root = store_root(args.root)
+    if not any((args.bucket, args.kind, args.glob, args.grep, args.entry, args.all)):
+        raise LibraryError("choose what to export: --bucket, --kind, --glob, --grep, --entry, or --all")
+    destination = Path(args.to).expanduser()
+    if destination.resolve().is_relative_to(root.resolve()):
+        raise LibraryError(f"{destination} is inside the library at {root} — export to another directory")
+    if not args.allow_tracked and (problem := _destination_problem(destination, runner)):
+        raise LibraryError(problem)
+    rows = _selected_entries(root, args)
+    if not rows:
+        raise LibraryError("nothing in the library matches that selection")
+    how = "link" if args.link else "copy"
+    total, records, seen = TransferTally(), [], {}
+    manifest_rows: list[str] = []
+    for row in rows:
+        source = root / row["bucket"] / row["name"]
+        target = destination / row["bucket"] / row["name"]
+        if source.is_dir():
+            part = transfer_tree(
+                source, target, how=how, dedupe=args.dedupe, skip_git=args.no_git, dry_run=args.dry_run, seen=seen
+            )
+            files = part.rows or []
+        else:  # a flat entry: the file and the provenance beside it
+            part, files = transfer_flat(source, destination / row["bucket"], how, True, args.dry_run)
+        total.add(part)
+        records.append({**row, "files": len(files), "bytes": sum(size for _, size, _ in files)})
+        manifest_rows += [f"{row['bucket']}\t{row['name']}\t{p}\t{n}\t{d}\t{row['license']}" for p, n, d in files]
+    payload: dict[str, Any] = {"to": str(destination), "entries": len(records), "dry_run": bool(args.dry_run)}
+    payload |= total.as_dict()
+    if not args.dry_run:
+        destination.mkdir(parents=True, exist_ok=True)
+        previous = destination / EXPORT_JSON
+        held_records = {}
+        if previous.is_file():
+            held_records = {
+                f"{r['bucket']}/{r['name']}": r for r in json.loads(previous.read_text("utf-8")).get("entries", [])
+            }
+        held_records |= {f"{r['bucket']}/{r['name']}": r for r in records}
+        previous.write_text(
+            json.dumps(
+                {"format": 1, "exported": today(), "note": EXPORT_NOTE, "entries": list(held_records.values())},
+                indent=1,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        replaced = {(r["bucket"], r["name"]) for r in records}
+        kept_rows = [
+            line for line in _lines(destination / EXPORT_TSV)[1:] if tuple(line.split("\t")[:2]) not in replaced
+        ]
+        (destination / EXPORT_TSV).write_text(
+            "\n".join([EXPORT_TSV_HEADER, *kept_rows, *manifest_rows]) + "\n", encoding="utf-8", newline="\n"
+        )
+    if not args.json:
+        verb = "would copy" if args.dry_run else "copied"
+        print(
+            f"{len(records)} entr{'y' if len(records) == 1 else 'ies'} -> {destination}: {verb} {total.copied} "
+            f"file(s) ({_mb(total.copied_bytes)}), linked {total.linked}, already there {total.kept}, "
+            f"replaced {total.updated}"
+        )
+    return payload
+
+
+def cmd_import(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # noqa: C901 — one command, merge rules
+    """Merge an exported tree (or any library's tree) into this library. Entries it lacks are added,
+    files an entry lacks are added, and a file held with other content is never overwritten unless
+    asked: it is reported, so two libraries' disagreements are seen, not decided silently."""
+    root = store_root(args.root)
+    source = Path(args.source).expanduser()
+    if not source.is_dir():
+        raise LibraryError(f"{source} is not a directory")
+    if source.resolve() == root.resolve():
+        raise LibraryError("that is this library")
+    total, imported, skipped = TransferTally(), [], []
+    for bucket in BUCKETS:
+        for entry in sorted((source / bucket).iterdir()) if (source / bucket).is_dir() else []:
+            if entry.name.startswith(".") or entry.name.endswith(".source.md") or entry.is_symlink():
+                continue
+            name = entry_dir_name(entry.name) if entry.is_dir() else entry.name
+            if entry.is_dir() and not (entry / PROVENANCE).is_file():
+                skipped.append(f"{bucket}/{name}: no SOURCE.md, so no origin or licence to carry — not imported")
+                continue
+            if entry.is_file() and not provenance_path(entry).is_file():
+                skipped.append(f"{bucket}/{name}: no {entry.name}.source.md — not imported")
+                continue
+            held = root / bucket / name
+            if entry.is_dir():
+                part = transfer_tree(entry, held, overwrite=args.overwrite, dry_run=args.dry_run)
+            else:
+                part, _ = transfer_flat(entry, root / bucket, "copy", args.overwrite, args.dry_run)
+            total.add(part)
+            imported.append(f"{bucket}/{name}")
+    payload: dict[str, Any] = {"from": str(source), "entries": imported, "unrecorded": skipped, "dry_run": args.dry_run}
+    payload |= total.as_dict()
+    if imported and not args.dry_run and not args.no_index:
+        cmd_index(build_parser().parse_args(["index", "--root", str(root), "--json"]), runner)
+        payload["indexed"] = True
+    if not args.json:
+        verb = "would add" if args.dry_run else "added"
+        print(
+            f"{len(imported)} entr{'y' if len(imported) == 1 else 'ies'} seen: {verb} {total.copied} file(s) "
+            f"({_mb(total.copied_bytes)}), already held {total.kept}, {len(total.conflicts or [])} conflict(s)"
+        )
+        for line in [*skipped, *(total.conflicts or [])]:
+            print(f"  {line}")
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
 # cli
 
 
@@ -5898,18 +6820,68 @@ def build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--out", metavar="FILE", help="write the list here instead of printing it")
     discover.add_argument("--limit", type=int, help="at most this many posts")
     wiki = subparsers.add_parser(
-        "wiki", parents=[common], help="mirror every article of a MediaWiki site into docs/, as wikitext"
+        "wiki",
+        parents=[common],
+        help="mirror a MediaWiki site into docs/: every article as wikitext, and with --images its files",
     )
     wiki.add_argument("url", help="any page of the wiki, or the site itself")
     wiki.add_argument("--name", help="the entry under docs/ (default: <host>--wiki)")
     wiki.add_argument("--note")
-    wiki.add_argument("--limit", type=int, help="stop after this many articles (--resume continues)")
+    wiki.add_argument(
+        "--limit", "--max-pages", dest="limit", type=int, help="stop after this many articles (--resume continues)"
+    )
     wiki.add_argument(
         "--max", type=int, default=WIKI_MAX_ARTICLES, help=f"refuse a larger wiki (default: {WIKI_MAX_ARTICLES:,})"
     )
     wiki.add_argument("--namespace", type=int, default=0, help="the namespace to read (default: 0, the articles)")
-    wiki.add_argument("--resume", action="store_true", help="continue an entry from where it stopped")
-    wiki.add_argument("--dry-run", action="store_true", help="find the API and count the articles, write nothing")
+    wiki.add_argument(
+        "--category",
+        action="append",
+        metavar="NAME",
+        help="only the members of this category (repeatable): its articles, and with --images its files",
+    )
+    wiki.add_argument("--since", metavar="ISO-TIMESTAMP", help="only articles and files changed at or after this time")
+    wiki.add_argument("--resume", action="store_true", help="continue an entry, or bring a finished one up to date")
+    wiki.add_argument("--dry-run", action="store_true", help="count and estimate the bytes, write nothing")
+    wiki.add_argument(
+        "--images", action="store_true", help="also download the wiki's files into files/, with FILES.tsv"
+    )
+    wiki.add_argument("--no-pages", action="store_true", help="with --images, leave the articles out")
+    wiki.add_argument("--max-images", type=int, metavar="N", help="stop after storing this many files")
+    wiki.add_argument("--max-bytes", type=float, metavar="MB", help="stop before the files pass this many megabytes")
+    wiki.add_argument(
+        "--max-file-mb",
+        type=float,
+        default=WIKI_MAX_FILE_MB,
+        help=f"skip a file larger than this (default: {WIKI_MAX_FILE_MB})",
+    )
+    wiki.add_argument(
+        "--min-size",
+        type=int,
+        metavar="PX",
+        help="skip a file whose shorter side is below this many pixels (--select art: 16)",
+    )
+    wiki.add_argument("--min-bytes", type=int, default=0, metavar="N", help="skip a file smaller than this")
+    wiki.add_argument(
+        "--mime",
+        action="append",
+        metavar="TYPE",
+        help="keep only these MIME types, comma-separated or repeated; image/ keeps every image "
+        f"(default: {', '.join(WIKI_DEFAULT_MIMES)})",
+    )
+    wiki.add_argument(
+        "--select",
+        choices=("all", "art"),
+        default="all",
+        help="art: prefer sprites, tilesets, screenshots, concept art; leave out logos, flags, banners, tiny files",
+    )
+    wiki_info = subparsers.add_parser(
+        "wiki-info", parents=[common], help="a MediaWiki site's size and licence, before mirroring it"
+    )
+    wiki_info.add_argument("url", help="any page of the wiki, or the site itself")
+    wiki_info.add_argument(
+        "--categories", type=int, metavar="N", help="also list the first N categories with their sizes"
+    )
     page = subparsers.add_parser(
         "page", parents=[common], help="mirror one web page into pages/: its HTML, its text and the provenance"
     )
@@ -6033,6 +7005,45 @@ def build_parser() -> argparse.ArgumentParser:
     mapping.add_argument("entry", help="a name in any bucket, <bucket>/<name>, or a path")
     mapping.add_argument("--depth", type=int, default=2, help="directory levels shown (default: 2)")
 
+    export = subparsers.add_parser(
+        "export",
+        parents=[common],
+        help="copy chosen entries into another directory, in the library's layout, with a manifest and their licences",
+    )
+    export.add_argument(
+        "--to", required=True, metavar="DIR", help="the directory to fill (created; never inside the library)"
+    )
+    export.add_argument("--all", action="store_true", help="every entry")
+    export.add_argument("--bucket", help="one bucket: repos, pages, docs, assets (or repo, page, doc, asset)")
+    export.add_argument("--kind", help="one provenance kind, e.g. site-mirror or asset-pack")
+    export.add_argument(
+        "--glob", action="append", metavar="PATTERN", help="entries whose name or bucket/name matches (repeatable)"
+    )
+    export.add_argument("--grep", help="entries whose name, url or summary contains this (the index's own filter)")
+    export.add_argument("--entry", action="append", metavar="NAME", help="an entry by name or bucket/name (repeatable)")
+    export.add_argument(
+        "--link", action="store_true", help="hard-link instead of copying where the volume allows (same disk only)"
+    )
+    export.add_argument("--dedupe", action="store_true", help="hard-link identical content already placed in this run")
+    export.add_argument(
+        "--no-git", action="store_true", help="leave a clone's .git out (the copy can no longer update)"
+    )
+    export.add_argument(
+        "--allow-tracked", action="store_true", help="allow a destination inside a git repo that does not ignore it"
+    )
+    export.add_argument("--dry-run", action="store_true", help="count what would be copied, write nothing")
+    importing = subparsers.add_parser(
+        "import", parents=[common], help="merge an exported tree, or another library, into this one (idempotent)"
+    )
+    importing.add_argument("source", help="the exported directory")
+    importing.add_argument(
+        "--overwrite", action="store_true", help="replace a file held with other content (default: report it)"
+    )
+    importing.add_argument(
+        "--no-index", action="store_true", help="do not rewrite INDEX.md and catalog.jsonl afterwards"
+    )
+    importing.add_argument("--dry-run", action="store_true", help="say what would be added, write nothing")
+
     cite = subparsers.add_parser(
         "cite-check",
         parents=[common],
@@ -6095,6 +7106,9 @@ def build_parser() -> argparse.ArgumentParser:
 # measured at 43% less cost for the same behaviour.
 GUIDES: dict[str, tuple[str, str]] = {
     "add": ("adding-entries", "adding a clone, a page, a transcript, a snapshot; text-only clones"),
+    "wiki": ("wikis", "mirroring a MediaWiki site: its articles and files, filters, licences, resuming"),
+    "move": ("moving", "exporting holdings to another folder, project or machine; importing them back"),
+    "dossier": ("dossiers", "gathering what is known about a subject: store page, reviews, wikis, critics"),
     "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
     "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
     "fetch": ("fetching", "robots.txt and politeness; the order of routes; cite-check's verdicts"),
@@ -6106,7 +7120,6 @@ GUIDES: dict[str, tuple[str, str]] = {
 GUIDE_ALIASES = {
     "page": "add",
     "discover": "add",
-    "wiki": "add",
     "clone": "add",
     "transcript": "add",
     "asset": "assets",
@@ -6134,7 +7147,10 @@ COMMAND_GUIDES = {
     "svn": "add",
     "page": "add",
     "discover": "add",
-    "wiki": "add",
+    "wiki": "wiki",
+    "wiki-info": "wiki",
+    "export": "move",
+    "import": "move",
     "transcript": "add",
     "screenshots": "assets",
     "api": "add",
@@ -6161,8 +7177,17 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "wiki": (
         "wiki https://wiki.example.org/ --dry-run",
         "wiki https://wiki.example.org/wiki/Main_Page --limit 500",
+        "wiki https://wiki.example.org/ --images --select art --max-images 200 --dry-run",
+        "wiki https://wiki.example.org/ --images --select art --max-images 200",
         "wiki https://wiki.example.org/ --resume",
     ),
+    "wiki-info": ("wiki-info https://wiki.example.org/", "wiki-info https://wiki.example.org/ --categories 30"),
+    "export": (
+        "export --to ../study --bucket assets --dry-run",
+        "export --to ../study --glob 'store.steampowered.com--*' --dedupe",
+        "export --to /mnt/usb/research --all --link",
+    ),
+    "import": ("import ../study --dry-run", "import /mnt/usb/research"),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
@@ -6217,6 +7242,9 @@ COMMANDS = {
     "page": _page_command,
     "discover": cmd_discover,
     "wiki": cmd_wiki,
+    "wiki-info": cmd_wiki_info,
+    "export": cmd_export,
+    "import": cmd_import,
     "transcript": cmd_transcript,
     "screenshots": cmd_screenshots,
     "api": cmd_api,

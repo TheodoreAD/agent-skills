@@ -13,12 +13,13 @@ Platform is faked through `library.WINDOWS`, never `os.name`: patching that make
 
 # The module under test is a standalone CLI script, loaded by path because `skills/` holds no
 # importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
+# pyright: reportAny=false, reportExplicitAny=false
 
 import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -188,7 +189,7 @@ def _old_layout(roaming: Path) -> dict[str, Path]:
     return files
 
 
-def _migrate(capsys: pytest.CaptureFixture[str], *flags: str) -> dict:
+def _migrate(capsys: pytest.CaptureFixture[str], *flags: str) -> dict[str, Any]:
     assert library.main(["roots", "migrate", "--json", *flags]) == 0
     return json.loads(capsys.readouterr().out)
 

@@ -28,7 +28,7 @@ SCRIPTS = sorted(ROOT.glob("skills/*/scripts/*.py"))
 IDS = [f"{path.parent.parent.name}/{path.name}" for path in SCRIPTS]
 BLOCK = re.compile(r"^# /// script\s*$\n(?P<body>(?:^#(?: .*)?$\n)+?)^# ///\s*$", re.MULTILINE)
 # A distribution whose import name differs from its name on PyPI.
-IMPORT_NAMES = {"beautifulsoup4": "bs4", "pyyaml": "yaml", "python-dateutil": "dateutil"}
+IMPORT_NAMES = {"beautifulsoup4": "bs4", "pyyaml": "yaml", "python-dateutil": "dateutil", "pillow": "PIL"}
 
 
 def _imported_modules(path: Path) -> set[str]:

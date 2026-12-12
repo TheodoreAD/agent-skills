@@ -26,4 +26,6 @@ dev = [
   "pytest-timeout",
   "feedparser>=6.0.14",
   "protego>=0.7.0",
+  "pyyaml>=6",
+  "pillow>=10",
 ]

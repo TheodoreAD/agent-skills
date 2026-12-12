@@ -165,3 +165,40 @@ the main user ssd."
   `roots add bulk <path> --kind bulk --create` registers one. Nothing was added to any real config.
 - After the roots exist, a mirrored wiki already in the primary can be sent with
   `move docs/<host>--wiki --to bulk`.
+
+## Lenses, backup and relocation (third approved piece, 2026-12-12)
+
+- **Built** on the same branch: `lens` and `ask` with the per-root `INTEREST.jsonl` (the UX note is
+  `references/lenses.md`, written first), `roots add --volume LABEL` and `roots first`, and
+  `scripts/backup.py` (config `backup.toml`, state `backup-state.json`, restore test, history).
+  `roots`, `check`, `ask` and `lens report` say `backed up DATE` or `NOT BACKED UP`.
+- **Backup search**: the nexus repo has `scripts/backup_vaults.py` (vaults only, dated full
+  snapshots) and win-configs has game-save backup inside `drive-salvage`; neither is general, so the
+  tool is new and a source can be added for the vaults.
+- **Relocation, 2026-12-12**: the lens `ataraxia` is every `pages/*`, `assets/*` and `docs/*` entry,
+  excluding `repos/*` (its file is kept outside the ataraxia repo for now; see Handoff). Dry run:
+  1,862 entries, 2.51 GB of 10.4 GB. Copied to the root `research` on the volume labelled Freighter
+  (F:, found by label): 25,753 files, 2,594.8 MB, 48 s, then a second pass compared every file by
+  sha256: 25,753 kept, 0 copied, 0 conflicts. F: is read first; C: stays primary. **Nothing was
+  deleted from C:.** A drive label is not unique on this machine (C: and E: are both `SYSTEM`), so a
+  shared label is refused.
+- **Not done**: backing F: up (no second destination was chosen; the nexus `Nebula` N: volume, 11 TB
+  and empty, is the obvious one, the user decides); deleting the C: originals (waits for a verified
+  backup and the user's word); searching inside entry files in `ask`; the gathering pass.
+
+## Handoff, lenses, backup and relocation
+
+- **Ataraxia hardcodes the library path** in `tasks/_art_boards.py`, `_art_study.py`,
+  `_sound_references.py`, `_games_library.py` and `know.py`: each reads `$RESEARCH_HOME/assets` (or
+  `~/research`). They keep working while C: holds the originals. Before the C: copies are ever
+  deleted, those five must read through the roots (or the library's `ask`/`export`). Reported, not
+  edited.
+- **Add the lens to the ataraxia repo** as `.research/lens-ataraxia.toml`:
+  `include = ["pages/*",
+  "assets/*", "docs/*"]`, `exclude = ["repos/*"]`, keywords isometric,
+  pixel art, sprite, tileset, x-com, fallout, fog of war; wants isometric wall cutaways, x-com
+  tilesets and sprites, fallout interface. `lens init` writes it; I did not touch that repo.
+- To protect F: run `backup.py register-roots`, `add-destination <label>` for a second drive, then
+  `backup.py run`.
+- Push `research-library-multiple-roots` after the outgoing scan and reinstall; the installed skill
+  (main 0bd709b) has none of roots, lens, ask, backup.

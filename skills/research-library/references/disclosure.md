@@ -28,29 +28,40 @@ Every command, by what it touches. SKILL.md carries the summary.
   `health-checked:`, `health-version:`, `dependents:`, `downloads-month:`, `vulnerabilities:`,
   `scorecard:`, `spdx:`, dropping one the services no longer answer, asking deps.dev, OSV and the
   download counters), `unpack`, `svn` and `wiki` write a new entry under `docs/` and its provenance
-  file (`wiki` also a `.wiki-continue.json` while a run is unfinished), `page` writes one under
-  `pages/` (`page.html`, `page.txt`, `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`, and the
-  article's own images in `images/` with a `MANIFEST.tsv`, fetched from wherever the page links
-  them), `transcript` one under `pages/` (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's
-  scratch files in a temporary directory it deletes), and `asset` writes one under `assets/` (from
-  URLs or from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest` writes
-  those for existing asset entries, and `browser_download.py` saves into `.downloads/` in the store,
-  or `--out`, with an `.origin.json` per file and a page snapshot. `index` writes `INDEX.md` and
-  `catalog.jsonl` at the store's root (with a filter, nothing). `mode` rewrites a clone's sparse
-  list and its record, and `api` writes one entry under `pages/`, as `cite-check --save` does per
-  live URL. `name`, `check`, `size` and `cite-check` without `--save` write nothing, `discover`
-  writes only the list file `--out` names, and `--dry-run` prints what would run. Never a symlink or
-  a copy into a project repo, and nothing outside the store is ever touched.
+  file (`wiki` also its `pages/`, `TITLES.tsv`, `WIKI.json`, and with `--images` its `files/` and
+  `FILES.tsv`, plus `.wiki-continue.json` and `.wiki-files-continue.json` while a run is
+  unfinished), `page` writes one under `pages/` (`page.html`, `page.txt`, `page-full.txt`,
+  `page.wiki` for a wiki, `SOURCE.md`, and the article's own images in `images/` with a
+  `MANIFEST.tsv`, fetched from wherever the page links them), `transcript` one under `pages/`
+  (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory
+  it deletes), and `asset` writes one under `assets/` (from URLs or from files already downloaded)
+  with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
+  `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
+  per file and a page snapshot. `index` writes `INDEX.md` and `catalog.jsonl` at the store's root
+  (with a filter, nothing). `export` writes the directory named by `--to` (entries copied or
+  hard-linked, `EXPORT.json`, `EXPORT.tsv`) and refuses one inside the library or inside a git
+  working tree that does not ignore it; `import` merges an exported tree into the library and
+  rewrites `INDEX.md` and `catalog.jsonl`. `dossier.py` writes one `<slug>.md` per subject and a
+  `README.md` table under `--out` (default: the registry's folder), edits only the `steam:` line of
+  the registry on `resolve`, and otherwise saves through the commands above, inside the library.
+  `mode` rewrites a clone's sparse list and its record, and `api` writes one entry under `pages/`,
+  as `cite-check --save` does per live URL. `name`, `check`, `size`, `wiki-info` and `cite-check`
+  without `--save` write nothing, `discover` writes only the list file `--out` names, and
+  `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and nothing
+  outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the store, and `RESEARCH_TEXT_ONLY` for
   whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
   URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
-  archive.org), for `update --pages` each page entry's recorded URL, for `cite-check` each URL the
-  file cites that the library does not hold (and archive.org for a dead one), for `asset` the file
-  URLs you give, and for `browser_download.py` or a rendered `page` the page you give and whatever
-  that page loads, over HTTPS; PyPI, the npm registry and its download counter (`api.npmjs.org`),
-  crates.io, deps.dev (`api.deps.dev`), OSV (`api.osv.dev`, one POST of the package name and
-  version), pypistats (`pypistats.org`), Debian's madison API (`api.ftp-master.debian.org`),
-  Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`, and GitHub for the pre-clone
-  size question, GitHub through your own `gh` login. Each host's `/robots.txt` once per run, before
-  the first request to it. Only public read-only endpoints; nothing is uploaded.
+  archive.org), for `wiki` and `wiki-info` that wiki's `api.php` and, with `--images`, the host its
+  files are served from, for `dossier.py` the Steam store and community pages, Wikipedia and the
+  pages its registry lists, for `update --pages` each page entry's recorded URL, for `cite-check`
+  each URL the file cites that the library does not hold (and archive.org for a dead one), for
+  `asset` the file URLs you give, and for `browser_download.py` or a rendered `page` the page you
+  give and whatever that page loads, over HTTPS; PyPI, the npm registry and its download counter
+  (`api.npmjs.org`), crates.io, deps.dev (`api.deps.dev`), OSV (`api.osv.dev`, one POST of the
+  package name and version), pypistats (`pypistats.org`), Debian's madison API
+  (`api.ftp-master.debian.org`), Launchpad (`api.launchpad.net`) and GitHub for `package_health.py`,
+  and GitHub for the pre-clone size question, GitHub through your own `gh` login. Each host's
+  `/robots.txt` once per run, before the first request to it. Only public read-only endpoints;
+  nothing is uploaded.

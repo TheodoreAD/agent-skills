@@ -155,7 +155,10 @@ wiki asks, obeys robots.txt as any crawl does, and saves its place after every b
 or a stopped run continues with `--resume`. A wiki over 20,000 articles (`--max`) is refused with
 its dumps named, and so is one whose robots.txt keeps clients off its API, Wikipedia included: use
 the dumps, or `page` for the articles you need. Checked live 2026-12-10: RogueBasin (2,200 articles)
-and ArchWiki (4,476) counted, 150 RogueBasin articles in 7.7 s.
+and ArchWiki (4,476) counted, 150 RogueBasin articles in 7.7 s. **`--images` takes the wiki's files
+too**, into `files/` with a `FILES.tsv` that records each file's sha1, size and licence; filters,
+bounds, resuming and the study-only rule are in `guide wiki`, and `wiki-info <url>` reports a wiki's
+size and licence before anything is stored.
 
 **A whole blog is `discover`, then that list**: `library.py discover <blog url> --out posts.txt`,
 then `page --from-list posts.txt`. `discover` reads the blog's feed (its `<link rel="alternate">`,

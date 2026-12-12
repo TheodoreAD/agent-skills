@@ -41,6 +41,18 @@ Cursor, Copilot, Gemini CLI and others.
   Where a site only offers a button (Kenney, itch.io), an optional browser script clicks through the
   free download for you; it never logs in or pays. Every stored file is listed with its hash and
   exact origin, next to a snapshot of the page as it was, so anything you use can be traced back.
+- Whole wikis, sprites included. Fan wikis (Fandom, wiki.gg, Miraheze and any other MediaWiki) hold
+  a game's sprites, tilesets and screenshots. `wiki-info` reports a wiki's size and licence,
+  `wiki --images --dry-run` counts and sizes what the filters would keep, and `wiki --images` takes
+  the articles and the files through the wiki's own API, politely and resumably, with each file's
+  hash and licence (`unknown` when the wiki says nothing) recorded and marked study-only.
+- Holdings that move. `export` copies chosen entries to another folder, project or disk with their
+  licences and manifests, `--link` hard-links instead of copying, and `import` merges a tree back
+  into a library without overwriting anything it disagrees with.
+- One dossier per subject. `dossier.py` gathers a game's or product's store page and screenshots,
+  its most helpful reviews mined by keyword, its Wikipedia and fan-wiki pages, and the professional
+  reviews a project lists, with each quote checked against the saved page, into a file of YAML front
+  matter, hand-written sections and generated blocks. A project keeps only its list of subjects.
 - Updates that don't destroy anything. One command refreshes every clone, and it leaves alone a
   clone that someone deliberately deepened to read its history. Saved pages are asked again
   conditionally, and a page that really changed keeps its old text beside the new.

@@ -1,0 +1,132 @@
+---
+status: in-progress
+updated: 2026-12-12
+---
+
+# research-library: mirror a whole wiki, export and import holdings, one dossier tool
+
+The user, 2026-12-12: "the research library should have been upgraded to allow downloading an entire
+wiki, which for a lot of pixel games has a lot of the assets, which would be great to study ... feel
+free to work on the research library ... to enhance it to download or copy things it already
+contains to other places, so we can put all the things we've learned into it without having to
+maintain it here. we need to consolidate our methods into code as much as possible, with one tool
+for each problem we need to solve, and ideally use the tools we already have instead of creating
+separate ones." And: "it seems we don't find a lot of screenshots, so that is likely going to be a
+problem."
+
+## What exists now
+
+- **`library.py wiki`** (extended, not new: the text-only mirror of 2026-12-10 already existed):
+  `--images` takes the files through `list=allimages` into `files/` with `FILES.tsv` (sha1, size,
+  MIME, dimensions, licence, use, artist, description page); `--select art`, `--mime`, `--min-size`,
+  `--min-bytes`, `--max-file-mb`, `--max-images`, `--max-bytes`, `--category` (repeatable),
+  `--since`, `--max-pages`, `--no-pages`, `--dry-run` (counts the files the filters keep and their
+  bytes), `--resume`. A page held at the same revision is not rewritten; a file held by title or by
+  sha1 is not fetched; a 429 stops the run; the continue token is saved per batch.
+- **`library.py wiki-info`**: articles, pages, files, edits and the wiki's licence, before anything
+  is stored.
+- **`library.py export` / `import`**: copy by bucket, kind, glob, grep or name into another
+  directory in the library's layout with `EXPORT.json` and `EXPORT.tsv`; sha256-idempotent; `--link`
+  and `--dedupe` hard-link; refuses a destination inside the library or inside a git tree that does
+  not ignore it; `import` never overwrites a differing file, skips an entry with no `SOURCE.md`.
+- **`dossier.py`** (new script, the generic half of the game-dossier tooling of the game-research
+  project that first needed it): `resolve`, `gather`, `shelf`, `critics`, `digest`, taking a
+  registry file. Ported with their tests and fixtures: the Steam community review parser, the
+  keyword passage finder, the Steam app and store-search parsers, front matter and generated blocks,
+  the critics registry (quote length and "is it in the saved page" checks, score hints, mean score,
+  dossier block and table cell) and the in-article picture chooser (name filter, size filter,
+  perceptual-hash dedupe against the subject's shelf).
+- Fixed on the way: a host whose `/robots.txt` answers with a redirect sent `Politeness` into a
+  RecursionError (seen on dwarffortresswiki.org); the robots opener no longer asks robots.txt about
+  its own redirects. `--limit` on `wiki` now asks for no more than the limit leaves, so
+  `--max-pages 30` writes 30 and not a batch of 50.
+
+## Real runs, 2026-12-12 (scratch library, polite, bounded)
+
+| wiki                | licence the wiki states | what was taken                                               |
+| ------------------- | ----------------------- | ------------------------------------------------------------ |
+| UFOpaedia           | none stated (`unknown`) | 50 articles (318 KB), 40 files `--select art` (11.1 MB)      |
+| Dwarf Fortress Wiki | GFDL & MIT              | 80 articles (about 1.2 MB), 45 files `--select art` (1.8 MB) |
+
+- **UFOpaedia** (X-COM): `wiki-info` says 2,872 articles, 10,386 files.
+  `--images --select art
+  --dry-run` listed every file and said **8,667 would be kept, 1,237.7
+  MB**, 57 duplicates, 1,419 left out as not art, 140 by MIME, 89 as furniture, 14 too small;
+  article text estimated at 17.4 MB. Not a modest size: no whole mirror was made. The wiki states no
+  licence in its siteinfo, so the entry says `unknown`, and so does every file (no per-file licence
+  metadata).
+- **Dwarf Fortress Wiki**, chosen as the pixel-game wiki: its art is tiles and tilesets, which is
+  exactly what a tile-based game studies; its licence is stated and clear for the text (GFDL & MIT),
+  its API is open, and it is not so large that a bounded run says nothing (10,383 articles, 11,307
+  files). Stardew Valley Wiki was tried first and answers no API path the tool knows (its API is not
+  under `/w/`, `/` or `/mediawiki/`), and Project Zomboid's wiki the same; both left unread.
+  Per-file licences are `unknown`: the file pages inspected state none (user-uploaded screenshots).
+- Resume checked live on the Dwarf Fortress Wiki: a second run with
+  `--resume --max-pages 30
+  --max-images 5` continued from the saved token, wrote exactly 30 more
+  articles and stored 5 more files, reporting the 40 already held.
+
+## Decisions
+
+- **`wiki` stays pages-only by default; `--images` is the opt-in.** The documented behaviour is the
+  default, per the user's rule on changing a tool's defaults.
+- **One entry per wiki under `docs/`**, not an `assets/` entry per wiki: pages, files and their
+  records are one thing to move, and `export` and `import` carry the whole entry. An asset-pack
+  entry requires a single licence, and a wiki has a licence for its text and a different state for
+  each file, which `FILES.tsv` records.
+- **`dossier.py` is a separate script**, not 800 more lines in `library.py`: it needs PyYAML (and
+  optionally Pillow), which the library script does not, and it imports `library.py` as a module,
+  calling its commands in-process, so the politeness code is the one that exists.
+- **Rejected:** `prop=extracts` clean text for wiki pages (TextExtracts is not installed on most fan
+  wikis; wikitext is what a grep wants), `Special:Export` (one more format for what the API already
+  hands over), per-file `fileinfo` requests for every file (extmetadata and the file page are asked
+  only for the files actually kept, 50 a request).
+
+## Not verified
+
+- `--link` hard links: tested where the temporary directory allows them; the copy fallback is what
+  runs on a volume that forbids them, and is counted separately.
+- Fandom, Miraheze and wiki.gg were not run live (Cloudflare challenges on some; the API route is
+  the one the existing `page` command already uses for them).
+- `dossier.py` against the live Steam community pages and a live critic page: the parsers are tested
+  on the stored fixtures of the originating project, and the in-process library calls on a fake; a
+  live `gather` was not run, because the game-research project's own run is still under way in
+  another session.
+- A real install: `skills add ./skills --list` parsed the skill and its new description, but the
+  installer clones the remote, so nothing was installed.
+
+## Progress
+
+- [x] `wiki --images`, filters, manifest, licences, dry-run estimates, resume, 429 stop
+- [x] `wiki-info`
+- [x] `export` / `import`
+- [x] `dossier.py` with the generic parsers and their tests
+- [x] SKILL.md, README, references (`wikis.md`, `moving.md`, `dossiers.md`), disclosure, tests
+- [x] real runs on two wikis
+- [x] gate (`inv quality.precommit`, 2132 passed) and commits on branch
+      `research-library-wiki-mirror`
+- [ ] the orchestrator's scan, push and install
+
+## Handoff
+
+- **The orchestrator must push** after `plans.py scan --mode outgoing` exits 0 and the user agrees.
+  The `skills` installer clones from the remote's default branch: nothing reaches `~/.agents` until
+  this branch is merged to the default branch and pushed, then
+  `skills update --global
+  research-library`, then one documented command run from the installed
+  path (`library.py wiki-info
+  <url>` and `dossier.py --help`).
+- **ataraxia follow-up (do not do from here):** reduce `tasks/games.py` to a thin wrapper that calls
+  `~/.agents/skills/research-library/scripts/dossier.py` with its `docs/research/games/games.yaml`
+  as `--registry` (add
+  `topic: {marker: games, prefix: games, table_fields: [projection, floors,
+  translucency, fog_los, camera, ui_density, person_height]}`
+  and the section list to that file's top, and wrap the list in `subjects:`), `critics.yaml`
+  unchanged, then delete `_games_parse.py`, `_games_critics.py`, `_games_harvest.py`,
+  `_games_dossier.py`, `_games_registry.py`, `_games_library.py` and their tests. The unfinished
+  `_games_critics.py` / `_games_harvest.py` on that project's dossier branch (uncommitted when read)
+  were ported as they stood, so re-check the port against its final versions before deleting.
+  Existing dossiers keep working: the generated blocks use the `games:` marker when `topic.marker`
+  says so.
+- **Screenshots are scarce** (the user's remark): the wiki mirror is the new source of in-game
+  pictures; `export --glob` then puts a chosen subset into a project's gitignored study folder.

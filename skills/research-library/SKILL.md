@@ -1,7 +1,7 @@
 ---
 name: research-library
-description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF or asset, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
-compatibility: uv runs the scripts with their pinned dependencies (Python 3.11+); optional extras via uv or npx (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research) that you create.
+description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
+compatibility: uv runs the scripts with their pinned dependencies (Python 3.11+; dossier.py adds pyyaml, Pillow); optional extras (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research).
 ---
 
 # Research library
@@ -40,9 +40,12 @@ This file is the part needed on every use. Each moment's full procedure is a ref
   cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
   only when a page or video needs them; `apt-cache` for the apt source.
 - **Writes**: only inside `$RESEARCH_HOME` — the directory itself and its buckets through `init`,
-  new entries with their `SOURCE.md`, refreshed clones and pages, `INDEX.md` and `catalog.jsonl`.
-  `name`, `check`, `size`, `map` and `guide` write nothing, and `--dry-run` prints what would run.
-  Never a symlink or a copy into a project repo.
+  new entries with their `SOURCE.md`, refreshed clones and pages, `INDEX.md` and `catalog.jsonl`;
+  `export` writes the directory you name with `--to` (never inside the library), and `dossier.py`
+  writes its dossier files under the folder you name, beside the registry by default. `name`,
+  `check`, `size`, `map`, `wiki-info` and `guide` write nothing, and `--dry-run` prints what would
+  run. Never a symlink or a copy into a project repo, except an `export` the user asked for into a
+  folder that repo gitignores (it refuses any other).
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
   `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 
@@ -63,7 +66,8 @@ Every command, file by file: [`references/disclosure.md`](references/disclosure.
 2. **A clone** (`add`) when the question is how something works: code, tests and changelogs answer
    what prose cannot. One clone beats any number of page fetches into the same project.
 3. **A site's own structured source**: `api` for Hacker News, arXiv, the Internet Archive and Steam;
-   `page` on a wiki URL, which goes through the wiki's API by itself.
+   `page` on a wiki URL, which goes through the wiki's API by itself, and `wiki` for a whole
+   MediaWiki site, its images too (`wiki-info` first: size and licence; `guide wiki`).
 4. **`page`** for one article, post or PDF, and **`transcript`** for a video. Past five pages on one
    question, stop and ask whether a clone or an `api` query would answer it.
 5. **A web search**, only to find _which_ source to fetch with 1–4, never as the answer itself. When
@@ -99,7 +103,9 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
-| save a whole wiki (MediaWiki)             | `wiki <url> --dry-run`, then `wiki <url>`                |
+| save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
+| move holdings to a folder or a machine    | `export --to <dir> --glob …`, `import <dir>`             |
+| gather what is known about a subject      | `dossier.py gather --registry <file> --slug <s>`         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |
 | is the library healthy? what does it hold | `check`, `size`, `index`; `fix` after an upgrade         |
@@ -148,6 +154,9 @@ Print the procedure for the moment you are in — `library.py guide <moment>` �
 | ------------------ | ------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones | [`references/adding-entries.md`](references/adding-entries.md)             |
 | `guide assets`     | keeping art and other files for their bytes, licences, manifests   | [`references/assets.md`](references/assets.md)                             |
+| `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences     | [`references/wikis.md`](references/wikis.md)                               |
+| `guide move`       | exporting holdings to a folder, project or machine; importing      | [`references/moving.md`](references/moving.md)                             |
+| `guide dossier`    | gathering what is known about a subject; the registry and dossier  | [`references/dossiers.md`](references/dossiers.md)                         |
 | `guide maintain`   | what the library costs; updating, deepening, getting disk back     | [`references/maintaining.md`](references/maintaining.md)                   |
 | `guide fetch`      | robots.txt and politeness; what cite-check's verdicts mean         | [`references/fetching.md`](references/fetching.md)                         |
 | `guide dependency` | judging a package: which command, which report lines are traps     | [`references/judging-a-dependency.md`](references/judging-a-dependency.md) |

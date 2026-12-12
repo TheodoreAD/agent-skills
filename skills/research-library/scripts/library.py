@@ -6732,16 +6732,50 @@ def volume_labels() -> dict[str, Path]:
     return {label: drives[0] for label, drives in seen.items() if label and len(drives) == 1}
 
 
+# A module constant rather than an `os.name` test inside the functions below, so a test can pin the
+# platform without patching `os` itself: `os.name` is what `pathlib` reads to decide whether `Path()`
+# is a PosixPath or a WindowsPath, and patching it globally makes every path in the process unusable.
+WINDOWS = os.name == "nt"
+SKILL_DIR = "research-library"
+_LEGACY_NOTED: set[Path] = set()
+
+
+def _xdg_dir(variable: str, *default: str) -> Path:
+    """`$VARIABLE/research-library`, else `~/<default>/research-library`: the Linux layout on every OS,
+    Windows included (`skill-authoring-taudelta`'s table), never the platform's own `%APPDATA%`."""
+    base = os.environ.get(variable)
+    return (Path(base).expanduser() if base else Path.home().joinpath(*default)) / SKILL_DIR
+
+
+def legacy_windows_config_dir() -> Path:
+    """Where this skill kept its config on Windows until 2026-12-12: `%APPDATA%\\research-library`."""
+    roaming = os.environ.get("APPDATA")
+    return (Path(roaming) if roaming else Path.home() / "AppData" / "Roaming") / SKILL_DIR
+
+
 def roots_config_path() -> Path:
-    """Where the list of roots lives: `$RESEARCH_ROOTS_CONFIG`, else the user's config directory."""
+    """Where the list of roots lives: `$RESEARCH_ROOTS_CONFIG`, else `roots.toml` in
+    `$XDG_CONFIG_HOME/research-library/` (`~/.config/research-library/`) on every OS.
+
+    A Windows machine that wrote `roots.toml` to `%APPDATA%` before 2026-12-12 keeps using that file
+    while the new path is absent, with a notice naming `roots migrate`: reading past it would answer
+    with no roots at all, which reads as a library that never had a second drive. The notice names
+    the move rather than doing it, and nothing is ever deleted."""
     explicit = os.environ.get(ROOTS_ENV)
     if explicit:
         return Path(explicit).expanduser()
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "research-library" / "roots.toml"
+    current = _xdg_dir("XDG_CONFIG_HOME", ".config") / "roots.toml"
+    legacy = legacy_windows_config_dir() / "roots.toml"
+    if not WINDOWS or current.exists() or not legacy.exists():
+        return current
+    if legacy not in _LEGACY_NOTED:
+        _LEGACY_NOTED.add(legacy)
+        print(
+            f"note: using {legacy}, this skill's Windows location until 2026-12-12; "
+            f"`library.py roots migrate` copies it to {current} and keeps the old file",
+            file=sys.stderr,
+        )
+    return legacy
 
 
 def _config_roots(config: Path) -> list[Root]:

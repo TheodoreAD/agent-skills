@@ -16,6 +16,7 @@ Platform is faked through `library.WINDOWS`, never `os.name`: patching that make
 # pyright: reportAny=false
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -170,6 +171,112 @@ def test_the_catalog_cache_is_kept_in_the_state_directory_not_the_config_one(bar
     assert (bare_env / ".local" / "state" / "research-library" / "catalog-cache" / "bulk.jsonl").is_file()
     assert not (bare_env / ".config").exists()
     assert library.read_cache(root) == [{"bucket": "docs", "name": "w"}]
+
+
+def _old_layout(roaming: Path) -> dict[str, Path]:
+    """What an earlier version left in `%APPDATA%\\research-library`, with distinct contents."""
+    base = roaming / "research-library"
+    files = {
+        "roots.toml": base / "roots.toml",
+        "backup.toml": base / "backup.toml",
+        "backup-state.json": base / "backup-state.json",
+        "cache": base / "catalog-cache" / "primary.jsonl",
+    }
+    for name, path in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"old {name}\n", encoding="utf-8")
+    return files
+
+
+def _migrate(capsys: pytest.CaptureFixture[str], *flags: str) -> dict:
+    assert library.main(["roots", "migrate", "--json", *flags]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_migrate_copies_each_file_verified_and_deletes_nothing(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    old = _old_layout(_windows(bare_env, monkeypatch))
+    result = _migrate(capsys)
+
+    config_dir = bare_env / ".config" / "research-library"
+    state = bare_env / ".local" / "state" / "research-library"
+    moved = {
+        old["roots.toml"]: config_dir / "roots.toml",
+        old["backup.toml"]: config_dir / "backup.toml",
+        old["backup-state.json"]: state / "backup-state.json",
+        old["cache"]: state / "catalog-cache" / "primary.jsonl",
+    }
+    for source, target in moved.items():
+        assert target.read_bytes() == source.read_bytes()  # identical
+        assert source.is_file()  # and the old one is still there
+    assert {row["result"] for row in result["files"]} == {"copied and verified"}
+    assert result["old_files_deleted"] == 0
+    # From now on the new file is the one read, quietly.
+    assert library.roots_config_path() == config_dir / "roots.toml"
+    assert library.state_dir() == state
+
+
+def test_migrate_twice_changes_nothing_the_second_time(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    _old_layout(_windows(bare_env, monkeypatch))
+    _migrate(capsys)
+    again = _migrate(capsys)
+    assert {row["result"] for row in again["files"]} == {"already there"}
+
+
+def test_migrate_never_overwrites_a_file_the_new_place_holds(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    old = _old_layout(_windows(bare_env, monkeypatch))
+    new = bare_env / ".config" / "research-library" / "roots.toml"
+    new.parent.mkdir(parents=True)
+    new.write_text("newer, edited by hand\n", encoding="utf-8")
+    result = _migrate(capsys)
+    assert new.read_text(encoding="utf-8") == "newer, edited by hand\n"
+    rows = {Path(row["from"]).name: row["result"] for row in result["files"]}
+    assert rows["roots.toml"] == "kept the new file: the old one differs"
+    assert old["roots.toml"].read_text(encoding="utf-8") == "old roots.toml\n"
+
+
+def test_migrate_dry_run_writes_nothing(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    _old_layout(_windows(bare_env, monkeypatch))
+    result = _migrate(capsys, "--dry-run")
+    assert {row["result"] for row in result["files"]} == {"would copy"}
+    assert not (bare_env / ".config").exists()
+    assert not (bare_env / ".local").exists()
+
+
+def test_migrate_says_what_it_did_and_that_the_old_files_stay(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    roaming = _windows(bare_env, monkeypatch)
+    _old_layout(roaming)
+    assert library.main(["roots", "migrate"]) == 0
+    out = capsys.readouterr().out
+    assert "copied and verified" in out
+    assert f"untouched under {roaming / 'research-library'}" in out
+    assert "never deletes" in out
+
+
+def test_migrate_on_posix_has_nothing_to_do_even_with_an_appdata_export(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    _old_layout(_windows(bare_env, monkeypatch))
+    monkeypatch.setattr(library, "WINDOWS", False)
+    assert _migrate(capsys)["files"] == []
+    assert not (bare_env / ".config").exists()
+
+
+def test_migrate_refuses_while_the_config_is_pinned(
+    bare_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv("RESEARCH_ROOTS_CONFIG", str(bare_env / "pinned.toml"))
+    assert library.main(["roots", "migrate"]) == 1
+    assert "pins the config" in capsys.readouterr().err
 
 
 def test_a_write_on_windows_lands_in_dot_config_never_appdata(bare_env: Path, monkeypatch: pytest.MonkeyPatch):

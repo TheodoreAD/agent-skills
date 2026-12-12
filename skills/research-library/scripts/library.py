@@ -6935,8 +6935,54 @@ def _root_row(root: Root, want_size: bool) -> dict[str, Any]:
     return row
 
 
+def _copy_verified(source: Path, target: Path, dry_run: bool) -> str:
+    """One file of `roots migrate`: what happened to it. A target that exists is never overwritten."""
+    if target.exists():
+        return "already there" if _sha256(source) == _sha256(target) else "kept the new file: the old one differs"
+    if dry_run:
+        return "would copy"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    if _sha256(source) != _sha256(target):
+        target.unlink()
+        raise LibraryError(f"{target} did not match {source} after the copy; the copy is removed, the old file kept")
+    return "copied and verified"
+
+
+def _roots_migrate(args: argparse.Namespace) -> dict[str, Any]:
+    """`roots migrate`: copy what the old Windows location holds into the XDG directories.
+
+    `roots.toml` and `backup.toml` go to the config directory, `backup-state.json` and the catalog
+    cache to the state directory. Each copy is checked by sha256 before it counts. A file the new
+    place already holds is never overwritten, and the old files are never deleted: they stay where
+    they are, and the output says so."""
+    if os.environ.get(ROOTS_ENV):
+        raise LibraryError(f"{ROOTS_ENV} pins the config at {roots_config_path()}; there is nothing to migrate")
+    old = legacy_windows_config_dir()
+    config_dir, state = _xdg_dir("XDG_CONFIG_HOME", ".config"), _xdg_dir("XDG_STATE_HOME", ".local", "state")
+    pairs = [(old / name, config_dir / name) for name in ("roots.toml", "backup.toml")]
+    pairs.append((old / "backup-state.json", state / "backup-state.json"))
+    pairs += [(f, state / "catalog-cache" / f.name) for f in sorted((old / "catalog-cache").glob("*.jsonl"))]
+    # %APPDATA% was only ever this skill's place on Windows, so elsewhere there is nothing to look at.
+    rows = [
+        {"from": str(s), "to": str(t), "result": _copy_verified(s, t, args.dry_run)}
+        for s, t in (pairs if WINDOWS else [])
+        if s.is_file()
+    ]
+    if not args.json:
+        for row in rows:
+            print(f"{row['result']:<22} {row['from']}  ->  {row['to']}")
+        if not rows:
+            print(f"nothing to migrate: no old file under {old}" if WINDOWS else "nothing to migrate: not Windows")
+        elif not args.dry_run:
+            print(f"the old files are untouched under {old}; this tool never deletes them, remove them yourself")
+    return {"files": rows, "old_directory": str(old), "old_files_deleted": 0}
+
+
 def cmd_roots(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # noqa: C901 — one verb per branch
     """List, add, remove and retype the library's roots; show the drives the machine has."""
+    if args.action == "migrate":
+        return _roots_migrate(args)
     config = roots_config_path()
     roots = configured_roots()
     if args.action == "drives":
@@ -8097,10 +8143,10 @@ def build_parser() -> argparse.ArgumentParser:
     mapping.add_argument("--depth", type=int, default=2, help="directory levels shown (default: 2)")
 
     roots = subparsers.add_parser(
-        "roots", parents=[common], help="the library's roots: list, add, remove, kind, drives"
+        "roots", parents=[common], help="the library's roots: list, add, remove, kind, first, drives, migrate"
     )
     roots.add_argument(
-        "action", choices=("list", "add", "remove", "kind", "first", "drives"), nargs="?", default="list"
+        "action", choices=("list", "add", "remove", "kind", "first", "drives", "migrate"), nargs="?", default="list"
     )
     roots.add_argument("name", nargs="?", help="a root's name (lower case)")
     roots.add_argument("path", nargs="?", help="add: the root's full path, chosen by you")

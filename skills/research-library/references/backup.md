@@ -25,9 +25,11 @@ uv run $S/scripts/backup.py status                         # what is backed up, 
 - **The restore test is the check.** After a run, 25 random files are copied back out of the backup
   into a temporary folder and compared by sha256 with their sources; `verify --full` does every
   file. Only a run whose test passes is recorded.
-- The record is `backup-state.json` beside `roots.toml` (and `backup.toml`, the config). The
-  commands `roots`, `check`, `ask` and `lens report` read it and say `backed up DATE` or
-  `NOT BACKED UP`. A root with no verified backup is never reported as backed up.
+- The config is `backup.toml`, beside `roots.toml` in `~/.config/research-library/`. The record is
+  `backup-state.json` in `~/.local/state/research-library/` (both on every OS, and both follow
+  `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME`). The commands `roots`, `check`, `ask` and `lens report`
+  read it and say `backed up DATE` or `NOT BACKED UP`. A root with no verified backup is never
+  reported as backed up.
 
 ## Where this sits
 

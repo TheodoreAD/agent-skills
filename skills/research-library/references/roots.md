@@ -20,6 +20,7 @@ rest: `archive`, `prune`, `move`.
 ```shell
 uv run $S/scripts/library.py roots                          # each root: kind, entries, size, free space, online or not
 uv run $S/scripts/library.py roots drives                   # the machine's drives and their free space; read only
+uv run $S/scripts/library.py roots migrate --dry-run        # Windows only: the old %APPDATA% files, copied to the XDG places
 uv run $S/scripts/library.py roots add bulk /full/path --kind bulk --create
 uv run $S/scripts/library.py archive add https://wiki.example.org/ --args '--max-images 2000'
 uv run $S/scripts/library.py prune docs/wiki.example.org--wiki --keep 'files/*sprite*' --keep 'pages/*' --dry-run
@@ -28,9 +29,12 @@ uv run $S/scripts/library.py move docs/wiki.example.org--wiki --to archive-hdd
 
 ## The config
 
-`roots.toml` in the user's config directory (`%APPDATA%\research-library\` on Windows,
-`$XDG_CONFIG_HOME` or `~/.config/research-library/` elsewhere), or the file `$RESEARCH_ROOTS_CONFIG`
-names. The order is the reading order, and the first root that holds an entry wins.
+`roots.toml` in `$XDG_CONFIG_HOME/research-library/`, which is `~/.config/research-library/` unless
+that variable is set, **on every OS, Windows included** (not `%APPDATA%`, see below), or the file
+`$RESEARCH_ROOTS_CONFIG` names. The order is the reading order, and the first root that holds an
+entry wins. The records the tool keeps about what happened here (`backup-state.json`, the
+`catalog-cache/` below) go to `$XDG_STATE_HOME/research-library/`
+(`~/.local/state/research-library/`), or beside the config when `$RESEARCH_ROOTS_CONFIG` pins it.
 
 ```toml
 [[root]]
@@ -53,6 +57,12 @@ path = "/full/path/to/big-drive/research"
 - **Nothing here picks a drive.** `roots drives` reports what the machine has (name, kind, free
   space) and `roots add NAME PATH` takes the path you choose; `--create` makes the directory and the
   four buckets. Roots may not overlap. `roots remove NAME` edits the config and touches no file.
+- **Moving from the old Windows location.** Until 2026-12-12 Windows kept this file in
+  `%APPDATA%\research-library\`. While that is the only copy the library keeps using that folder and
+  prints a one-line notice; `roots migrate` (try `--dry-run` first) copies `roots.toml`,
+  `backup.toml`, `backup-state.json` and `catalog-cache/` to the new places, checks each copy by
+  sha256, never overwrites a file already there, and **leaves the old ones for you to delete**. Once
+  the new `roots.toml` exists the old directory is not read again.
 
 ## Reading: every root, first wins
 
@@ -60,8 +70,9 @@ path = "/full/path/to/big-drive/research"
   `manifest`, `move`, `prune`) finds the root that has it, in config order.
 - `index`, `size`, `check` and `update` with no entry run on every online root in turn, under a
   `== NAME (kind) path` line. `check` and `index` end with the entries held by more than one root.
-- `index` also keeps each root's last catalog in the config directory (`catalog-cache/NAME.jsonl`),
-  so a root that is away can still be named.
+- `index` also keeps each root's last catalog in the state directory (`catalog-cache/NAME.jsonl`),
+  so a root that is away can still be named. It is state and not cache: it cannot be rebuilt while
+  the drive is unplugged.
 - **An offline root** (its drive unplugged or asleep) is skipped with one line saying so, never an
   error per entry. Its entries show as `[on an offline root: NAME]` in `index --grep`, and asking
   for one of them says which root to connect. A write that needs an offline root stops with that

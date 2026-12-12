@@ -1,7 +1,7 @@
 ---
 name: research-library
 description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
-compatibility: uv runs the scripts with their pinned dependencies (Python 3.11+; dossier.py adds pyyaml, Pillow); optional extras (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones (`--filter=blob:none --sparse`, non-cone sparse-checkout). Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research).
+compatibility: uv runs the scripts (Python 3.11+; dossier.py adds pyyaml, Pillow); optional extras (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones. Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research). Config in ~/.config/research-library, records in ~/.local/state/research-library, any OS.
 ---
 
 # Research library
@@ -39,14 +39,18 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
   only when a page or video needs them; `apt-cache` for the apt source.
-- **Writes**: only inside the configured roots (`$RESEARCH_HOME` and any added by `roots add`) — the
+- **Writes**: inside the configured roots (`$RESEARCH_HOME` and any added by `roots add`) — the
   directory itself and its buckets through `init`, new entries with their `SOURCE.md`, refreshed
   clones and pages, `INDEX.md` and `catalog.jsonl`; `export` writes the directory you name with
   `--to` (never inside the library), and `dossier.py` writes its dossier files under the folder you
-  name, beside the registry by default. `name`, `check`, `size`, `map`, `wiki-info` and `guide`
-  write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a project
-  repo, except an `export` the user asked for into a folder that repo gitignores (it refuses any
-  other).
+  name, beside the registry by default. Outside them only its own config and records, the same on
+  every OS: `roots.toml` and `backup.toml` in `~/.config/research-library/`, `backup-state.json` and
+  `catalog-cache/` in `~/.local/state/research-library/` (`$XDG_CONFIG_HOME` and `$XDG_STATE_HOME`
+  honoured). A Windows machine that still has the old `%APPDATA%\research-library\roots.toml` keeps
+  using that folder, with a notice, until `roots migrate` copies it over (it deletes nothing).
+  `name`, `check`, `size`, `map`, `wiki-info` and `guide` write nothing, and `--dry-run` prints what
+  would run. Never a symlink or a copy into a project repo, except an `export` the user asked for
+  into a folder that repo gitignores (it refuses any other).
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
   `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 

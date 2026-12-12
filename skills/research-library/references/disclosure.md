@@ -18,47 +18,57 @@ Every command, by what it touches. SKILL.md carries the summary.
   and `uv run --with youtube-transcript-api` as its fallback; `page` on a PDF runs
   `uv run --with pypdf` (or pdfplumber), and `page --extract` runs a pinned `npx defuddle` or
   `uv run --with trafilatura` over the saved HTML.
-- **Writes**: only inside the configured roots (`$RESEARCH_HOME` and each root `roots add` named;
-  never a drive the tool chose, since it only lists drives, read only) — `init` creates that
-  directory, its four buckets and an empty `INDEX.md`/`catalog.jsonl` when they are missing; `add`
-  clones and writes a provenance file (and deletes the directory a clone that failed at checkout
-  left behind, which nothing else had), `provenance` writes that file, `update` and `deepen` and
-  `reshallow` change clones and their `depth:` field, `update --pages` replaces a changed page's
-  files (its old text kept as `page-<date>.txt`) and rewrites its SOURCE.md fields, `health` writes
-  a repo entry's package fields into its SOURCE.md (`package:` and `package-from:` when deps.dev
-  named the package, `health-checked:`, `health-version:`, `dependents:`, `downloads-month:`,
-  `vulnerabilities:`, `scorecard:`, `spdx:`, dropping one the services no longer answer, asking
-  deps.dev, OSV and the download counters), `unpack`, `svn` and `wiki` write a new entry under
-  `docs/` and its provenance file (`wiki` also its `pages/`, `TITLES.tsv`, `WIKI.json`, and with
-  `--images` its `files/` and `FILES.tsv`, plus `.wiki-continue.json` and
-  `.wiki-files-continue.json` while a run is unfinished), `page` writes one under `pages/`
-  (`page.html`, `page.txt`, `page-full.txt`, `page.wiki` for a wiki, `SOURCE.md`, and the article's
-  own images in `images/` with a `MANIFEST.tsv`, fetched from wherever the page links them),
-  `transcript` one under `pages/` (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch
-  files in a temporary directory it deletes), and `asset` writes one under `assets/` (from URLs or
-  from files already downloaded) with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for
-  existing asset entries, and `browser_download.py` saves into `.downloads/` in the store, or
-  `--out`, with an `.origin.json` per file and a page snapshot. `index` writes `INDEX.md` and
-  `catalog.jsonl` at the store's root (with a filter, nothing). `export` writes the directory named
-  by `--to` (entries copied or hard-linked, `EXPORT.json`, `EXPORT.tsv`) and refuses one inside the
-  library or inside a git working tree that does not ignore it; `import` merges an exported tree
-  into the library and rewrites `INDEX.md` and `catalog.jsonl`. `lens init` writes
-  `.research/lens-NAME.toml` in the current directory and `lens index`, `tag`, `untag` and
-  `suggest --apply` write `INTEREST.jsonl` at each root; `ask`, `lens report` and `lens members`
-  write nothing. `backup.py` writes `backup.toml` and `backup-state.json` beside `roots.toml`, and
-  copies files only under the backup folder of a destination you added (named by volume label),
-  reading each source and deleting nothing but history folders beyond `--keep`. `dossier.py` writes
-  one `<slug>.md` per subject and a `README.md` table under `--out` (default: the registry's
-  folder), edits only the `steam:` line of the registry on `resolve`, and otherwise saves through
-  the commands above, inside the library. `mode` rewrites a clone's sparse list and its record, and
+- **Writes**: inside the configured roots (`$RESEARCH_HOME` and each root `roots add` named; never a
+  drive the tool chose, since it only lists drives, read only) — `init` creates that directory, its
+  four buckets and an empty `INDEX.md`/`catalog.jsonl` when they are missing; `add` clones and
+  writes a provenance file (and deletes the directory a clone that failed at checkout left behind,
+  which nothing else had), `provenance` writes that file, `update` and `deepen` and `reshallow`
+  change clones and their `depth:` field, `update --pages` replaces a changed page's files (its old
+  text kept as `page-<date>.txt`) and rewrites its SOURCE.md fields, `health` writes a repo entry's
+  package fields into its SOURCE.md (`package:` and `package-from:` when deps.dev named the package,
+  `health-checked:`, `health-version:`, `dependents:`, `downloads-month:`, `vulnerabilities:`,
+  `scorecard:`, `spdx:`, dropping one the services no longer answer, asking deps.dev, OSV and the
+  download counters), `unpack`, `svn` and `wiki` write a new entry under `docs/` and its provenance
+  file (`wiki` also its `pages/`, `TITLES.tsv`, `WIKI.json`, and with `--images` its `files/` and
+  `FILES.tsv`, plus `.wiki-continue.json` and `.wiki-files-continue.json` while a run is
+  unfinished), `page` writes one under `pages/` (`page.html`, `page.txt`, `page-full.txt`,
+  `page.wiki` for a wiki, `SOURCE.md`, and the article's own images in `images/` with a
+  `MANIFEST.tsv`, fetched from wherever the page links them), `transcript` one under `pages/`
+  (`transcript.vtt`, `page.txt`, `SOURCE.md`, with yt-dlp's scratch files in a temporary directory
+  it deletes), and `asset` writes one under `assets/` (from URLs or from files already downloaded)
+  with its `MANIFEST.tsv` and `_origin/`, `manifest` writes those for existing asset entries, and
+  `browser_download.py` saves into `.downloads/` in the store, or `--out`, with an `.origin.json`
+  per file and a page snapshot. `index` writes `INDEX.md` and `catalog.jsonl` at the store's root
+  (with a filter, nothing). `export` writes the directory named by `--to` (entries copied or
+  hard-linked, `EXPORT.json`, `EXPORT.tsv`) and refuses one inside the library or inside a git
+  working tree that does not ignore it; `import` merges an exported tree into the library and
+  rewrites `INDEX.md` and `catalog.jsonl`. `lens init` writes `.research/lens-NAME.toml` in the
+  current directory and `lens index`, `tag`, `untag` and `suggest --apply` write `INTEREST.jsonl` at
+  each root; `ask`, `lens report` and `lens members` write nothing. `backup.py` writes `backup.toml`
+  beside `roots.toml` (config directory) and `backup-state.json` in the state directory, and copies
+  files only under the backup folder of a destination you added (named by volume label), reading
+  each source and deleting nothing but history folders beyond `--keep`. `dossier.py` writes one
+  `<slug>.md` per subject and a `README.md` table under `--out` (default: the registry's folder),
+  edits only the `steam:` line of the registry on `resolve`, and otherwise saves through the
+  commands above, inside the library. `mode` rewrites a clone's sparse list and its record, and
   `api` writes one entry under `pages/`, as `cite-check --save` does per live URL. `name`, `check`,
   `size`, `wiki-info` and `cite-check` without `--save` write nothing, `discover` writes only the
   list file `--out` names, and `--dry-run` prints what would run. Never a symlink or a copy into a
-  project repo, and nothing outside the store is ever touched.
+  project repo, and nothing outside the store is ever touched except the tool's own files in the
+  next item.
+- **Outside the roots**, the tool's own files, the same places on every OS: `roots.toml` and
+  `backup.toml` in `$XDG_CONFIG_HOME/research-library/` (`~/.config/research-library/`), which
+  `roots add`, `remove`, `kind` and `first` and `backup.py` write; `backup-state.json` and
+  `catalog-cache/` in `$XDG_STATE_HOME/research-library/` (`~/.local/state/research-library/`),
+  which `backup.py run`, `index` and `roots` write. On Windows, while no new `roots.toml` exists and
+  the old `%APPDATA%\research-library\roots.toml` does, that folder keeps being used (its sibling
+  files are read, and the commands above write, where they are), with a notice on stderr;
+  `roots migrate` copies those files to the places above, verified by sha256, and **deletes
+  nothing**. After it the old folder is not read again.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
-  where the list of roots is (default: `roots.toml` in the user's config directory, which
-  `roots add`, `remove` and `kind` write, with `catalog-cache/` beside it), and `RESEARCH_TEXT_ONLY`
-  for whether `add` clones text-only by default.
+  a pinned path of the list of roots (its records then sit beside it), `XDG_CONFIG_HOME` and
+  `XDG_STATE_HOME` for the two directories above, `APPDATA` on Windows only to find the old
+  location, and `RESEARCH_TEXT_ONLY` for whether `add` clones text-only by default.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
   URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
   archive.org), for `wiki` and `wiki-info` that wiki's `api.php` and, with `--images`, the host its

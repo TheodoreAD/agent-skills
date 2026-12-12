@@ -517,6 +517,13 @@ holds the only copy, and prints a one-line notice naming the move. Reading past 
 nothing, which reads as a machine where nothing was ever saved. A skill written after that date has
 no old location and needs no fallback.
 
+Confirmed 2026-12-12: `research-library`'s `roots.toml`, added a month after that decision, still
+defaulted to `%APPDATA%` on Windows, because the skill was written without this one loaded. The
+user's reply: "all of our configs should follow xdg conventions, regardless of os". It moved, with a
+`roots migrate` command that copies the old files and deletes nothing, and
+`tests/unit/test_locations.py` now fails when a script names a platform directory it has not been
+declared a legacy fallback for.
+
 The axis is **the user's material or the tool's bookkeeping**. Material a human opens, greps and
 version-controls belongs in a visible `$HOME` directory — XDG's base directories are for what an
 _application_ manages, which is why the companion user-dirs spec exists at all; nobody puts

@@ -146,6 +146,41 @@ def test_posix_never_looks_at_the_windows_bases(bare_env, monkeypatch):
     assert plans.config_path() == bare_env / ".config" / "plan-conveyor" / "config.toml"
 
 
+# The scripts allowed to name a platform directory at all, each for a stated reason. Everything else
+# resolves `$XDG_*`, then the Linux layout, on every OS. Adding a path here is the conscious decision
+# the 2026-12-12 miss lacked: research-library's `roots.toml` shipped with `%APPDATA%` as its Windows
+# default a month after the table in `skill-authoring-taudelta` said "on every OS", because that skill
+# was not loaded while it was written.
+PLATFORM_DIRECTORY_TOKENS = ("APPDATA", "AppData", "Application Support")
+LEGACY_FALLBACK_SCRIPTS = {
+    "plan-conveyor/scripts/plans.py": "reads the pre-2026-11-08 Windows copy while it is the only one",
+    "session-bash-audit/scripts/audit.py": "reads the pre-2026-11-08 Windows copy while it is the only one",
+    "session-harvest/scripts/harvest.py": "reads plan-conveyor's pre-2026-11-08 Windows config",
+    "research-library/scripts/library.py": "reads, and `roots migrate` copies, the pre-2026-12-12 Windows copy",
+    "skill-fitness/scripts/fitness.py": "names AppData only as a token its portability scan accepts",
+}
+
+
+def test_no_script_defaults_to_a_platform_directory_outside_the_declared_fallbacks():
+    scripts = sorted((REPO_ROOT / "skills").glob("*/scripts/**/*"))
+    found = {
+        path.relative_to(REPO_ROOT / "skills").as_posix()
+        for path in scripts
+        if path.is_file()
+        and path.suffix in {".py", ".sh", ".ps1", ""}
+        and any(token in path.read_text(encoding="utf-8", errors="replace") for token in PLATFORM_DIRECTORY_TOKENS)
+    }
+    undeclared = found - set(LEGACY_FALLBACK_SCRIPTS)
+    assert not undeclared, (
+        f"{sorted(undeclared)} name %APPDATA%, AppData or Application Support. Config, state, data and "
+        "cache follow the XDG base directories on every OS (skill-authoring-taudelta, 'Where a skill may "
+        "put things'); a script that must read an older platform location is added to "
+        "LEGACY_FALLBACK_SCRIPTS with the reason."
+    )
+    gone = set(LEGACY_FALLBACK_SCRIPTS) - found
+    assert not gone, f"{sorted(gone)} no longer name a platform directory: drop them from LEGACY_FALLBACK_SCRIPTS"
+
+
 def test_the_explicit_variable_beats_everything(bare_env, monkeypatch):
     """`$PLAN_CONVEYOR_CONFIG` is the skill's own variable, one step above `$XDG_CONFIG_HOME` in the
     order — a reader who names a file means that file, whatever the platform or the XDG setting."""

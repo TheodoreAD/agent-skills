@@ -65,7 +65,7 @@ to follow it.
 | open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                 |
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries  |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first |
-| retire a plan whose content has a home               | `guide retire` first, then `refs <file>`                           |
+| a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`                           |
 | is this machine set up?                              | `doctor`                                                           |
 
 A plan argument is a path, a filename, or a unique part of one (`scan-merges`). Every listing
@@ -101,7 +101,11 @@ command takes `--json`. `<command> --help` gives each one's flags.
 8. **Tag the claims that matter, one per line**, each opening its own line or list item:
    `[NEEDS CLARIFICATION: …]`, `[DECISION: …]`, `[PITFALL: …]`, `[DEFERRED: …]`, `[UNVERIFIED: …]`.
    Five is the whole vocabulary. A tag inside a code fence is an example, not an open item.
-9. **Retire a plan once its content has a permanent home**, through `guide retire`: it checks
+9. **Retire early, and carve the tail out.** An open plan costs every session that lists, searches
+   or reads it, so retire as soon as the plan's main objective has landed and been pushed, not when
+   its last bullet is done. What is not key to that objective (a later idea, a side finding, a
+   question that gates nothing) moves to its own plan, or into the one that already owns the theme,
+   and the parent retires. Do it at every batch boundary, through `guide retire`: it checks
    references, writes `## Migrated to`, and deletes in its own commit. Never delete a plan any other
    way.
 10. **Consolidating a session is `migrate`, never a summary.** A summary loses what a later session

@@ -5,6 +5,7 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
 ## Contents
 
 - [Where retired content goes](#where-retired-content-goes)
+- [Retire early, and carve the tail out](#retire-early-and-carve-the-tail-out)
 - [Retiring a plan](#retiring-a-plan)
 - [Getting a retired plan back](#getting-a-retired-plan-back)
 
@@ -23,6 +24,32 @@ Map these onto whatever the repo has — a `docs/` tree, a `contributing/` tree,
 `references/`, a section of `AGENTS.md`, a code comment. The requirement is _somewhere durable and
 findable_, never a specific directory name. If a repo has no obvious home for design rationale,
 picking one is part of the first retirement, not a reason to skip it.
+
+## Retire early, and carve the tail out
+
+A plan that stays open costs every session that lists, searches or reads it, whether or not anyone
+works on it, and a long plan costs the most. So the default is to retire, and a plan stays open only
+for what is still unbuilt or undecided. Measured on one repo after a day of merging many branches:
+181 plans and none retired, the largest a roadmap of about 13,800 tokens that every fresh session
+read first.
+
+- **Retire at the main objective, not at the last bullet.** A plan is done when the goal stated in
+  its Context has landed and been pushed, however many ideas it grew on the way. Do not hold it open
+  for a tail.
+- **Carve the tail out first.** What is not key to that objective (a later idea, a nice-to-have, a
+  side finding, a "next steps" list, a question that gates nothing) moves into a plan of its own,
+  one per theme, or into the existing plan that already owns the theme. Move it with its quoted user
+  words and its tags intact, so an open `[NEEDS CLARIFICATION: …]` is not lost, then retire the
+  parent. A large plan is split by objective and each part retired as it lands, never kept whole
+  until the last part does.
+- **A log or snapshot that no longer drives work** (anything older than the live state) goes with
+  the plan or is deleted from it. Git history is the archive, and a roadmap is rewritten to its live
+  state, never appended to.
+- **Sweep at every batch boundary:** `list`, then for each open plan ask whether its goal landed. If
+  so, carve out the tail and retire it. Ten minutes of sweeping is paid back in every later session.
+
+The steps below do not change: references are checked, `## Migrated to` is written, the deletion is
+its own commit. What changes is the threshold for starting them.
 
 ## Retiring a plan
 

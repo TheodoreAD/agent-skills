@@ -70,17 +70,17 @@ several and commits to it, and _personal_ depends on how one particular machine 
 set up. No skill here sends anything off the machine on its own. **Every skill that ships a script
 or instructs a write outside your repo says what it reads, runs and writes**, under the same heading
 in its `SKILL.md` — `## What this skill reads, runs and writes` — and declares its environment
-requirements in the `compatibility` frontmatter field. In short: `research-library` writes only
-inside `$RESEARCH_HOME`; `plan-conveyor` writes plan files in your repo and in its stores
-(`$PLANS_HOME` and the sensitive sibling, for work repos that can't hold their own plans) and
-commits only to the store; `session-bash-audit` reads Claude Code's own transcripts and writes only
-a baseline you ask for; `session-harvest`'s script writes nothing and its sweep reads transcripts,
-processes, listening sockets, container images and both stores; `skill-fitness` writes nothing but a
-baseline you name; `release-herald` writes only its own config, cache and drafts under the XDG
-directories, and creates a GitHub release — a draft unless told otherwise — only when asked.
-`plan-conveyor` also syncs the shareable half of its store across your machines through a git remote
-you confirm, when you turn that on — every push behind a content scan, and never the half holding
-employer or client work.
+requirements in the `compatibility` frontmatter field. In short: `research-library` writes inside
+its roots (`$RESEARCH_HOME` and any you add) and its own config and records under the XDG
+directories; `plan-conveyor` writes plan files in your repo and in its stores (`$PLANS_HOME` and the
+sensitive sibling, for work repos that can't hold their own plans) and commits only to the store;
+`session-bash-audit` reads Claude Code's own transcripts and writes only a baseline you ask for;
+`session-harvest`'s script writes nothing and its sweep reads transcripts, processes, listening
+sockets, container images and both stores; `skill-fitness` writes nothing but a baseline you name;
+`release-herald` writes only its own config, cache and drafts under the XDG directories, and creates
+a GitHub release — a draft unless told otherwise — only when asked. `plan-conveyor` also syncs the
+shareable half of its store across your machines through a git remote you confirm, when you turn
+that on — every push behind a content scan, and never the half holding employer or client work.
 
 **Python 3.11 or newer** is the one requirement every script shares, run by your own `python3` with
 nothing to install. Below it a script exits with a sentence saying so rather than a traceback.
@@ -89,15 +89,15 @@ nothing to install. Below it a script exits with a sentence saying so rather tha
 resolve their locations from `$XDG_*` first, then the **same Linux layout on every OS** —
 `~/.config/<skill>/`, `~/.local/state/<skill>/`, `~/.cache/<skill>/`, Windows included — so one
 backup covers every machine. A script that used `%APPDATA%` / `%LOCALAPPDATA%` before 2026-11-08
-still reads a copy left there while the new location is empty, and says so. The unit suite runs on a
-Windows CI leg as well as a Linux one — so what the tests cover is measured on both, and what they
-cannot cover is declared. Two skills assume more than a path. `session-bash-audit` measures
-POSIX-shell idioms (`&&`, `;`, `|`, `cd`, `sed -n`), so it describes a Git Bash or WSL session and
-says nothing useful about a PowerShell one; `session-harvest`'s sweep reads processes and sockets
-through `ps`/`ss` on Linux and PowerShell's `Win32_Process`/`netstat` on Windows, where the parsers
-are tested against documented output and have never seen a live machine. Both say so in their own
-bodies. A `0700` mode set at creation is accepted and ignored on Windows, so no skill here treats
-one as protection.
+(`research-library`: before 2026-12-12, which has `roots migrate` to do the move) still reads a copy
+left there while the new location is empty, and says so. The unit suite runs on a Windows CI leg as
+well as a Linux one — so what the tests cover is measured on both, and what they cannot cover is
+declared. Two skills assume more than a path. `session-bash-audit` measures POSIX-shell idioms
+(`&&`, `;`, `|`, `cd`, `sed -n`), so it describes a Git Bash or WSL session and says nothing useful
+about a PowerShell one; `session-harvest`'s sweep reads processes and sockets through `ps`/`ss` on
+Linux and PowerShell's `Win32_Process`/`netstat` on Windows, where the parsers are tested against
+documented output and have never seen a live machine. Both say so in their own bodies. A `0700` mode
+set at creation is accepted and ignored on Windows, so no skill here treats one as protection.
 
 ## Layout
 

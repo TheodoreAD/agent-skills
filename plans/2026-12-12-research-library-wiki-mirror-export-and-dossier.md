@@ -182,9 +182,9 @@ the main user ssd."
   sha256: 25,753 kept, 0 copied, 0 conflicts. F: is read first; C: stays primary. **Nothing was
   deleted from C:.** A drive label is not unique on this machine (C: and E: are both `SYSTEM`), so a
   shared label is refused.
-- **Not done**: backing F: up (no second destination was chosen; the nexus `Nebula` N: volume, 11 TB
-  and empty, is the obvious one, the user decides); deleting the C: originals (waits for a verified
-  backup and the user's word); searching inside entry files in `ask`; the gathering pass.
+- **Not done**: backing F: up (no second destination was chosen; the volume labelled `Nebula` (N:),
+  11 TB and empty, is the obvious one, the user decides); deleting the C: originals (waits for a
+  verified backup and the user's word); searching inside entry files in `ask`; the gathering pass.
 
 ## Handoff, lenses, backup and relocation
 

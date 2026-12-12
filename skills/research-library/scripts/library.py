@@ -6690,7 +6690,7 @@ PRUNE_PROTECTED = (
 # Commands that look across every root, and the ones that name one entry and so find its root.
 ROOTS_FANOUT = frozenset({"index", "size", "check", "update"})
 ROOTS_BY_ENTRY = frozenset({"update", "deepen", "reshallow", "provenance", "mode", "map", "manifest"})
-ROOTS_UNROUTED = frozenset({"roots", "guide", "wiki-info", "name", "init", "move", "prune", "archive"})
+ROOTS_UNROUTED = frozenset({"roots", "guide", "wiki-info", "name", "init", "move", "prune", "archive", "lens", "ask"})
 CLOUD_MARKERS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "mobile documents", "pcloud")
 
 
@@ -6699,10 +6699,37 @@ class Root:
     name: str
     path: Path
     kind: str
+    volume: str = ""  # the volume label the path is under, when the root was added by label
+    relative: str = ""  # the path below that volume
 
     @property
     def online(self) -> bool:
         return self.path.is_dir()
+
+
+def volume_labels() -> dict[str, Path]:
+    """Mounted volumes by label, read only. A label two volumes share is left out: it names no one
+    drive. Windows asks each drive for its label; elsewhere the mount folder's name is the label
+    (/media/USER/LABEL, /mnt/LABEL, /Volumes/LABEL)."""
+    seen: dict[str, list[Path]] = {}
+    if os.name == "nt":
+        buffer = ctypes.create_unicode_buffer(261)
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive = Path(f"{letter}:\\")
+            if drive.exists() and ctypes.windll.kernel32.GetVolumeInformationW(
+                str(drive), buffer, 261, None, None, None, None, 0
+            ):  # type: ignore[attr-defined]
+                seen.setdefault(buffer.value, []).append(drive)
+    else:
+        for base in ("/media", "/mnt", "/Volumes"):
+            for entry in sorted(Path(base).glob("*")):
+                if entry.is_dir():
+                    seen.setdefault(entry.name, []).append(entry)
+                    if base == "/media":  # /media/USER/LABEL
+                        for child in sorted(entry.iterdir()):
+                            if child.is_dir():
+                                seen.setdefault(child.name, []).append(child)
+    return {label: drives[0] for label, drives in seen.items() if label and len(drives) == 1}
 
 
 def roots_config_path() -> Path:
@@ -6733,7 +6760,13 @@ def _config_roots(config: Path) -> list[Root]:
             raise LibraryError(f"{config}: root {name} has kind {kind!r}; one of {', '.join(ROOT_KINDS)}")
         if not path:
             raise LibraryError(f"{config}: root {name} has no path")
-        roots.append(Root(name, Path(path).expanduser(), kind))
+        volume = str(item.get("volume", ""))
+        if volume:  # a path under a volume found by its label, so a changed drive letter moves nothing
+            drive = volume_labels().get(volume)
+            resolved = (drive / path) if drive else Path(f"<volume {volume} not connected>") / path
+        else:
+            resolved = Path(path).expanduser()
+        roots.append(Root(name, resolved, kind, volume, path if volume else ""))
     if len({r.name for r in roots}) != len(roots):
         raise LibraryError(f"{config}: two roots share a name")
     if sum(r.kind == "primary" for r in roots) > 1:
@@ -6759,10 +6792,12 @@ def configured_roots() -> list[Root]:
 
 def _write_roots(roots: list[Root], config: Path) -> None:
     lines = ["# research-library roots, in reading order; the first root that holds an entry wins.\n"]
-    lines.extend(
-        f"\n[[root]]\nname = {json.dumps(r.name)}\nkind = {json.dumps(r.kind)}\npath = {json.dumps(str(r.path))}\n"
-        for r in roots
-    )
+    for r in roots:
+        lines.append(f"\n[[root]]\nname = {json.dumps(r.name)}\nkind = {json.dumps(r.kind)}\n")
+        if r.volume:
+            lines.append(f"volume = {json.dumps(r.volume)}\npath = {json.dumps(r.relative)}\n")
+        else:
+            lines.append(f"path = {json.dumps(str(r.path))}\n")
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text("".join(lines), encoding="utf-8", newline="\n")
 
@@ -6838,6 +6873,10 @@ def _root_row(root: Root, want_size: bool) -> dict[str, Any]:
     else:
         row["entries"] = len(read_cache(root))
         row["note"] = "offline: its entries are known only from the last index"
+    row["backed_up"] = backed_up_on(root)
+    row["volume"] = root.volume or next(
+        (label for label, drive in volume_labels().items() if root.path.is_relative_to(drive)), ""
+    )
     warning = cloud_warning(root.path)
     if warning:
         row["warning"] = warning
@@ -6863,8 +6902,10 @@ def cmd_roots(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # n
                 state = "" if row["online"] else "  OFFLINE"
                 size = f", {row['size_mb']} MB" if "size_mb" in row else ""
                 free = f", {row['free_gb']} GB free" if "free_gb" in row else ""
+                label = f" [{row['volume']}]" if row["volume"] else ""
                 head = f"  {row['name']:<10} {row['kind']:<8} {row['entries']:>5} entries"
-                print(f"{head}{size}{free}{state}  {row['path']}")
+                backup = f"  backed up {row['backed_up']}" if row["backed_up"] else "  NOT BACKED UP"
+                print(f"{head}{size}{free}{state}{backup}  {row['path']}{label}")
                 if "warning" in row:
                     print(f"    warning: {row['warning']}")
         return {"config": str(config), "roots": rows}
@@ -6884,6 +6925,13 @@ def cmd_roots(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # n
         if not args.json:
             print(f"removed {args.name} from {config}; its files at {existing.path} are untouched")
         return {"removed": args.name, "files_touched": 0}
+    if args.action == "first":
+        reordered = [existing, *[r for r in roots if r is not existing]]
+        if not args.dry_run:
+            _write_roots(reordered, config)
+        if not args.json:
+            print(f"{args.name} is now read first: {' > '.join(r.name for r in reordered)}")
+        return {"order": [r.name for r in reordered]}
     if args.action == "kind":
         if args.kind not in ROOT_KINDS:
             raise LibraryError(f"roots kind NAME --kind {'|'.join(ROOT_KINDS)}")
@@ -6907,8 +6955,17 @@ def _roots_add(args: argparse.Namespace, roots: list[Root], existing: Root | Non
         raise LibraryError("a root name is lower-case letters, digits, - or _")
     if not args.path:
         raise LibraryError("roots add NAME PATH: the path is yours to choose; `roots drives` shows what is there")
-    path = Path(args.path).expanduser()
-    if not path.is_absolute():
+    volume, relative = args.volume or "", ""
+    if volume:
+        drive = volume_labels().get(volume)
+        if drive is None:
+            have = ", ".join(volume_labels()) or "none"
+            raise LibraryError(f"no connected volume is labelled {volume} (or its label is shared); connected: {have}")
+        relative = args.path
+        path = drive / relative
+    else:
+        path = Path(args.path).expanduser()
+    if not volume and not path.is_absolute():
         raise LibraryError(
             f"{path} is not absolute: a root is named by its full path so a changed directory moves nothing"
         )
@@ -6922,12 +6979,12 @@ def _roots_add(args: argparse.Namespace, roots: list[Root], existing: Root | Non
     if not path.is_dir() and not args.create:
         raise LibraryError(f"{path} does not exist; `--create` makes it with the library's four buckets")
     warning = cloud_warning(path)
-    payload: dict[str, Any] = {"name": args.name, "kind": kind, "path": str(path), "warning": warning}
+    payload: dict[str, Any] = {"name": args.name, "kind": kind, "path": str(path), "volume": volume, "warning": warning}
     if args.dry_run:
         return payload
     for bucket in BUCKETS if args.create else ():
         (path / bucket).mkdir(parents=True, exist_ok=True)
-    _write_roots([*roots, Root(args.name, path, kind)], config)
+    _write_roots([*roots, Root(args.name, path, kind, volume, relative)], config)
     if not args.json:
         print(f"added {args.name} ({kind}) at {path}; config {config}")
         if warning:
@@ -6950,7 +7007,8 @@ def _fan_out(args: argparse.Namespace, roots: list[Root], runner: Runner) -> dic
                 )
             continue
         if not args.json:
-            print(f"== {root.name} ({root.kind}) {root.path}")
+            saved = backed_up_on(root)
+            print(f"== {root.name} ({root.kind}) {root.path}  [{'backed up ' + saved if saved else 'NOT BACKED UP'}]")
         sub = argparse.Namespace(**{**vars(args), "root": str(root.path)})
         results[root.name] = COMMANDS[args.command](sub, runner)
         if args.command == "index" and not (args.kind or args.grep):
@@ -7049,6 +7107,8 @@ def dispatch(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # noq
     payload = COMMANDS[command](args, runner)
     if command == "index" and not (args.kind or args.grep):
         save_cache(chosen, payload["rows"])
+    if command == "check" and not args.json and not backed_up_on(chosen):
+        print(f"\nbackup: {chosen.name} is NOT BACKED UP (library.py guide backup)")
     return payload
 
 
@@ -7252,6 +7312,396 @@ def cmd_archive(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     if not args.json:
         print(f"archive: library.py {' '.join(argv)} {' '.join(extra)}".rstrip())
     return dispatch(parsed, runner)
+
+
+# --------------------------------------------------------------------------------------------
+# lenses: one project's interests, asked of every root
+
+
+LENS_DIR = ".research"
+INTEREST_JSONL = "INTEREST.jsonl"
+ASK_STOPWORDS = frozenset({"a", "an", "the", "for", "of", "and", "in", "to", "my", "our", "any", "stuff", "type", "on"})
+ASK_NEXT = (
+    "library.py page <article URL>  |  library.py screenshots <store page>  |  "
+    "library.py wiki-info <wiki URL>  |  library.py discover <index URL>"
+)
+
+
+@dataclass(frozen=True)
+class Lens:
+    name: str
+    about: str
+    keywords: tuple[str, ...]
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+    wants: tuple[str, ...]
+    path: Path
+
+
+def _lens_file(directory: Path, name: str) -> Path:
+    return directory / LENS_DIR / f"lens-{name}.toml"
+
+
+def load_lens(path: Path) -> Lens:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise LibraryError(f"{path} is not a readable lens file: {error}") from error
+    name = str(data.get("name") or path.stem.removeprefix("lens-"))
+    listed = {
+        k: tuple(str(v).lower() if k == "keywords" else str(v) for v in data.get(k, []))
+        for k in ("keywords", "include", "exclude", "wants")
+    }
+    return Lens(
+        name,
+        str(data.get("about", "")),
+        listed["keywords"],
+        listed["include"],
+        listed["exclude"],
+        listed["wants"],
+        path,
+    )
+
+
+def find_lens(name: str | None, start: Path | None = None) -> Lens:
+    """A lens by name or file path, or the only lens found walking up from the current directory."""
+    if name and Path(name).is_file():
+        return load_lens(Path(name))
+    here = (start or Path.cwd()).resolve()
+    found: list[Path] = []
+    for directory in (here, *here.parents):
+        folder = directory / LENS_DIR
+        if folder.is_dir():
+            found += sorted(folder.glob("lens-*.toml"))
+        if found and not name:
+            break
+    if name:
+        match = [p for p in found if p.stem == f"lens-{name}"]
+        if not match:
+            raise LibraryError(f"no lens named {name}: `lens init {name}` writes {LENS_DIR}/lens-{name}.toml here")
+        return load_lens(match[0])
+    if not found:
+        raise LibraryError("no lens file found above here; `lens init NAME` makes one, or pass --lens NAME")
+    if len(found) > 1:
+        raise LibraryError(
+            "several lenses here, name one with --lens: " + ", ".join(p.stem.removeprefix("lens-") for p in found)
+        )
+    return load_lens(found[0])
+
+
+def _entry_key(row: dict[str, str]) -> str:
+    return f"{row['bucket']}/{row['name']}"
+
+
+def _row_text(row: dict[str, str]) -> str:
+    return " ".join(str(v) for v in row.values()).lower()
+
+
+def _glob_entry(key: str, name: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatchcase(key, p) or fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def read_interest(root: Path, lens: str | None = None) -> list[dict[str, Any]]:
+    path = root / INTEREST_JSONL
+    if not path.is_file():
+        return []
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [r for r in rows if lens is None or r.get("lens") == lens]
+
+
+def write_interest(root: Path, lens: str, rows: list[dict[str, Any]]) -> None:
+    others = [r for r in read_interest(root) if r.get("lens") != lens]
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in [*others, *rows])
+    (root / INTEREST_JSONL).write_text(text, encoding="utf-8", newline="\n")
+
+
+def lens_members(lens: Lens, rows: list[dict[str, str]], tagged: dict[str, str]) -> list[dict[str, Any]]:
+    """Entries of interest: tagged by hand (and not untagged), or matching an include glob and no
+    exclude glob. Keywords never admit an entry by themselves: `lens suggest` shows them first."""
+    members: list[dict[str, Any]] = []
+    for row in rows:
+        key = _entry_key(row)
+        mark = tagged.get(key)
+        if mark == "untagged":
+            continue
+        if mark == "tagged":
+            members.append({"lens": lens.name, "entry": key, "how": "tagged"})
+        elif _glob_entry(key, row["name"], lens.include) and not _glob_entry(key, row["name"], lens.exclude):
+            members.append({"lens": lens.name, "entry": key, "how": "auto"})
+    return members
+
+
+def backed_up_on(root: Root) -> str:
+    """The date of the last verified backup that covers this root, from the backup tool's state file,
+    or "" when none is recorded."""
+    state = roots_config_path().with_name("backup-state.json")
+    try:
+        data = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    entry = data.get("sources", {}).get(str(root.path.resolve()).casefold())
+    return str(entry.get("verified", "")) if isinstance(entry, dict) else ""
+
+
+def _root_rows(root: Root) -> list[dict[str, str]]:
+    return catalog(root.path) if root.online else read_cache(root)
+
+
+def _lens_roots(args: argparse.Namespace) -> list[Root]:
+    roots = configured_roots()
+    if args.root:
+        roots = [r for r in roots if r.name == args.root]
+        if not roots:
+            raise LibraryError(f"no root named {args.root}")
+    return roots
+
+
+def _has(text: str, term: str) -> bool:
+    """A word in a row's text, a plural taken as its singular (`cutaways` finds `cutaway`)."""
+    return term in text or (len(term) > 3 and term.endswith("s") and term[:-1] in text)
+
+
+def _terms(text: str) -> list[str]:
+    words = [w for w in re.split(r"[^\w+-]+", text.lower()) if len(w) > 1 and w not in ASK_STOPWORDS]
+    return list(dict.fromkeys(words))
+
+
+def _state(root: Root) -> str:
+    saved = backed_up_on(root)
+    return f"{'online' if root.online else 'OFFLINE'}, {'backed up ' + saved if saved else 'NOT BACKED UP'}"
+
+
+def cmd_ask(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # noqa: C901 — one question, several outputs
+    """Does the library hold this? Held entries with their root, then what is not held."""
+    terms = _terms(args.question)
+    if not terms:
+        raise LibraryError("ask needs words to look for")
+    lens = find_lens(args.lens) if args.lens or not args.all else None
+    roots = _lens_roots(args)
+    hits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    pool: list[tuple[Root, dict[str, str], bool]] = []
+    interest_missing: list[str] = []
+    for root in roots:
+        rows = _root_rows(root)
+        member_keys: set[str] | None = None
+        if lens is not None:
+            saved = read_interest(root.path, lens.name) if root.online else []
+            if saved:
+                member_keys = {r["entry"] for r in saved if r["how"] != "untagged"}
+            else:
+                member_keys = {m["entry"] for m in lens_members(lens, rows, {})}
+                if root.online and rows:
+                    interest_missing.append(root.name)
+        for row in rows:
+            key = _entry_key(row)
+            in_lens = member_keys is None or key in member_keys
+            if lens is not None and not in_lens and not args.all:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            pool.append((root, row, in_lens))
+    for root, row, in_lens in pool:
+        text = _row_text(row)
+        matched = [t for t in terms if _has(text, t)]
+        if len(matched) == len(terms):
+            hits.append(
+                {
+                    "entry": _entry_key(row),
+                    "root": root.name,
+                    "online": root.online,
+                    "backed_up": backed_up_on(root),
+                    "kind": row.get("kind", ""),
+                    "licence": row.get("license", row.get("licence", "")),
+                    "url": row.get("url", ""),
+                    "matched": matched,
+                    "in_lens": in_lens,
+                }
+            )
+    counts = {t: sum(_has(_row_text(row), t) for _, row, _ in pool) for t in terms}
+    gaps = [{"word": t, "entries": n} for t, n in counts.items() if n <= 1 and (not hits or n == 0)]
+    payload: dict[str, Any] = {
+        "lens": lens.name if lens else None,
+        "asked": args.question,
+        "terms": terms,
+        "hits": hits,
+        "gaps": gaps,
+        "offline": [r.name for r in roots if not r.online],
+        "interest_index_missing": interest_missing,
+        "next": ASK_NEXT,
+    }
+    if args.json:
+        return payload
+    head = f"lens {lens.name} ({lens.path.parent.name}/{lens.path.name}): " if lens else "no lens: whole library, "
+    print(f"{head}{len(roots)} roots read, {len(payload['offline'])} offline\nasked: {args.question}\n")
+    print(f"held ({len(hits)})")
+    for hit in hits:
+        saved = f"backed up {hit['backed_up']}" if hit["backed_up"] else "NOT BACKED UP"
+        place = f"{hit['root']} ({'online' if hit['online'] else 'OFFLINE'}, {saved})"
+        outside = "  [outside lens]" if not hit["in_lens"] else ""
+        print(f"  {hit['entry']}  {place}  {hit['kind']}  {hit['licence']}{outside}")
+        print(f"      matches: {', '.join(hit['matched'])}")
+        if not hit["online"]:
+            print(f"      connect the root {hit['root']} to read it")
+    if not hits:
+        print("  nothing matches every word")
+    if gaps or not hits:
+        print("\nnot held")
+        for gap in gaps:
+            what = "matches no entry" if gap["entries"] == 0 else "is in only one entry"
+            print(f'  "{gap["word"]}" {what}')
+        print(f"  next: {ASK_NEXT}")
+    if interest_missing:
+        names = ", ".join(interest_missing)
+        print(f"\n(no interest index at root {names}: answered from the lens rules; `lens index` writes it)")
+    return payload
+
+
+def _lens_args(args: argparse.Namespace) -> Lens:
+    return find_lens(args.lens)
+
+
+def cmd_lens(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # noqa: C901 — one branch per verb
+    """init, show, index, suggest, tag, untag, members and report for a project's lens."""
+    action = args.action
+    if action == "init":
+        if not args.names:
+            raise LibraryError("lens init NAME")
+        name = args.names[0]
+        path = _lens_file(Path.cwd(), name)
+        if path.exists():
+            raise LibraryError(f"{path} exists; edit it")
+
+        def array(values: list[str] | None) -> str:
+            return "[" + ", ".join(json.dumps(v) for v in values or []) + "]"
+
+        keywords = [k.strip() for k in (args.keywords or "").split(",") if k.strip()]
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            f"name = {json.dumps(name)}\nabout = {json.dumps(args.about or '')}\nkeywords = {array(keywords)}\n"
+            f"include = {array(args.include)}\nexclude = {array(args.exclude)}\nwants = {array(args.want)}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        if not args.json:
+            print(f"wrote {path} (edit it freely)")
+        return {"written": str(path)}
+    lens = _lens_args(args)
+    if action == "show":
+        payload = {"lens": lens.name, "file": str(lens.path), "keywords": lens.keywords, "include": lens.include,
+                   "exclude": lens.exclude, "wants": lens.wants}  # fmt: skip
+        if not args.json:
+            print(json.dumps(payload, indent=1))
+        return payload
+    roots = _lens_roots(args)
+    if action in ("tag", "untag"):
+        if not args.names:
+            raise LibraryError(f"lens {action} ENTRY...")
+        tagged: dict[str, list[str]] = {}
+        for name in args.names:
+            home = locate_entry(roots, name.split("/")[-1])
+            if home is None:
+                raise LibraryError(f"{name}: no such entry in any online root")
+            key = f"{_entry_path(home.path, name).parent.name}/{_entry_path(home.path, name).name}"
+            tagged.setdefault(home.name, []).append(key)
+        by_name = {r.name: r for r in roots}
+        for root_name, keys in tagged.items():
+            current = [r for r in read_interest(by_name[root_name].path, lens.name) if r["entry"] not in keys]
+            how = "tagged" if action == "tag" else "untagged"
+            write_interest(
+                by_name[root_name].path,
+                lens.name,
+                [*current, *({"lens": lens.name, "entry": k, "how": how} for k in keys)],
+            )
+        if not args.json:
+            done = "tagged" if action == "tag" else "untagged"
+            print(f"{done} {sum(map(len, tagged.values()))} entries for lens {lens.name}")
+        return {"lens": lens.name, "action": action, "entries": tagged}
+    if action in ("index", "members", "suggest", "report"):
+        return _lens_over_roots(args, lens, roots)
+    raise LibraryError(f"unknown lens action {action}")
+
+
+def _lens_over_roots(args: argparse.Namespace, lens: Lens, roots: list[Root]) -> dict[str, Any]:  # noqa: C901 — one pass per verb
+    action = args.action
+    per_root: list[dict[str, Any]] = []
+    out: dict[str, Any] = {"lens": lens.name, "roots": per_root}
+    all_rows: list[dict[str, str]] = []
+    for root in roots:
+        rows = _root_rows(root)
+        all_rows += rows
+        saved = read_interest(root.path, lens.name) if root.online else []
+        tagged = {r["entry"]: r["how"] for r in saved if r["how"] in ("tagged", "untagged")}
+        members = lens_members(lens, rows, tagged)
+        keys = {m["entry"] for m in members}
+        info: dict[str, Any] = {"root": root.name, "online": root.online, "entries": len(rows), "members": sorted(keys)}
+        if root.online:
+            info["bytes"] = sum(tree_size(root.path / k) for k in keys if (root.path / k).is_dir())
+        per_root.append(info)
+        if action == "index" and root.online and not args.dry_run:
+            write_interest(
+                root.path,
+                lens.name,
+                [
+                    *members,
+                    *({"lens": lens.name, "entry": e, "how": "untagged"} for e, h in tagged.items() if h == "untagged"),
+                ],
+            )
+        if action == "suggest":
+            suggestions = []
+            for row in rows:
+                key = _entry_key(row)
+                found = [k for k in lens.keywords if k in _row_text(row)]
+                if found and key not in keys and tagged.get(key) != "untagged":
+                    suggestions.append({"entry": key, "matched": found})
+            info["suggested"] = suggestions
+            if args.apply and root.online and suggestions:
+                added = [{"lens": lens.name, "entry": s["entry"], "how": "tagged"} for s in suggestions]
+                write_interest(root.path, lens.name, [*read_interest(root.path, lens.name), *added])
+    if args.json:
+        if action == "report":
+            out |= _lens_report(lens, roots, per_root, all_rows)
+        return out
+    if action == "members":
+        for info in per_root:
+            for key in info["members"]:
+                print(f"{info['root']}\t{key}")
+    elif action in ("index", "suggest"):
+        verb = "would be" if getattr(args, "dry_run", False) else "are"
+        for info in per_root:
+            state = "online" if info["online"] else "OFFLINE (last catalog)"
+            size = f"   {round(info.get('bytes', 0) / 1024**3, 2)} GB" if info["online"] else ""
+            line = f"root {info['root']:<10} {state:<22} {info['entries']:>5} entries read"
+            print(f"{line} {len(info['members']):>4} {verb} of interest{size}")
+            for s in info.get("suggested", []):
+                print(f"  + {s['entry']}  (matches: {', '.join(s['matched'])})")
+        if action == "suggest":
+            print(f"\nlens suggest --lens {lens.name} --apply   to add them (as tagged)")
+    else:
+        report = _lens_report(lens, roots, per_root, all_rows)
+        out |= report
+        total = sum(len(i["members"]) for i in per_root)
+        print(f"of interest: {total} entries, {round(sum(i.get('bytes', 0) for i in per_root) / 1024**3, 2)} GB")
+        for root, info in zip(roots, per_root, strict=True):
+            print(f"  {root.name:<10} {len(info['members']):>4} entries   {_state(root)}")
+        print("\nwants (lens file)                          held")
+        for want in report["wants"]:
+            tail = "" if want["held"] else "   GAP  next: " + ASK_NEXT.split("  |  ", maxsplit=1)[0]
+            print(f"  {want['want']:<40} {want['held']:>4}{tail}")
+    return out
+
+
+def _lens_report(
+    lens: Lens, roots: list[Root], per_root: list[dict[str, Any]], rows: list[dict[str, str]]
+) -> dict[str, Any]:
+    wants = []
+    for want in lens.wants:
+        terms = _terms(want)
+        held = sum(all(_has(_row_text(row), t) for t in terms) for row in rows)
+        wants.append({"want": want, "held": held, "gap": held == 0})
+    state = [{"root": r.name, "online": r.online, "backed_up": backed_up_on(r)} for r in roots]
+    return {"wants": wants, "state": state}
 
 
 # --------------------------------------------------------------------------------------------
@@ -7597,11 +8047,16 @@ def build_parser() -> argparse.ArgumentParser:
     roots = subparsers.add_parser(
         "roots", parents=[common], help="the library's roots: list, add, remove, kind, drives"
     )
-    roots.add_argument("action", choices=("list", "add", "remove", "kind", "drives"), nargs="?", default="list")
+    roots.add_argument(
+        "action", choices=("list", "add", "remove", "kind", "first", "drives"), nargs="?", default="list"
+    )
     roots.add_argument("name", nargs="?", help="a root's name (lower case)")
     roots.add_argument("path", nargs="?", help="add: the root's full path, chosen by you")
     roots.add_argument(
         "--kind", choices=ROOT_KINDS, help="add or kind: primary, bulk or archive (default for add: bulk)"
+    )
+    roots.add_argument(
+        "--volume", help="add: the volume's LABEL; PATH is then a folder on it, found by label each time"
     )
     roots.add_argument("--create", action="store_true", help="add: create the directory and the four buckets")
     roots.add_argument("--no-size", action="store_true", help="list: skip walking each root for its size")
@@ -7633,6 +8088,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     archive.add_argument("--args", help="extra options for wiki or asset, one string, e.g. '--max-images 500'")
     archive.add_argument("--dry-run", action="store_true")
+
+    lens = subparsers.add_parser(
+        "lens", parents=[common], help="a project's interests: init, index, suggest, tag, report"
+    )
+    lens.add_argument("action", choices=("init", "show", "index", "suggest", "tag", "untag", "members", "report"))
+    lens.add_argument("names", nargs="*", help="init: the lens name; tag and untag: entries")
+    lens.add_argument("--lens", help="the lens name or file (default: the only one found above here)")
+    lens.add_argument("--about", help="init: what the project is")
+    lens.add_argument("--keywords", help="init: comma-separated words that show an entry may matter")
+    lens.add_argument("--include", action="append", metavar="GLOB", help="init: entries always of interest")
+    lens.add_argument("--exclude", action="append", metavar="GLOB", help="init: entries never of interest")
+    lens.add_argument("--want", action="append", help="init: something the project should hold (repeatable)")
+    lens.add_argument("--apply", action="store_true", help="suggest: add the suggestions as tagged")
+    lens.add_argument("--dry-run", action="store_true", help="index: count, write nothing")
+
+    ask = subparsers.add_parser("ask", parents=[common], help="does the library hold this, for a project's lens?")
+    ask.add_argument("question", help="words that must all match, e.g. 'isometric wall cutaways'")
+    ask.add_argument("--lens", help="the lens name or file (default: the only one found above here)")
+    ask.add_argument("--all", action="store_true", help="the whole library, not only the lens's interests")
 
     export = subparsers.add_parser(
         "export",
@@ -7737,6 +8211,8 @@ GUIDES: dict[str, tuple[str, str]] = {
     "add": ("adding-entries", "adding a clone, a page, a transcript, a snapshot; text-only clones"),
     "wiki": ("wikis", "mirroring a MediaWiki site: its articles and files, filters, licences, resuming"),
     "move": ("moving", "exporting holdings to another folder, project or machine; importing them back"),
+    "backup": ("backup", "copying the library's roots to a drive by label; restore test; what is not backed up"),
+    "lens": ("lenses", "asking whether the library holds what one project cares about; lenses and gaps"),
     "roots": ("roots", "several libraries on several drives: roots, bulk root, move, prune, archive"),
     "dossier": ("dossiers", "gathering what is known about a subject: store page, reviews, wikis, critics"),
     "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
@@ -7785,6 +8261,8 @@ COMMAND_GUIDES = {
     "move": "roots",
     "prune": "roots",
     "archive": "roots",
+    "lens": "lens",
+    "ask": "lens",
     "transcript": "add",
     "screenshots": "assets",
     "api": "add",
@@ -7822,6 +8300,12 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "export --to /mnt/usb/research --all --link",
     ),
     "import": ("import ../study --dry-run", "import /mnt/usb/research"),
+    "lens": (
+        "lens init ataraxia --keywords isometric,sprite --include 'docs/*wiki'",
+        "lens index --lens ataraxia --dry-run",
+        "lens report --lens ataraxia",
+    ),
+    "ask": ("ask --lens ataraxia 'isometric wall cutaways'", "ask --all 'tileset'"),
     "roots": ("roots", "roots drives", "roots add bulk /path/you/chose --kind bulk --create", "roots remove bulk"),
     "move": ("move docs/www.example.org--wiki --to bulk --dry-run", "move docs/www.example.org--wiki --to bulk"),
     "prune": (
@@ -7893,6 +8377,8 @@ COMMANDS = {
     "move": cmd_move,
     "prune": cmd_prune,
     "archive": cmd_archive,
+    "lens": cmd_lens,
+    "ask": cmd_ask,
     "transcript": cmd_transcript,
     "screenshots": cmd_screenshots,
     "api": cmd_api,

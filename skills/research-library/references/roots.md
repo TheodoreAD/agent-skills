@@ -112,6 +112,14 @@ drives (a hard link cannot cross one).
 
 ## Windows, volumes and cloud folders
 
+- **Add a root by its volume label, never by a drive letter alone**:
+  `roots add research research
+  --volume Freighter --create` stores the label and a folder on it,
+  and finds the drive by label every time, so a letter that changes when drives are plugged in a
+  different order moves nothing. A label two drives share is refused (two volumes here are both
+  called SYSTEM). `roots` shows each root's label. A root whose volume is not connected is offline.
+- `roots first NAME` moves a root to the front of the reading order; the primary stays the one that
+  receives writes.
 - `--link` on `export` and `move`-like copies hard-links only within one volume and copies where it
   cannot (a different drive, FAT/exFAT, many network shares); junctions and symlinks are never made.
   Two roots on two drives therefore always cost two copies.

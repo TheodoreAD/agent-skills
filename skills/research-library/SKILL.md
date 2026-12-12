@@ -107,6 +107,8 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
 | move holdings to a folder or a machine    | `export --to <dir> --glob …`, `import <dir>`             |
 | several drives: roots, bulk, move, prune  | `roots`, `archive add <url>`, `move`, `prune --dry-run`  |
+| back the roots up to a drive by its label | `backup.py register-roots`, `backup.py run`              |
+| does the library hold X for my project    | `ask --lens <name> "words"`, `lens init`, `lens report`  |
 | gather what is known about a subject      | `dossier.py gather --registry <file> --slug <s>`         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
 | files kept for their bytes                | `asset <url or file>… --page <url> --license <l>`        |
@@ -152,17 +154,19 @@ behaviour, check `$RESEARCH_HOME/repos/gitlab.gnome.org--GNOME--gnome-shell` fir
 
 Print the procedure for the moment you are in — `library.py guide <moment>` — or open the file:
 
-| `guide`            | the moment                                                         | file                                                                       |
-| ------------------ | ------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones | [`references/adding-entries.md`](references/adding-entries.md)             |
-| `guide assets`     | keeping art and other files for their bytes, licences, manifests   | [`references/assets.md`](references/assets.md)                             |
-| `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences     | [`references/wikis.md`](references/wikis.md)                               |
-| `guide roots`      | several roots on several drives; bulk root; archive, move, prune   | [`references/roots.md`](references/roots.md)                               |
-| `guide move`       | exporting holdings to a folder, project or machine; importing      | [`references/moving.md`](references/moving.md)                             |
-| `guide dossier`    | gathering what is known about a subject; the registry and dossier  | [`references/dossiers.md`](references/dossiers.md)                         |
-| `guide maintain`   | what the library costs; updating, deepening, getting disk back     | [`references/maintaining.md`](references/maintaining.md)                   |
-| `guide fetch`      | robots.txt and politeness; what cite-check's verdicts mean         | [`references/fetching.md`](references/fetching.md)                         |
-| `guide dependency` | judging a package: which command, which report lines are traps     | [`references/judging-a-dependency.md`](references/judging-a-dependency.md) |
-| `guide traps`      | before writing a dependency recommendation: what the numbers hide  | [`references/dependency-health.md`](references/dependency-health.md)       |
-| `guide disclosure` | exactly what each command reads, runs and writes                   | [`references/disclosure.md`](references/disclosure.md)                     |
-| `guide rationale`  | why the library exists in this shape, and what was rejected        | [`references/rationale.md`](references/rationale.md)                       |
+| `guide`            | the moment                                                          | file                                                                       |
+| ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones  | [`references/adding-entries.md`](references/adding-entries.md)             |
+| `guide assets`     | keeping art and other files for their bytes, licences, manifests    | [`references/assets.md`](references/assets.md)                             |
+| `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences      | [`references/wikis.md`](references/wikis.md)                               |
+| `guide backup`     | backing the roots up to a drive by label; the restore test          | [`references/backup.md`](references/backup.md)                             |
+| `guide lens`       | asking whether the library holds what one project cares about; gaps | [`references/lenses.md`](references/lenses.md)                             |
+| `guide roots`      | several roots on several drives; bulk root; archive, move, prune    | [`references/roots.md`](references/roots.md)                               |
+| `guide move`       | exporting holdings to a folder, project or machine; importing       | [`references/moving.md`](references/moving.md)                             |
+| `guide dossier`    | gathering what is known about a subject; the registry and dossier   | [`references/dossiers.md`](references/dossiers.md)                         |
+| `guide maintain`   | what the library costs; updating, deepening, getting disk back      | [`references/maintaining.md`](references/maintaining.md)                   |
+| `guide fetch`      | robots.txt and politeness; what cite-check's verdicts mean          | [`references/fetching.md`](references/fetching.md)                         |
+| `guide dependency` | judging a package: which command, which report lines are traps      | [`references/judging-a-dependency.md`](references/judging-a-dependency.md) |
+| `guide traps`      | before writing a dependency recommendation: what the numbers hide   | [`references/dependency-health.md`](references/dependency-health.md)       |
+| `guide disclosure` | exactly what each command reads, runs and writes                    | [`references/disclosure.md`](references/disclosure.md)                     |
+| `guide rationale`  | why the library exists in this shape, and what was rejected         | [`references/rationale.md`](references/rationale.md)                       |

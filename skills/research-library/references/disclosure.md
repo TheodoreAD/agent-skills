@@ -42,14 +42,19 @@ Every command, by what it touches. SKILL.md carries the summary.
   `catalog.jsonl` at the store's root (with a filter, nothing). `export` writes the directory named
   by `--to` (entries copied or hard-linked, `EXPORT.json`, `EXPORT.tsv`) and refuses one inside the
   library or inside a git working tree that does not ignore it; `import` merges an exported tree
-  into the library and rewrites `INDEX.md` and `catalog.jsonl`. `dossier.py` writes one `<slug>.md`
-  per subject and a `README.md` table under `--out` (default: the registry's folder), edits only the
-  `steam:` line of the registry on `resolve`, and otherwise saves through the commands above, inside
-  the library. `mode` rewrites a clone's sparse list and its record, and `api` writes one entry
-  under `pages/`, as `cite-check --save` does per live URL. `name`, `check`, `size`, `wiki-info` and
-  `cite-check` without `--save` write nothing, `discover` writes only the list file `--out` names,
-  and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and nothing
-  outside the store is ever touched.
+  into the library and rewrites `INDEX.md` and `catalog.jsonl`. `lens init` writes
+  `.research/lens-NAME.toml` in the current directory and `lens index`, `tag`, `untag` and
+  `suggest --apply` write `INTEREST.jsonl` at each root; `ask`, `lens report` and `lens members`
+  write nothing. `backup.py` writes `backup.toml` and `backup-state.json` beside `roots.toml`, and
+  copies files only under the backup folder of a destination you added (named by volume label),
+  reading each source and deleting nothing but history folders beyond `--keep`. `dossier.py` writes
+  one `<slug>.md` per subject and a `README.md` table under `--out` (default: the registry's
+  folder), edits only the `steam:` line of the registry on `resolve`, and otherwise saves through
+  the commands above, inside the library. `mode` rewrites a clone's sparse list and its record, and
+  `api` writes one entry under `pages/`, as `cite-check --save` does per live URL. `name`, `check`,
+  `size`, `wiki-info` and `cite-check` without `--save` write nothing, `discover` writes only the
+  list file `--out` names, and `--dry-run` prints what would run. Never a symlink or a copy into a
+  project repo, and nothing outside the store is ever touched.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
   where the list of roots is (default: `roots.toml` in the user's config directory, which
   `roots add`, `remove` and `kind` write, with `catalog-cache/` beside it), and `RESEARCH_TEXT_ONLY`

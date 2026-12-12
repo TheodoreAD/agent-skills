@@ -306,3 +306,29 @@ def test_a_path_root_still_works_without_any_config(tmp_path: Path, capsys: pyte
     code, payload = run(capsys, "index", "--root", str(lone))
     assert code == 0
     assert payload["entries"] == 1
+
+
+def test_a_root_added_by_volume_label_follows_the_label_not_the_drive_letter(world, monkeypatch: pytest.MonkeyPatch):
+    first, second = world["tmp"] / "letter-f", world["tmp"] / "letter-g"
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.setattr(library, "volume_labels", lambda: {"Freighter": first})
+    assert library.main(["roots", "add", "research", "research", "--volume", "Freighter", "--create"]) == 0
+    text = world["config"].read_text(encoding="utf-8")
+    assert 'volume = "Freighter"' in text
+    assert 'path = "research"' in text
+    assert str(first) not in text
+    assert library.configured_roots()[-1].path == first / "research"
+    (first / "research").rename(second / "research")  # the drive came back as another letter
+    monkeypatch.setattr(library, "volume_labels", lambda: {"Freighter": second})
+    assert library.configured_roots()[-1].path == second / "research"
+    monkeypatch.setattr(library, "volume_labels", lambda: {})
+    gone = library.configured_roots()[-1]
+    assert gone.online is False
+    assert library.main(["roots", "add", "x", "y", "--volume", "Nowhere"]) == 1
+
+
+def test_first_changes_the_reading_order(world):
+    assert library.main(["roots", "first", "bulk"]) == 0
+    assert [r.name for r in library.configured_roots()] == ["bulk", "primary"]
+    assert next(r for r in library.configured_roots() if r.kind == "primary").name == "primary"

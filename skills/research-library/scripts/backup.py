@@ -14,11 +14,12 @@
     backup.py verify [--source NAME] [--sample N | --full]    a restore test: files are copied back out of the
                                                 backup to a temporary folder and compared by sha256
 
-The config is `backup.toml` beside the library's `roots.toml`. Destinations are volume LABELS, never
-drive letters: a letter changes when drives are plugged in a different order, a label does not. A
-verified run is recorded in `backup-state.json` there, which `library.py roots`, `check` and `ask`
-read to say "backed up" or "NOT BACKED UP". Files are only ever written under a destination's own
-backup folder; the only deletion is the pruning of old history folders beyond `keep`.
+The config is `backup.toml` beside the library's `roots.toml` (`~/.config/research-library/` on every
+OS). Destinations are volume LABELS, never drive letters: a letter changes when drives are plugged in
+a different order, a label does not. A verified run is recorded in `backup-state.json` in the state
+directory (`~/.local/state/research-library/`), which `library.py roots`, `check` and `ask` read to
+say "backed up" or "NOT BACKED UP". Files are only ever written under a destination's own backup
+folder; the only deletion is the pruning of old history folders beyond `keep`.
 """
 
 import argparse
@@ -63,7 +64,7 @@ def config_path() -> Path:
 
 
 def state_path() -> Path:
-    return library.roots_config_path().with_name("backup-state.json")
+    return library.state_dir() / "backup-state.json"
 
 
 def _read_config() -> dict[str, list[dict[str, Any]]]:
@@ -227,6 +228,7 @@ def _record(source: dict[str, Any], dest: dict[str, Any], files: int) -> None:
         "destination": dest["label"],
         "files": files,
     }
+    state_path().parent.mkdir(parents=True, exist_ok=True)  # the state directory is no longer the config's
     state_path().write_text(json.dumps(state, indent=1), encoding="utf-8", newline="\n")
 
 

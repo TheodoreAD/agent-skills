@@ -135,6 +135,43 @@ def test_posix_never_looks_at_appdata(bare_env: Path, monkeypatch: pytest.Monkey
     assert library.roots_config_path() == bare_env / ".config" / "research-library" / "roots.toml"
 
 
+def test_records_default_to_dot_local_state_on_every_os(bare_env: Path, monkeypatch: pytest.MonkeyPatch):
+    """Records of what happened here (the last index, the last verified backup) are state, not config."""
+    expected = bare_env / ".local" / "state" / "research-library"
+    assert library.state_dir() == expected
+    _windows(bare_env, monkeypatch)
+    monkeypatch.setenv("LOCALAPPDATA", str(bare_env / "AppData" / "Local"))
+    assert library.state_dir() == expected
+
+
+def test_the_state_variable_wins(bare_env: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(bare_env / "elsewhere"))
+    assert library.state_dir() == bare_env / "elsewhere" / "research-library"
+
+
+def test_a_pinned_config_keeps_its_records_beside_it(bare_env: Path, monkeypatch: pytest.MonkeyPatch):
+    """A relocated setup stays one folder, and a test that pins the config never reaches the real home."""
+    monkeypatch.setenv("RESEARCH_ROOTS_CONFIG", str(bare_env / "pinned" / "roots.toml"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(bare_env / "elsewhere"))
+    assert library.state_dir() == bare_env / "pinned"
+
+
+def test_the_legacy_config_keeps_its_records_beside_it_until_migrated(bare_env: Path, monkeypatch: pytest.MonkeyPatch):
+    """A `backup-state.json` or `catalog-cache/` written beside the old file is the only copy: looking
+    in the new state directory would report a backed-up root as NOT BACKED UP."""
+    roaming = _windows(bare_env, monkeypatch)
+    old = _write_legacy(roaming)
+    assert library.state_dir() == old.parent
+
+
+def test_the_catalog_cache_is_kept_in_the_state_directory_not_the_config_one(bare_env: Path):
+    root = library.Root("bulk", bare_env / "hdd", "bulk")
+    library.save_cache(root, [{"bucket": "docs", "name": "w"}])
+    assert (bare_env / ".local" / "state" / "research-library" / "catalog-cache" / "bulk.jsonl").is_file()
+    assert not (bare_env / ".config").exists()
+    assert library.read_cache(root) == [{"bucket": "docs", "name": "w"}]
+
+
 def test_a_write_on_windows_lands_in_dot_config_never_appdata(bare_env: Path, monkeypatch: pytest.MonkeyPatch):
     """The end-to-end check: `roots add` on a Windows machine with nothing saved creates the new path
     and leaves `%APPDATA%` untouched."""

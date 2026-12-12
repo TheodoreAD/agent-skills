@@ -6778,6 +6778,24 @@ def roots_config_path() -> Path:
     return legacy
 
 
+def state_dir() -> Path:
+    """Where the tool's own records live: `backup-state.json` and `catalog-cache/`.
+
+    `$XDG_STATE_HOME/research-library/` (`~/.local/state/research-library/`) on every OS: records of
+    what happened on this machine, not configuration a person edits. The catalog cache sits here and
+    not under `$XDG_CACHE_HOME` because it is not safe to delete at any moment: it is the only way to
+    name an entry on a root whose drive is unplugged, and it cannot be rebuilt until that drive is
+    back.
+
+    A config pinned elsewhere (`$RESEARCH_ROOTS_CONFIG`, or the legacy Windows file while it is the
+    only copy) keeps its records beside it, as they always sat, so a relocated setup stays one
+    folder and a test that pins the config never reaches the real home."""
+    config = roots_config_path()
+    if config != _xdg_dir("XDG_CONFIG_HOME", ".config") / "roots.toml":
+        return config.parent
+    return _xdg_dir("XDG_STATE_HOME", ".local", "state")
+
+
 def _config_roots(config: Path) -> list[Root]:
     if not config.is_file():
         return []
@@ -6847,11 +6865,11 @@ def cloud_warning(path: Path) -> str:
 
 
 def _cache_path(root: Root) -> Path:
-    return roots_config_path().with_name("catalog-cache") / f"{root.name}.jsonl"
+    return state_dir() / "catalog-cache" / f"{root.name}.jsonl"
 
 
 def save_cache(root: Root, rows: list[dict[str, str]]) -> None:
-    """The root's last catalog, kept beside the config, so its entries can be named while it is away."""
+    """The root's last catalog, kept in `state_dir()`, so its entries can be named while it is away."""
     path = _cache_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n")
@@ -7468,7 +7486,7 @@ def lens_members(lens: Lens, rows: list[dict[str, str]], tagged: dict[str, str])
 def backed_up_on(root: Root) -> str:
     """The date of the last verified backup that covers this root, from the backup tool's state file,
     or "" when none is recorded."""
-    state = roots_config_path().with_name("backup-state.json")
+    state = state_dir() / "backup-state.json"
     try:
         data = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):

@@ -78,6 +78,26 @@ def test_run_copies_verifies_and_records_the_state(setup, capsys: pytest.Capture
     assert (again["copied"], again["kept"]) == (0, 2)
 
 
+def test_unpinned_the_config_and_the_record_sit_apart_in_the_xdg_directories(
+    setup, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """`backup.toml` is configuration (`$XDG_CONFIG_HOME`); `backup-state.json` is a record of what
+    happened here (`$XDG_STATE_HOME`), and `library.py` reads it from there."""
+    monkeypatch.delenv("RESEARCH_ROOTS_CONFIG")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))  # so no run here can see the real one
+    assert backup.main(["register-roots"]) == 0
+    assert backup.main(["add-destination", "Freighter"]) == 0
+    assert backup.main(["run"]) == 0
+    config_dir = tmp_path / "xdg-config" / "research-library"
+    state_dir = tmp_path / "xdg-state" / "research-library"
+    assert (config_dir / "backup.toml").is_file()
+    assert (state_dir / "backup-state.json").is_file()
+    assert not (config_dir / "backup-state.json").exists()
+    assert library.backed_up_on(library.Root("primary", setup["source"], "primary")) != ""
+
+
 def test_a_changed_or_deleted_file_moves_to_history_never_away(setup, capsys: pytest.CaptureFixture[str]):
     backup.main(["run"])
     capsys.readouterr()

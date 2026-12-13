@@ -681,12 +681,13 @@ class Library:
         finally:
             self._last = time.monotonic()
 
-    def entry(self, bucket: str, name: str) -> Path:
-        return self.root / bucket / name
+    def entry(self, bucket: str, name: str, url: str = "") -> Path:
+        """Where the library holds it, on any root, else where it would be written."""
+        return library.held_entry(self.root, bucket, name, url)
 
     def api(self, kind: str, query: str, name: str) -> Path | None:
         """`api steam|steam-search`, kept as pages/<name>; reused when it is already there."""
-        target = self.entry("pages", name)
+        target = self.entry("pages", name, library.api_url(kind, query))
         if target.exists():
             return target
         ok, _, _ = self._run("api", kind, query, "--name", name)
@@ -694,7 +695,8 @@ class Library:
 
     def page(self, url: str, name: str | None = None) -> Path | None:
         """One page, reused when saved already; an article or wiki page keeps its images."""
-        target = self.entry("pages", name or library.page_entry_name(library.clean_url(url)))
+        cleaned = library.clean_url(url)
+        target = self.entry("pages", name or library.page_entry_name(cleaned), cleaned)
         if target.exists():
             return target
         argv = ["page", url, "--no-images", "--no-render", "--no-archive"] if name else ["page", url]
@@ -716,7 +718,8 @@ class Library:
         for row in rows:
             entry = ""
             if row["state"] in {"saved", "skipped"}:
-                entry = library.page_entry_name(library.clean_url(row["url"]))
+                cleaned = library.clean_url(row["url"])
+                entry = self.entry("pages", library.page_entry_name(cleaned), cleaned).name
             results.append(PageResult(row["url"], row["state"], entry, str(row["detail"])))
         return results or [PageResult(url, "failed", "", why[:200]) for url in urls]
 

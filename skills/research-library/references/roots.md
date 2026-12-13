@@ -94,6 +94,21 @@ destination, `roots add --create`, which makes the root you named, and `roots`' 
 stay on the primary root because nothing routes a clone elsewhere; `move` is how one is sent on
 purpose.
 
+## One copy of each item
+
+The library keeps one copy of each item, on whichever root; a second copy goes stale and leaves a
+later session unsure which to read. The backup (`guide backup`) is what protects the one copy, and
+it runs only when somebody runs it. The user, 2026-12-13: "i'd like the reserach library to keep
+only one copy of each item, as we have backups enabled".
+
+- Every command that fetches (`add`, `page`, `api`, `transcript`, `screenshots`, `asset`, `wiki`,
+  `svn`, `unpack`, and `dossier.py`) first asks every root for the same name, and the page commands
+  for the same URL under any name. A held item is treated as already there, wherever it is:
+  `add --update`, `asset --resume` and `wiki --resume` continue in place on the root that holds it.
+- An item held on an offline root is an error naming the root, not a second fetch.
+- `import` and copying by hand can still make a second copy; `check` and `index` end with the names
+  held by more than one root.
+
 ## Grab large, discard what is not needed
 
 `archive add TARGET` runs `wiki TARGET --images --bulk` for a wiki URL, or `asset TARGET --bulk` for

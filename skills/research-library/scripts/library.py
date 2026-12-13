@@ -789,7 +789,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> 
     root = store_root(args.root)
     source = add_source(args, runner, transport)  # `pypi:httpx` becomes its repository's URL
     name = entry_name(args.url) + source.suffix
-    target = root / "repos" / name
+    target = held_entry(root, "repos", name)
+    root = target.parent.parent
     depth = [] if args.full else ["--depth", str(args.depth)]
     mode, lens = checkout_mode(args)
     text_only = mode != "all-files"
@@ -2381,7 +2382,7 @@ def cmd_unpack(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     archive = Path(args.archive)
     if not archive.is_file():
         raise LibraryError(f"{archive} is not a file — download the archive first, then unpack it")
-    target = root / "docs" / entry_dir_name(args.name)
+    target = held_entry(root, "docs", entry_dir_name(args.name))
     if target.exists():
         raise LibraryError(f"{target} already exists — remove it to unpack again")
     payload: dict[str, Any] = {"archive": str(archive), "path": str(target)}
@@ -2851,7 +2852,8 @@ def cmd_svn(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = No
     except OSError as error:
         raise LibraryError(f"{args.url}: {error}") from error
     name = entry_dir_name(args.name) if args.name else svn_entry_name(args.url, revision)
-    target = root / "docs" / name
+    target = held_entry(root, "docs", name)
+    root = target.parent.parent
     if target.exists() and not args.resume:
         raise LibraryError(f"{target} already exists — pass --resume to fetch only what it is missing")
     if args.resume and not target.exists() and not args.name:
@@ -3577,7 +3579,8 @@ def cmd_wiki(  # noqa: C901 — one command, pages and files
     site = _wiki_site(fetch, api)
     sitename, articles = site["sitename"], site["articles"]
     name = entry_dir_name(args.name) if args.name else wiki_entry_name(api)
-    target = root / "docs" / name
+    target = held_entry(root, "docs", name)
+    root = target.parent.parent
     payload: dict[str, Any] = {"url": args.url, "api": api, "sitename": sitename, "articles": articles, "name": name}
     payload |= {"licence": site["licence"], "files_on_wiki": site["files"]}
     if pages and articles > args.max and not args.limit and not categories:
@@ -4296,7 +4299,8 @@ def cmd_page(
     # desktop one: the entry is the page, not the link someone happened to share.
     args.url = clean_url(given)
     name = entry_dir_name(args.name) if args.name else page_entry_name(args.url)
-    target = root / "pages" / name
+    target = held_entry(root, "pages", name, args.url, getattr(args, "held_urls", None))
+    root = target.parent.parent
     raw = args.raw_wiki or is_raw_wiki(args.url)
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "raw_wiki": raw}
     if given != args.url:
@@ -4622,6 +4626,7 @@ def cmd_page_list(
     root = store_root(args.root)
     listed = Path(args.from_list)
     plan = _plan_list(read_url_list(listed))
+    args.held_urls = held_urls(root, "pages")  # read once, not once a URL
     fetch = fetch or polite_fetcher(batch=True).get
     lock = threading.Lock()
     base_render = render or live_renderer(args.channel, args.headed)
@@ -4678,7 +4683,8 @@ def _save_listed(
     root: Path, url: str, args: argparse.Namespace, runner: Runner, fetch: PageFetcher, render: Renderer
 ) -> tuple[str, str]:
     """One listed URL through `cmd_page`, as `(saved|skipped|failed, detail)`."""
-    target = root / "pages" / page_entry_name(clean_url(url))
+    cleaned = clean_url(url)
+    target = held_entry(root, "pages", page_entry_name(cleaned), cleaned, getattr(args, "held_urls", None))
     saved = provenance_path(target).is_file()
     if target.exists() and (saved or not _only_page_files(target)):
         if saved and args.resume:
@@ -5784,7 +5790,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", args.query).strip("-.")[:60] or "query"
     name = entry_dir_name(args.name) if args.name else f"{host}--{args.source}-{slug}"
-    target = root / "pages" / name
+    target = held_entry(root, "pages", name, url)
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to ask again")
     payload: dict[str, Any] = {
@@ -5861,7 +5867,7 @@ def cmd_screenshots(
     pages = fetch or polite_fetcher(batch=False).get
     appid, found = steam_appid(args.game, pages)
     details = f"store.steampowered.com--steam-{appid}"
-    entry = root / "pages" / details
+    entry = held_entry(root, "pages", details, api_url("steam", appid))
     if not entry.exists():
         api_args = build_parser().parse_args(["api", "steam", appid, "--name", details, "--root", str(root), "--json"])
         cmd_api(api_args, runner, fetch=pages)
@@ -6023,7 +6029,7 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         if args.name
         else (f"{'youtube.com' if video else host}--{video}" if video else page_entry_name(args.url))
     )
-    target = root / "pages" / name
+    target = held_entry(root, "pages", name, args.url)
     if target.exists():
         raise LibraryError(f"{target} already exists — delete it to fetch the transcript again")
     payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target)}
@@ -6283,7 +6289,8 @@ def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = 
     fetch = fetch or polite_fetcher(batch=len(urls) > 1, attempts=6, pause=5.0)
     page = args.page or args.urls[0]
     name = entry_dir_name(args.name) if args.name else asset_entry_name(page)
-    target = root / "assets" / name
+    target = held_entry(root, "assets", name)
+    root = target.parent.parent
     if target.exists() and not args.resume:
         raise LibraryError(f"{target} already exists — pass --resume to fetch only what it is missing")
     # A local file's path names this machine's folders, never where the file came from, so only web
@@ -7209,6 +7216,67 @@ def locate_entry(roots: list[Root], name: str) -> Root | None:
         if not root.online and any(row["name"] == base for row in read_cache(root)):
             raise LibraryError(f"{name} is on an offline root: {root.name} ({root.path}); connect it and retry")
     return None
+
+
+def sharing_roots(root: Path) -> list[Root]:
+    """The other configured roots that hold one library with `root`. A `root` that is not one of the
+    configured ones is a library of its own, so it has none."""
+    roots = configured_roots()
+    here = root.resolve()
+    others = [r for r in roots if not r.online or r.path.resolve() != here]
+    return others if len(others) < len(roots) else []
+
+
+def _url_identity(url: str) -> str:
+    try:
+        return canonical_url(url)
+    except ValueError:  # a port that is no number: the text is its own identity
+        return url
+
+
+def held_urls(root: Path, bucket: str) -> dict[str, Path]:
+    """Each URL this bucket already holds, to the entry holding it, `root` before the other roots."""
+    found: dict[str, Path] = {}
+    for base in (root, *(r.path for r in sharing_roots(root) if r.online)):
+        for entry in sorted((base / bucket).glob("*")):
+            if not entry.is_dir():
+                continue
+            fields = _fields(entry)
+            for key in ("original-url", "url"):
+                if url := fields.get(key, ""):
+                    _ = found.setdefault(_url_identity(url), entry)
+    return found
+
+
+def held_entry(root: Path, bucket: str, name: str, url: str = "", urls: dict[str, Path] | None = None) -> Path:
+    """Where this item already is, else where it would go under `root`.
+
+    The library keeps one copy of each item (the user, 2026-12-13), so a command that fetches asks
+    here first: the same name in this bucket of any root, then, when `url` is given, the same URL
+    under any name. Its caller then does what it does for an entry that is already there. An offline
+    root answers from its last catalog, and holding the item there is an error that names it.
+    """
+    target = root / bucket / name
+    if target.exists():
+        return target
+    others = sharing_roots(root)
+    for other in others:
+        if other.online and (other.path / bucket / name).exists():
+            return other.path / bucket / name
+    identity = _url_identity(url) if url else ""
+    if identity and (found := (held_urls(root, bucket) if urls is None else urls).get(identity)):
+        return found
+    for other in others:
+        if other.online:
+            continue
+        for row in read_cache(other):
+            same = row.get("name") == name or (identity and _url_identity(row.get("url", "")) == identity)
+            if row.get("bucket") == bucket and same:
+                raise LibraryError(
+                    f"{bucket}/{row.get('name')} is held on an offline root: {other.name} ({other.path}); "
+                    "connect it and retry"
+                )
+    return target
 
 
 def dispatch(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:  # noqa: C901 — routing is one decision list

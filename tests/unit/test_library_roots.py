@@ -333,3 +333,62 @@ def test_first_changes_the_reading_order(world):
     assert library.main(["roots", "first", "bulk"]) == 0
     assert [r.name for r in library.configured_roots()] == ["bulk", "primary"]
     assert next(r for r in library.configured_roots() if r.kind == "primary").name == "primary"
+
+
+# --------------------------------------------------------------------------------------------
+# one copy of each item
+
+
+def hold(root: Path, bucket: str, name: str, url: str) -> Path:
+    entry = root / bucket / name
+    entry.mkdir(parents=True)
+    (entry / "SOURCE.md").write_text(f"url: {url}\nkind: site-mirror\nref: r\nfetched: f\n", encoding="utf-8")
+    return entry
+
+
+@pytest.fixture
+def two_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    monkeypatch.setenv("RESEARCH_ROOTS_CONFIG", str(tmp_path / "cfg" / "roots.toml"))
+    primary, bulk = make_root(tmp_path / "ssd"), make_root(tmp_path / "hdd")
+    monkeypatch.setenv("RESEARCH_HOME", str(primary))
+    assert library.main(["roots", "add", "bulk", str(bulk), "--kind", "bulk"]) == 0
+    return primary, bulk
+
+
+@pytest.mark.parametrize(
+    ("name", "url"),
+    [("example.org--a", ""), ("another-name", "https://Example.org/a?utm_source=x#top")],
+    ids=["same-name", "same-url-under-another-name"],
+)
+def test_an_item_held_on_any_root_is_found_before_a_second_copy_is_made(two_roots, name, url):
+    primary, bulk = two_roots
+    held = hold(bulk, "pages", "example.org--a", "https://example.org/a")
+    assert library.held_entry(primary, "pages", name, url).resolve() == held.resolve()
+    assert library.held_entry(primary, "assets", name, url) == primary / "assets" / name  # another kind of item
+    assert library.held_entry(primary, "pages", "new", "https://example.org/new") == primary / "pages" / "new"
+
+
+def test_a_library_given_by_path_is_its_own(two_roots, tmp_path):
+    _, bulk = two_roots
+    _ = hold(bulk, "pages", "example.org--a", "https://example.org/a")
+    other = make_root(tmp_path / "elsewhere")
+    assert library.held_entry(other, "pages", "example.org--a", "https://example.org/a").parent == other / "pages"
+
+
+@pytest.mark.parametrize("name", ["example.org--a", "again"], ids=["same-name", "same-url"])
+def test_page_refuses_what_another_root_holds_and_names_it(two_roots, capsys, name):
+    _, bulk = two_roots
+    _ = hold(bulk, "pages", "example.org--a", "https://example.org/a")
+    assert library.main(["page", "https://example.org/a", "--name", name]) == 1
+    assert "example.org--a already exists" in capsys.readouterr().err
+    assert not (two_roots[0] / "pages" / name).exists()
+
+
+def test_an_item_on_an_offline_root_is_an_error_not_a_second_fetch(two_roots, capsys):
+    primary, bulk = two_roots
+    _ = hold(bulk, "pages", "example.org--a", "https://example.org/a")
+    assert library.main(["index"]) == 0  # the last catalog, kept for when the drive is away
+    bulk.rename(bulk.with_name("unplugged"))
+    with pytest.raises(library.LibraryError, match="offline root: bulk"):
+        library.held_entry(primary, "pages", "again", "https://example.org/a")
+    capsys.readouterr()

@@ -7,6 +7,9 @@ dependencies = []
 [tool.uv]
 package = false
 
+[tool.uv.sources]
+repo-tasks = { git = "https://github.com/TheodoreAD/repo-tasks", rev = "v0.8.0" }
+
 [dependency-groups]
 dev = [
   "basedpyright>=1.39.10",
@@ -29,4 +32,5 @@ dev = [
   "pyyaml>=6",
   "pillow>=10",
   "pytest-xdist>=3.9.0",
+  "repo-tasks",
 ]

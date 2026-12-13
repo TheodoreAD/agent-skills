@@ -164,12 +164,6 @@ def test_add_clones_writes_provenance_and_records_the_real_ref(tmp_path):
     store = make_store(tmp_path)
     target = store / "repos" / "github.com--encode--httpx"
 
-    def fake_clone(argv, cwd=None):
-        if argv[:2] == ["git", "clone"]:
-            (target / ".git").mkdir(parents=True)
-            return library.Ran(tuple(argv), 0, "", "")
-        return git(argv, cwd)
-
     git = FakeGit(
         {
             "remote get-url origin": (0, "https://github.com/encode/httpx\n", ""),
@@ -177,6 +171,13 @@ def test_add_clones_writes_provenance_and_records_the_real_ref(tmp_path):
             "rev-parse --short HEAD": (0, "abc1234\n", ""),
         }
     )
+
+    def fake_clone(argv, cwd=None):
+        if argv[:2] == ["git", "clone"]:
+            (target / ".git").mkdir(parents=True)
+            return library.Ran(tuple(argv), 0, "", "")
+        return git(argv, cwd)
+
     args = library.build_parser().parse_args(["add", "https://github.com/encode/httpx", "--root", str(store)])
     payload = library.cmd_add(args, fake_clone)
     written = (target / "SOURCE.md").read_text(encoding="utf-8")
@@ -191,13 +192,14 @@ def test_add_renames_to_the_name_the_remote_actually_resolves_to(tmp_path):
     store = make_store(tmp_path)
     typed = store / "repos" / "github.com--old--name"
 
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/new/name\n", "")})
+
     def fake_clone(argv, cwd=None):
         if argv[:2] == ["git", "clone"]:
             (typed / ".git").mkdir(parents=True)
             return library.Ran(tuple(argv), 0, "", "")
         return git(argv, cwd)
 
-    git = FakeGit({"remote get-url origin": (0, "https://github.com/new/name\n", "")})
     args = library.build_parser().parse_args(["add", "https://github.com/old/name", "--root", str(store)])
     payload = library.cmd_add(args, fake_clone)
     assert payload["renamed_from"] == "github.com--old--name"
@@ -238,6 +240,14 @@ def test_add_falls_back_to_a_full_clone_on_a_dumb_http_host(tmp_path):
     target = store / "repos" / "git.example.org--git--tool"
     clones: list[list[str]] = []
 
+    git = FakeGit(
+        {
+            "remote get-url origin": (0, "https://git.example.org/git/tool.git\n", ""),
+            "rev-parse --abbrev-ref HEAD": (0, "master\n", ""),
+            "rev-parse --short HEAD": (0, "abc1234\n", ""),
+        }
+    )
+
     def fake_clone(argv, cwd=None):
         if argv[:2] == ["git", "clone"]:
             clones.append(list(argv))
@@ -249,13 +259,6 @@ def test_add_falls_back_to_a_full_clone_on_a_dumb_http_host(tmp_path):
             return library.Ran(tuple(argv), 0, "", "")
         return git(argv, cwd)
 
-    git = FakeGit(
-        {
-            "remote get-url origin": (0, "https://git.example.org/git/tool.git\n", ""),
-            "rev-parse --abbrev-ref HEAD": (0, "master\n", ""),
-            "rev-parse --short HEAD": (0, "abc1234\n", ""),
-        }
-    )
     args = library.build_parser().parse_args(
         ["add", "https://git.example.org/git/tool.git", "--all-files", "--root", str(store)]
     )

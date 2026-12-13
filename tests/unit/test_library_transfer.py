@@ -305,6 +305,7 @@ def test_a_robots_txt_that_redirects_is_read_not_recursed_into():
             self.end_headers()
             self.wfile.write(body)
 
+        # pyrefly: ignore[missing-override-decorator]
         def log_message(self, format, *args):  # noqa: A002 — the base class's name; silence the test run  # pyright: ignore[reportImplicitOverride]
             pass
 

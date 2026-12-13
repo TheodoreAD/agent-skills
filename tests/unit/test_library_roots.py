@@ -2,6 +2,7 @@
 and `archive`. Real files in `tmp_path`; an offline root is a path that is not there."""
 
 # pyright: reportAny=false, reportExplicitAny=false
+# pyrefly: ignore-errors[explicit-any]
 
 import argparse
 import importlib.util

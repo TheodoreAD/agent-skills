@@ -6,6 +6,7 @@ against documented output, and this is the one place the two Windows commands ex
 # The payload is whatever the script printed, so it is Any by construction — the same suppression
 # the unit tests carry for the scripts they load by path.
 # pyright: reportAny=false, reportExplicitAny=false
+# pyrefly: ignore-errors[explicit-any]
 
 import json
 import sys

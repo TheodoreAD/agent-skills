@@ -5,6 +5,7 @@ bytes handed to it as the byte fetcher. The real-wiki runs are recorded in the p
 """
 
 # pyright: reportAny=false, reportExplicitAny=false
+# pyrefly: ignore-errors[explicit-any]
 
 import argparse
 import hashlib
@@ -98,6 +99,7 @@ class FakeWiki:
         self.corrupt: set[str] = set()
 
     def records(self) -> list[dict[str, Any]]:
+        # pyrefly: ignore[bad-argument-type]
         return [image(n, d, **extra) for n, (d, extra) in self.files.items()]  # pyright: ignore[reportArgumentType]
 
     def __call__(self, url: str):

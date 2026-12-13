@@ -61,7 +61,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 
 import argparse
 import concurrent.futures
-import ctypes
+import ctypes  # pyrefly: ignore[unused-import]  # used in Windows branches, unread on a linux check
 import email.utils
 import fnmatch
 import functools
@@ -2205,7 +2205,7 @@ def archive_members(source: Path | bytes) -> Iterator[tuple[str, bytes]]:
     data = source if isinstance(source, bytes) else None
     kind = _archive_kind(data) if data is not None else ("zip" if zipfile.is_zipfile(source) else "tar")
     if kind == "zip":
-        with zipfile.ZipFile(io.BytesIO(data) if data is not None else source) as archive:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as archive:
             for info in archive.infolist():
                 if not info.is_dir():
                     yield info.filename, archive.read(info)
@@ -3341,7 +3341,7 @@ def _wiki_files(  # noqa: C901 — one resumable download loop with its stop con
                     in_a_row += 1
                     result.fail(f"{image['title']}: HTTP {error.code}")
                     held_sha.discard(image["sha1"])
-                except (OSError, RobotsDisallowed) as error:
+                except OSError as error:  # RobotsDisallowed is one
                     in_a_row += 1
                     result.fail(f"{image['title']}: {error}")
                     held_sha.discard(image["sha1"])
@@ -5328,7 +5328,7 @@ def _refetch(entry: Path, fields: dict[str, str], fetch: Any, attempts: list[str
     is_pdf = got.body.startswith(b"%PDF")
     if got.status >= 400 or (not is_pdf and is_challenge(got.text)):
         return None, f"HTTP {got.status}" + ("" if got.status >= 400 else ", a bot-check page")
-    return served_copy(lambda u: fetch(u, {}), got, url, attempts), ""
+    return served_copy(lambda url: fetch(url, {}), got, url, attempts), ""
 
 
 def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run: bool = False) -> dict[str, Any]:
@@ -6719,7 +6719,7 @@ def volume_labels() -> dict[str, Path]:
             drive = Path(f"{letter}:\\")
             if drive.exists() and ctypes.windll.kernel32.GetVolumeInformationW(
                 str(drive), buffer, 261, None, None, None, None, 0
-            ):  # type: ignore[attr-defined]
+            ):
                 seen.setdefault(buffer.value, []).append(drive)
     else:
         for base in ("/media", "/mnt", "/Volumes"):
@@ -6891,7 +6891,7 @@ def detect_drives() -> list[dict[str, Any]]:
         for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
             path = Path(f"{letter}:\\")
             if path.exists():
-                kind = kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(path)), "other")  # type: ignore[attr-defined]
+                kind = kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(path)), "other")
                 found.append((path, kind))
     else:
         found = [(Path("/"), "fixed")]

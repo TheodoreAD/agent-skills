@@ -413,7 +413,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         steps = plan(args)
-        result = {**steps, "dry_run": True} if args.dry_run else fetch(steps, args.channel)
+        result: dict[str, Any] = {**steps, "dry_run": True} if args.dry_run else fetch(steps, args.channel)
     except DownloadError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

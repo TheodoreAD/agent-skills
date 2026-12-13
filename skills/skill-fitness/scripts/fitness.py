@@ -269,7 +269,7 @@ def load_skills(roots: list[Path]) -> list[Skill]:
             )
     # A side channel read back with `getattr(load_skills, "stale", [])`, so the many callers that want
     # only the skills keep a plain list.
-    load_skills.stale = stale  # pyright: ignore[reportFunctionMemberAccess]
+    load_skills.stale = stale  # pyrefly: ignore[missing-attribute]
     return sorted(found.values(), key=lambda s: s.name)
 
 
@@ -300,7 +300,7 @@ def idf(skills: list[Skill]) -> dict[str, float]:
         df.update(s.terms())
     ubiquitous = {t for t, c in df.items() if n > 3 and c >= max(2, (n + 1) // 2)}
     # Read back with `getattr(idf, "ubiquitous", [])`, the same side channel as `load_skills.stale`.
-    idf.ubiquitous = sorted(ubiquitous)  # pyright: ignore[reportFunctionMemberAccess]
+    idf.ubiquitous = sorted(ubiquitous)  # pyrefly: ignore[missing-attribute]
     return {t: 1.0 + (n / (1 + c)) ** 0.5 for t, c in df.items() if t not in ubiquitous}
 
 

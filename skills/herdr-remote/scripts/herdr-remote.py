@@ -210,6 +210,7 @@ def win_elevated() -> bool:
     try:
         import ctypes  # noqa: PLC0415 -- Windows only; windll exists nowhere else
 
+        # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
@@ -225,7 +226,9 @@ def win_user_path_dirs() -> list[str]:
     try:
         import winreg  # noqa: PLC0415 -- Windows only; the module doesn't exist on Linux
 
+        # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
             value, _ = winreg.QueryValueEx(k, "Path")
         return [os.path.expandvars(p).rstrip("\\").lower() for p in value.split(";") if p]
     except OSError:

@@ -471,16 +471,13 @@ def load_critics(path: Path) -> dict[str, tuple[Critic, ...]]:
             if unknown := sorted(set(row) - known):
                 raise DossierError(f"{path}: {slug}: unknown key(s) {', '.join(unknown)}")
             quotes = tuple(Quote(**q) for q in row.get("quotes") or ())
-            critics.append(
-                Critic(
-                    **{
-                        **row,
-                        "praised": _tuple(row.get("praised")),
-                        "criticised": _tuple(row.get("criticised")),
-                        "quotes": quotes,
-                    }
-                )
-            )
+            values: dict[str, Any] = {
+                **row,
+                "praised": _tuple(row.get("praised")),
+                "criticised": _tuple(row.get("criticised")),
+                "quotes": quotes,
+            }
+            critics.append(Critic(**values))
         out[slug] = tuple(critics)
     return out
 

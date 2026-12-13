@@ -35,7 +35,7 @@ from pathlib import Path
 
 # A standalone script importing its sibling by bare name, which resolves because Python puts the
 # script's own directory first on the path. There is no package to make it relative to.
-from audit import Call, load_calls, short_project, split_chain  # pyright: ignore[reportImplicitRelativeImport]
+from audit import Call, load_calls, short_project, split_chain  # pyrefly: ignore[missing-import]
 
 SETTINGS = Path.home() / ".claude" / "settings.json"
 BUILTIN_RO = {"ls", "cat", "echo", "pwd", "head", "tail", "grep", "find", "wc", "which", "diff", "stat", "du", "cd"}

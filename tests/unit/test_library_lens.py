@@ -85,6 +85,12 @@ def test_init_writes_the_lens_file_in_the_project(project):
     assert library.main(["lens", "init", "game"]) == 1  # never overwrites
 
 
+def test_init_writes_the_checkout_only_when_asked(project):
+    assert library.find_lens(None).checkout == ""
+    assert library.main(["lens", "init", "art", "--checkout", "images"]) == 0
+    assert library.find_lens("art").checkout == "images"
+
+
 def test_a_lens_is_found_by_name_by_path_and_by_walking_up(project):
     deeper = project["work"] / "src" / "x"
     deeper.mkdir(parents=True)

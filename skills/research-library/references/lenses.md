@@ -124,7 +124,11 @@ keywords = ["isometric", "pixel art", "sprite", "tileset", "x-com", "fallout"]
 include = ["pages/store.steampowered.com--*", "docs/*wiki"] # entry globs: always of interest
 exclude = ["repos/*"] # entry globs: never
 wants = ["isometric wall cutaways", "x-com tilesets and sprites"]
+checkout = "images" # optional: what clones added from this project keep (`guide add`)
 ```
+
+- `checkout` is `"text-only"`, `"images"` or `"all-files"` (`lens init --checkout` writes it). It
+  changes what `add` and a flagless `mode` put on disk, not what is of interest.
 
 - `INTEREST.jsonl` at each root: one row per entry of interest,
   `{"lens", "entry", "how": "auto"|"tagged"|"untagged", "matched": [...]}`. Per root, so it moves

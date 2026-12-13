@@ -35,7 +35,7 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 ## What this skill reads, runs and writes
 
 - **Reads**: `$RESEARCH_HOME`, the other roots in `roots.toml` and their entries, a repo's
-  `AGENTS.md` for pointers, and a file you name to `cite-check`.
+  `AGENTS.md` for pointers and its `.research/lens-*.toml`, and a file you name to `cite-check`.
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
   only when a page or video needs them; `apt-cache` for the apt source.
@@ -104,7 +104,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | ----------------------------------------- | -------------------------------------------------------- |
 | no library yet (ask the user first)       | `init`, `init --dry-run`                                 |
 | do we have it? what is in this entry?     | `index --grep <word>`, `map <entry>`                     |
-| clone a repo (text-only by default)       | `add <url>`, `add <url> --dry-run`                       |
+| clone a repo (text-only; a lens can ask)  | `add <url>`, `add <url> --dry-run`                       |
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |

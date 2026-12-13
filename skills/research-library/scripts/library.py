@@ -648,12 +648,46 @@ def text_only_default() -> bool:
     return os.environ.get(TEXT_ONLY_ENV, "").strip().lower() not in ("0", "false", "no", "off")
 
 
-def wants_text_only(args: argparse.Namespace) -> bool:
+# What a clone's working tree keeps, narrowest first: the flags of `add` and `mode`, and the
+# values of a lens's `checkout`.
+CHECKOUT_MODES = ("text-only", "images", "all-files")
+
+
+def flag_checkout(args: argparse.Namespace) -> str:
+    """The mode a flag asks for, or ""."""
     if args.all_files:
-        return False
-    if args.text_only or getattr(args, "images", False):
-        return True
-    return text_only_default()
+        return "all-files"
+    if getattr(args, "images", False):
+        return "images"
+    return "text-only" if args.text_only else ""
+
+
+def checkout_mode(args: argparse.Namespace) -> tuple[str, Path | None]:
+    """The mode `add` clones in, and the lens file that chose it: the flag, else what the project
+    here asks (`checkout` in its lens), else the machine's default. The lens beats
+    `$RESEARCH_TEXT_ONLY`: it is the nearer statement, made for this project's study."""
+    if asked := flag_checkout(args):
+        return asked, None
+    asked, lens = project_checkout()
+    if asked:
+        return asked, lens
+    return ("text-only" if text_only_default() else "all-files"), None
+
+
+def _asked_by(mode: str, lens: Path | None, *, quiet: bool) -> dict[str, str]:
+    """Say which lens chose the mode, when one did, and record it in the command's payload."""
+    if not lens:
+        return {}
+    if not quiet:
+        print(f"checkout: {mode}, as {lens} asks")
+    return {"checkout_from": str(lens)}
+
+
+def recorded_checkout(entry: Path) -> str:
+    """The mode an entry's provenance says its working tree is in."""
+    if not recorded_text_only(entry):
+        return "all-files"
+    return "images" if recorded_images(entry) else "text-only"
 
 
 def recorded_images(entry: Path) -> bool:
@@ -757,7 +791,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> 
     name = entry_name(args.url) + source.suffix
     target = root / "repos" / name
     depth = [] if args.full else ["--depth", str(args.depth)]
-    text_only = wants_text_only(args)
+    mode, lens = checkout_mode(args)
+    text_only = mode != "all-files"
     # `--filter=blob:none` and `--sparse` are useless apart and transformative together, which is
     # the measurement that produced this shape. The filter alone defers nothing at depth 1, because
     # the checkout materialises every blob at HEAD anyway; give the clone a sparse set and the
@@ -776,7 +811,8 @@ def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> 
     # the key.
     args.url = repository_url(args.url)  # a browser's copy of a folder or file clones the repo it views
     clone = ["git", "clone", "-c", "core.longpaths=true", *depth, *lever, *source.clone_args, args.url, str(target)]
-    payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone}
+    payload: dict[str, Any] = {"url": args.url, "name": name, "path": str(target), "clone": clone, "checkout": mode}
+    payload |= _asked_by(mode, lens, quiet=args.json)
 
     if target.exists():
         return _already_here(runner, root, target, name, payload, args)
@@ -784,7 +820,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> 
     if args.dry_run:
         # Before the size probe, deliberately: a dry run runs nothing at all, which is a contract
         # this file's tests assert rather than assume.
-        return payload | _dry_run(args, target, clone, text_only=text_only, images=bool(getattr(args, "images", False)))
+        return payload | _dry_run(args, target, clone, text_only=text_only, images=mode == "images")
 
     # Only a checkout of every file is gated. GitHub's figure is the packed whole history, binaries
     # included, which a text-only depth-1 clone fetches almost none of. Measured 2026-11-29 on
@@ -814,7 +850,7 @@ def cmd_add(args: argparse.Namespace, runner: Runner, transport: Any = None) -> 
         target = moved
         payload |= {"renamed_from": name, "name": target.name, "path": str(target)}
 
-    images = text_only and bool(getattr(args, "images", False))
+    images = text_only and mode == "images"
     failure = apply_text_only(runner, target, images=images) if text_only else ""
     text_only = text_only and not failure
     images = images and text_only
@@ -872,6 +908,11 @@ def _already_here(
     if not origin or entry_name(origin) != name.partition("@")[0]:  # a pinned entry is `<name>@<version>`
         raise LibraryError(f"{target} already exists — refresh it instead of re-adding it")
     payload |= {"exists": True, "ref": head_ref(runner, target)}
+    # A project that asks for more than an earlier session kept gets it: widened in place, never
+    # narrowed, so another project's images are not taken away by this one's `add`.
+    wanted = payload.get("checkout", "")
+    if payload.get("checkout_from") and CHECKOUT_MODES.index(wanted) > CHECKOUT_MODES.index(recorded_checkout(target)):
+        payload["widened"] = set_checkout(runner, target, wanted, dry_run=args.dry_run, quiet=args.json)
     if args.update:
         payload["updated"] = update_one(runner, root, target, dry_run=args.dry_run)
         if not args.json:
@@ -1002,22 +1043,19 @@ def drop_provenance_field(entry: Path, key: str) -> None:
     path.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
 
 
-def cmd_mode(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
-    """Switch an existing clone between text-only, text and images, and every file, in place.
+def set_checkout(runner: Runner, entry: Path, mode: str, *, dry_run: bool, quiet: bool) -> dict[str, Any]:
+    """Put an existing clone's working tree in `mode` and record it.
 
     Narrowing needs nothing from the network; widening a clone made with `--filter=blob:none`
     fetches the newly wanted blobs from the remote on the way, which is what a re-add would fetch,
     without the re-add's rename and provenance churn."""
-    root = store_root(args.root)
-    entry = repo_entry(root, args.entry)
-    mode = "images" if args.images else ("all-files" if args.all_files else "text-only")
     if mode == "all-files":
         command = ["git", "-C", str(entry), "sparse-checkout", "disable"]
     else:
         command = ["git", "-C", str(entry), "sparse-checkout", "set", "--no-cone", *checkout_patterns(mode == "images")]
     payload: dict[str, Any] = {"entry": entry.name, "mode": mode, "command": command}
-    if args.dry_run:
-        if not args.json:
+    if dry_run:
+        if not quiet:
             print(" ".join(command[:6]) + (" <patterns>" if len(command) > 6 else ""))
         return payload | {"dry_run": True}
     ran = runner(command)
@@ -1034,9 +1072,23 @@ def cmd_mode(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
             drop_provenance_field(entry, IMAGES_FIELD)
     on_disk = tree_size(entry)
     payload["on_disk_mb"] = mb(on_disk)
-    if not args.json:
+    if not quiet:
         print(f"{entry.name}: now {mode} ({mb(on_disk)} MB on disk), recorded in {PROVENANCE}")
     return payload
+
+
+def cmd_mode(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Switch an existing clone between text-only, text and images, and every file, in place:
+    the mode a flag names, else the one the project here asks for."""
+    root = store_root(args.root)
+    entry = repo_entry(root, args.entry)
+    mode, lens = flag_checkout(args), None
+    if not mode:
+        mode, lens = project_checkout()
+    if not mode:
+        raise LibraryError(f"say --text-only, --images or --all-files, or set `checkout` in a lens under {LENS_DIR}/")
+    _ = _asked_by(mode, lens, quiet=args.json)
+    return set_checkout(runner, entry, mode, dry_run=args.dry_run, quiet=args.json)
 
 
 def head_ref(runner: Runner, path: Path) -> str:
@@ -7435,6 +7487,7 @@ class Lens:
     exclude: tuple[str, ...]
     wants: tuple[str, ...]
     path: Path
+    checkout: str = ""  # what clones added from this project keep (`CHECKOUT_MODES`)
 
 
 def _lens_file(directory: Path, name: str) -> Path:
@@ -7447,6 +7500,9 @@ def load_lens(path: Path) -> Lens:
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise LibraryError(f"{path} is not a readable lens file: {error}") from error
     name = str(data.get("name") or path.stem.removeprefix("lens-"))
+    checkout = str(data.get("checkout", ""))
+    if checkout and checkout not in CHECKOUT_MODES:
+        raise LibraryError(f"{path}: checkout is {checkout!r}; say one of {', '.join(CHECKOUT_MODES)}")
     listed = {
         k: tuple(str(v).lower() if k == "keywords" else str(v) for v in data.get(k, []))
         for k in ("keywords", "include", "exclude", "wants")
@@ -7459,7 +7515,20 @@ def load_lens(path: Path) -> Lens:
         listed["exclude"],
         listed["wants"],
         path,
+        checkout,
     )
+
+
+def project_checkout(start: Path | None = None) -> tuple[str, Path | None]:
+    """What the project here asks its clones to keep, and the lens that says so, or ("", None):
+    the lenses of the nearest directory at or above this one that has any; with several, the one
+    that keeps most."""
+    here = (start or Path.cwd()).resolve()
+    for directory in (here, *here.parents):
+        if files := sorted((directory / LENS_DIR).glob("lens-*.toml")):
+            asked = [(lens.checkout, lens.path) for lens in map(load_lens, files) if lens.checkout]
+            return max(asked, key=lambda found: CHECKOUT_MODES.index(found[0]), default=("", None))
+    return "", None
 
 
 def find_lens(name: str | None, start: Path | None = None) -> Lens:
@@ -7676,10 +7745,11 @@ def cmd_lens(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # no
             return "[" + ", ".join(json.dumps(v) for v in values or []) + "]"
 
         keywords = [k.strip() for k in (args.keywords or "").split(",") if k.strip()]
+        checkout = f"checkout = {json.dumps(args.checkout)}\n" if args.checkout else ""
         path.parent.mkdir(exist_ok=True)
         path.write_text(
             f"name = {json.dumps(name)}\nabout = {json.dumps(args.about or '')}\nkeywords = {array(keywords)}\n"
-            f"include = {array(args.include)}\nexclude = {array(args.exclude)}\nwants = {array(args.want)}\n",
+            f"include = {array(args.include)}\nexclude = {array(args.exclude)}\nwants = {array(args.want)}\n{checkout}",
             encoding="utf-8",
             newline="\n",
         )
@@ -7689,7 +7759,7 @@ def cmd_lens(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:  # no
     lens = _lens_args(args)
     if action == "show":
         payload = {"lens": lens.name, "file": str(lens.path), "keywords": lens.keywords, "include": lens.include,
-                   "exclude": lens.exclude, "wants": lens.wants}  # fmt: skip
+                   "exclude": lens.exclude, "wants": lens.wants, "checkout": lens.checkout}  # fmt: skip
         if not args.json:
             print(json.dumps(payload, indent=1))
         return payload
@@ -7853,7 +7923,7 @@ def build_parser() -> argparse.ArgumentParser:
     text.add_argument(
         "--text-only",
         action="store_true",
-        help=f"skip the file types a grep skips anyway (the default; {TEXT_ONLY_ENV}=0 turns it off)",
+        help=f"skip the file types a grep skips anyway (the default; a lens or {TEXT_ONLY_ENV}=0 changes it)",
     )
     text.add_argument("--all-files", action="store_true", help="check out every file, images and binaries included")
     text.add_argument(
@@ -7861,10 +7931,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     mode = subparsers.add_parser(
-        "mode", parents=[common], help="switch a clone between text-only, --images and --all-files, in place"
+        "mode",
+        parents=[common],
+        help="switch a clone between text-only, --images and --all-files (none: what the project's lens asks)",
     )
     mode.add_argument("entry")
-    chosen = mode.add_mutually_exclusive_group(required=True)
+    chosen = mode.add_mutually_exclusive_group()
     chosen.add_argument("--text-only", action="store_true")
     chosen.add_argument("--images", action="store_true")
     chosen.add_argument("--all-files", action="store_true")
@@ -8199,6 +8271,7 @@ def build_parser() -> argparse.ArgumentParser:
     lens.add_argument("--include", action="append", metavar="GLOB", help="init: entries always of interest")
     lens.add_argument("--exclude", action="append", metavar="GLOB", help="init: entries never of interest")
     lens.add_argument("--want", action="append", help="init: something the project should hold (repeatable)")
+    lens.add_argument("--checkout", choices=CHECKOUT_MODES, help="init: what clones added from this project keep")
     lens.add_argument("--apply", action="store_true", help="suggest: add the suggestions as tagged")
     lens.add_argument("--dry-run", action="store_true", help="index: count, write nothing")
 

@@ -54,10 +54,12 @@ def _no_subprocess(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_ambient_text_only(monkeypatch):
-    """`$RESEARCH_TEXT_ONLY` decides `add`'s default, so a machine that sets it would otherwise
-    quietly invert half the assertions below — and pass."""
+def _no_ambient_text_only(monkeypatch, tmp_path_factory):
+    """`$RESEARCH_TEXT_ONLY` and a lens above the current directory both decide `add`'s default, so
+    a machine or a project that sets one would otherwise quietly invert half the assertions below
+    — and pass."""
     monkeypatch.delenv(library.TEXT_ONLY_ENV, raising=False)
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
 
 
 class FakeGit:
@@ -455,6 +457,100 @@ def test_the_env_var_opts_a_whole_machine_out_and_a_flag_still_beats_it(tmp_path
     monkeypatch.setenv(library.TEXT_ONLY_ENV, "1")
     assert library.cmd_add(library.build_parser().parse_args(base), FakeGit())["text_only"] is True
     assert library.cmd_add(library.build_parser().parse_args([*base, "--all-files"]), FakeGit())["text_only"] is False
+    capsys.readouterr()
+
+
+def make_lens(checkout: str, name: str = "game") -> Path:
+    """A project's lens in the current directory, asking for `checkout`."""
+    folder = Path.cwd() / library.LENS_DIR
+    folder.mkdir(exist_ok=True)
+    path = folder / f"lens-{name}.toml"
+    path.write_text(f'name = "{name}"\ncheckout = "{checkout}"\n', encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("asked", "text_only", "images_left_out"),
+    [("text-only", True, True), ("images", True, False), ("all-files", False, False)],
+    ids=["text-only", "images", "all-files"],
+)
+def test_add_keeps_what_the_projects_lens_asks(tmp_path, capsys, monkeypatch, asked, text_only, images_left_out):
+    """A project that studies art says so once, in its lens, and every clone added from anywhere
+    inside it keeps the files. The lens beats the machine's env var; a flag beats both."""
+    store = make_store(tmp_path / "store")
+    lens = make_lens(asked)
+    deeper = Path.cwd() / "src"
+    deeper.mkdir()
+    monkeypatch.chdir(deeper)
+    monkeypatch.setenv(library.TEXT_ONLY_ENV, "0" if text_only else "1")
+    base = ["add", "https://github.com/encode/httpx", "--root", str(store), "--dry-run"]
+
+    payload = library.cmd_add(library.build_parser().parse_args(base), FakeGit())
+
+    assert (payload["checkout"], payload["text_only"]) == (asked, text_only)
+    assert Path(payload["checkout_from"]) == lens.resolve()
+    assert ("!*.png" in payload.get("sparse", [])) == (text_only and images_left_out)
+    flagged = library.cmd_add(library.build_parser().parse_args([*base, "--text-only"]), FakeGit())
+    assert flagged["checkout"] == "text-only"
+    assert "checkout_from" not in flagged
+    capsys.readouterr()
+
+
+def test_of_two_lenses_in_a_project_the_one_that_keeps_most_wins():
+    make_lens("images", "art")
+    make_lens("all-files", "sound")
+    make_lens("text-only", "code")
+    assert library.project_checkout()[0] == "all-files"
+
+
+def test_a_checkout_nobody_can_mean_is_refused(tmp_path, capsys):
+    store = make_store(tmp_path)
+    make_lens("everything")
+    argv = ["add", "https://github.com/encode/httpx", "--root", str(store), "--dry-run"]
+    with pytest.raises(library.LibraryError, match="say one of"):
+        library.cmd_add(library.build_parser().parse_args(argv), FakeGit())
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("recorded", "asked", "widened"),
+    [
+        ("text-only: yes\n", "all-files", True),
+        ("text-only: yes\n", "images", True),
+        ("text-only: yes\nimages: yes\n", "text-only", False),
+        ("", "images", False),
+    ],
+    ids=["to-all-files", "to-images", "never-narrowed", "has-it-all"],
+)
+def test_adding_a_clone_already_here_widens_it_to_what_the_project_asks(tmp_path, capsys, recorded, asked, widened):
+    store = make_store(tmp_path / "store")
+    entry = make_clone(
+        store, "github.com--someone--oldgame", f"url: u\nkind: repo-clone\nref: r\nfetched: f\n{recorded}"
+    )
+    make_lens(asked)
+    git = FakeGit({"remote get-url origin": (0, "https://github.com/someone/oldgame\n", "")})
+    argv = ["add", "https://github.com/someone/oldgame", "--root", str(store)]
+
+    payload = library.cmd_add(library.build_parser().parse_args(argv), git)
+
+    assert ("widened" in payload) == widened
+    assert any("sparse-checkout" in call for call in git.calls) == widened
+    if widened:
+        assert library.recorded_checkout(entry) == asked
+    capsys.readouterr()
+
+
+def test_mode_without_a_flag_takes_the_projects_lens_and_refuses_with_none(tmp_path, capsys):
+    store = make_store(tmp_path / "store")
+    entry = make_clone(store, "github.com--someone--oldgame", "url: u\nkind: repo-clone\ntext-only: yes\n")
+    args = library.build_parser().parse_args(["mode", entry.name, "--root", str(store)])
+    with pytest.raises(library.LibraryError, match="checkout"):
+        library.cmd_mode(args, FakeGit())
+    make_lens("all-files")
+    git = FakeGit()
+    library.cmd_mode(args, git)
+    assert git.calls[0][3:5] == ["sparse-checkout", "disable"]
+    assert library.recorded_checkout(entry) == "all-files"
     capsys.readouterr()
 
 

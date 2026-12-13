@@ -252,7 +252,8 @@ figure would have been wrong by 4× in the reassuring direction.
 
 **`add` clones text-only by default**: images, video, audio, fonts, archives, compiled objects and
 model weights are left on the server, and everything a text search can read is checked out.
-`--all-files` opts one entry out; `RESEARCH_TEXT_ONLY=0` opts a whole machine out.
+`--all-files` opts one entry out; a project's lens opts that project's clones out (below);
+`RESEARCH_TEXT_ONLY=0` opts a whole machine out.
 
 ```shell
 uv run $S/scripts/library.py add <url>               # text-only, the default
@@ -304,6 +305,21 @@ it. **Switch an existing clone with `mode`, never by re-adding it**: it rewrites
 the record together, fetching only the newly wanted blobs. Checked live 2026-12-09 on
 `opentyrian/opentyrian`: `--images` kept its six icons, `mode --text-only` removed them, and `check`
 found nothing.
+
+**A project that needs the other files says so once, in its lens** (`guide lens`):
+
+```toml
+# .research/lens-<name>.toml
+checkout = "all-files" # or "images", or "text-only"
+```
+
+Every `add` run at or below that directory then clones that way, and says which file asked. A flag
+beats the lens, and the lens beats `RESEARCH_TEXT_ONLY`. Adding a repo the library already holds
+**widens** it to what the lens asks and never narrows it, since another project may rely on what is
+there. `mode <entry>` with no flag applies the lens to one clone. It covers clones only: `unpack`
+and `svn` snapshots stay text-only. Added 2026-12-13, the user: "there should be an option to keep
+non-text stuff in a config for the repo" (a game's study needs sprites and sound that a text-only
+clone leaves on the server).
 
 ## When there is no git repo to clone
 

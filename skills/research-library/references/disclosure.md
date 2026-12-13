@@ -68,7 +68,9 @@ Every command, by what it touches. SKILL.md carries the summary.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
   a pinned path of the list of roots (its records then sit beside it), `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` for the two directories above, `APPDATA` on Windows only to find the old
-  location, and `RESEARCH_TEXT_ONLY` for whether `add` clones text-only by default.
+  location, and `RESEARCH_TEXT_ONLY` for whether `add` clones text-only by default. `add` and a
+  flagless `mode` also read the `.research/lens-*.toml` of the current directory or one above it,
+  for its `checkout`.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
   URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
   archive.org), for `wiki` and `wiki-info` that wiki's `api.php` and, with `--images`, the host its

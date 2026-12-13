@@ -5,7 +5,10 @@ extends = "pyrefly-base.toml"
 
 # This repo's own trees, as top-level globs. `inv configs.check-include` reports tracked Python none
 # of them covers.
-project-includes = ["src*", "tests*", "tasks*"]
+project-includes = ["src*", "tests*", "tasks*", "skills*"]
+
+# The snippets are examples to copy, written against packages this repo never installs.
+project-excludes = ["skills/*/references/**"]
 
 # The floor from `requires-python`. pyrefly never reads it, so `inv quality.type-check` fails
 # when the two disagree rather than checking against whichever interpreter it finds.
@@ -20,8 +23,38 @@ python-platform = "linux"
 # [errors]
 # some-kind = "ignore"
 
-# Adding a `[[sub-config]]` replaces the shipped list, which holds the tests tier. Restate it:
-# [[sub-config]]
-# matches = "tests/**"
-# [sub-config.errors]
-# implicit-any-parameter = "ignore"
+# A declared `[[sub-config]]` replaces the shipped list, so the tests tier is restated from
+# pyrefly-base.toml.
+[[sub-config]]
+matches = "tests/**"
+
+[sub-config.errors]
+implicit-any-parameter = "ignore"
+implicit-any-lambda = "ignore"
+implicit-any-empty-container = "ignore"
+protected-access = "ignore"
+no-any-return = "ignore"
+no-any-return-implicit = "ignore"
+no-any-return-explicit = "ignore"
+
+# The shipped skill scripts are standard-library programs that read JSON from files, `gh` and
+# registries, so nearly every value starts as `Any`. Every rule that finds a defect stays on.
+[[sub-config]]
+matches = "skills/**"
+
+[sub-config.errors]
+explicit-any = "ignore"
+implicit-any = "ignore"
+implicit-any-attribute = "ignore"
+implicit-any-empty-container = "ignore"
+implicit-any-lambda = "ignore"
+implicit-any-parameter = "ignore"
+implicit-any-type-argument = "ignore"
+no-any-return = "ignore"
+no-any-return-implicit = "ignore"
+no-any-return-explicit = "ignore"
+# `typing.override` needs 3.12, and the scripts run on 3.11 with the standard library only.
+missing-override-decorator = "ignore"
+# The flagged `str()` and `int()` calls convert values typed by a `cast` over JSON, which the checker
+# believes and the interpreter does not.
+unnecessary-type-conversion = "ignore"

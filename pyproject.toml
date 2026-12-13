@@ -34,4 +34,5 @@ dev = [
   "pytest-xdist>=3.9.0",
   "repo-tasks",
   "pyrefly>=1.5.3,<1.6",
+  "types-pyyaml>=6.0.12.20261206",
 ]

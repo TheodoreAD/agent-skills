@@ -1,6 +1,6 @@
 ---
-status: blocked on repo-tasks adding a consumer pyright tier
-updated: 2026-09-29
+status: in-progress
+updated: 2026-12-13
 depends_on: [repo-tasks]
 ---
 
@@ -121,6 +121,12 @@ puts type-checker noise in code readers copy from. Filed for repo-tasks as
 `2026-09-29-consumer-pyright-tier-and-subtree-include.md`. Until it lands, `repo-tasks.toml` here
 declares `[pyright] unchecked = ["plans*", "skills*"]`, so `check-include` reports both trees as
 unchecked by declaration.]
+
+[DECISION: `skills/*/scripts` is checked, since 2026-12-13, which ends the wait above. The repo
+moved to pyrefly, whose `pyrefly.toml` it owns: `skills*` is in `project-includes`,
+`skills/*/references/**` is excluded, and a `skills/**` sub-config turns off the `Any` rules,
+`missing-override-decorator` (needs 3.12) and `unnecessary-type-conversion`. Nothing is filed with
+repo-tasks any more.]
 
 ## What v0.6.0 adds, measured 2026-09-28
 

@@ -78,7 +78,7 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "pyyaml", specifier = ">=6" },
-    { name = "repo-tasks", git = "https://github.com/TheodoreAD/repo-tasks?rev=v0.9.2" },
+    { name = "repo-tasks", git = "https://github.com/TheodoreAD/repo-tasks?rev=v0.10.0" },
     { name = "ruff" },
     { name = "shellcheck-py" },
     { name = "shfmt-py" },
@@ -433,7 +433,7 @@ wheels = [
 [[package]]
 name = "invoke-stubs"
 version = "0.4.1"
-source = { git = "https://github.com/TheodoreAD/invoke-stubs#ca710af4c25be13c232d6a977d5e4d92af864eb9" }
+source = { git = "https://github.com/TheodoreAD/invoke-stubs#7a591804e2bbe6ce0ea9d3819ed9bf16b290fe86" }
 
 [[package]]
 name = "markdown-it-py"
@@ -960,8 +960,8 @@ wheels = [
 
 [[package]]
 name = "repo-tasks"
-version = "0.9.2"
-source = { git = "https://github.com/TheodoreAD/repo-tasks?rev=v0.9.2#5f5e1bfd3d867f0cf88838f5be66d9959389cfa7" }
+version = "0.10.0"
+source = { git = "https://github.com/TheodoreAD/repo-tasks?rev=v0.10.0#e7c26b3968c39a6e78d0b6a31b8057be787f7c1b" }
 dependencies = [
     { name = "bump-my-version" },
     { name = "dunamai" },

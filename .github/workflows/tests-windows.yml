@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.2.0
-      - run: uv run --no-project --python 3.14 --with pytest --with typing-extensions --with feedparser --with protego --with pyyaml --with anyio pytest
+      - run: uv run --no-project --python 3.14 --with pytest --with typing-extensions --with feedparser --with protego --with pyyaml --with anyio --with pillow pytest
       # The one live measurement a runner can make of the sweep's Windows arms: the suite pins the
       # PowerShell and netstat parsers to documented output, and this runs the two commands for
       # real. Without a transcript the sweep degrades and says so; both sections must still answer

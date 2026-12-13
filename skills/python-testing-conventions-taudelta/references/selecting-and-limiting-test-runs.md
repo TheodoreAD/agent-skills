@@ -58,6 +58,30 @@ starves it. Nothing in the run should hard-code slots or workers.
   them sat for over ten hours holding 351 MB. Stop only what you started, and make the ledger able
   to notice a dead holder.
 
+## Make slow tests small, so the workers can share them
+
+**Wall time on N workers is the larger of the total divided by N and the longest single unit of
+work.** A test that loops over thirty cases in one function is one unit of its whole length, and no
+dispatch mode can split it: the game repo's slowest file ran about 300 seconds as a handful of tests
+while the other workers idled at 95% of the run. The cure is to make the units small.
+
+- **Parametrize the loop.** One case per stage, screen, sound, file or seed, each with a readable
+  `id`, so xdist deals the cases out and `-k <id>` runs one. A case should take seconds, not
+  minutes; split anything over about ten.
+- **Put the expensive setup in a fixture**, and decide its scope on purpose. A `session` or `module`
+  fixture is built once **per worker**, so on N workers it is paid N times: cheap to share by scope,
+  costly to recompute on a worker that gets one test. Measure before widening a scope, and prefer a
+  small per-test fixture over a shared mutable one, which is also what makes a test safe to run in
+  any order on any worker.
+- **Dispatch with `--dist worksteal`**, never `loadfile` for a repo with one very large file (an
+  idle worker takes queued tests from a busy one: 307 s with `loadfile`, 81 s with `worksteal` on
+  the same 2,227 tests). It helps only once the units are small; it cannot split a long test.
+- **Start the longest first.** xdist runs tests in collection order, so a collection hook that sorts
+  the known-slow files (the heavy list, with their recorded durations) to the front starts the long
+  ones at minute zero and not as the tail.
+- **A unit must not share state with another**: no ordering assumption, no writing next to the
+  source, every path from `tmp_path`. That is what lets any worker run any case.
+
 ## What the selection cannot see
 
 Couplings through data files or strings, a registry that something loads by name, a golden image

@@ -3333,6 +3333,7 @@ def _wiki_files(  # noqa: C901 — one resumable download loop with its stop con
                 try:
                     body = fetch_bytes(image["url"])
                 except urllib.error.HTTPError as error:
+                    error.close()  # a temp-file wrapper: left open, Python 3.14 warns when it is collected
                     if error.code == 429:
                         result.stopped = "the host answered 429 — stopped, `--resume` later"
                         save(batch_start, job)

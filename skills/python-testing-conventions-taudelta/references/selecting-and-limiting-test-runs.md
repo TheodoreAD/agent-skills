@@ -76,9 +76,18 @@ while the other workers idled at 95% of the run. The cure is to make the units s
 - **Dispatch with `--dist worksteal`**, never `loadfile` for a repo with one very large file (an
   idle worker takes queued tests from a busy one: 307 s with `loadfile`, 81 s with `worksteal` on
   the same 2,227 tests). It helps only once the units are small; it cannot split a long test.
-- **Start the longest first.** xdist runs tests in collection order, so a collection hook that sorts
-  the known-slow files (the heavy list, with their recorded durations) to the front starts the long
-  ones at minute zero and not as the tail.
+- **Start the longest first, but only with `--dist worksteal`.** xdist deals tests out in collection
+  order, so a collection hook that sorts the known-slow files (the heavy list, with their recorded
+  durations) to the front starts the long ones at minute zero and not as the tail. Sort by a key
+  that depends only on the file names, since every worker collects on its own and must come to the
+  same order. **Measured on the game repo's integration tier (5,124 tests, 8 workers, one run each,
+  idle machine): `load` in collection order 362 s; `worksteal` alone 305 s; longest-first with
+  `load` 561 s; longest-first with `worksteal` 260 s.** The 561 s is why the two travel together:
+  under `load` each worker gets one contiguous chunk up front, so sorting the slow files first piles
+  a file's consecutive long cases onto one or two workers and nothing takes them back, which is
+  worse than no sorting at all. Put `--dist worksteal` in `addopts` (it is read only with `-n`) so
+  the unsafe pair cannot be reached by accident, and keep the recorded durations current, since they
+  drive the order.
 - **A unit must not share state with another**: no ordering assumption, no writing next to the
   source, every path from `tmp_path`. That is what lets any worker run any case.
 

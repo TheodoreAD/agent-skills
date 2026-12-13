@@ -28,4 +28,5 @@ dev = [
   "protego>=0.7.0",
   "pyyaml>=6",
   "pillow>=10",
+  "pytest-xdist>=3.9.0",
 ]

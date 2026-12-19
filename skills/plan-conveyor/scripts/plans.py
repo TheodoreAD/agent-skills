@@ -12154,6 +12154,7 @@ GUIDES: dict[str, tuple[str, str]] = {
     "plans": ("working-with-plans", "listing, searching, creating, attaching evidence"),
     "commit": ("committing", "committing, renaming, what is uncommitted"),
     "tags": ("tags-and-status", "tags, and promoting a plan to planned"),
+    "clarify": ("clarifying", "interviewing the user on a plan's open questions, one at a time"),
     "retire": ("retiring", "retiring a landed or abandoned plan, getting one back"),
     "consolidate": ("consolidating", "consolidating a session into one plan, migrating a legacy doc"),
     "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
@@ -12171,6 +12172,9 @@ GUIDE_ALIASES = {
     "rename": "commit",
     "attach": "plans",
     "promote": "tags",
+    "grill": "clarify",
+    "interview": "clarify",
+    "questions": "clarify",
     "retiring": "retire",
 }
 REFERENCES = Path(__file__).resolve().parent.parent / "references"

@@ -27,6 +27,7 @@ output and errors name the next command or the guide to read; follow what they p
 | **listing, searching, creating, attaching evidence**            | `plans`       | [`references/working-with-plans.md`](references/working-with-plans.md)                 |
 | **committing, renaming, what is uncommitted**                   | `commit`      | [`references/committing.md`](references/committing.md)                                 |
 | **tags, promoting to `planned`**                                | `tags`        | [`references/tags-and-status.md`](references/tags-and-status.md)                       |
+| **asking the user a plan's open questions, one at a time**      | `clarify`     | [`references/clarifying.md`](references/clarifying.md)                                 |
 | **retiring a landed or abandoned plan, getting one back**       | `retire`      | [`references/retiring.md`](references/retiring.md)                                     |
 | **consolidating a session into one plan, a legacy doc**         | `consolidate` | [`references/consolidating.md`](references/consolidating.md)                           |
 | **exactly what each command reads, runs and writes**            | `disclosure`  | [`references/disclosure.md`](references/disclosure.md)                                 |
@@ -63,6 +64,7 @@ to follow it.
 | change a plan's status                               | `set-status <file> <status>`                                       |
 | commit plans                                         | `commit <file>... --body '<why>'`                                  |
 | open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                 |
+| the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given         |
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries  |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first |
 | a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`                           |

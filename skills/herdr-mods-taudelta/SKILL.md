@@ -125,5 +125,10 @@ the QuickJS runner and the type-check wiring.
   tracing an installed mod, cleaning up, driving the app from the command line.
 - [`references/deploying-and-verifying.md`](references/deploying-and-verifying.md): seeded versus
   managed files, what a deploy leaves behind, the order to look in.
+- [`references/publishing-and-ecosystem.md`](references/publishing-and-ecosystem.md): how Herdr
+  finds a mods repo (a public repo with the `herdr-mod` topic), what a shareable folder holds
+  (`RECIPE.md`, `preview.png`), what the installing agent will check and tell the person, what Herdr
+  never does (update, sandbox), and how the repo around it is run (pull requests, squash, pinned
+  security workflow).
 - [`references/power-user-linux-setup.md`](references/power-user-linux-setup.md): the layout and
   tasks of the one repo this was built in. Skip it anywhere else.

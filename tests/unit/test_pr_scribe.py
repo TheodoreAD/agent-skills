@@ -424,6 +424,27 @@ def test_gate_evidence_becomes_a_verified_trailer_only_for_a_clean_tree(toy: Pat
     assert "Verified: " not in describe(toy), "evidence for a tree that is no longer the working copy proves nothing"
 
 
+def test_sealing_after_a_fix_carries_the_proof_of_the_fix(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    failing = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "raise SystemExit(1)"])
+    assert scribe.cmd_gate(failing) == 1
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    assert "Verified:" not in text, "a failed run proves nothing"
+    write(toy / "fix.txt", "the fix\n")
+    commit(toy, f"Fix it\n\nBody.\n\n{MODEL}")
+    passing = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "print(1)"])
+    assert scribe.cmd_gate(passing) == 0
+    text = sealed(toy, monkeypatch, text)
+    trailers = scribe.parse_sections(text)["trailers"]
+    assert "Verified: " in trailers
+    assert MODEL in trailers, "the author's own trailers are kept"
+
+
+def test_update_takes_the_pr_number_first_like_merge_and_show():
+    args = scribe.build_parser().parse_args(["update", "7", "body.md"])
+    assert (args.number, args.file) == (7, "body.md")
+
+
 # --------------------------------------------------------------------------------------------
 # gh: the cache, the history, and merging.
 # --------------------------------------------------------------------------------------------

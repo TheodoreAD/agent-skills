@@ -73,8 +73,9 @@ Two sections need judgement the code cannot supply:
 5. **Open.** `open <file> --base <branch>` checks again, pushes the branch and creates the PR with
    the file as its body. Pass `--base` explicitly: in a repository whose default branch is the
    released trunk, a PR opened without it targets the wrong branch.
-6. **After a change to the branch**, `seal`, re-read the new commits against the sections, `update`.
-   The description records the commit it describes, and `merge` refuses one written for another.
+6. **After a change to the branch**, run the gate again, `seal` (it refreshes the `Verified:` lines
+   from the new evidence), re-read the new commits against the sections, then `update N FILE`. The
+   description records the commit it describes, and `merge` refuses one written for another.
 7. **Merge** only with the owner's say-so for the kind of PR (below). `merge <n> --wait 600` checks
    the description against the PR's current head, waits a bounded time for pending checks, refuses a
    failed one, and squash-merges with the commit-worthy subset of the description as the message

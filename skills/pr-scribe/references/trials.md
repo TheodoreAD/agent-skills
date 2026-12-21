@@ -59,8 +59,29 @@ notes). What each reading found, and what changed.
 - Its notes template (`⚠ Action required` first) held; herald's lint caught a first draft that used
   a heading of my own.
 
+## The second journey: trunk flow, a failing CI run, a fix to an open PR
+
+A second throwaway repository with only `main`. One PR added a function with a bug and a test that
+catches it.
+
+- **A failed gate run left no `Verified:` trailer**, and `check` warned that `Ran:` had nothing
+  behind it. The ledger cannot be made to say what did not happen.
+- **`merge` refused on the failing check by name** while GitHub itself still reported the PR as
+  `MERGEABLE`: the host's verdict and the checks' verdict differ, and only the second is the one a
+  merge should honour.
+- **After a fix commit the old description was refused**: "the description is for 5a7457fa and the
+  branch is at a9ca50b5". The guard is the point of recording the SHAs.
+- **`seal` left the old trailers in place** after a passing gate run on the fixed tree, so the PR
+  would have gone in without the `Verified:` line it had earned. `seal` now replaces `Verified:`
+  lines with what the ledger backs for the current clean tree, and leaves the block alone when it
+  has nothing (dirty tree, never run, failing).
+- **`update` wanted `--pr N`** where `merge`, `show` and `history` take the number first. It is now
+  `update N FILE`.
+- Trunk flow needed nothing else: release-herald detected `trunk`, mapped the one PR, and showed the
+  declared impact.
+
 ## Not yet tried
 
-- Trunk flow (no `develop`), a PR whose CI fails, `update` after new commits to an open PR, and a
-  GitHub Enterprise Server host. The unit tests cover the logic of each; none was run live.
-- Two things need a person: reading a real review thread on a PR, and a PR opened by someone else.
+- A GitHub Enterprise Server host (none available), and a PR opened by someone else. The unit tests
+  cover the logic; none was run live.
+- Reading a real review thread on a PR: it needs a second person.

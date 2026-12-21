@@ -764,6 +764,22 @@ def gate_trailers(cwd: str | Path | None, repo: Repo | None) -> list[str]:
     return lines
 
 
+def refresh_verified(text: str, cwd: str | Path | None) -> str:
+    """Re-seal after a fix: the `Verified:` lines the ledger can back for this tree replace the ones written
+    when the description was started, so a description carries the proof of the commit it describes. With no
+    evidence for this tree (dirty, never run, or failing) the block is left alone."""
+    try:
+        repo: Repo | None = resolve_repo(None, cwd)
+    except ToolError:
+        return text
+    fresh = gate_trailers(cwd, repo)
+    if not fresh:
+        return text
+    lines, _ = parse_trailers(parse_sections(text).get("trailers", ""))
+    kept = [line for line in lines if not line.startswith("Verified:")]
+    return replace_section(text, "trailers", "```text\n" + "\n".join([*kept, *fresh]) + "\n```")
+
+
 def commit_trailers(base: str, head: str, cwd: str | Path | None) -> list[str]:
     raw = git("log", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd)
     seen: list[str] = []
@@ -1017,6 +1033,7 @@ def cmd_seal(args: argparse.Namespace) -> int:
     else:
         facts = facts_from_text(text, cwd, base, head)
     text = replace_section(text, "changes", render_changes(facts))
+    text = refresh_verified(text, cwd)
     text = replace_data(text, derive_data(text, facts))
     path.write_text(text, encoding="utf-8", newline="\n")
     ch = facts["changes"]
@@ -1659,11 +1676,11 @@ def cmd_update(args: argparse.Namespace) -> int:
     text = Path(args.file).read_text(encoding="utf-8")
     must_pass(text, cwd)
     repo = resolve_repo(args.repo, cwd)
-    gh("pr", "edit", str(args.pr), "-R", repo.slug, "--title", parse_title(text), "--body-file", args.file)
+    gh("pr", "edit", str(args.number), "-R", repo.slug, "--title", parse_title(text), "--body-file", args.file)
     pause(1.0)
-    fetch_pr(repo, args.pr)
+    fetch_pr(repo, args.number)
     write_index(repo)
-    print(f"updated #{args.pr}")
+    print(f"updated #{args.number}")
     return 0
 
 
@@ -1935,8 +1952,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--draft", action="store_true")
     p.add_argument("--no-push", action="store_true")
     p = add("update", cmd_update, "check, edit the PR")
+    p.add_argument("number", type=int, help="the PR, as for merge and show")
     p.add_argument("file")
-    p.add_argument("--pr", type=int, required=True)
     p = add("merge", cmd_merge, "check, wait for CI on the head SHA, squash merge")
     p.add_argument("number", type=int)
     p.add_argument("--wait", type=int, default=0, help="seconds to wait for pending checks (default: do not wait)")

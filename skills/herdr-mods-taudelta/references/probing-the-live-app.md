@@ -97,6 +97,13 @@ the deploy sees an untouched file).
 - **Edit with the editor tool, not a PowerShell string.** In a double-quoted PowerShell string a
   backtick is an escape character and a template literal's `` `${x}` `` is silently damaged. Two
   trace edits shipped with a syntax error that way.
+- **To find where a slow poll goes, time every program it launches.** Wrap the Host's `run` in the
+  installed `host.js`: record start time, the duration, the exit code and a slice of the arguments
+  (`args.join(" ").slice(60, 200)` shows the file name, not the shell preamble), keep the last 80
+  lines in an array and rewrite one trace file. Read it after one cycle: a hundred lines of the same
+  170 ms launch is the answer. Found 2026-12-21: 41 PowerShell reads per poll of files that were not
+  transcripts. Restore the backed-up copy afterwards, because a deploy stops to ask before
+  overwriting a file you changed.
 - Measure CPU too: per-thread CPU of `herdr-app` over five seconds. Near zero with a task that
   should be working means the task is gone (`engine-and-limits.md`).
 

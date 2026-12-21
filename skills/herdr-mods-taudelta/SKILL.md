@@ -56,6 +56,15 @@ against them before writing it. The evidence is dated in the references.
 7. **Deploying does not remove what a mod no longer has**, and a seeded layout is never overwritten.
    Old files stay in the installed folder, and a layout that already exists keeps naming the old
    mods.
+8. **Every program a mod launches costs real time, and Windows PowerShell costs 130 to 200 ms a
+   launch.** A poll that starts one per file looks fine on a small session and takes seconds on a
+   big one. Count and time the launches per poll before calling a panel done (the host-timing trace
+   in `references/probing-the-live-app.md`), and filter a listing in the program's own output: on
+   PowerShell 5.1 `-Filter *.jsonl` and `-Include *.jsonl` also return `.meta.json` (short-name
+   matching), which once made a panel run 41 extra launches per poll, about 7 s.
+9. **A view's text for "nothing yet" must not be the text for "nothing selected".** A message set at
+   construction and replaced only by an answer is shown stale between a switch and the first answer;
+   set it at the switch.
 
 ## How a mod is built
 

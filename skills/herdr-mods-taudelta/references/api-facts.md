@@ -17,9 +17,12 @@ macOS behaviour is from the manual only.
   (`powershell.exe -NoProfile -NonInteractive -Command …`, 125 to 740 ms a call). Its traps, each of
   which broke a probe: set `[Console]::OutputEncoding` to UTF-8 without a BOM; double a single quote
   inside a single-quoted string; open a file being written with share mode `ReadWrite,Delete`; use
-  `Test-Path`/`Exists` rather than catching; and resume a read at a **line boundary**, since a byte
-  offset can land inside a multi-byte character. On Linux and macOS `stat`, `tail -c +N` and `ps` do
-  the same jobs. A process table is `ps -axo pid=,ppid=,lstart=`; the process module gives no pid.
+  `Test-Path`/`Exists` rather than catching; check an extension with `$_.Extension -ieq '.jsonl'`
+  after the wildcard, since PowerShell 5.1 matches `-Filter`/`-Include` against 8.3 short names too
+  (`*.jsonl` returned 83 files for 41 transcripts, the other 42 being `.meta.json`); and resume a
+  read at a **line boundary**, since a byte offset can land inside a multi-byte character. On Linux
+  and macOS `stat`, `tail -c +N` and `ps` do the same jobs. A process table is
+  `ps -axo pid=,ppid=,lstart=`; the process module gives no pid.
 - **A mod has no pid, no ppid and no start time** (`process` offers `run`, `exit`, `nextTick`,
   `platform`, `arch`). A terminal's pid comes from `hc get <terminal> --json`; `hc ls` does not
   carry it. Everything else about the process tree comes from the process table above.

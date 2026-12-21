@@ -414,7 +414,17 @@ def find_candidates(
     for change in changes:
         if not any(glob_match(change.path, g) for g in settings.surface):
             continue
-        diff = git("diff", "-U0", "--no-color", "--no-renames", f"{base}..{head}", "--", change.path, cwd=cwd)
+        diff = git(
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-renames",
+            "--ignore-cr-at-eol",
+            f"{base}..{head}",
+            "--",
+            change.path,
+            cwd=cwd,
+        )
         gone, came = _names_in_diff(change.path, diff)
         for name, (lineno, text) in gone.items():
             kind = "changed" if name in came else "removed"
@@ -424,6 +434,18 @@ def find_candidates(
             )
         additions.extend({"path": change.path, "name": name} for name in came if name not in gone)
     return sorted(candidates, key=lambda c: (c["path"], c["line"], c["name"])), additions
+
+
+def new_config_files(base: str, head: str, settings: Settings, cwd: str | Path | None) -> list[dict[str, str]]:
+    """A file added in this change that a consumer's configuration lives in is a new public name, whether or
+    not its path is on the surface list: nobody could have listed a file that did not exist yet."""
+    added = git("diff", "--name-status", "--no-renames", "-z", f"{base}..{head}", cwd=cwd).split("\0")
+    paths = [added[i + 1] for i in range(0, len(added) - 1, 2) if added[i] == "A"]
+    return [
+        {"path": p, "name": p.rsplit("/", 1)[-1], "kind": "file"}
+        for p in paths
+        if classify(p, settings) == ("config", "shipped")
+    ]
 
 
 def impact_floor(rows: list[dict[str, Any]], breaking_ids: set[str], additions: list[dict[str, str]]) -> str:
@@ -480,8 +502,13 @@ def dump_data(data: dict[str, Any]) -> str:
     return raw.replace("--", "\\u002d\\u002d").replace("<", "\\u003c")
 
 
+HEADING_RE = re.compile(r"\A## [^\n]*\n+")
+
+
 def parse_sections(text: str) -> dict[str, str]:
-    return {m.group(1): m.group(2) for m in SECTION_RE.finditer(text)}
+    """Each section's text between its tags, without its `## Heading`: the tag names the section, and a
+    reader that wants the body (a squash message, another skill) does not want the title of it."""
+    return {m.group(1): HEADING_RE.sub("", m.group(2), count=1) for m in SECTION_RE.finditer(text)}
 
 
 def parse_data(text: str) -> dict[str, Any] | None:
@@ -525,8 +552,8 @@ def parse_breaking(section: str) -> dict[str, Any]:  # noqa: C901 — one small 
         stripped = line.strip()
         if m := re.match(r"^Semver impact: \*\*(\w+)\*\*\s*$", stripped):
             impact = m.group(1)
-        elif stripped == "None.":
-            none = True
+        elif re.match(r"^None\.(\s|$)", stripped):
+            none = True  # `None.` opens the line; the reason may follow it
         elif stripped == "Dismissed candidates:":
             mode = "dismissed"
         elif m := BULLET_RE.match(stripped):
@@ -596,6 +623,7 @@ def derive_data(text: str, facts: dict[str, Any]) -> dict[str, Any]:
         "plan": plan,
         "changes": facts["changes"],
         "candidates": [c["id"] for c in facts["candidates"]],
+        "rollup": facts.get("rollup") or [],
     }
 
 
@@ -603,8 +631,8 @@ def render_changes(facts: dict[str, Any]) -> str:
     ch = facts["changes"]
     lines = [
         f"Compared `{ch['base'][:8]}..{ch['head'][:8]}` ({ch['base_ref']} to {ch['head_ref']}): "
-        f"**{ch['files']} files, +{ch['added']} -{ch['removed']}**. "
-        "Computed from the diff; `seal` regenerates it.",
+        f"**{ch['files']} files, +{ch['added']} -{ch['removed']}**.",
+        "<!-- computed from the diff; `seal` regenerates this section -->",
         "",
         "| Kind | Reaches | Files | Added | Removed |",
         "| --- | --- | --- | --- | --- |",
@@ -614,6 +642,13 @@ def render_changes(facts: dict[str, Any]) -> str:
         for row in ch["rows"]
     )
     lines.append(f"| **Total** | | {ch['files']} | {ch['added']} | {ch['removed']} |")
+    surface = [
+        f"- new file `{a['path']}`" if a.get("kind") == "file" else f"- added `{a['name']}` in `{a['path']}`"
+        for a in facts.get("additions", [])
+    ]
+    surface += [f"- {c['kind']} `{c['name']}` in `{c['path']}` (line {c['line']})" for c in facts.get("candidates", [])]
+    if surface:
+        lines += ["", "Public names and keys that moved on a surface file:", "", *surface]
     return "\n".join(lines)
 
 
@@ -676,8 +711,10 @@ def gather_facts(
     base_sha: str | None = None,
     head_sha: str | None = None,
     synthetic: bool = False,
+    rollup: list[int] | None = None,
 ) -> dict[str, Any]:
-    """`base_sha`/`head_sha` pin a recorded comparison, so a check run later sees the same diff."""
+    """`base_sha`/`head_sha` pin a recorded comparison, so a check run later sees the same diff. `rollup` is the
+    PR numbers a release description aggregates, fixed when it was written."""
     settings = load_settings(cwd)
     if head_ref == "HEAD":
         # `HEAD` means nothing to the next reader of the description; the branch name does.
@@ -688,8 +725,10 @@ def gather_facts(
     changes = numstat(base, head, cwd)
     rows = rows_for(changes, settings)
     candidates, additions = find_candidates(base, head, changes, settings, cwd)
+    additions += new_config_files(base, head, settings, cwd)
     return {
         "synthetic": synthetic,
+        "rollup": rollup or [],
         "changes": {
             "base_ref": base_ref,
             "head_ref": head_ref,
@@ -735,13 +774,112 @@ def commit_trailers(base: str, head: str, cwd: str | Path | None) -> list[str]:
 
 
 # --------------------------------------------------------------------------------------------
+# A release aggregates its pull requests: what each declared is what the release must say.
+# --------------------------------------------------------------------------------------------
+
+SQUASH_PR_RE = re.compile(r"\(#(\d+)\)\s*$")
+
+
+def released_numbers(repo: Repo, production: str) -> set[int]:
+    """PR numbers an earlier merged release into `production` already aggregated."""
+    seen: set[int] = set()
+    for page in (repo.cache / "prs").glob("*.md"):
+        if page.name.endswith(".body.md") or page.name == "index.md":
+            continue
+        text = page.read_text(encoding="utf-8")
+        if f'base: "{production}"' in text and 'state: "MERGED"' in text:
+            body = page.with_name(f"{page.stem}.body.md")
+            data = parse_data(body.read_text(encoding="utf-8")) if body.is_file() else None
+            seen.update((data or {}).get("rollup") or [])
+    return seen
+
+
+def numbers_in_range(repo: Repo, base: str, head: str, cwd: str | Path | None) -> set[int]:
+    """The PRs whose squash commit lies in `base..head`: by the merge commit each cached PR page records, and
+    by the `(#N)` in a subject, because either alone misses a PR (a commit made before the suffix existed, or
+    a PR that has not been fetched yet)."""
+    in_range = set(git("rev-list", f"{base}..{head}", cwd=cwd).split())
+    found = {
+        int(m.group(1))
+        for s in git("log", "--format=%s", f"{base}..{head}", cwd=cwd).splitlines()
+        if (m := SQUASH_PR_RE.search(s))
+    }
+    for page in (repo.cache / "prs").glob("*.md"):
+        if page.name.endswith(".body.md") or page.name == "index.md":
+            continue
+        match = re.search(r'^merge_commit: "([0-9a-f]{40})"', page.read_text(encoding="utf-8"), re.MULTILINE)
+        if match and match.group(1) in in_range:
+            found.add(int(page.stem))
+    return found
+
+
+def rollup_items(numbers: list[int], repo: Repo) -> list[dict[str, Any]]:
+    items = []
+    for number in numbers:
+        data = parse_data(load_cached_body(repo, number, refresh=False)) or {}
+        items.append(
+            {
+                "number": number,
+                "title": data.get("title") or f"#{number}",
+                "impact": data.get("impact") or "unknown",
+                "breaking": data.get("breaking") or [],
+                "dismissed": data.get("dismissed") or [],
+                "required": (data.get("actions") or {}).get("required") or [],
+                "recommended": (data.get("actions") or {}).get("recommended") or [],
+            }
+        )
+    return items
+
+
+def highest_impact(items: list[dict[str, Any]]) -> str:
+    known = [i["impact"] for i in items if i["impact"] in IMPACTS]
+    return max(known, key=IMPACTS.index) if known else "none"
+
+
+# --------------------------------------------------------------------------------------------
 # describe, seal
 # --------------------------------------------------------------------------------------------
 
 
-def skeleton(facts: dict[str, Any], title: str, trailers: list[str], seed: str) -> str:
+def breaking_lines(facts: dict[str, Any], floor: str, items: list[dict[str, Any]]) -> list[str]:
+    """The breaking section's skeleton. For a release, what its pull requests already answered carries over, and
+    only the candidates none of them answered are left open."""
+    lines = [f"Semver impact: **{floor}**", ""]
+    answered: set[str] = set()
+    dismissed: list[str] = []
+    for item in items:
+        for b in item["breaking"]:
+            cid = f"`{b['candidate']}` " if b.get("candidate") else ""
+            lines.append(f"- {cid}**{b['what']}** — {b['migration']} (from #{item['number']})")
+            answered.add(b.get("candidate") or "")
+        for d in item["dismissed"]:
+            dismissed.append(f"- `{d['candidate']}` {d['reason']} (from #{item['number']})")
+            answered.add(d["candidate"])
+    if not facts["candidates"]:
+        return [
+            *lines,
+            "None. <TODO: say what makes you sure, or list the breaking changes as `- **what** — migration`>",
+        ]
+    open_candidates = [c for c in facts["candidates"] if c["id"] not in answered]
+    if open_candidates:
+        lines += ["Candidates found on a surface file that no pull request in this release answered:", ""]
+    lines.extend(
+        f"- `{c['id']}` {c['kind']} `{c['name']}` in `{c['path']}` line {c['line']}: "
+        "<TODO: either move this line here as `**what** — migration`, or under Dismissed candidates with a reason>"
+        for c in open_candidates
+    )
+    if open_candidates or dismissed:
+        lines += ["", "Dismissed candidates:", "", *dismissed]
+    return lines
+
+
+def skeleton(
+    facts: dict[str, Any], title: str, trailers: list[str], seed: str, items: list[dict[str, Any]] | None = None
+) -> str:
     ch = facts["changes"]
     floor = impact_floor(ch["rows"], set(), facts["additions"])
+    if items:
+        floor = max([floor, highest_impact(items)], key=IMPACTS.index)
     summary = (
         seed
         or "<TODO: what changed and why, in the words a reader would search for. Then what it beat and what it cost.>"
@@ -752,19 +890,13 @@ def skeleton(facts: dict[str, Any], title: str, trailers: list[str], seed: str) 
             "sizes and the reviewer notes are reconstructed, and it was not rebuilt or tested as a release.\n\n"
             + summary
         )
-    breaking = [f"Semver impact: **{floor}**", ""]
-    if facts["candidates"]:
-        breaking += ["Candidates found on a surface file (each needs an answer):", ""]
-        for c in facts["candidates"]:
-            breaking.append(
-                f"- `{c['id']}` {c['kind']} `{c['name']}` in `{c['path']}` line {c['line']}: "
-                "<TODO: either move this line here as `**what** — migration`, "
-                "or under Dismissed candidates with a reason>"
-            )
-        breaking += ["", "Dismissed candidates:", ""]
-    else:
-        breaking += ["None. <TODO: say what makes you sure, or list the breaking changes as `- **what** — migration`>"]
-    actions = ["Required:", "- None", "", "Recommended:", "- None"]
+    if items:
+        listing = "\n".join(f"- #{i['number']} {i['title']} ({i['impact']})" for i in items)
+        summary += f"\n\nPull requests in this release:\n\n{listing}"
+    breaking = breaking_lines(facts, floor, items or [])
+    required = [f"- {a} (from #{i['number']})" for i in items or [] for a in i["required"]]
+    recommended = [f"- {a} (from #{i['number']})" for i in items or [] for a in i["recommended"]]
+    actions = ["Required:", *(required or ["- None"]), "", "Recommended:", *(recommended or ["- None"])]
     review = ["Look at first:"]
     review += [f"- `{h['path']}` — {h['why']}" for h in facts["hotspots"]] or ["- <TODO: the riskiest file, and why>"]
     review += [
@@ -795,23 +927,39 @@ def cmd_describe(args: argparse.Namespace) -> int:
         repo: Repo | None = resolve_repo(args.repo, cwd)
     except ToolError:
         repo = None
+    items: list[dict[str, Any]] = []
+    if args.rollup:
+        if repo is None:
+            raise ToolError("--rollup needs the repository (run inside a clone, or pass --repo)")
+        sync_repo(repo, 30)  # the merge commits of recent PRs are what ties them to this range
+        found = numbers_in_range(repo, ch["base"], ch["head"], cwd)
+        numbers = sorted(found - released_numbers(repo, args.rollup_into))
+        items = rollup_items(numbers, repo)
+        facts["rollup"] = numbers
     trailers = commit_trailers(ch["base"], ch["head"], cwd)
     trailers = [t for t in trailers if t.startswith(("Co-Authored-By:", "Plan:", "Rejected:"))]
     trailers += gate_trailers(cwd, repo)
     seed = ""
-    if args.from_commits:
-        bodies = git("log", "--reverse", "--format=%s%n%n%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
+    if args.from_commits and not args.rollup:
+        records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
         kept = []
-        for body in bodies:
+        for record in (r for r in records if r.strip()):
+            subject, _, body = record.strip().partition("\x1f")
             parts = [
                 p
                 for p in body.strip().split("\n\n")
                 if p.strip() and not all(TRAILER_RE.match(x) for x in p.strip().splitlines())
             ]
-            if parts:
-                kept.append("\n\n".join(parts))
-        seed = "\n\n".join(kept)
-    text = skeleton(facts, args.title or "<TODO: title>", trailers, seed)
+            kept.append((subject.strip(), parts))
+        # One commit: the PR is that commit, so its subject is the title and only the body is the seed.
+        # Several: each commit's subject leads its own paragraphs, so the seed still says which is which.
+        if len(kept) == 1:
+            seed = "\n\n".join(kept[0][1])
+        else:
+            seed = "\n\n".join(
+                f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
+            )
+    text = skeleton(facts, args.title or "<TODO: title>", trailers, seed, items)
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -842,7 +990,7 @@ def facts_from_text(text: str, cwd: str | Path | None, base: str | None, head: s
     if base or head or not recorded:
         if not (base and head):
             raise ToolError("this description records no comparison; pass --base and --head")
-        return gather_facts(base, head, cwd, synthetic=synthetic)
+        return gather_facts(base, head, cwd, synthetic=synthetic, rollup=data.get("rollup"))
     return gather_facts(
         recorded["base_ref"],
         recorded["head_ref"],
@@ -850,6 +998,7 @@ def facts_from_text(text: str, cwd: str | Path | None, base: str | None, head: s
         base_sha=recorded["base"],
         head_sha=recorded["head"],
         synthetic=synthetic,
+        rollup=data.get("rollup"),
     )
 
 
@@ -862,7 +1011,9 @@ def cmd_seal(args: argparse.Namespace) -> int:
     if not (base or head) and old.get("changes"):
         # Re-seal against the branch tip as it is now: new commits are the usual reason to seal again.
         rec = old["changes"]
-        facts = gather_facts(rec["base_ref"], rec["head_ref"], cwd, synthetic=bool(old.get("synthetic")))
+        facts = gather_facts(
+            rec["base_ref"], rec["head_ref"], cwd, synthetic=bool(old.get("synthetic")), rollup=old.get("rollup")
+        )
     else:
         facts = facts_from_text(text, cwd, base, head)
     text = replace_section(text, "changes", render_changes(facts))
@@ -911,10 +1062,20 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings) -> None:
         found.errors.append(f"no `<!-- prs:v{FORMAT_VERSION} -->` marker: not a pr-scribe description (run `describe`)")
     opened = OPEN_RE.findall(text)
     if opened != list(SECTION_IDS):
-        found.errors.append(
-            f"sections must be exactly {', '.join(SECTION_IDS)} in that order, each once; "
-            f"found {', '.join(opened) or 'none'}"
+        missing = [s for s in SECTION_IDS if s not in opened]
+        extra = [s for s in dict.fromkeys(opened) if s not in SECTION_IDS]
+        repeated = [s for s in dict.fromkeys(opened) if opened.count(s) > 1]
+        detail = "; ".join(
+            part
+            for part in (
+                f"missing: {', '.join(missing)}" if missing else "",
+                f"unknown: {', '.join(extra)}" if extra else "",
+                f"repeated: {', '.join(repeated)}" if repeated else "",
+                "out of order" if not (missing or extra or repeated) else "",
+            )
+            if part
         )
+        found.errors.append(f"sections must be exactly {', '.join(SECTION_IDS)}, each once, in that order ({detail})")
     found.errors.extend(
         f"section {sid} is opened and never closed with `<!-- /prs:section {sid} -->`"
         for sid in SECTION_IDS
@@ -983,12 +1144,40 @@ def _check_breaking(sections: dict[str, str], facts: dict[str, Any], found: Find
         found.warnings.append("impact is major with no breaking change listed: is that deliberate?")
 
 
+def _check_rollup(sections: dict[str, str], numbers: list[int], cwd: str | Path | None, found: Findings) -> None:
+    """A release description may not say less than the pull requests in it: not a lower impact, not a missing
+    breaking change, not a missing required action. The PRs are read from the cache, as they were sealed."""
+    try:
+        repo = resolve_repo(None, cwd)
+    except ToolError:
+        found.warnings.append("a release rollup could not be checked: no repository to read the PRs from")
+        return
+    items = rollup_items(numbers, repo)
+    declared = parse_breaking(sections.get("breaking", ""))["impact"]
+    top = highest_impact(items)
+    if declared in IMPACTS and IMPACTS.index(declared) < IMPACTS.index(top):
+        found.errors.append(f"the release declares `{declared}` but a pull request in it declared `{top}`")
+    breaking_text, action_text = sections.get("breaking", ""), sections.get("actions", "")
+    for item in items:
+        found.errors.extend(
+            f"breaking change from #{item['number']} is missing from the release: {b['what'][:70]!r}"
+            for b in item["breaking"]
+            if b["what"] not in breaking_text
+        )
+        found.errors.extend(
+            f"required action from #{item['number']} is missing from the release: {a[:70]!r}"
+            for a in item["required"]
+            if a not in action_text
+        )
+
+
 def _check_groups(sections: dict[str, str], found: Findings, synthetic: bool) -> list[str]:
     """Actions, review and verification: each group needs a bullet. Returns what `Ran:` lists."""
     for sid, label in (("actions", "configuration and user actions"), ("review", "review guide")):
         for group, items in parse_groups(sections.get(sid, ""), GROUPS[sid]).items():
             if not items:
-                found.errors.append(f"{label}: `{group}` needs a bullet (write `- None` when there is nothing)")
+                hint = "`- nothing to skip`" if group == "Safe to skip:" else "`- None`"
+                found.errors.append(f"{label}: `{group}` needs a bullet (write {hint} when there is nothing)")
     review = parse_groups(sections.get("review", ""), GROUPS["review"])
     found.errors.extend(
         f"a skip item must name the command that regenerates it in backticks, or be `nothing to skip`: {item[:60]!r}"
@@ -1033,7 +1222,9 @@ def check_text(
         return found.errors, found.warnings
     data = parse_data(text)
     if data is None:
-        found.errors.append("the `prs:data` block is missing or not JSON: run `seal`")
+        found.errors.append(
+            "the `prs:data` block is missing or not JSON: run `seal FILE --base BASE --head HEAD` (it writes the block)"
+        )
         return found.errors, found.warnings
     recorded = data.get("changes") or {}
     if not recorded:
@@ -1049,6 +1240,7 @@ def check_text(
             base_sha=recorded["base"],
             head_sha=recorded["head"],
             synthetic=bool(data.get("synthetic")),
+            rollup=data.get("rollup"),
         )
     except ToolError as exc:
         span = f"{recorded.get('base', '?')[:8]}..{recorded.get('head', '?')[:8]}"
@@ -1061,6 +1253,8 @@ def check_text(
         )
     _check_table(sections, facts["changes"], found)
     _check_breaking(sections, facts, found)
+    if data.get("rollup"):
+        _check_rollup(sections, list(data["rollup"]), cwd, found)
     ran = _check_groups(sections, found, bool(data.get("synthetic")))
     _check_trailers(sections, cwd, ran, found)
 
@@ -1100,7 +1294,21 @@ def cmd_check(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------------------------
 
 
-def squash_message(text: str) -> str:
+def derived_trailers(data: dict[str, Any]) -> list[str]:
+    """Facts an agent reading `git log` wants without opening the PR, as trailers it can query:
+    `git log --format='%(trailers:key=Impact,valueonly)'`. Computed, so they cannot be forgotten or wrong."""
+    rows = data["changes"]["rows"]
+    shipped = [r["kind"] for r in rows if r["scope"] == "shipped"]
+    dev = [r["kind"] for r in rows if r["scope"] != "shipped"]
+    lines = [f"Impact: {data['impact']}"]
+    if shipped:
+        lines.append(f"Shipped: {', '.join(shipped)}")
+    if dev:
+        lines.append(f"Dev: {', '.join(dev)}")
+    return lines
+
+
+def squash_message(text: str, number: int | None = None) -> str:
     data = parse_data(text)
     sections = parse_sections(text)
     if data is None or not sections:
@@ -1110,14 +1318,16 @@ def squash_message(text: str) -> str:
         if data.get("synthetic")
         else sections["summary"].strip()
     )
-    parts = [data["title"], "", summary]
+    # GitHub's own `(#N)` suffix, which an explicit subject otherwise loses: it is how a commit finds its PR.
+    parts = [data["title"] + (f" (#{number})" if number else ""), "", summary]
     breaking = [f"BREAKING CHANGE: {b['what']} — {b['migration']}" for b in data["breaking"]]
     if breaking:
         parts += ["", *breaking]
     required = [f"Action required: {a}" for a in data["actions"]["required"]]
     if required:
         parts += ["", *required]
-    parts += ["", *data["trailers"]]
+    own = {t.split(":", 1)[0] for t in data["trailers"]}
+    parts += ["", *data["trailers"], *(t for t in derived_trailers(data) if t.split(":", 1)[0] not in own)]
     return "\n".join(parts).rstrip() + "\n"
 
 
@@ -1329,13 +1539,8 @@ def write_index(repo: Repo) -> None:
     write(repo.cache / "prs" / "index.md", "\n".join(lines) + "\n")
 
 
-def cmd_sync(args: argparse.Namespace) -> int:
-    repo = resolve_repo(args.repo, Path.cwd())
-    if args.pr:
-        fetch_pr(repo, args.pr)
-        write_index(repo)
-        print(f"synced #{args.pr} -> {repo.cache / 'prs' / f'{args.pr}.md'}")
-        return 0
+def sync_repo(repo: Repo, limit: int) -> tuple[int, int]:
+    """One list call, then a fetch only for the PRs the host says changed since the cached copy."""
     listing = json.loads(
         gh("pr", "list", "-R", repo.slug, "--state", "all", "--limit", "100", "--json", "number,updatedAt,headRefOid")
     )
@@ -1344,12 +1549,23 @@ def cmd_sync(args: argparse.Namespace) -> int:
         path = repo.cache / "prs" / f"{item['number']}.md"
         if not path.is_file() or f'updated_at: "{item["updatedAt"]}"' not in path.read_text(encoding="utf-8"):
             stale.append(item["number"])
-    stale = sorted(stale)[: args.max]
+    stale = sorted(stale)[:limit]
     for number in stale:
         fetch_pr(repo, number)
         pause(0.4)
     write_index(repo)
-    print(f"{len(listing)} PR(s) on the host, {len(stale)} fetched, index at {repo.cache / 'prs' / 'index.md'}")
+    return len(listing), len(stale)
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    repo = resolve_repo(args.repo, Path.cwd())
+    if args.pr:
+        fetch_pr(repo, args.pr)
+        write_index(repo)
+        print(f"synced #{args.pr} -> {repo.cache / 'prs' / f'{args.pr}.md'}")
+        return 0
+    total, fetched = sync_repo(repo, args.max)
+    print(f"{total} PR(s) on the host, {fetched} fetched, index at {repo.cache / 'prs' / 'index.md'}")
     return 0
 
 
@@ -1466,7 +1682,38 @@ def workflows_exist(repo: Repo, ref: str) -> bool:
     return isinstance(listing, list) and bool(listing)
 
 
-def cmd_merge(args: argparse.Namespace) -> int:  # noqa: C901 — one refusal per thing that can go wrong, in order
+def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait: int, *, ci_none: bool) -> None:
+    """Return when every check on `head` has passed; raise on a failure, on a deadline, or on a branch that moved.
+
+    With workflow files in the repository, "no check reported yet" is *pending*, not "none": a run takes a few
+    seconds to register after a push, and a merge in that gap would skip CI."""
+    has_workflows = not ci_none and workflows_exist(repo, head)
+    deadline = time.monotonic() + wait
+    while True:
+        checks = checks_of(pr)
+        failing = [n for n, s, _ in checks if s == "failure"]
+        pending = [n for n, s, _ in checks if s == "pending"]
+        if failing:
+            raise ToolError(f"checks failed on {head[:8]}: {', '.join(failing)}")
+        unreported = has_workflows and not checks
+        if not pending and not unreported:
+            break
+        waiting_on = ", ".join(pending) if pending else "workflows that have not reported yet"
+        if time.monotonic() >= deadline:
+            raise ToolError(
+                f"checks still pending on {head[:8]} after {wait}s: {waiting_on}"
+                + ("; pass --wait SECONDS, or --ci none to merge without" if unreported and wait == 0 else "")
+            )
+        print(f"waiting on {waiting_on}")
+        pause(min(15.0, max(1.0, deadline - time.monotonic())))
+        pr = fetch_pr(repo, number)
+        if pr["headRefOid"] != head:
+            raise ToolError("the branch moved while waiting; start again")
+    if not checks_of(pr):
+        print("no checks reported and no workflows: merging on the description alone")
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     repo = resolve_repo(args.repo, cwd)
     pr = fetch_pr(repo, args.number)
@@ -1481,30 +1728,8 @@ def cmd_merge(args: argparse.Namespace) -> int:  # noqa: C901 — one refusal pe
     body = pr.get("body") or ""
     must_pass(body, cwd, expect_head=head)
 
-    deadline = time.monotonic() + args.wait
-    while True:
-        checks = checks_of(pr)
-        failing = [n for n, s, _ in checks if s == "failure"]
-        pending = [n for n, s, _ in checks if s == "pending"]
-        if failing:
-            raise ToolError(f"checks failed on {head[:8]}: {', '.join(failing)}")
-        if not pending:
-            break
-        if time.monotonic() >= deadline:
-            raise ToolError(f"checks still pending on {head[:8]} after {args.wait}s: {', '.join(pending)}")
-        print(f"waiting on {len(pending)} check(s): {', '.join(pending)}")
-        pause(min(15.0, max(1.0, deadline - time.monotonic())))
-        pr = fetch_pr(repo, args.number)
-        if pr["headRefOid"] != head:
-            raise ToolError("the branch moved while waiting; start again")
-    if not checks:
-        if args.ci != "none" and workflows_exist(repo, head):
-            raise ToolError(
-                f"workflows exist but no check is reported on {head[:8]}; "
-                "wait for them, or pass --ci none to merge without"
-            )
-        print("no checks reported and no workflows: merging on the description alone")
-    message = squash_message(body)
+    wait_for_checks(repo, pr, args.number, head, args.wait, ci_none=args.ci == "none")
+    message = squash_message(body, args.number)
     subject, _, rest = message.partition("\n")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", newline="\n") as handle:
         handle.write(rest.lstrip("\n"))
@@ -1540,7 +1765,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     done = subprocess.run(
         command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
     )
-    seconds = round(time.monotonic() - started)
+    seconds = round(time.monotonic() - started, 1)
     log = repo.state / "evidence-logs" / f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
     write(log, (done.stdout or "") + (done.stderr or ""))
     record = {
@@ -1673,6 +1898,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out")
     p.add_argument("--from-commits", action="store_true", help="seed the summary from the commit bodies")
     p.add_argument("--synthetic", action="store_true", help="a replay of history: say so in the description")
+    p.add_argument("--rollup", action="store_true", help="a release: aggregate the PRs squashed into the range")
+    p.add_argument("--rollup-into", default="main", help="the production branch earlier releases merged into")
     p = add("seal", cmd_seal, "recompute the table and the data block")
     p.add_argument("file")
     p.add_argument("--base")

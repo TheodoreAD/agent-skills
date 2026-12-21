@@ -78,10 +78,19 @@ Two sections need judgement the code cannot supply:
 7. **Merge** only with the owner's say-so for the kind of PR (below). `merge <n> --wait 600` checks
    the description against the PR's current head, waits a bounded time for pending checks, refuses a
    failed one, and squash-merges with the commit-worthy subset of the description as the message
-   (title, summary, `BREAKING CHANGE:` lines, `Action required:` lines, trailers), pinned to the
-   head commit it checked. A repository with workflow files and no reported check is refused; a
+   (title with the PR number, summary, `BREAKING CHANGE:` lines, `Action required:` lines, your
+   trailers, then computed ones: `Impact:`, `Shipped:` and `Dev:`, so an agent reading `git log` can
+   filter on semver level and on what reached users without opening the PR), pinned to the head
+   commit it checked. A repository with workflow files and no reported check is refused; a
    repository with no workflows is merged on the description alone and says so.
-8. **Look it up later** with `show <n>`: the cached Markdown page, refreshed with `--refresh`;
+8. **A release** is a PR like any other, described with `describe --base main --rollup`. It lists
+   the PRs squashed into the range, takes the highest impact among them, carries over every breaking
+   change, required action and dismissed candidate they answered (each marked `from #N`), and leaves
+   open only a candidate none of them answered. `check` refuses a release that says less than its
+   PRs did: a lower impact, a missing breaking change, a missing required action. A PR already in an
+   earlier merged release is not listed again. Notes for users are then `release-herald`'s job; it
+   reads the sealed block, so the PR descriptions need not be re-read.
+9. **Look it up later** with `show <n>`: the cached Markdown page, refreshed with `--refresh`;
    `sync` refreshes only the PRs the host says changed. `history <n>` lists every version of the
    description and `history <n> --show <part of a name>` prints one.
 

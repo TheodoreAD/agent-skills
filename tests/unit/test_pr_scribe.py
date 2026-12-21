@@ -386,7 +386,9 @@ def test_squash_keeps_the_commit_worthy_subset(toy: Path, monkeypatch: pytest.Mo
     assert "BREAKING CHANGE: public_two was removed — call its replacement instead" in rest
     assert "| Kind |" not in message, "no table in `git log`"
     assert "<!--" not in message, "no tags in `git log`"
-    assert message.rstrip().splitlines()[-1] == MODEL
+    assert MODEL in message.splitlines()
+    assert "Impact: major" in message.splitlines(), "an agent reading git log gets the semver level as a trailer"
+    assert "## " not in message, "a section heading must not leak into the commit body"
     last_block = message.rstrip().split("\n\n")[-1]
     assert all(scribe.TRAILER_RE.match(x) for x in last_block.splitlines()), "git must read the last block as trailers"
 
@@ -558,7 +560,9 @@ def test_merge_squashes_with_the_kept_message_and_pins_the_head(
     assert scribe.main(["merge", "7"]) == 0
     call = next(c for c in fake_gh.calls if c[1:3] == ["pr", "merge"])
     assert {"--squash", "--match-head-commit", "--delete-branch"} <= set(call)
-    assert call[call.index("--subject") + 1] == "Rename public_two to public_three"
+    assert call[call.index("--subject") + 1] == "Rename public_two to public_three (#7)", (
+        "a commit finds its PR by `(#N)`"
+    )
 
 
 def test_merge_refuses_a_failing_check_and_names_it(
@@ -600,7 +604,181 @@ def test_merge_with_no_checks_is_allowed_only_where_there_are_no_workflows(
 
     monkeypatch.setattr(scribe, "run", with_workflows)
     assert scribe.main(["merge", "7"]) == 2
-    assert "workflows exist but no check is reported" in capsys.readouterr().err
+    assert "workflows that have not reported yet" in capsys.readouterr().err
+
+
+def test_merge_waits_for_a_workflow_that_registers_after_the_push(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh, capsys: pytest.CaptureFixture[str]
+):
+    merge_ready(toy, monkeypatch, fake_gh)
+    views = {"n": 0}
+    original = fake_gh.__call__
+    green = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+    def late_checks(cmd: list[str], **kw: Any) -> str:
+        if cmd[:2] == ["gh", "api"]:
+            return '[{"name": "ci.yml"}]'
+        if cmd[1:3] == ["pr", "view"]:
+            views["n"] += 1
+            fake_gh.prs[7]["statusCheckRollup"] = green if views["n"] > 2 else []
+        return original(cmd, **kw)
+
+    monkeypatch.setattr(scribe, "run", late_checks)
+    assert scribe.main(["merge", "7", "--wait", "600"]) == 0
+    assert "workflows that have not reported yet" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------------------------
+# What the first real pull requests taught: each of these failed once on a live repository.
+# --------------------------------------------------------------------------------------------
+
+
+def test_none_may_be_followed_by_the_reason_the_author_is_sure():
+    parsed = scribe.parse_breaking("Semver impact: **patch**\n\nNone. Only a documentation file is added.")
+    assert parsed["none"]
+    assert parsed["errors"] == []
+
+
+def test_a_missing_section_is_named_not_just_counted(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = re.sub(
+        r"<!-- prs:section summary -->.*?<!-- /prs:section summary -->\n*", "", describe(toy), flags=re.DOTALL
+    )
+    errors, _ = findings(toy, monkeypatch, text)
+    assert any("missing: summary" in e for e in errors), errors
+
+
+def test_an_empty_skip_group_is_told_to_say_nothing_to_skip_not_none(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("- nothing to skip", "")
+    errors, _ = findings(toy, monkeypatch, sealed(toy, monkeypatch, text))
+    assert any("`Safe to skip:` needs a bullet (write `- nothing to skip`" in e for e in errors), errors
+
+
+def test_from_commits_seeds_one_commit_with_its_body_and_not_its_subject(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = describe(toy, extra=["--from-commits"])
+    summary = scribe.parse_sections(text)["summary"]
+    assert summary.startswith("Why."), summary
+    assert "Rename public_two" not in summary, "the title is already the title"
+    assert "Co-Authored-By" not in summary, "trailers belong to the trailers section"
+
+
+def test_a_new_configuration_file_is_a_new_public_name(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    write(toy / "app.toml", "name = 'x'\n")
+    commit(toy, f"Add a settings file\n\nBody.\n\n{MODEL}")
+    monkeypatch.chdir(toy)
+    text = describe(toy)
+    assert "new file `app.toml`" in text
+    facts = scribe.gather_facts("main", "HEAD", toy)
+    assert any(a.get("kind") == "file" and a["path"] == "app.toml" for a in facts["additions"])
+    assert scribe.impact_floor(facts["changes"]["rows"], set(), facts["additions"]) in {"minor", "major"}
+
+
+def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    changes = scribe.parse_sections(describe(toy))["changes"]
+    assert "Computed from the diff" not in changes, "a reader of the PR does not need the tool's housekeeping"
+    assert "<!-- computed from the diff" in changes, "a tool still can see where it came from"
+
+
+def test_a_line_ending_only_change_does_not_make_a_candidate(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    git(toy, "checkout", "-q", "main")
+    git(toy, "checkout", "-q", "-b", "feature/eol")
+    source = (toy / "src" / "__init__.py").read_bytes()
+    (toy / "src" / "__init__.py").write_bytes(source.replace(b"\n", b"\r\n"))
+    commit(toy, f"Change line endings\n\nBody.\n\n{MODEL}")
+    monkeypatch.chdir(toy)
+    assert "removed `public_one`" not in describe(toy)
+
+
+# --------------------------------------------------------------------------------------------
+# A release says at least what the pull requests in it said.
+# --------------------------------------------------------------------------------------------
+
+
+def _items(*, impact: str = "major", breaking: bool = True) -> list[dict[str, Any]]:
+    return [
+        {
+            "number": 3,
+            "title": "Rename top_words",
+            "impact": impact,
+            "breaking": [{"candidate": "dd5a83", "what": "`top_words` is gone", "migration": "use most_common"}]
+            if breaking
+            else [],
+            "dismissed": [],
+            "required": ["Replace every call to `top_words`"] if breaking else [],
+            "recommended": [],
+        }
+    ]
+
+
+def _release_sections(impact: str, breaking: str, actions: str) -> dict[str, str]:
+    return {
+        "breaking": f"Semver impact: **{impact}**\n\n{breaking}",
+        "actions": f"Required:\n{actions}\n\nRecommended:\n- None",
+    }
+
+
+def test_a_release_that_drops_a_breaking_change_a_pull_request_declared_is_refused(
+    toy: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    monkeypatch.setattr(scribe, "rollup_items", lambda *_a, **_k: _items())
+    found = scribe.Findings()
+    scribe._check_rollup(_release_sections("minor", "None.", "- None"), [3], toy, found)
+    assert any("declares `minor` but a pull request in it declared `major`" in e for e in found.errors)
+    assert any("breaking change from #3 is missing" in e for e in found.errors)
+    assert any("required action from #3 is missing" in e for e in found.errors)
+
+
+def test_a_release_that_carries_what_its_pull_requests_declared_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    monkeypatch.setattr(scribe, "rollup_items", lambda *_a, **_k: _items())
+    found = scribe.Findings()
+    sections = _release_sections(
+        "major", "- `dd5a83` **`top_words` is gone** — use most_common (from #3)", "- Replace every call to `top_words`"
+    )
+    scribe._check_rollup(sections, [3], toy, found)
+    assert found.errors == []
+
+
+def test_the_highest_declared_impact_is_the_releases_floor():
+    assert scribe.highest_impact([{"impact": "patch"}, {"impact": "minor"}, {"impact": "none"}]) == "minor"
+    assert scribe.highest_impact([{"impact": "unknown"}]) == "none"
+
+
+# --------------------------------------------------------------------------------------------
+# release-herald reads what this skill writes: one contract, tested from both sides.
+# --------------------------------------------------------------------------------------------
+
+
+def _load_herald():
+    path = REPO_ROOT / "skills" / "release-herald" / "scripts" / "herald.py"
+    spec = importlib.util.spec_from_file_location("herald_script_for_pr_scribe", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_release_herald_reads_a_sealed_description(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    declared = _load_herald().read_prs(text)
+    assert declared is not None
+    assert declared["impact"] == "major"
+    assert declared["breaking"], "the answered candidates are the breaking changes"
+    assert declared["summary"].startswith("Renames the helper"), "the heading is not part of the prose"
+    assert "code" in declared["shipped"]
+
+
+def test_release_herald_ignores_a_description_that_was_not_sealed_by_this_skill():
+    herald = _load_herald()
+    assert herald.read_prs("## Summary\n\nPlain prose.") is None
+    assert herald.read_prs("<!-- prs:v1 -->\n<!-- prs:data\nnot json\n-->") is None
 
 
 def test_the_script_runs_under_the_documented_floor():

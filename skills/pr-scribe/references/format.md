@@ -73,7 +73,8 @@ reports any key that differs, which is how a hand edit, or a prose edit made wit
 Keys: `schema`, `title`, `impact`, `synthetic`, `breaking` (each with `candidate`, `what`,
 `migration`), `dismissed`, `actions` (`required`, `recommended`), `risk` (`path`, `why`), `skip`
 (`what`, `detail`), `verification` (`ran`, `not_ran`), `trailers`, `plan`, `candidates` (the ids the
-diff produced) and `changes`: `base_ref`, `head_ref`, the two commit SHAs, totals and the rows.
+diff produced), `rollup` (the PR numbers a release description aggregates; empty for any other) and
+`changes`: `base_ref`, `head_ref`, the two commit SHAs, totals and the rows.
 
 The JSON is written with `--` and `<` as `\u002d\u002d` and `\u003c`: valid JSON, and unable to end
 its own comment or open a nested one.
@@ -96,6 +97,9 @@ its own comment or open a nested one.
   who wrote what, and `Claude` alone says nothing.
 - **One-line trailers.** A wrapped trailer ends the block for git, which then parses none of the
   trailers above or below it.
+- **A release says at least what its pull requests said** (when `rollup` is set): not a lower impact
+  than any of them declared, and every breaking change and required action they carry is present.
+  The PRs are read from the cache as they were sealed.
 - **The data block equals what the prose derives.**
 - **At merge only:** the recorded head equals the PR's head (`--match-head-commit` repeats the guard
   on the host's side), checks on that exact commit are green, and workflow files with no reported
@@ -111,7 +115,12 @@ typed by hand is a claim.
 carry tables: the title, the summary, one `BREAKING CHANGE: what — migration` line per breaking
 change, one `Action required: …` line per required action, then the trailers as the last block. The
 two prefixes are the ones `release-herald` already treats as breaking and action-required signals.
-The full description stays on the PR, and every version of it in `history`.
+The title gets the host's `(#N)` back, because an explicit subject replaces it and it is how a
+commit finds its PR. Three trailers are computed and appended unless the author wrote the key:
+`Impact:` (none, patch, minor or major), `Shipped:` (the kinds of file that reach a consumer) and
+`Dev:` (the kinds that only reach the people building it), so
+`git log --format='%(trailers:key=Impact,valueonly)'` answers a question about semver level with no
+network. The full description stays on the PR, and every version of it in `history`.
 
 ## The cache and the state
 
@@ -129,4 +138,7 @@ A skill does not import this script; it reads the format. For one section of a P
 `python3 <skill dir>/scripts/pr_scribe.py sections get <n> breaking --json`, or in code, the regex
 `<!-- prs:section (\w+) -->\n(.*?)\n<!-- /prs:section \1 -->` over the body, and the `prs:data`
 comment for the facts. A body with no `<!-- prs:v1 -->` marker is not one of ours, and a reader
-falls back to what it did before.
+falls back to what it did before. A section's text starts with its `## Heading`, which names it for
+a human and carries no information: a reader drops it. `release-herald` reads a PR this way
+(`read_prs` in its script) and a unit test feeds it a description this skill sealed, so a format
+change that breaks the reader fails the gate here, not at a release.

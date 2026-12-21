@@ -100,3 +100,25 @@ already there). Prefer Herdr's own.
    takes a byte range of any size (`curl -r`) is.
 9. **Where a launch cannot be avoided, batch it.** One call that returns the answers for every file
    beats a call per file, whatever the program.
+10. **`hc` is a program, and a failing one speaks on stderr.** Run as a process, `hc file read`
+    prints a success as JSON on stdout and an error as JSON on stderr with a non-zero exit (3 for
+    not found, 6 for the rest) and nothing on stdout. A parser that reads only stdout turns every
+    "past the end", "over 64 MB" and "no such file" into "did not answer with JSON". Read stdout
+    when it has text and stderr otherwise: the app's own `hc()` may hand either back. Found by a
+    test that ran the real program; the unit tests had been fed the shape that was assumed.
+11. **Know which PowerShell, and say so.** The shell a developer types in is often PowerShell 7
+    (`pwsh`, a Core edition, installed by hand); the one a mod can count on is Windows PowerShell
+    5.1 (`powershell.exe`), which every Windows 11 ships. They differ where it counts here (5.1
+    matches `-Filter` against 8.3 short names; the two have different defaults for encoding and for
+    strict output). Commands a mod starts are written for and tested in 5.1, the test pins both the
+    command and `$PSVersionTable.PSVersion.Major` (`integration.test.js`), and a probe typed into a
+    pwsh session proves nothing about them: run it through `powershell.exe`.
+12. **Write down where a thing is when you first see it, so opening it is not a search.** The
+    session panel took seconds to open a command or a diff because it read the whole transcript from
+    line 1 for every click (about 2.8 s for 36 MB, minutes for 500 MB). The parse now records each
+    call's `[line, byte offset]`; a row opens by reading from there (an `hc file read
+    --offset`
+    line, or a byte range for a file `hc` refuses) and stops the moment the result is in: 150 to 215
+    ms and two `hc` calls on a 36 MB transcript, early, middle or late. Anything a user can open
+    later is worth a position in the first pass. A position is only as good as the file: a file with
+    fewer lines than the position is a rewrite, and the answer is to start over.

@@ -67,6 +67,14 @@ against them before writing it. The evidence is dated in the references.
 9. **A view's text for "nothing yet" must not be the text for "nothing selected".** A message set at
    construction and replaced only by an answer is shown stale between a switch and the first answer;
    set it at the switch.
+10. **Opening a row must not search the file it came from.** The panel took seconds to open a
+    command or a diff because each click read the whole transcript from line 1 to find one call. The
+    first parse should record where each thing is (line and byte), and opening reads from there and
+    stops at the result: 150 to 215 ms on a 36 MB transcript, measured by running the shipped code
+    over a real one (`references/files-and-processes.md`, rule 12). The same file holds the other
+    two things a real-program test found that unit tests could not: `hc` reports errors on stderr
+    (rule 10), and the shell a mod starts is Windows PowerShell 5.1, not the `pwsh` a developer
+    types in (rule 11).
 
 ## How a mod is built
 

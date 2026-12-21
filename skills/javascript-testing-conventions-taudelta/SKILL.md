@@ -69,6 +69,57 @@ read it. This skill is what changes in JavaScript, and why. Evidence and sources
   call at the boundary).
 - Model default: **overrides.** It mocks the filesystem the moment a test would touch it.
 
+## A fake is only as good as a test that compares it with the real thing
+
+- Default: **keep a fast fake for the unit tier and add an integration file that runs the real
+  program.** The integration file runs the shipped code over real files in a folder of its own, with
+  the real program the fake stands for (a CLI, `git`, `hc`), and is **skipped when that program is
+  not installed**, so the unit tier still runs on a bare machine. Its first block is a table: for
+  each shape of input (empty, no final newline, CRLF, multibyte, past the end, bigger than one
+  answer), assert that **the fake's answer equals the real one**. A difference there is the fake
+  being wrong, which would make every unit test that leans on it a test of something that does not
+  happen.
+- **It finds what a unit test cannot, because the unit test was fed the shape you assumed.** An
+  in-memory `hc file read` fake and a parser written against it passed every test, while the real
+  program printed its errors on stderr with a non-zero exit and the parser read stdout only. Nothing
+  in the unit tier could have said so.
+- **Pin the shell you start, not just that you start one.** On Windows, `powershell.exe` is Windows
+  PowerShell 5.1 and `pwsh` is 7; they differ in behaviour. A test asserts the command and the
+  version, so a change to the other one is a failing test and not a silent change of meaning.
+- Keep the real-world cases the unit tier cannot afford (a 65 MB file) in this file, and say in a
+  comment what they cost: this tier took about 9 s for one such test.
+- Model default: **overrides.** It writes a fake, tests the code against it, and stops.
+
+## If you know pytest: what the same things are here
+
+| pytest                     | `node:test`, nothing installed                                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `@pytest.fixture`          | a setup function the test calls, returning what it needs (`world()`), cleaned up with `t.after`                         |
+| `@pytest.mark.parametrize` | a `for (const row of ROWS) test(`name ${row.name}`, …)` loop outside the test body                                      |
+| `tmp_path`                 | `mkdtemp(join(tmpdir(), "x-"))` and `rmSync` in `t.after` or a `finally`                                                |
+| `skipif`, markers          | `test(name, { skip: reason }, fn)`; a tier is a directory named on the command line                                     |
+| `conftest.py`              | `tests/support/` modules, imported by name; nothing is picked up implicitly                                             |
+| `pytest-xdist`             | on by default: `node --test` runs **files** in parallel (4.6 s against 12.0 s with `--test-concurrency=1` for 26 files) |
+
+Vitest's `test.each` and `test.extend` (fixtures injected by name) are the nearest to pytest's own,
+and Jest's `test.each` likewise, but they come with a bundler and a config; the default above is the
+same shape with no dependency. Reach for them only in a project that already ships Vite. The one
+thing `node:test` lacks that pytest has is injection by parameter name, and a named setup function
+is the honest replacement: the reader can click through to it.
+
+## Run time: measure the tier, then change what the numbers show
+
+- **A test that re-runs a gate step is waste.** One ran the JavaScript lint and type pass that the
+  quality gate already runs as its own step: 14.8 s of a 77 s unit tier. The gate's own step is the
+  test; assert in a cheap test that the step is in the gate, and delete the repeat.
+- **`node --test` is already parallel across files.** It costs about 0.13 s per file (process
+  start), plus what the file does; an engine start (QuickJS) is 2 to 3 s. Don't build a selector for
+  a 5 s tier; do use the Python lesson of keeping the heavy files visible (`--test-reporter=spec`
+  shows each file's time).
+- **A wrapper test is one slow test.** A Python test that runs `node --test` over everything reports
+  as a single test, so the outer runner cannot spread it; parallelise at the outer runner (xdist
+  `-n auto --dist worksteal`, which turned 77 s into 17 s here) and keep the wrapper to one call.
+
 ## The clock, `fetch`, the process runner: pass them in
 
 - Default: **inject the clock, the filesystem reader, the process runner and `fetch` as parameters

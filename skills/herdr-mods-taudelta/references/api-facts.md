@@ -75,7 +75,9 @@ macOS behaviour is from the manual only.
   effect in `init` (a timer, an exec, a file write) must be behind `if (checking()) return`. It
   cannot run async code. It prints "check passed" or the error with a position. **It writes
   `gpui-kit.d.ts` and `jsconfig.json` into the mod folder (and sometimes `views/`); delete them and
-  never commit them.**
+  never commit them.** The running app writes the same two files whenever it reloads a mod (found
+  2026-12-21: deleting a mod's old helpers made the app put them straight back), so a clean
+  installed folder is not a goal. Keep them out of the repo and leave the installed ones alone.
 - **`herdr-app status`** prints JSON: the active layout, the focused space, tab and pane,
   `overlays`, and `errors`. Read `errors` after every change to a mod; a syntax error in a reloaded
   file appears there with its line and column, and the old copy keeps running.

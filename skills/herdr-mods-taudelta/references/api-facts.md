@@ -1,0 +1,97 @@
+# Herdr's API: the facts the manual does not state, and the traps in the ones it does
+
+The signatures are in `~/.config/herdr-app/AGENTS.md` and the type files the app ships
+(`herdr.d.ts`, `gpui-kit.d.ts`). Copy those into the repo and type-check against them; never retype
+the API by hand. What follows was learned by using it, 2026-12-21, on Windows with a WSL distro;
+macOS behaviour is from the manual only.
+
+## Running programs
+
+- **`exec(command, args, { cwd, on, timeout })`** runs the program with the user's real environment.
+  **No stdin.** Output is cut at 8 MiB, **silently, with exit code 0**. The timeout defaults to 30 s
+  and caps at 10 min. It **rejects** when the program cannot start, and resolves with a non-zero
+  `code` when it ran and failed: handle both. `on` runs it on another machine through herdr-core.
+- **`hc(args)`** runs herdr-core's CLI (`--json` for machine output). Prefer it over
+  `exec("hc", …)`.
+- **A PowerShell one-liner is the portable stat, list and read-from-offset on Windows**
+  (`powershell.exe -NoProfile -NonInteractive -Command …`, 125 to 740 ms a call). Its traps, each of
+  which broke a probe: set `[Console]::OutputEncoding` to UTF-8 without a BOM; double a single quote
+  inside a single-quoted string; open a file being written with share mode `ReadWrite,Delete`; use
+  `Test-Path`/`Exists` rather than catching; and resume a read at a **line boundary**, since a byte
+  offset can land inside a multi-byte character. On Linux and macOS `stat`, `tail -c +N` and `ps` do
+  the same jobs. A process table is `ps -axo pid=,ppid=,lstart=`; the process module gives no pid.
+- **`exec` does not block the UI**; the script thread is free while it runs, which is why a pause
+  can be a cheap host call.
+
+## Files
+
+- **`readTextFile(path, { on })`**: UTF-8, **1 MiB at most**, `null` when absent, off the UI thread.
+- **`writeTextFile(path, text, expected)`**: a compare-and-swap: it writes only if the file still
+  holds `expected` (`null` creates). A stale value rejects.
+- **`fs/promises`** reads anywhere under the home folder and **writes only under
+  `~/.config/herdr-app`**. `readdir` gives names only; there is no `stat`.
+- **`appHome()`** is that folder, **`home()`** the user's, **`checking()`** true while
+  `herdr-app check` loads the mod. A mod's own data folder is `appHome()/data/<mod>`; the app
+  creates it.
+
+## Overlays
+
+- `openOverlay({ mod, kind, width, height, at, props })`. **`popup` opens at the pointer unless `at`
+  is given**, `dialog` is centered and dims the window, `window` stays until closed. `at` is in
+  window pixels.
+- **A mod knows where its own elements are only from pointer events** (`event.bounds`), and the
+  width of one element from `on_size_change`. `window()` has no size. So an anchored popup needs the
+  pointer to have crossed its anchor first; a menu opened from the keyboard falls back to a centered
+  dialog. Found 2026-12-21: `herdr-app do <mod>.overflow` put a popup far from its bar.
+- **`mod.open --name X` toggles** a mod's own overlay. `overlay.close` closes the top dialog or
+  popup. `herdr-app status` lists open overlays under `overlays`.
+- **Deleting a mod's folder while its overlay is open leaves the overlay in `status`** and an error
+  ("reloading …: does not exist") that survives restarts of the mod. Clear it by recreating a
+  minimal folder with a `mod.json` and a no-op view, toggling the overlay closed, and deleting it
+  again.
+
+## Commands
+
+- A mod's commands are `<mod>.<command>`, declared in `mod.json` `palette` for the palette and read
+  in the mod with `await nextCommand()` in a loop. `herdr-app commands` lists the built-ins only.
+- **They exist while the mod is mounted.** A mod that lives in one tab of a stack (the right panel's
+  Files, Changes, Session…) answers "unknown command" while another tab is active. To test one,
+  bring its tab up first (`herdr-app do tsukimori-toolbar.button:session` does that in this setup).
+- A command handler that throws must not end the loop: wrap each call in `try`/`catch`.
+
+## Shared state, layouts, settings
+
+- `setShared(key, value)` and `shared(key)` pass JSON between mods and survive a reload; local
+  storage is per view. **What one mod tells another through shared state can only be checked in the
+  app.**
+- A layout is JSON (`layouts/<name>.json`) naming mods and the views and props each gets.
+  `herdr-app do layout.switch '{"name":"estro"}'` switches. `layouts()` lists them.
+- Settings declared in `mod.json` arrive in the mod's `props()` or `settings()`; validate them with
+  a pure function that takes the raw object and returns a complete, typed one.
+
+## `herdr-app` for working on a mod
+
+- **`herdr-app check <mod folder>`** loads the mod and runs `init` for real, so anything with a side
+  effect in `init` (a timer, an exec, a file write) must be behind `if (checking()) return`. It
+  cannot run async code. It prints "check passed" or the error with a position. **It writes
+  `gpui-kit.d.ts` and `jsconfig.json` into the mod folder (and sometimes `views/`); delete them and
+  never commit them.**
+- **`herdr-app status`** prints JSON: the active layout, the focused space, tab and pane,
+  `overlays`, and `errors`. Read `errors` after every change to a mod; a syntax error in a reloaded
+  file appears there with its line and column, and the old copy keeps running.
+- **`herdr-app do <command> '<json args>'`** runs any command, built-in or a mod's. On PowerShell,
+  single-quote the JSON.
+- **Herdr reloads a mod when its files are written.** Writing an installed file is a deploy; the new
+  instance starts and the old one is dropped (its stuck tasks are reported in the app's log as "a
+  reload stranded script tasks that will never settle").
+- `herdr-app` writes `seen.json` (every mod name it has loaded) and creates `data/<mod>` folders. A
+  probe leaves entries in both.
+
+## Things that look like API facts and are not
+
+- Types in the type files say `Buffer` is a module export; it is also a global. They say nothing of
+  `TextEncoder`, which is absent.
+- `exec`'s `on` and `hc` work for a remote machine; the session panel does not support remote
+  terminals, by design, and says so.
+- The panel's data and the sidebar's lists are the user's own sessions and spaces. A probe or a
+  screenshot of the live app shows them; follow the repo's instruction on whether that is allowed.

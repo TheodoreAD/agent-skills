@@ -393,20 +393,24 @@ points confirmed at source.
 ## HTTP client, sessions, timeouts, and retry/backoff
 
 - Snippet: [`references/snippets/http-retry.py`](references/snippets/http-retry.py)
-- Default: `httpx` for any new plain-HTTP fetch path (requests-compatible API, safer default
-  timeouts, async-ready). One `Client`/`Session` per fetcher instance, constructed once and reused
-  for its lifetime — never a new connection per request. An explicit, site-tuned timeout on every
-  request, regardless of client. `tenacity` for retry/backoff: exponential with jitter, scoped to a
-  narrow retryable-status set (429/502/503/504) and transient network exceptions, never plain 4xx
-  "real answers" like 404/403 — and honor a response's `Retry-After` header when present, in
-  preference to the computed delay.
+- Default: **`httpx2`** (`import httpx2`) for any new plain-HTTP fetch path — Pydantic's
+  continuation of `httpx` since the original's maintenance stalled; the same requests-compatible
+  API, safer default timeouts and async support, plus `truststore`, so a corporate CA in the OS
+  certificate store is trusted without configuration. `httpx` itself is not a default for new code.
+  One `Client`/`Session` per fetcher instance, constructed once and reused for its lifetime — never
+  a new connection per request. An explicit, site-tuned timeout on every request, regardless of
+  client. `tenacity` for retry/backoff: exponential with jitter, scoped to a narrow retryable-status
+  set (429/502/503/504) and transient network exceptions, never plain 4xx "real answers" like
+  404/403 — and honor a response's `Retry-After` header when present, in preference to the computed
+  delay.
 - Why: connection reuse and conservative, `Retry-After`-respecting retry aren't just performance —
   they're direct service to a "polite," rate-limited client's actual mission; retrying aggressively
   or opening a fresh connection per request is antithetical to it.
 - Escalate to: nothing — this is the default, not an escalation path. Existing working code using
-  `requests` isn't something to churn to httpx without a concrete driving need (see Modularity's
-  lean-toward-duplication stance).
-- **Don't**: assume any HTTP client's own built-in retry covers HTTP-level conditions — httpx's/
+  `requests` isn't something to churn to httpx2 without a concrete driving need (see Modularity's
+  lean-toward-duplication stance), and the same goes for existing `httpx` code: the API is the same,
+  so the move is a rename when a file is touched anyway.
+- **Don't**: assume any HTTP client's own built-in retry covers HTTP-level conditions — httpx2's/
   requests' built-in retry is connection-level only; a 503 or a `Retry-After`-bearing 429 needs an
   actual retry library or hand-rolled logic layered on top. If a rate limiter's throttle call wraps
   a retried function, the retry must happen _inside_ the throttled call, not around it, or a slow

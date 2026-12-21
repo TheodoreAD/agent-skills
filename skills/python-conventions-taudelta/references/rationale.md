@@ -608,6 +608,18 @@ latch on a 401/403 never resets), not a general client-library preference. No as
 'async def'` returns zero across all `server.py` files) — the premise that async-concurrency
 work forces httpx adoption doesn't currently hold; noted honestly rather than assumed.
 
+**Update 2026-12-21: the default is `httpx2`, not `httpx`.** The user: "httpx had maintainer woes, i
+think httpx2 is what serious projects switched to, so we can update our conventions." Checked the
+same day. PyPI has `httpx2` 2.18.1 (first release 2026-05-11, 29 releases, Python 3.11+, depends on
+`truststore`), stewarded by Pydantic; its README says it continues HTTPX because "HTTPX itself [is]
+seeing limited activity recently", with timely security updates as the stated reason. `httpx`'s last
+release is 0.29.0 (2026-11-26). Probed in an isolated environment: `httpx2.Client()` has the same
+`Timeout(5.0)` default, `HTTPTransport(retries=…)` exists, and this skill's own
+`references/snippets/http-retry.py`, with only `httpx` renamed to `httpx2`, passes its two tests.
+Everything below that says "httpx" describes behaviour `httpx2` inherits; it is left as written
+because the sources quoted are httpx's own pages, and the rename is the whole migration. Not
+verified: how many "serious projects" have switched (the user's recollection, not counted).
+
 **HTTP client library — httpx is the default for any new plain-HTTP fetch path** (what `emag-`/
 `altex-polite-mcp` should reach for once they get real code). requests' own docs, fetched directly,
 name httpx as the answer to requests' own biggest gap: "If you are concerned about the use of

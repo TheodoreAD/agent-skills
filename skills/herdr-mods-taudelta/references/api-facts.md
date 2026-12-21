@@ -106,3 +106,18 @@ macOS behaviour is from the manual only.
   terminals, by design, and says so.
 - The panel's data and the sidebar's lists are the user's own sessions and spaces. A probe or a
   screenshot of the live app shows them; follow the repo's instruction on whether that is allowed.
+
+## Drawing, and what the user's terminal does to it
+
+Each of these was found by looking at the running app while building the Tsukimori mods; none
+of\nthem shows in a test.
+
+- **`line_height` takes pixels as a string (`"22px"`); a bare number is a multiple of the text
+  size.** Pixel-art glyphs drawn with a number drew eight rows low.
+- **A glow is two nested rings, the inner brighter, fading towards the edge.** One flat translucent
+  disc reads as a grey ball.
+- **Pixel art in an ordinary font tinted by `text_color` gets red and blue fringes on every pixel
+  edge on Windows (ClearType).** A colour font (COLR) draws without them, at the price of its
+  colours being baked in for the built-in themes.
+- **A program that draws its own 24-bit colours ignores the theme.** Claude Code's dark theme under
+  a light Herdr theme shows pale bullets and a dark diff block; nothing in a mod can recolour it.

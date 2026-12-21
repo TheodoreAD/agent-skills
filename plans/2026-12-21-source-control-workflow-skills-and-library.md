@@ -347,6 +347,20 @@ the three admissible carriers, and the skill stays the only place judgement live
 Each stage ends with the skills updated and re-installed, and the old scripts calling the library
 where it now owns a piece.
 
+### Where it stands (2026-12-21)
+
+Stage 2 is built as the `pr-scribe` skill, and part of stage 3 with it: `describe`, `seal`, `check`,
+`squash`, the PR cache and history, `gate run` evidence, `open`, `update`, and `merge` that waits
+for the checks on the exact head SHA. A release is described by `describe --rollup`, which carries
+over what its PRs declared and refuses to say less. `release-herald` reads the sealed block
+(`read_prs`), and a unit test feeds it a description pr-scribe sealed. It was tried end to end on
+two public throwaway repositories (gitflow with a release PR and a tag, and trunk with a failing CI
+run and a fix to an open PR), and `skills/pr-scribe/references/trials.md` records what each reading
+found. Not yet done from stage 3: the repo-tasks wrappers, `gitflow.feature-finish` taking a checked
+file, the flow policy as one object (flow is detected by herald, not by pr-scribe), and `commit` as
+its own command beyond `commit-check`. Stages 4 to 7 are untouched. The replay of the Herdr move (25
+to 40 PRs, `--synthetic`) has not been run.
+
 ## Open questions
 
 - [NEEDS CLARIFICATION: **how many skills, and where the shared code sits.** The user named three

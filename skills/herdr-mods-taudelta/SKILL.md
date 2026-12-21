@@ -61,7 +61,9 @@ against them before writing it. The evidence is dated in the references.
    big one. Count and time the launches per poll before calling a panel done (the host-timing trace
    in `references/probing-the-live-app.md`), and filter a listing in the program's own output: on
    PowerShell 5.1 `-Filter *.jsonl` and `-Include *.jsonl` also return `.meta.json` (short-name
-   matching), which once made a panel run 41 extra launches per poll, about 7 s.
+   matching), which once made a panel run 41 extra launches per poll, about 7 s. **Write no shell
+   code at all, and reuse Herdr's own file reader (`hc file read`) before anything you would have to
+   install**: `references/files-and-processes.md`.
 9. **A view's text for "nothing yet" must not be the text for "nothing selected".** A message set at
    construction and replaced only by an answer is shown stale between a switch and the first answer;
    set it at the switch.
@@ -105,6 +107,10 @@ the QuickJS runner and the type-check wiring.
   state, layouts, `herdr-app check` and `status`, and the traps in each.
 - [`references/structure-and-testing.md`](references/structure-and-testing.md): the layout of a mod,
   the Host contract, fakes, goldens, the QuickJS runner, type checking.
+- [`references/files-and-processes.md`](references/files-and-processes.md): what the runtime lacks
+  (no stat, no ranged read, no process list), what Herdr gives instead (`hc file read` with a line
+  cursor, native `fs`, the agent's own status), what each launch costs on Windows, and the rules for
+  keeping launches to the fewest, with no shell code.
 - [`references/claude-code-transcripts.md`](references/claude-code-transcripts.md): where Claude
   Code keeps its sessions, what the records mean, and the traps found reading them from a mod.
 - [`references/probing-the-live-app.md`](references/probing-the-live-app.md): throwaway probe mods,

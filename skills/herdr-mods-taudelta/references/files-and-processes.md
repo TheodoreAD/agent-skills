@@ -1,0 +1,93 @@
+# Reading files and asking about processes from a mod, with the fewest launches
+
+A mod's runtime is not Node and not Python: it has no way to ask a file's size or read part of it,
+and no process list. This page is what Herdr offers instead, what each costs, and the rules that
+follow. Everything marked **measured** was run in the app on Windows 11, 2026-12-21 (Herdr 0.1.x);
+everything marked **inferred** is a reading of the evidence, not something Herdr states.
+
+## What the runtime has
+
+Probed with a throwaway mod that imported each name (`probing-the-live-app.md`):
+
+- `fs/promises` exports exactly `exists`, `mkdir`, `readFile`, `readdir`, `rmdir`, `unlink`,
+  `writeFile`. **No `stat`, no `open`, no seek.** `readFile` reads the whole file. `readdir` gives
+  names, not sizes or times.
+- `fs`, `node:fs`, `node:fs/promises`, `child_process` and `stream` do not resolve. `os` has
+  `platform`, `arch`, `EOL`; `process` has `run`, `exit`, `nextTick`, `platform`, `arch`; `path` and
+  `net` (`connect`) exist.
+- `fetch` and `URL` exist but speak HTTP only: `fetch("file:///…")` fails ("builder error for url").
+  It is not a way to read a local file.
+- A terminal record (`terminals()[i]`) has `pid` (the terminal's own process), `foreground`
+  (`{ pid, name, cwd, argv }` of the foreground program, which on Windows is the shell, not the
+  program running under it), `cwd`, `status` (`{ app, msg }`), `status_ms`, `turn`, `title`,
+  `program` (`key: "claude"` for Claude Code). There is no process tree and no parent of the
+  foreground.
+
+**Why Herdr does not provide stat or ranged reads: not documented.** The manual says only that mods
+are trusted code (commands and network unrestricted) and that `fs/promises` reads under the home
+folder and writes under `~/.config/herdr-app`. Inferred: file work is meant to go through
+herdr-core, which is machine-aware (`readTextFile(path, { on })`, `exec(…, { on })`,
+`hc file read --on`), so the local `fs` is a small convenience subset rather than a Node clone. Do
+not design around Herdr adding them.
+
+## What Herdr gives you instead
+
+- **`hc(["file", "read", path, "--offset", N, "--limit", M, "--json"])`** is herdr-core's own file
+  reader. It returns `{ first, last, lines, text }`: the total **line count of the file** and the
+  lines from line N (1-based), up to 8 MB per call, with `--on <machine>` for a remote one. So one
+  call is both the "has it grown" check (`lines` changed) and the read of what was appended, with a
+  line number as the cursor instead of a byte offset. An offset past the end is an error that names
+  the count ("offset 99999999: the file has 11436 lines"). `text` ended with a newline when the last
+  line was complete; hold back a last line that does not. **Measured in the app:** about 60 ms for a
+  tail read of a 32 MB, 11 k line file; no mtime and no byte size. Reading from the first line to
+  the end of a 32 MB file takes about 0.3 s, so read from the cursor, never from the start.
+- **`readTextFile(path, { on })`** for a file under 1 MiB, with no launch (the Claude session
+  registry, the `.meta.json` beside each subagent, small snapshots).
+- **`readdir`** for names (a folder listing needs no launch; there are no sizes).
+- **`unlink`** and **`mkdir`** natively; never `rm`/`mkdir` through a shell.
+- **The agent's own state, from Herdr**: `terminals()[i].status`, `status_ms` and `turn` change when
+  the agent works. A poll gated on them costs nothing while the agent is idle.
+
+## What a launch costs
+
+Measured inside the engine, per call, averaged:
+
+| Call                                     | Time       |
+| ---------------------------------------- | ---------- |
+| `hc(["ls", "--json"])`                   | 28 ms      |
+| `exec("curl.exe", ["-sI", "file:///…"])` | 33 ms      |
+| `hc(["file", "read", …])` tail of 32 MB  | 61 ms      |
+| `exec("powershell.exe", …"1")`           | 121 ms     |
+| `Get-CimInstance Win32_Process` table    | 430–740 ms |
+| a PowerShell that opens a file and reads | 130–200 ms |
+
+**Windows has no fork**, so each launch is a full process creation, and Windows PowerShell adds the
+.NET start-up on top. A native program (`hc`, `curl.exe`, `git`) costs a third to a tenth of it.
+`curl.exe` ships with Windows 10 and later and, on a `file://` URL, does stat (`-I` prints
+`Content-Length` and `Last-Modified`), a byte range (`-r start-`) and several files in one launch
+(`--next`): a way to batch, at the price of a dependency Herdr does not need (`hc file read` is
+already there). Prefer Herdr's own.
+
+## Rules
+
+1. **No shell code.** Not PowerShell, not `sh -c`. A shell's start-up is the cost, and its quoting
+   is the bug (`'` doubling, 8.3 short-name wildcards: `-Filter *.jsonl` also returned
+   `.meta.json`). Launch a program with an argument list, or use `hc`, or use the native `fs`.
+2. **Count the launches per poll before shipping, and time each one** (`probing-the-live-app.md`).
+   One per file is the failure; one per poll is the target; none while idle is the goal.
+3. **Reuse before adding.** Herdr's `hc`, its terminal records and its native `fs` come first; then
+   a program that ships with every supported OS; no dependency that a user must install.
+4. **Gate on Herdr's own signal.** Read a session only when the agent's `status`/`status_ms`/`turn`
+   changed, or once after it stops (to catch the last lines), and slow down by the usual back-off.
+5. **Cache what does not change.** A finished subagent whose `.meta.json` says so is never read
+   again.
+6. **Use a line cursor for an append-only log.** Keep `lines` from the last read; ask for from
+   `lines + 1`; keep the cursor at the last complete line.
+7. **Match a terminal to its session by folder first, and launch only on a tie.** Claude Code writes
+   `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`, `cwd`, `startedAt`, `procStart`, `kind`),
+   which a mod can read with no launch. When exactly one live session has the terminal's `cwd`, that
+   is it. Only when two or more share a folder is the process table (the one remaining launch)
+   needed, once per terminal switch, cached. Falling back to "the newest transcript in the folder"
+   is the wrong answer whenever two sessions run in one repo.
+8. **Where a launch cannot be avoided, batch it.** One call that returns the answers for every file
+   beats a call per file, whatever the program.

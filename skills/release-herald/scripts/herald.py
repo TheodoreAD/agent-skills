@@ -717,6 +717,11 @@ def _gitflow_range(gh: Gh, repo: Repo, flow: Flow, rng: Range) -> tuple[Range, l
 # --------------------------------------------------------------------------------------------
 
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+# A pull-request description sealed by the pr-scribe skill carries its facts in hidden tags: a JSON block it
+# computed and sections named by tag, not heading. Read tolerantly and read-only; anything else is plain text.
+PRS_DATA_RE = re.compile(r"<!-- prs:data\s*\n(.*?)\n-->", re.DOTALL)
+PRS_SECTION_RE = re.compile(r"<!-- prs:section (\w+) -->\n?(.*?)<!-- /prs:section \1 -->", re.DOTALL)
+PRS_HEADING_RE = re.compile(r"\A## [^\n]*\n+")
 LINK_ONLY_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:!?\[[^\]]*\]\([^)]*\)|<?https?://\S+>?)\s*$")
 CHECKBOX_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
 WORD_RE = re.compile(r"[A-Za-z0-9][\w'`.-]*")
@@ -770,6 +775,37 @@ def signals_for(
         "deprecation": bool(DEPRECATION_RE.search(title + "\n" + joined)),
         "security": security,
         "docs": [f for f in files if _match_any(f, DOC_PATTERNS) and not _match_any(f, DOC_IGNORE)],
+    }
+
+
+def read_prs(body: str) -> dict[str, Any] | None:
+    """What a sealed pr-scribe description declares: impact, breaking changes with migrations, required and
+    recommended actions, what was not run, and the summary prose. None for any other description."""
+    if "<!-- prs:v1 -->" not in body:
+        return None
+    block = PRS_DATA_RE.search(body)
+    try:
+        data = json.loads(block.group(1)) if block else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    sections = {
+        m.group(1): PRS_HEADING_RE.sub("", m.group(2).strip(), count=1).strip() for m in PRS_SECTION_RE.finditer(body)
+    }
+    actions = data.get("actions") or {}
+    return {
+        "impact": str(data.get("impact") or "unknown"),
+        "summary": sections.get("summary", ""),
+        "breaking": [b for b in data.get("breaking") or [] if isinstance(b, dict)],
+        "required": [str(a) for a in actions.get("required") or []],
+        "recommended": [str(a) for a in actions.get("recommended") or []],
+        "not_run": [str(a) for a in (data.get("verification") or {}).get("not_ran") or []],
+        "shipped": sorted(
+            {r["kind"] for r in (data.get("changes") or {}).get("rows") or [] if r.get("scope") == "shipped"}
+        ),
+        "rollup": [int(n) for n in data.get("rollup") or []],
+        "synthetic": bool(data.get("synthetic")),
     }
 
 
@@ -870,6 +906,7 @@ def make_pr_item(pr: dict[str, Any], range_commits: list[dict[str, Any]], rules:
         "merged_at": pr.get("mergedAt"),
         "merge": "squash" if squashed else "merge-or-rebase",
         "body": _trim(body),
+        "declared": read_prs(body),
         "squash_message_body": _trim(squash_body, 1200),
         "commits": [] if squashed else pr_commits,
         "commits_total": (pr.get("commits") or {}).get("totalCount", len(pr_commits)),
@@ -1086,6 +1123,37 @@ def _digest_flags(sig: dict[str, Any]) -> list[str]:
     return [name for name, on in pairs if on]
 
 
+def _declared_lines(d: dict[str, Any], item: dict[str, Any]) -> list[str]:
+    """A sealed description, compact: the prose and the declared facts, without the sections computed from the
+    diff, the trailers, the squash copy or the patches, all of which restate what is already here."""
+    out = [
+        f"- declared by the author (pr-scribe): impact **{d['impact']}**"
+        + (f"; reaches users through {', '.join(d['shipped'])}" if d["shipped"] else "; nothing shipped"),
+        "",
+        "Summary:",
+        "",
+        *_quote(d["summary"]),
+        "",
+    ]
+    for label, key in (("Breaking", "breaking"), ("Required of users", "required"), ("Recommended", "recommended")):
+        rows = d[key]
+        if not rows:
+            continue
+        out += [f"{label}:", ""]
+        for r in rows:
+            out.append(f"- **{r['what']}** — {r['migration']}" if key == "breaking" else f"- {r}")
+        out.append("")
+    if d["not_run"]:
+        out += ["Not verified by the author:", "", *(f"- {n}" for n in d["not_run"]), ""]
+    if item["signals"]["breaking"] and not d["breaking"]:
+        out += [
+            "Disagreement: a signal reads this as breaking, but the author declared none. Ask before writing it up.",
+            "",
+        ]
+    out.append(f"(full description and diff: {item['url']})")
+    return out
+
+
 def _digest_item(item: dict[str, Any]) -> list[str]:
     sig = item["signals"]
     meta = f"{item['kind']}, @{item['author']}, quality {item['quality']['overall']}"
@@ -1097,6 +1165,8 @@ def _digest_item(item: dict[str, Any]) -> list[str]:
     details = (("breaking evidence", sig["breaking"]), ("surface files", sig["surface"]), ("docs files", sig["docs"]))
     out += [f"- {label}: {', '.join(values)}" for label, values in details if values]
     out += [f"- closes #{i['number']}: {i['title']}" for i in item.get("issues") or []]
+    if declared := item.get("declared"):
+        return [*out, *_declared_lines(declared, item), ""]
     if item.get("body"):
         out += ["", "Description:", "", *_quote(item["body"]), ""]
     if item.get("squash_message_body"):
@@ -1144,6 +1214,15 @@ def render_digest(collected: dict[str, Any]) -> str:
             for c in rng.get("containers") or []
         ),
     ]
+    declared = [(i["number"], i["declared"]["impact"]) for i in collected["items"] if i.get("declared")]
+    if declared:
+        order = ["none", "patch", "minor", "major"]
+        top = max((imp for _, imp in declared), key=lambda s: order.index(s) if s in order else -1)
+        who = ", ".join(f"#{n}" for n, imp in declared if imp == top)
+        out += [
+            f"- declared impact: **{top}** ({who}); the tag bump above is what the version numbers say, "
+            "this is what the authors say"
+        ]
     if ctx := collected.get("release_context"):
         out += ["", "## Release PR description (release-level context)", "", ctx]
     out += ["", "## Items", ""]
@@ -1236,7 +1315,14 @@ def _release_context(gh: Gh, repo: Repo, rng: Range) -> str:
     if not rng.container or _merge_oid(rng.container) != rng.tag_sha:
         return ""
     number = int(rng.container["number"])
-    return _trim(str((pr_details(gh, repo, [number]).get(number) or {}).get("body") or ""))
+    body = str((pr_details(gh, repo, [number]).get(number) or {}).get("body") or "")
+    if declared := read_prs(body):
+        # The release PR's own summary and the facts it declared; its items already carry their own.
+        lines = ["Summary:", "", *_quote(declared["summary"].split("Pull requests in this release:")[0].strip()), ""]
+        if declared["breaking"]:
+            lines += ["Breaking:", "", *(f"- **{b['what']}** — {b['migration']}" for b in declared["breaking"]), ""]
+        return "\n".join(lines).strip()
+    return _trim(body)
 
 
 def _range_dict(rng: Range) -> dict[str, Any]:

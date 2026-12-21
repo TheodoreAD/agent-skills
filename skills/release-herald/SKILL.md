@@ -125,6 +125,14 @@ with no PR are kept as **direct commits**.
 both. In commits mode (`--source commits`, or automatic when most commits have no PR), every commit
 is its own entry.
 
+**A description sealed by the `pr-scribe` skill** (it starts with `<!-- prs:v1 -->`) is read by its
+data block instead of pasted: the item shows the author's declared impact, the summary, the breaking
+changes with their migrations, the actions asked of users and what was not verified, and omits the
+computed table, the trailers, the squash copy and the patches, which restate the same facts. The
+digest header then adds **declared impact** beside the tag bump, so a `minor` tag that carries a
+declared `major` is visible. When a signal reads an item as breaking and the author declared none,
+the item says so: ask before writing it up. Anything not sealed is shown whole, as before.
+
 Per item, the digest marks **signals**, which are evidence, not verdicts:
 
 - **BREAKING?** — a label, a `!:` title, or "BREAKING CHANGE" / "action required" in the text

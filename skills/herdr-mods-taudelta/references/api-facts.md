@@ -20,6 +20,9 @@ macOS behaviour is from the manual only.
   `Test-Path`/`Exists` rather than catching; and resume a read at a **line boundary**, since a byte
   offset can land inside a multi-byte character. On Linux and macOS `stat`, `tail -c +N` and `ps` do
   the same jobs. A process table is `ps -axo pid=,ppid=,lstart=`; the process module gives no pid.
+- **A mod has no pid, no ppid and no start time** (`process` offers `run`, `exit`, `nextTick`,
+  `platform`, `arch`). A terminal's pid comes from `hc get <terminal> --json`; `hc ls` does not
+  carry it. Everything else about the process tree comes from the process table above.
 - **`exec` does not block the UI**; the script thread is free while it runs, which is why a pause
   can be a cheap host call.
 
@@ -29,7 +32,10 @@ macOS behaviour is from the manual only.
 - **`writeTextFile(path, text, expected)`**: a compare-and-swap: it writes only if the file still
   holds `expected` (`null` creates). A stale value rejects.
 - **`fs/promises`** reads anywhere under the home folder and **writes only under
-  `~/.config/herdr-app`**. `readdir` gives names only; there is no `stat`.
+  `~/.config/herdr-app`**; a `capabilities.fs.write` list in `mod.json` was not honoured when tried,
+  so do not rely on it to widen that. A 20 MB `readFile` stalls the script's timer for about 0.25 s,
+  which is the half-second limit's neighbour (`engine-and-limits.md`). `readdir` gives names only;
+  there is no `stat`.
 - **`appHome()`** is that folder, **`home()`** the user's, **`checking()`** true while
   `herdr-app check` loads the mod. A mod's own data folder is `appHome()/data/<mod>`; the app
   creates it.

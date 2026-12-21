@@ -36,6 +36,21 @@ Nothing here is a claim about a particular host's engine. **Probe first** (below
 - **Timeouts are the host's too.** A process runner usually has its own `timeout` option and a
   default: pass it explicitly instead of wrapping the call in a second timer. A host call without a
   deadline can hold the UI's attention forever (`rationale.md` §4).
+- **A host may end a script that runs too long, and say nothing.** Some embedders interrupt a
+  stretch of script past a time budget with an exception the script cannot catch, or drop the task:
+  no `catch`, no `finally`, no log, and anything waiting on the task waits for good (a `busy` flag
+  stays set, a panel stays on "loading"). Measured in one such host, 2026-12-21: 300 ms went through
+  and 600 ms did not, and an already settled promise did not start a new stretch where a timer or a
+  host call did. So **a long job is a series of short ones**: cut the input into pieces, check the
+  clock between them, and `await` a real timer or host call when a slice has used a small share of
+  the budget (60 ms of a limit near 500). A parse of a few megabytes is such a job.
+- **Do the counting in the host's native code.** A character loop, a `for…of` over a string, a regex
+  split with the `u` flag and `codePointAt` in a loop were each most of the budget for two megabytes
+  in that host, where its own `Buffer.byteLength` took 2 ms and a plain `split("\n")` nothing. Check
+  `typeof globalThis.Buffer` and similar by probe, use the native function where there is one, keep
+  a portable fallback for the engines the tests run on, and test both against a reference
+  (`TextEncoder` in Node). **Time it in the host itself**: a WebAssembly build of the same engine,
+  or Node, is the wrong ruler.
 - **A host that forces a `strict` option off** (for example `strictNullChecks`, because a view
   assigns its state in `init`) is a documented exception to `SKILL.md`, recorded where the
   `tsconfig` is, not a license to loosen the rest.

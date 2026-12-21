@@ -80,6 +80,13 @@ read it. This skill is what changes in JavaScript, and why. Evidence and sources
   an explicit `timeZone`, and the answer is the same on every machine (`dates.js`). Don't set `TZ`.
 - **Assert on known answers at real transitions**, worked out by hand, not a property that restates
   the implementation.
+- **A job cut into slices is tested on a clock that moves by what the work costs, not on the wall
+  clock.** The fake `now` advances a fixed amount each time a piece is handled and the fake `pause`
+  records the time it was called; then assert the pieces are the input in order, that the longest
+  stretch between two pauses stays within the budget plus one piece's cost, and that work which
+  costs nothing never pauses. A test that asserts real milliseconds passes on one machine and fails
+  on the next, and says nothing about the host's engine (`constrained-runtimes.md` in the
+  conventions skill, and `herdr-mods-taudelta`, which has the worked case).
 - Model default: **overrides.** It reaches for fake timers first, then for
   `jest.spyOn(Date, "now")`.
 

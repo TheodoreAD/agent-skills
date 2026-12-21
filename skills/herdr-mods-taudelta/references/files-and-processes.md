@@ -34,10 +34,13 @@ not design around Herdr adding them.
 
 - **`hc(["file", "read", path, "--offset", N, "--limit", M, "--json"])`** is herdr-core's own file
   reader. It returns `{ first, last, lines, text }`: the total **line count of the file** and the
-  lines from line N (1-based), up to 8 MB per call, with `--on <machine>` for a remote one. So one
-  call is both the "has it grown" check (`lines` changed) and the read of what was appended, with a
-  line number as the cursor instead of a byte offset. An offset past the end is an error that names
-  the count ("offset 99999999: the file has 11436 lines"). `text` ended with a newline when the last
+  lines from line N (1-based), up to 8 MB per call, with `--on <machine>` for a remote one. **It
+  refuses any file over 64 MB** (`is over 64 MB`, an error that returns in about 28 ms, so a timing
+  of "fast" can be a refusal: read the JSON before believing a number). Claude Code transcripts
+  reach 516 MB and a subagent's 164 MB here, so it cannot be the only reader (rule 9). So one call
+  is both the "has it grown" check (`lines` changed) and the read of what was appended, with a line
+  number as the cursor instead of a byte offset. An offset past the end is an error that names the
+  count ("offset 99999999: the file has 11436 lines"). `text` ended with a newline when the last
   line was complete; hold back a last line that does not. **Measured in the app:** about 60 ms for a
   tail read of a 32 MB, 11 k line file; no mtime and no byte size. Reading from the first line to
   the end of a 32 MB file takes about 0.3 s, so read from the cursor, never from the start.
@@ -89,5 +92,11 @@ already there). Prefer Herdr's own.
    is it. Only when two or more share a folder is the process table (the one remaining launch)
    needed, once per terminal switch, cached. Falling back to "the newest transcript in the folder"
    is the wrong answer whenever two sessions run in one repo.
-8. **Where a launch cannot be avoided, batch it.** One call that returns the answers for every file
+8. **Check a tool's limits on your largest input before choosing it, and read the answer, not the
+   clock.** `hc file read` looked ideal on a 32 MB file (60 ms) and refuses a 64 MB one, which an
+   error's quick return made look like 28 ms. Find the biggest real file on the machine first.
+   Rust's speed is real (about 28 ms of the cost is the fixed price of any `hc` call, and the work
+   inside is cheap), but a fast tool with a size cap is not a reader for an unbounded log: one that
+   takes a byte range of any size (`curl -r`) is.
+9. **Where a launch cannot be avoided, batch it.** One call that returns the answers for every file
    beats a call per file, whatever the program.

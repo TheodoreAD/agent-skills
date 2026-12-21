@@ -88,6 +88,19 @@ read it. This skill is what changes in JavaScript, and why. Evidence and sources
   version, so a change to the other one is a failing test and not a silent change of meaning.
 - Keep the real-world cases the unit tier cannot afford (a 65 MB file) in this file, and say in a
   comment what they cost: this tier took about 9 s for one such test.
+- **When the real module and the app's have the same names, hand the host module in as a parameter
+  and use the real one in the test.** An app's `fs/promises` (`mkdir`, `unlink`, `readdir`) and
+  Node's are the same calls for what a mod uses, so the mod's own file actions take
+  `{ mkdir, unlink, exists }` as an argument, and the test passes Node's over a `mkdtemp` folder: no
+  fake, and the shipped code runs. Add only what Node lacks (`exists`).
+- **A test that passes on its first run is not yet a test.** Break the code on purpose, once per
+  behaviour the test claims (ignore the kept state, forget a flag, never trim a buffer), and see the
+  intended test fail; restore the file in a `finally`. One break in three was caught only by a
+  golden, not the new tests, which is how a test that proves less than its name says shows itself.
+- **Write a rule of the code's shape once, as a function the mods' own test files call**
+  (`checkArchitecture(modName, kind)`), and a harness two mods need (loading a mod under Node with
+  the app's modules stubbed) as one factory with the per-mod differences as arguments. Four copies
+  of one 100-line test had already drifted: a rule added to one reached one mod.
 - Model default: **overrides.** It writes a fake, tests the code against it, and stops.
 
 ## If you know pytest: what the same things are here
@@ -116,9 +129,20 @@ is the honest replacement: the reader can click through to it.
   start), plus what the file does; an engine start (QuickJS) is 2 to 3 s. Don't build a selector for
   a 5 s tier; do use the Python lesson of keeping the heavy files visible (`--test-reporter=spec`
   shows each file's time).
-- **A wrapper test is one slow test.** A Python test that runs `node --test` over everything reports
-  as a single test, so the outer runner cannot spread it; parallelise at the outer runner (xdist
-  `-n auto --dist worksteal`, which turned 77 s into 17 s here) and keep the wrapper to one call.
+- **A wrapper test is one slow test, and then it is a repeat.** A Python test that runs
+  `node --test` over everything reports as a single test, so the outer runner cannot spread it
+  (xdist turned 77 s into 17 s), and once the gate has a step that runs the JavaScript tests itself,
+  the wrapper runs them twice. Delete it. In the repo family that step is repo-tasks'
+  `inv javascript.test` (`[javascript] test-dirs` in `repo-tasks.toml`): it passes `--test-timeout`,
+  fails a run that matched files but ran no test (a glob that matches nothing exits 0 with 0 tests),
+  and prints the slowest files.
+- **A tier is a folder, because the runner takes whole folders.** Put the slow files (real
+  processes, real `hc`, a 65 MB fixture) in a sibling folder (`tests/<x>_integration/`, named in
+  `integration-dirs`) and run it with `--tier integration`. Not a name suffix, not an environment
+  variable each test must honour, and not a subfolder of the unit folder, whose glob would run it
+  too. Moving the one 14.5 s file took the gate's slowest file from 14.5 s to 3.6 s.
+- **Read the slowest-files line after every run.** It is how a file that has grown into an
+  integration test shows itself.
 
 ## The clock, `fetch`, the process runner: pass them in
 

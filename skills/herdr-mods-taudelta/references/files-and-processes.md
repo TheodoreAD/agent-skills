@@ -66,38 +66,54 @@ Measured inside the engine, per call, averaged:
 
 **Windows has no fork**, so each launch is a full process creation, and Windows PowerShell adds the
 .NET start-up on top. A native program (`hc`, `curl.exe`, `git`) costs a third to a tenth of it.
-`curl.exe` ships with Windows 10 and later and, on a `file://` URL, does stat (`-I` prints
-`Content-Length` and `Last-Modified`), a byte range (`-r start-`) and several files in one launch
-(`--next`): a way to batch, at the price of a dependency Herdr does not need (`hc file read` is
-already there). Prefer Herdr's own.
+`curl.exe` does, on a `file://` URL, stat (`-I` prints `Content-Length` and `Last-Modified`), a byte
+range (`-r start-`) and several files in one launch (`--next`), at 17 to 33 ms. **It is not a reader
+a mod can rely on, though.** A Windows machine can have several: System32's (Schannel) and one a
+package manager or Git adds, which `exec` finds in `PATH` order, and bare `curl` is an alias of
+`Invoke-WebRequest` in Windows PowerShell 5.1, so any line that goes through a shell means something
+else. It was probed on one build only (2026-12-21, two builds on one `PATH`), which says nothing of
+the rest. The user's own answer: "are you sure that curl is the same in all windows variants?". Use
+Herdr's `hc file read`, and the system shell for what it refuses.
 
 ## Rules
 
-1. **No shell code.** Not PowerShell, not `sh -c`. A shell's start-up is the cost, and its quoting
-   is the bug (`'` doubling, 8.3 short-name wildcards: `-Filter *.jsonl` also returned
-   `.meta.json`). Launch a program with an argument list, or use `hc`, or use the native `fs`.
+1. **No shell code, with one named exception.** Not PowerShell, not `sh -c`. A shell's start-up is
+   the cost, and its quoting is the bug (`'` doubling, 8.3 short-name wildcards: `-Filter *.jsonl`
+   also returned `.meta.json`). Launch a program with an argument list, or use `hc`, or use the
+   native `fs` (`readdir`, `mkdir`, `unlink`, `exists`). The exception is a transcript over 64 MB,
+   which `hc` refuses: its byte range is read by `powershell.exe` or `sh`, because they are always
+   there (the user, 2026-12-21: "shell only above 64 MB"), and a Host function that is never started
+   for a smaller file. Record the exception where it lives (`append-reader.js` here) so a reader of
+   the code finds one shell path, not a habit.
 2. **Count the launches per poll before shipping, and time each one** (`probing-the-live-app.md`).
    One per file is the failure; one per poll is the target; none while idle is the goal.
 3. **Reuse before adding.** Herdr's `hc`, its terminal records and its native `fs` come first; then
    a program that ships with every supported OS; no dependency that a user must install.
-4. **Gate on Herdr's own signal.** Read a session only when the agent's `status`/`status_ms`/`turn`
-   changed, or once after it stops (to catch the last lines), and slow down by the usual back-off.
+4. **Gate on Herdr's own signal, once reading is cheap enough that it matters.** Read a session only
+   when the agent's `status`/`status_ms`/`turn` changed, or once after it stops (to catch the last
+   lines), and slow down by the usual back-off. With a line cursor an unchanged file is one `hc`
+   call (about 30 ms) and the poll delay already doubles, so gating buys one call per poll for a
+   coupling to Herdr's agent state; build it when a count in the app says the calls matter.
 5. **Cache what does not change.** A finished subagent whose `.meta.json` says so is never read
    again.
 6. **Use a line cursor for an append-only log.** Keep `lines` from the last read; ask for from
    `lines + 1`; keep the cursor at the last complete line.
-7. **Match a terminal to its session by folder first, and launch only on a tie.** Claude Code writes
-   `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`, `cwd`, `startedAt`, `procStart`, `kind`),
-   which a mod can read with no launch. When exactly one live session has the terminal's `cwd`, that
-   is it. Only when two or more share a folder is the process table (the one remaining launch)
-   needed, once per terminal switch, cached. Falling back to "the newest transcript in the folder"
-   is the wrong answer whenever two sessions run in one repo.
+7. **Match a terminal to its session through the process table, and cache the answer.** Claude Code
+   writes `~/.claude/sessions/<pid>.json` (`pid`, `sessionId`, `cwd`, `startedAt`, `procStart`,
+   `kind`), which a mod reads with no launch. **A folder match alone is wrong**, though it looks
+   like the cheap answer: a record outlives its process after a crash or a reboot, so the one record
+   with the terminal's `cwd` can be a dead session, and only "the pid runs and started since boot"
+   says which is live. So the table is read (one launch), the answer is kept (60 s here), and the
+   saved record is re-read for its status. Falling back to "the newest transcript in the folder" is
+   the wrong answer whenever two sessions run in one repo.
 8. **Check a tool's limits on your largest input before choosing it, and read the answer, not the
    clock.** `hc file read` looked ideal on a 32 MB file (60 ms) and refuses a 64 MB one, which an
    error's quick return made look like 28 ms. Find the biggest real file on the machine first.
    Rust's speed is real (about 28 ms of the cost is the fixed price of any `hc` call, and the work
-   inside is cheap), but a fast tool with a size cap is not a reader for an unbounded log: one that
-   takes a byte range of any size (`curl -r`) is.
+   inside is cheap), but a fast tool with a size cap is not a reader for an unbounded log. Keep `hc`
+   for what it accepts and read what it refuses by byte range through the system shell (rule 1),
+   with the one cursor that counts both lines and bytes so a file can change over part way
+   (`append-reader.js`).
 9. **Where a launch cannot be avoided, batch it.** One call that returns the answers for every file
    beats a call per file, whatever the program.
 10. **`hc` is a program, and a failing one speaks on stderr.** Run as a process, `hc file read`

@@ -1,0 +1,18 @@
+{
+  "cases": [
+    { "prompt": "write the description for this pull request", "expect": "pr-scribe" },
+    { "prompt": "check my PR description before I open it", "expect": "pr-scribe" },
+    { "prompt": "squash merge PR 41 once the checks pass on the head commit", "expect": "pr-scribe" },
+    { "prompt": "what did PR 12 say about breaking changes? don't call the API again", "expect": "pr-scribe" },
+    { "prompt": "lint this commit message, it has trailers", "expect": "pr-scribe" },
+    { "prompt": "record that the quality gate passed on this tree so the PR can cite it", "expect": "pr-scribe" },
+
+    { "prompt": "write the release notes for v2.1", "expect": "release-herald" },
+    { "prompt": "draft the GitHub release for the tag I just pushed", "expect": "release-herald" },
+    { "prompt": "capture this idea as a plan", "expect": "plan-conveyor" },
+    { "prompt": "retire the plan that just landed", "expect": "plan-conveyor" },
+
+    { "prompt": "review this diff for bugs", "expect": null },
+    { "prompt": "why did the build fail on main?", "expect": null }
+  ]
+}

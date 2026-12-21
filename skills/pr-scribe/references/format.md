@@ -1,0 +1,132 @@
+# The description format, version 1
+
+Read this when a check fails and the message is not enough, when changing `pr_scribe.py`, or when
+another skill needs to read a description. `scripts/pr_scribe.py explain` prints the short form.
+
+## Contents
+
+- [The tags](#the-tags)
+- [The sections and their grammar](#the-sections-and-their-grammar)
+- [The data block](#the-data-block)
+- [What `check` enforces, and why](#what-check-enforces-and-why)
+- [The squash message](#the-squash-message)
+- [The cache and the state](#the-cache-and-the-state)
+- [Reading a section from another skill](#reading-a-section-from-another-skill)
+
+## The tags
+
+Hidden HTML comments, so a person reading the PR on the host sees none of them and a program sees
+all of them:
+
+```text
+<!-- prs:v1 -->
+<!-- prs:title The title, at most 72 characters, never containing two hyphens in a row -->
+
+<!-- prs:section summary -->
+## Summary
+...
+<!-- /prs:section summary -->
+...six more sections...
+
+<!-- prs:data
+{ ...json... }
+-->
+```
+
+**A program finds a section by its tag, never by its heading**, so a person can reword a heading
+without breaking a reader, and a stranger's comment that happens to contain `## Summary` is not a
+section. The cached copy keeps the description verbatim in `<n>.body.md` for the same reason: the
+Markdown page wraps text in untrusted markers, and the body file is exactly what the host holds.
+
+The order is fixed: `summary`, `breaking`, `actions`, `review`, `changes`, `verification`,
+`trailers`. Each appears once.
+
+## The sections and their grammar
+
+Every bullet is `- text`. A group header is its own line.
+
+- **summary**: prose. What changed, named the way a reader would search for it; then what it is for,
+  what it beat and what it cost. At least 25 words (a warning below that). A replayed description
+  starts with a `>` quote saying so; a squash drops it.
+- **breaking**:
+  - `Semver impact: **none|patch|minor|major**`, required.
+  - Either the line `None.` or bullets `- **what** — migration`. A bullet with no migration is an
+    error: a break with no way through it is the one thing a reader cannot act on.
+  - A bullet may start with a candidate id in backticks, which answers that candidate as breaking.
+  - `Dismissed candidates:` then `-`id`reason`, one per dismissed candidate.
+- **actions**: `Required:` and `Recommended:`, each followed by bullets, or `- None`. What a
+  consumer does on their side, in order, including how to roll back.
+- **review**: `Look at first:` (a path in backticks, then `— why`) and `Safe to skip:`. A skip item
+  carries the command that regenerates it in backticks, or reads `nothing to skip`.
+- **changes**: computed. A table of kind and reach (shipped or dev) with files, added and removed,
+  and a total. `seal` writes it; nobody types it.
+- **verification**: `Ran:` (command and result) and `Not run:` (what and why). Each has a bullet or
+  `- None`. Never claim more than ran.
+- **trailers**: a fenced `text` block, one `Key: value` per line. `Co-Authored-By:` names the model
+  and its version with an address. `Plan:` names a file this repository tracks. `Verified:` lines
+  come from `gate run`, not from memory.
+
+## The data block
+
+`seal` derives it from the prose and the live diff. **Nobody edits it**: `check` re-derives it and
+reports any key that differs, which is how a hand edit, or a prose edit made without sealing, shows.
+Keys: `schema`, `title`, `impact`, `synthetic`, `breaking` (each with `candidate`, `what`,
+`migration`), `dismissed`, `actions` (`required`, `recommended`), `risk` (`path`, `why`), `skip`
+(`what`, `detail`), `verification` (`ran`, `not_ran`), `trailers`, `plan`, `candidates` (the ids the
+diff produced) and `changes`: `base_ref`, `head_ref`, the two commit SHAs, totals and the rows.
+
+The JSON is written with `--` and `<` as `\u002d\u002d` and `\u003c`: valid JSON, and unable to end
+its own comment or open a nested one.
+
+## What `check` enforces, and why
+
+- **Every section, once, in order, closed.** A reader that finds sections by tag needs them.
+- **No `<TODO` left.** The skeleton's placeholders are the agent's job; shipping one is the most
+  likely failure of an agent in a hurry.
+- **The table equals the diff.** Recomputed from the SHAs the data block records, so a check run a
+  week later, or on another clone, sees the diff the description was written for.
+- **Every candidate answered.** A name or key removed or changed on a _surface_ file (`mod.json`, an
+  `__init__`, a CLI module, a settings file, and what a repository adds) is not necessarily a break,
+  so the code does not decide; it refuses to let the question go unanswered. A key named `version`
+  is ignored: it changes on every release.
+- **The declared impact is not below the floor.** A confirmed break is major, a new public name
+  minor, a change to shipped code, configuration, infrastructure or dependencies patch, anything
+  else none.
+- **`Co-Authored-By` names a model and a version**, because the history is how a later reader learns
+  who wrote what, and `Claude` alone says nothing.
+- **One-line trailers.** A wrapped trailer ends the block for git, which then parses none of the
+  trailers above or below it.
+- **The data block equals what the prose derives.**
+- **At merge only:** the recorded head equals the PR's head (`--match-head-commit` repeats the guard
+  on the host's side), checks on that exact commit are green, and workflow files with no reported
+  check is a refusal.
+
+What it cannot do: prove that a `Ran:` bullet was run. The `Verified:` trailers come from recorded
+evidence for a clean tree, which is the strongest thing a script on one machine can offer; a bullet
+typed by hand is a claim.
+
+## The squash message
+
+`squash` (and `merge`) keep the commit-worthy subset, because `git log` read by an agent should not
+carry tables: the title, the summary, one `BREAKING CHANGE: what — migration` line per breaking
+change, one `Action required: …` line per required action, then the trailers as the last block. The
+two prefixes are the ones `release-herald` already treats as breaking and action-required signals.
+The full description stays on the PR, and every version of it in `history`.
+
+## The cache and the state
+
+- **Cache** (`~/.cache/pr-scribe/<host>/<owner>/<repo>/prs/`): `<n>.md` (front matter, description,
+  checks, reviews, comments, commits, files), `<n>.body.md` (the body, verbatim) and `index.md` (one
+  row per PR, small enough for a program that reads files with a size cap). Disposable.
+- **State** (`~/.local/state/pr-scribe/<host>/<owner>/<repo>/`): `prs/<n>/history/` (a new file
+  whenever the body differs from every earlier one) and `evidence.jsonl` (what the gate ran, on
+  which tree, with what exit code). Not disposable.
+- Text written by other people is wrapped in `<!-- untrusted:begin NAME -->` markers in the page.
+
+## Reading a section from another skill
+
+A skill does not import this script; it reads the format. For one section of a PR:
+`python3 <skill dir>/scripts/pr_scribe.py sections get <n> breaking --json`, or in code, the regex
+`<!-- prs:section (\w+) -->\n(.*?)\n<!-- /prs:section \1 -->` over the body, and the `prs:data`
+comment for the facts. A body with no `<!-- prs:v1 -->` marker is not one of ours, and a reader
+falls back to what it did before.

@@ -35,7 +35,10 @@ not taken.
 
 - The current structure is not impeding the work.
 - The restructure serves a speculative future need.
-- **The only justification is testability.**
+- **The only justification is testability, with no cost you can count.** Slow testing does impede
+  the work: a module that makes every change to it expensive to test falls outside the first
+  condition. Count the cost (tests a change selects, seconds) and check that the plan changes it,
+  which a file split alone often does not.
 - The code is good enough for the phase the project is in.
 
 Take an adversarial stance toward your own plan: does each boundary you are proposing correspond to
@@ -204,9 +207,20 @@ the same anonymity one level up.
   improvements become plan entries (`plan-conveyor`), each its own later commit.
 - **Deferred items get their own commit before or after, never folded in.** Bundling an unrelated
   fix into a mechanical diff makes the mechanical diff unverifiable.
-- **A file split is a separate decision, and usually not this one.** Encapsulation is the goal;
-  files are not. For a script that ships inside a skill and runs as `python3 <path>` with no install
-  step, single-file is load-bearing and a split is a regression.
+- **A file split is a separate pass with its own reasons**, never folded into an encapsulation pass.
+  For a script that ships inside a skill and runs as `python3 <path>` with no install step,
+  single-file is load-bearing and a split is a regression.
+
+## When the pass is a file split
+
+Read [`references/splitting-a-module.md`](references/splitting-a-module.md) first. The rules that
+matter most:
+
+- Choose by importers, fix count and growth, read twice, not by length.
+- A moved function takes paths and writers as arguments from the module that wires things together.
+  A patch of the old module's name otherwise stops intercepting, and a test asserting that nothing
+  happened passes.
+- A split does not by itself select fewer tests. Keep the tests that reached the code still picked.
 
 ## Editing this skill
 

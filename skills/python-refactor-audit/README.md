@@ -22,8 +22,11 @@ Cursor, Copilot, Gemini CLI and others.
 ## What you get
 
 - Four stopping conditions checked first. If the structure isn't slowing the work, if the need is
-  speculative, if the only argument is testability, or if the code is good enough for the project's
-  phase, the answer is not to restructure. Length alone is never the complaint.
+  speculative, if the only argument is testability with no cost anyone can count, or if the code is
+  good enough for the project's phase, the answer is not to restructure. Length alone is never the
+  complaint.
+- A separate reference for splitting a module into several: how to choose one, the order of the
+  moves, and what stops testing anything without failing.
 - Two small scripts that count the shapes worth removing, so the review starts from numbers rather
   than an impression. The same scripts re-measure at the end, which is how a large diff that moved
   nothing gets caught.
@@ -108,5 +111,7 @@ is in [`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
 - [`SKILL.md`](SKILL.md): the full procedure your agent follows.
 - [`references/pilot.md`](references/pilot.md): the worked example, with its before and after counts
   and what did not reproduce.
+- [`references/splitting-a-module.md`](references/splitting-a-module.md): moving code between files,
+  from one split of a module, with what was only planned marked as not tried.
 - [`references/prior-art.md`](references/prior-art.md): what was surveyed and deliberately not
   taken.

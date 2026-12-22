@@ -2,7 +2,7 @@
 name: release-herald
 description: "Use when writing the release notes for your own repository's release — drafting the GitHub release for a tag from every pull request and commit since the previous release, working out what users must change (breaking, API and configuration changes, deprecations), listing what the release publishes (packages, images, charts, on any registry), or creating that GitHub release as a draft through gh, on github.com or GitHub Enterprise Server. Handles gitflow (squash-merged feature PRs, release and hotfix PRs into main) and trunk repos, and says when PR descriptions or commit messages are too thin to write from. Not for judging someone else's package or its release cadence, and never cuts, bumps, tags or pushes anything."
 license: MIT
-compatibility: "Python 3.11+ (stdlib only) and gh, authenticated for the repository's host — github.com or GitHub Enterprise Server. Reaches that host's REST and GraphQL APIs through gh only; never runs git. Writes under ~/.config, ~/.cache and ~/.local/state (release-herald/; the XDG variables are honoured) and creates a GitHub release only when asked, as a draft by default."
+compatibility: "Python 3.11+ (stdlib only) and gh, authenticated for the repository's host — github.com or GitHub Enterprise Server. Reaches that host's REST and GraphQL APIs through gh only; never runs git. Writes under ~/.config, ~/.cache and ~/.local/state (release-herald/; the XDG variables are honoured), and on the host only when asked: one comment on a release pull request, and a GitHub release, as a draft by default."
 ---
 
 # A release users can act on
@@ -24,9 +24,10 @@ asks for.
   body, labels, files, commits, linked issues), file diffs for the files that count as user-facing
   surface, `.github/workflows/*`, Actions variables, runs, jobs and deployments, and its file tree.
   Locally, its own config, cache and drafts.
-- **Runs**: `gh repo view`, `gh api` (REST and GraphQL, always with `--hostname`), and
-  `gh release view|create|edit` (always with `-R HOST/OWNER/REPO`). Never `git`. With no `--repo`,
-  `gh` itself reads the current directory's remote, once, to name the repository.
+- **Runs**: `gh repo view`, `gh api` (REST and GraphQL, always with `--hostname`; `propose` sends a
+  POST or a PATCH, everything else reads), and `gh release view|create|edit` (always with
+  `-R HOST/OWNER/REPO`). Never `git`. With no `--repo`, `gh` itself reads the current directory's
+  remote, once, to name the repository.
 - **Writes**:
   - `setup --accept` writes the per-repository config at
     `~/.config/release-herald/repos/<host>/<owner>/<repo>.toml`.
@@ -36,7 +37,9 @@ asks for.
   - `seal` rewrites the computed part of the notes file it is given.
   - `setup` writes its proposal to `~/.local/state/release-herald/…`.
   - `publish` creates a GitHub release: a **draft** unless `--live`; `--update` replaces an existing
-    release's notes. Nothing else changes on the host.
+    release's notes.
+  - `propose` creates one comment on the release pull request it is given, or edits that comment.
+    Nothing else changes on the host.
   - Nothing is ever written into the repository's working tree.
 - **Network**: the repository's own host only, through `gh`. Package registries are never contacted;
   where an artifact lives is read from the workflows and confirmed by the user.
@@ -60,6 +63,12 @@ python3 $S/scripts/herald.py seal <draft.md> --tag v1.2.0        # renew its com
 python3 $S/scripts/herald.py check <draft.md> --tag v1.2.0 [--dropped 12,15]
 python3 $S/scripts/herald.py publish --tag v1.2.0 --notes-file <draft.md>   # a draft release
 python3 $S/scripts/herald.py explain                             # how quality is graded
+
+# before there is a tag, on the release's open pull request N
+python3 $S/scripts/herald.py collect --proposed 1.2.0 --head release/1.2.0
+python3 $S/scripts/herald.py propose --pr N --notes-file <draft.md>  # post, or edit in place
+python3 $S/scripts/herald.py propose --pr N --refresh            # after more commits on the branch
+python3 $S/scripts/herald.py publish --tag v1.2.0 --notes-from-pr N  # once it is tagged
 ```
 
 `--repo` takes `HOST/OWNER/REPO`, `OWNER/REPO` or any URL; without it, the current directory's
@@ -107,6 +116,31 @@ script. Every subcommand takes `--json`.
    **draft**. `--live` publishes, and needs the user's words saying so. `--update` replaces the
    notes of an existing release. `publish` refuses when the tag is not on the remote — it never
    creates a tag — and when a release already exists without `--update`. It re-runs `check` first.
+
+## The proposal: notes that are reviewed with the release
+
+In a flow with a release pull request, write the notes while it is open. They are then reviewed with
+what they describe, and publishing is one command.
+
+1. `collect --proposed <version> --head <branch>` does what `collect --tag` does for a branch that
+   is pushed and not tagged. Draft from its digest as above. Link documentation as
+   `URL/blob/<branch>/…`; publishing points those links at the tag.
+2. `propose --pr N --notes-file <draft>` runs `check` and puts the notes on the pull request as one
+   comment, "Release notes proposal for vX.Y.Z", with the commit or the release candidate it was
+   drafted at. Running it again edits that comment. On an error from `check` nothing is posted.
+3. After more commits or another candidate, `propose --pr N --refresh` collects again and renews the
+   changelog, the data block and the commit, leaving the words alone. It exits 1 and names what the
+   words now miss: a declared break or action that is not under Action required, or a break or
+   feature that arrived since. Edit the draft and propose again, or leave the words when you judge
+   the newcomer needs none: it is named once.
+4. The merge freezes the comment, and `propose` refuses from then on. After the tag,
+   `publish --tag <tag> --notes-from-pr N` makes the draft release from it, without its title.
+
+The comment writes authors without `@`, which would notify each of them, and the release page writes
+`@login`. Only a comment by somebody who can write to the repository counts as the proposal, since
+anybody can comment on a public pull request. Notes too long for a comment lose their least
+important lines, and say how many. `--pulls-repo` is for a rehearsal: it reads the pull requests
+from another repository that holds the same commits.
 
 ## How the change set is found
 

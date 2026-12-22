@@ -17,7 +17,8 @@ actually say; never invent a change, a migration step or a version number.
 
 - `REPO` — the repository, as `HOST/OWNER/REPO` or its web URL (`https://HOST/OWNER/REPO`). If
   omitted, use the repository of the current directory (step 1).
-- `TAG` — the release's tag. It must already exist on the remote.
+- `TAG` — the release's tag. It must already exist on the remote. To write the notes before the
+  release is tagged, use the release branch's tip wherever a step reads `TAG` as a commit.
 - `PREVIOUS_TAG` — optional; derive it if omitted (step 2).
 - `FLOW` — `gitflow`, `trunk`, or omitted to detect (step 3).
 - `MODE` — `markdown` (default): output the notes and stop. `draft-release`: also create the release

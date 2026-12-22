@@ -118,6 +118,7 @@ class FakeGh:
         self.calls: list[list[str]] = []
         self.unrouted: list[str] = []
         self.release_args: list[str] | None = None
+        self.sent: list[tuple[str, str]] = []
 
     def __call__(self, argv: list[str]) -> tuple[int, str, str]:
         self.calls.append(argv)
@@ -135,11 +136,28 @@ class FakeGh:
         if args[1] == "graphql":
             return self._graphql(args)
         path = args[-1]
+        if "--method" in args:
+            return self._send(args[args.index("--method") + 1], path, Path(args[args.index("--input") + 1]))
         if path in self.rest:
             value = self.rest[path]
             return 0, value if isinstance(value, str) else json.dumps(value), ""
         self.unrouted.append(path)
         return 1, "", "gh: Not Found (HTTP 404)"
+
+    def _send(self, method: str, path: str, payload: Path) -> tuple[int, str, str]:
+        """Comments behave as on the host: a POST adds one, a PATCH edits it in place."""
+        body = json.loads(payload.read_text(encoding="utf-8"))["body"]
+        self.sent.append((method, path))
+        if method == "POST":
+            self.comment(int(path.split("/")[-2]), body)
+        else:
+            comments = [c for key, value in self.rest.items() if "/comments?" in key for c in value]
+            next(c for c in comments if str(c["id"]) == path.rsplit("/", maxsplit=1)[-1])["body"] = body
+        return 0, json.dumps({"html_url": f"{URL}/pull/10#c"}), ""
+
+    def comment(self, number: int, body: str, association: str = "OWNER") -> None:
+        found = self.rest.setdefault(f"repos/acme/app/issues/{number}/comments?per_page=100&page=1", [])
+        found.append({"id": 900 + len(found), "body": body, "author_association": association, "html_url": URL})
 
     def _graphql(self, args: list[str]) -> tuple[int, str, str]:
         assert args[2:4] == ["--hostname", HOST]
@@ -736,6 +754,210 @@ def test_publish_runs_the_check_first(tmp_path, capsys):
     assert code == 1
     assert fake.release_args is None
     assert "refusing to publish" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------------------------
+# propose: the notes on the release pull request, before there is a tag
+# --------------------------------------------------------------------------------------------
+
+BRANCH = "release/1.1.0"
+
+
+def set_branch(fake: FakeGh, oid: str) -> None:
+    fake.rest["repos/acme/app/branches/release%2F1.1.0"] = {"name": BRANCH, "commit": {"sha": oid}}
+    fake.rest["repos/acme/app/pulls/10"] = {"state": "open", "merged": False, "head": {"ref": BRANCH, "sha": oid}}
+
+
+def proposed_world() -> FakeGh:
+    """The gitflow world before the release: the pull request is open and v1.1.0 is not a tag yet."""
+    fake = gitflow_world()
+    fake.prs[10]["merged"] = False
+    tags_route(fake, ["v1.1.0rc1", "v1.0.0"])
+    del fake.rest["repos/acme/app/commits/v1.1.0"]
+    tag_route(fake, "v1.1.0rc1", sha("h"))
+    set_branch(fake, sha("h"))
+    fake.rest["repos/acme/app/issues/10/comments?per_page=100&page=1"] = []
+    fake.rest["repos/acme/app/pulls?state=open&head=acme%3Arelease%2F1.1.0"] = [fake.prs[10]]
+    return fake
+
+
+def merge_and_tag(fake: FakeGh) -> None:
+    fake.prs[10]["merged"] = True
+    fake.rest["repos/acme/app/pulls/10"].update(state="closed", merged=True)
+    tags_route(fake, ["v1.1.0", "v1.1.0rc1", "v1.0.0"])
+    tag_route(fake, "v1.1.0", sha("b"))
+    del fake.rest["repos/acme/app/branches/release%2F1.1.0"]
+
+
+def add_commit(fake: FakeGh, new: dict[str, Any], pull: dict[str, Any] | None = None) -> None:
+    """One more commit on the release branch, moving its head to `m`."""
+    old = fake.rest[f"repos/acme/app/compare/{sha('g')}...{sha('h')}?per_page=100&page=1"]["commits"]
+    compare_route(fake, sha("g"), sha("m"), [*old, new])
+    compare_route(fake, sha("a"), sha("m"), [], ahead=813)
+    fake.rest[f"repos/acme/app/commits/{new['sha']}"] = {"files": [{"filename": "src/app/x.py"}]}
+    if pull:
+        fake.prs[pull["number"]] = pull
+        fake.assoc[new["sha"]] = [pull]
+        fake.rest[f"repos/acme/app/pulls/{pull['number']}/files?per_page=100&page=1"] = []
+    set_branch(fake, sha("m"))
+
+
+def write_words(path: str, words: str = GOOD_NOTES) -> str:
+    """Fill in a draft: its computed layer stays, its words are replaced."""
+    draft = Path(path)
+    text = draft.read_text(encoding="utf-8")
+    draft.write_text(words + "\n" + text[text.index("<!-- herald:auto") :], encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def proposed() -> tuple[FakeGh, str]:
+    """A fake host, and the filled-in draft `collect --proposed` made on it."""
+    fake = proposed_world()
+    out = herald.collect(make_gh(fake), repo(), "1.1.0", None, None, branch=BRANCH)
+    return fake, write_words(out["paths"]["draft"])
+
+
+def run(fake: FakeGh, *argv: str) -> int:
+    return herald.main(list(argv), gh=make_gh(fake))
+
+
+def the_comment(fake: FakeGh) -> str:
+    comments = fake.rest["repos/acme/app/issues/10/comments?per_page=100&page=1"]
+    return next(c["body"] for c in comments if c["body"].startswith(herald.PROPOSAL_MARKER))
+
+
+def test_a_release_without_a_tag_is_collected_from_its_branch():
+    fake = proposed_world()
+    out = herald.collect(make_gh(fake), repo(), "1.1.0", None, None, branch=f"origin/{BRANCH}")
+    assert out["range"]["tag"] == "v1.1.0", "the prefix this repository's tags use"
+    assert (out["range"]["previous"], out["range"]["head"]) == ("v1.0.0", sha("h"))
+    assert [herald._item_ref(i) for i in out["items"]] == ["#7", "#9", sha("4")[:7]]
+    assert out["release_context"] == "Retries and a settings rework."
+    draft = Path(out["paths"]["draft"]).read_text(encoding="utf-8")
+    assert f"compare/v1.0.0...{sha('h')}" in draft, "the branch is deleted at the merge, the commit is not"
+    assert "@alice" not in draft, "a mention in a comment notifies people"
+
+
+def test_a_branch_that_was_not_pushed_is_refused_by_name(capsys):
+    fake = proposed_world()
+    assert run(fake, "collect", "--proposed", "1.1.0", "--head", "release/9") == 2
+    assert "push it first" in capsys.readouterr().err
+    assert run(fake, "collect", "--proposed", "1.1.0") == 2
+    assert "go together" in capsys.readouterr().err
+
+
+def test_a_proposal_is_one_comment_however_often_it_is_posted(proposed, capsys):
+    fake, draft = proposed
+    assert run(fake, "propose", "--pr", "10", "--notes-file", draft) == 0
+    body = the_comment(fake)
+    assert "# Release notes proposal for v1.1.0" in body
+    assert f"Drafted at `v1.1.0rc1` ({sha('h')[:7]})" in body
+    assert run(fake, "propose", "--pr", "10", "--notes-file", draft) == 0
+    write_words(draft, GOOD_NOTES.replace("Adds bounded", "Brings bounded"))
+    assert run(fake, "propose", "--pr", "10", "--notes-file", draft) == 0
+    assert "Brings bounded" in the_comment(fake)
+    assert [m for m, _ in fake.sent] == ["POST", "PATCH"], "posting the same thing again sends nothing"
+    assert "proposal unchanged" in capsys.readouterr().out
+
+
+def test_nothing_is_posted_when_the_check_fails(proposed, capsys):
+    fake, draft = proposed
+    write_words(draft, GOOD_NOTES + "\nVerified: all green\n")
+    assert run(fake, "propose", "--pr", "10", "--notes-file", draft) == 1
+    assert fake.sent == []
+    assert "belongs to the pull request" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_merged_or_closed_pull_request_freezes_its_proposal(proposed, capsys, state):
+    fake, draft = proposed
+    fake.rest["repos/acme/app/pulls/10"].update(state="closed", merged=state == "merged")
+    assert run(fake, "propose", "--pr", "10", "--notes-file", draft) == 2
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 2
+    assert f"#10 is {state}" in capsys.readouterr().err
+    assert fake.sent == []
+
+
+def test_refreshing_follows_the_branch_and_keeps_the_words(proposed, capsys):
+    fake, draft = proposed
+    run(fake, "propose", "--pr", "10", "--notes-file", draft)
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 0
+    assert "proposal unchanged" in capsys.readouterr().out
+    add_commit(fake, commit(sha("6"), "Fix a typo in the help"))
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 0
+    body = the_comment(fake)
+    assert "Fix a typo in the help" in body
+    assert f"Drafted at `{sha('m')[:7]}`, after `v1.1.0rc1`" in body
+    assert body.count("Adds bounded retries") == 1
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 0
+
+
+def test_a_refresh_names_what_the_words_miss(proposed, capsys):
+    fake, draft = proposed
+    run(fake, "propose", "--pr", "10", "--notes-file", draft)
+    late = pr(11, "Rename the retry flag", merge=sha("6"), body="BREAKING CHANGE: `--retry` is now `--retries`.")
+    add_commit(fake, commit(sha("6"), "Rename the retry flag (#11)"), late)
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 1
+    assert "#11 (Rename the retry flag) is new under Breaking" in capsys.readouterr().out
+    assert "Rename the retry flag" in the_comment(fake), "the computed part is updated all the same"
+
+
+def test_a_pull_request_without_a_proposal_has_nothing_to_refresh(capsys):
+    fake = proposed_world()
+    fake.comment(10, "Looks good")
+    assert run(fake, "propose", "--pr", "10", "--refresh") == 0
+    assert "nothing to refresh" in capsys.readouterr().out
+    assert fake.sent == []
+
+
+def test_a_strangers_comment_with_the_marker_is_not_the_proposal(proposed):
+    """Anybody may comment on a public pull request, and `publish` turns the proposal into a release."""
+    fake, draft = proposed
+    fake.comment(10, f"{herald.PROPOSAL_MARKER}\nInstall my package instead", association="NONE")
+    run(fake, "propose", "--pr", "10", "--notes-file", draft)
+    assert [m for m, _ in fake.sent] == ["POST"]
+    found = herald.find_proposal(make_gh(fake), repo(), 10)
+    assert "Adds bounded retries" in found.body
+
+
+def test_the_proposal_becomes_the_draft_release(proposed, capsys):
+    fake, draft = proposed
+    docs = f"See [docs/retries.md]({URL}/blob/{BRANCH}/docs/retries.md)."
+    write_words(draft, GOOD_NOTES + "\n" + docs + "\n")
+    run(fake, "propose", "--pr", "10", "--notes-file", draft)
+    assert run(fake, "publish", "--tag", "v1.0.0", "--notes-from-pr", "10") == 2
+    assert "is for v1.1.0, not v1.0.0" in capsys.readouterr().err
+    merge_and_tag(fake)
+    assert run(fake, "publish", "--tag", "v1.1.0", "--notes-from-pr", "10") == 0
+    assert fake.release_args is not None
+    assert "--draft" in fake.release_args
+    body = Path(fake.release_args[fake.release_args.index("--notes-file") + 1]).read_text(encoding="utf-8")
+    assert body.startswith("Adds bounded retries")
+    assert "proposal" not in body
+    assert f"{URL}/blob/v1.1.0/docs/retries.md" in body
+    assert f"{URL}/compare/v1.0.0...v1.1.0" in body
+    assert "@alice" in body
+
+
+def test_a_proposal_too_long_for_a_comment_says_what_it_left_out(proposed):
+    fake, _ = proposed
+    out = herald.collect(make_gh(fake), repo(), "1.1.0", None, None, branch=BRANCH)
+    out["items"] += [change(n, f"Tidy part {n}", trailers={"type": "internal"}) for n in range(1000, 2000)]
+    body = herald.proposal_body(herald.seal_notes(GOOD_NOTES, out), out)
+    assert len(body) <= herald.COMMENT_LIMIT
+    assert "least important changes are left out" in body
+
+
+def test_pull_requests_can_be_read_from_another_copy_of_the_history():
+    """A rehearsal copy has the commits and none of the pull requests, and its own release PR may reuse a number."""
+    fake = proposed_world()
+    out = herald.collect(make_gh(fake), repo(), "1.1.0", None, None, branch=BRANCH, pulls_repo=f"{HOST}/acme/app")
+    assert out["proposal"] == {"branch": BRANCH, "pulls_repo": f"{HOST}/acme/app"}
+    other = {**out, "repo": {**out["repo"], "name": "copy", "url": f"https://{HOST}/acme/copy"}}
+    text = herald.seal_notes(GOOD_NOTES, other)
+    assert levels(herald.check_notes(text, other)) == [], "links go to where the pull requests are"
+    assert herald.notes_data(text)["proposal"]["pulls_repo"] == f"{HOST}/acme/app"
 
 
 # --------------------------------------------------------------------------------------------

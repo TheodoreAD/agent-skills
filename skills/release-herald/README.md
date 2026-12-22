@@ -37,6 +37,9 @@ below, ranked, by the script.
   uses the wrong host, and when a section is empty.
 - **Artifacts from your release workflows.** Packages, images and charts, on any registry, JFrog and
   internal ones included. What the workflows cannot say is asked once and kept.
+- **Notes reviewed before the release.** While the release pull request is open, the notes can sit
+  on it as one comment that follows the branch and freezes at the merge. After the tag, that comment
+  becomes the draft release.
 - **A draft GitHub release, only when you ask.** It is never published live unless you say so, and
   it never creates a tag.
 
@@ -114,6 +117,7 @@ prompt you can paste into any agent that has `gh`.
 - It writes only its own config, cache and drafts, under `~/.config`, `~/.cache` and
   `~/.local/state` (`release-herald/`) on every OS.
 - It creates a GitHub release only through `publish`, which you ask for, and as a draft by default.
+- It writes one comment on a release pull request only through `propose`, which you ask for.
 - The complete list is in [`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
 
 ## Read more

@@ -8,6 +8,12 @@
     herald.py seal    NOTES.md --tag v1.2.0              # rewrite a draft's computed part
     herald.py check   NOTES.md --tag v1.2.0              # lint a draft against what was collected
     herald.py publish --tag v1.2.0 --notes-file NOTES.md # a draft release; --live to publish
+
+    herald.py collect --proposed v1.2.0 --head release/1.2.0    # the same before there is a tag
+    herald.py propose --pr 12 --notes-file NOTES.md             # post it on the release pull request
+    herald.py propose --pr 12 --refresh                         # after more commits: renew its computed part
+    herald.py publish --tag v1.2.0 --notes-from-pr 12           # the reviewed proposal becomes the draft
+
     herald.py explain                                    # how quality is graded (offline)
 
 **Runs `gh` and nothing else — never `git`.** The repository is resolved once, from `--repo` or from
@@ -35,8 +41,14 @@ Config is keyed by the repository's URL on its host — never by a working-tree 
 Collected data is cache (`~/.cache/release-herald/…`); a draft goes to state
 (`~/.local/state/release-herald/…`).
 
-Stdlib only. Exit codes: 0 ok, 1 a blocking finding (`check`, a refused `publish`), 2 usage, a
-failed `gh` call, or a refusal (a missing tag, an existing release).
+**A proposal is one comment on the release pull request**, found by a hidden marker and never by its
+title, holding the notes exactly as the release page will show them. It follows the branch until the
+pull request is merged and is frozen then. Its marker counts only from an account that can write to the
+repository: anybody may comment on a public pull request, and `publish` turns this comment into a release.
+
+Stdlib only. Exit codes: 0 ok, 1 a blocking finding (`check`, a refused `propose` or `publish`, words a
+refresh found wanting), 2 usage, a failed `gh` call, or a refusal (a missing tag, an existing release, a
+pull request that is merged or closed).
 """
 
 from __future__ import annotations
@@ -241,6 +253,13 @@ class Gh:
             raise HeraldError(f"gh api {path} failed on {host}: {err.strip() or out.strip()}")
         if raw:
             return out
+        return json.loads(out) if out.strip() else None
+
+    def send(self, host: str, method: str, path: str, payload: Path) -> Any:
+        """POST or PATCH a JSON file; a file, because a body can be longer than a command line may be."""
+        code, out, err = self.run(["api", "--hostname", host, "--method", method, "--input", str(payload), path])
+        if code != 0:
+            raise HeraldError(f"gh api {method} {path} failed on {host}: {err.strip() or out.strip()}")
         return json.loads(out) if out.strip() else None
 
     def graphql(self, host: str, query: str, variables: dict[str, str]) -> dict[str, Any]:
@@ -541,6 +560,13 @@ def commit_sha(gh: Gh, repo: Repo, ref: str) -> str:
     return str(data["sha"])
 
 
+def branch_tip(gh: Gh, repo: Repo, branch: str) -> str:
+    data = gh.api(repo.host, f"repos/{repo.slug}/branches/{urllib.parse.quote(branch, safe='')}", missing_ok=True)
+    if not data:
+        raise HeraldError(f"branch {branch!r} is not on {repo.url}; push it first, this skill reads only the remote")
+    return str(data["commit"]["sha"])
+
+
 def root_commit(gh: Gh, repo: Repo, sha: str, limit_pages: int = 30) -> str | None:
     """The first commit reachable from `sha`, found by paging the commit list to its end, or None when the
     history is longer than `limit_pages` pages (3,000 commits) and a guess would be wrong."""
@@ -685,15 +711,31 @@ class Range:
     container: dict[str, Any] | None = None
     previous_container: dict[str, Any] | None = None
     candidates: list[dict[str, Any]] = field(default_factory=list)
+    branch: str = ""
+    """The pushed branch a release with no tag yet is read from; empty once there is a tag."""
+    candidate: str = ""
+    """The newest release candidate of that version, and `candidate_sha` where it points."""
+    candidate_sha: str = ""
 
     @property
     def container_numbers(self) -> set[int]:
         return {int(c["number"]) for c in (self.container, self.previous_container) if c}
 
 
-def resolve_range(gh: Gh, repo: Repo, flow: Flow, tag: str, previous: str | None) -> tuple[Range, list[dict[str, Any]]]:
+def newest_candidate(version: Version | None, tags: Iterable[str]) -> str:
+    """The newest pre-release tag of the same version, or nothing outside a candidate cycle."""
+    if version is None or version.is_pre:
+        return ""
+    known = [v for t in tags if (v := parse_version(t)) and v.is_pre]
+    same = [v for v in known if v.prefix == version.prefix and v.padded == version.padded]
+    return max(same, key=lambda v: v.key).tag if same else ""
+
+
+def resolve_range(
+    gh: Gh, repo: Repo, flow: Flow, tag: str, previous: str | None, branch: str = ""
+) -> tuple[Range, list[dict[str, Any]]]:
     current = parse_version(tag)
-    tag_sha = commit_sha(gh, repo, tag)
+    tag_sha = branch_tip(gh, repo, branch) if branch else commit_sha(gh, repo, tag)
     if previous is None and current is not None:
         found = previous_version(current, list_tags(gh, repo))
         previous = found.tag if found else None
@@ -709,6 +751,10 @@ def resolve_range(gh: Gh, repo: Repo, flow: Flow, tag: str, previous: str | None
     prerelease = bool(current and current.is_pre)
     prev_sha = commit_sha(gh, repo, previous)
     rng = Range(tag, previous, tag_sha, prev_sha, prev_sha, tag_sha, "trunk: previous tag", delta, prerelease)
+    if branch:
+        rng.branch = branch
+        rng.candidate = newest_candidate(current, list_tags(gh, repo))
+        rng.candidate_sha = commit_sha(gh, repo, rng.candidate) if rng.candidate else ""
     if flow.name != "gitflow":
         return rng, compare_all(gh, repo, prev_sha, tag_sha, compare_page(gh, repo, prev_sha, tag_sha, 1))
     return _gitflow_range(gh, repo, flow, rng)
@@ -716,7 +762,8 @@ def resolve_range(gh: Gh, repo: Repo, flow: Flow, tag: str, previous: str | None
 
 def _gitflow_range(gh: Gh, repo: Repo, flow: Flow, rng: Range) -> tuple[Range, list[dict[str, Any]]]:
     assoc = associated_prs(gh, repo, [rng.tag_sha, rng.previous_sha])
-    rng.container = find_container(assoc.get(rng.tag_sha, []), rng.tag_sha, flow.production)
+    if not rng.branch:  # a branch without commits of its own ends in the previous release's pull request
+        rng.container = find_container(assoc.get(rng.tag_sha, []), rng.tag_sha, flow.production)
     rng.previous_container = find_container(assoc.get(rng.previous_sha, []), rng.previous_sha, flow.production)
     if rng.container and rng.container.get("headRefOid"):
         rng.head = str(rng.container["headRefOid"])
@@ -1022,12 +1069,12 @@ class Collected:
 
 
 def map_commits(
-    assoc: dict[str, list[dict[str, Any]]], commits: list[dict[str, Any]], rng: Range, flow: Flow
+    assoc: dict[str, list[dict[str, Any]]], commits: list[dict[str, Any]], containers: set[int], flow: Flow
 ) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
     by_pr: dict[int, list[dict[str, Any]]] = {}
     unmapped: list[dict[str, Any]] = []
     for c in commits:
-        nodes = [n for n in assoc.get(str(c["sha"]), []) if int(n["number"]) not in rng.container_numbers]
+        nodes = [n for n in assoc.get(str(c["sha"]), []) if int(n["number"]) not in containers]
         chosen = choose_pr(nodes, str(c["sha"]), flow.production, flow.name)
         if chosen:
             by_pr.setdefault(int(chosen["number"]), []).append(c)
@@ -1096,17 +1143,27 @@ def surface_patches(gh: Gh, repo: Repo, item: dict[str, Any], surface: Sequence[
 
 
 def build_items(
-    gh: Gh, repo: Repo, flow: Flow, config: RepoConfig, rng: Range, commits: list[dict[str, Any]], source: str
+    gh: Gh,
+    repo: Repo,
+    flow: Flow,
+    config: RepoConfig,
+    rng: Range,
+    commits: list[dict[str, Any]],
+    source: str,
+    pulls: Repo | None = None,
 ) -> dict[str, Any]:
+    """`pulls` is the repository the pull requests are read from, when a copy of the history has none of its own."""
     rules = Rules.from_config(config)
-    assoc = associated_prs(gh, repo, [str(c["sha"]) for c in commits]) if commits else {}
-    by_pr, unmapped = map_commits(assoc, commits, rng, flow)
+    pulls = pulls or repo
+    assoc = associated_prs(gh, pulls, [str(c["sha"]) for c in commits]) if commits else {}
+    containers = rng.container_numbers if pulls == repo else set[int]()  # the release PR's number is the copy's own
+    by_pr, unmapped = map_commits(assoc, commits, containers, flow)
     mapped_share = (len(commits) - len(unmapped)) / len(commits) if commits else 0.0
     effective = source if source != "auto" else ("prs" if mapped_share >= 0.5 else "commits")
     out = Collected()
     candidates: list[tuple[dict[str, Any], int | None]]
     if effective == "prs":
-        details = pr_details(gh, repo, sorted(by_pr)) if by_pr else {}
+        details = pr_details(gh, pulls, sorted(by_pr)) if by_pr else {}
         orphans = _add_pr_items(out, details, by_pr, rules)
         candidates = [(c, None) for c in unmapped + orphans]
     else:
@@ -1114,7 +1171,7 @@ def build_items(
         candidates = [(c, pr_of.get(str(c["sha"]))) for c in commits]
     _add_commit_items(gh, repo, out, candidates, rules)
     for item in [i for i in out.items if i["signals"]["surface"]][:MAX_SURFACE_ITEMS]:
-        item["surface_patches"] = surface_patches(gh, repo, item, rules.surface)
+        item["surface_patches"] = surface_patches(gh, pulls, item, rules.surface)
     for item in out.items:
         item.pop("_files_raw", None)
     return {
@@ -1276,8 +1333,10 @@ def _plain(title: str) -> str:
     return "".join(p if p.startswith("`") else p.replace("<", "&lt;") for p in parts)
 
 
-def changelog_line(row: dict[str, Any]) -> str:
-    who = f", @{row['login'].removesuffix('[bot]')}" if row["login"] else ""
+def changelog_line(row: dict[str, Any], at: str = "@") -> str:
+    """One change. `at` is empty in a proposal: `@login` in a comment sends that person a notification, and a
+    release page is where being named belongs."""
+    who = f", {at}{row['login'].removesuffix('[bot]')}" if row["login"] else ""
     line = f"- {_plain(row['title'])} ([{row['ref']}]({row['url']}){who})"
     if row["type"] == "internal":
         return line  # listed, never described
@@ -1290,8 +1349,9 @@ def changelog_line(row: dict[str, Any]) -> str:
 def render_changes(collected: dict[str, Any], rows: list[dict[str, Any]], omitted: int = 0) -> str:
     """The computed layer a reader sees: the changelog, what the release publishes, and the compare link."""
     out = ["## All changes", ""]
+    at = "" if collected["range"].get("branch") else "@"
     for kind, heading in CHANGE_TYPES.items():
-        if group := [changelog_line(r) for r in rows if r["type"] == kind]:
+        if group := [changelog_line(r, at) for r in rows if r["type"] == kind]:
             out += [f"### {heading}", "", *group, ""]
     if omitted:
         noun = "change is" if omitted == 1 else "changes are"
@@ -1305,7 +1365,7 @@ def render_changes(collected: dict[str, Any], rows: list[dict[str, Any]], omitte
         ]
         out.append("")
     rng = collected["range"]
-    end = rng.get("branch") or rng["tag"]
+    end = rng["head"] if rng.get("branch") else rng["tag"]  # a release branch is deleted once it is merged
     if rng["delta"] == "initial":
         out.append(f"**Full Changelog**: [every commit]({collected['repo']['url']}/commits/{end})")
     else:
@@ -1343,7 +1403,7 @@ def _data_block(collected: dict[str, Any], rows: list[dict[str, Any]], omitted: 
         "changes": [{k: r[k] for k in ("ref", "url", "type", "impact", "reach", "login", "title")} for r in rows],
         **({"omitted": omitted} if omitted else {}),
         **({"dropped": sorted(dropped)} if dropped else {}),
-        **collected.get("proposal", {}),
+        **({"proposal": proposal} if (proposal := collected.get("proposal")) else {}),
     }
     lines = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("--", "\\u002d\\u002d")
     return f"<!-- herald:data\n{lines.replace('<', chr(92) + 'u003c')}\n-->"
@@ -1540,11 +1600,16 @@ def render_digest(collected: dict[str, Any]) -> str:
     out = [
         f"# Release digest: {collected['repo']['url']} {rng['tag']}",
         "",
-        f"- range: {rng['previous']} → {rng['tag']} ({rng['delta']}{pre})",
+        f"- range: {rng['previous']} → {rng['tag']} ({rng['delta']}{pre})" + _proposed_from(rng),
         f"- flow: {collected['flow']['name']} ({collected['flow']['evidence']}); {rng['base_reason']}",
         f"- source: {collected['source']} ({int(collected['mapped_share'] * 100)}% of commits map to a PR)",
         f"- compare: {collected['compare_url']}",
         f"- link base: {collected['repo']['url']}",
+        *(
+            [f"- docs links: {collected['repo']['url']}/blob/{rng['branch']}/…; publishing points them at the tag"]
+            if rng.get("branch")
+            else []
+        ),
         *(
             f"- release PR: #{c['number']} {c.get('headRefName')} → {c.get('baseRefName')}"
             for c in rng.get("containers") or []
@@ -1565,6 +1630,10 @@ def render_digest(collected: dict[str, Any]) -> str:
     for item in collected["items"]:
         out += _digest_item(item)
     return "\n".join(out + _digest_tail(collected))
+
+
+def _proposed_from(rng: dict[str, Any]) -> str:
+    return f", not tagged yet: read from {rng['branch']} at {rng['head'][:7]}" if rng.get("branch") else ""
 
 
 def _counts(counts: dict[str, int]) -> str:
@@ -1591,7 +1660,7 @@ def render_summary(collected: dict[str, Any]) -> str:
     share = int(collected["mapped_share"] * 100)
     lines = [
         f"repo:      {collected['repo']['url']}",
-        f"range:     {rng['previous']} → {rng['tag']} ({rng['delta']}{pre})",
+        f"range:     {rng['previous']} → {rng['tag']} ({rng['delta']}{pre})" + _proposed_from(rng),
         f"flow:      {collected['flow']['name']} — {collected['flow']['evidence']}",
         f"base:      {rng['base_reason']}",
         f"commits:   {collected['commit_count']}, {share}% mapped to PRs; source {collected['source']}",
@@ -1655,7 +1724,10 @@ def _release_context(gh: Gh, repo: Repo, rng: Range) -> str:
     if not rng.container or _merge_oid(rng.container) != rng.tag_sha:
         return ""
     number = int(rng.container["number"])
-    body = str((pr_details(gh, repo, [number]).get(number) or {}).get("body") or "")
+    return _context_from(str((pr_details(gh, repo, [number]).get(number) or {}).get("body") or ""))
+
+
+def _context_from(body: str) -> str:
     if declared := read_prs(body):
         # The release PR's own summary and the facts it declared; its items already carry their own.
         lines = ["Summary:", "", *_quote(declared["summary"].split("Pull requests in this release:")[0].strip()), ""]
@@ -1679,6 +1751,9 @@ def _range_dict(rng: Range) -> dict[str, Any]:
         "prerelease": rng.prerelease,
         "containers": [{k: c.get(k) for k in keys} for c in (rng.container, rng.previous_container) if c],
         "candidates": rng.candidates,
+        **(
+            {"branch": rng.branch, "candidate": rng.candidate, "candidate_sha": rng.candidate_sha} if rng.branch else {}
+        ),
     }
 
 
@@ -1699,11 +1774,48 @@ def write_draft(collected: dict[str, Any]) -> None:
     draft.write_text(seal_notes(text, collected, notes_data(text).get("dropped") or ()), encoding="utf-8", newline="\n")
 
 
-def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | None) -> dict[str, Any]:
+def open_release_context(gh: Gh, repo: Repo, branch: str) -> str:
+    """What the branch's open pull request says, as release-level context."""
+    head = urllib.parse.quote(f"{repo.owner}:{branch}", safe="")
+    found = gh.api(repo.host, f"repos/{repo.slug}/pulls?state=open&head={head}", missing_ok=True) or []
+    return _context_from(str(found[0].get("body") or "")) if found else ""
+
+
+def _as_dict(repo: Repo) -> dict[str, str]:
+    return {"host": repo.host, "owner": repo.owner, "name": repo.name, "url": repo.url}
+
+
+def proposed_tag(version: str, tags: Iterable[str]) -> str:
+    """The tag a version will get: as written when it carries a prefix, else with the one this repository's own
+    release tags use, `v` when it has none yet."""
+    parsed = parse_version(version)
+    if parsed is None:
+        raise HeraldError(f"cannot read a version out of {version!r}")
+    if parsed.prefix:
+        return version
+    prefixes = [v.prefix for t in tags if (v := parse_version(t))]
+    return f"{max(set(prefixes), key=prefixes.count) if prefixes else 'v'}{version}"
+
+
+def collect(
+    gh: Gh,
+    repo: Repo,
+    tag: str,
+    previous: str | None,
+    source: str | None,
+    *,
+    branch: str = "",
+    pulls_repo: str | None = None,
+) -> dict[str, Any]:
+    """`branch` collects for a release that has no tag yet, from the previous release to that pushed branch."""
+    branch = branch.removeprefix("refs/heads/").removeprefix("origin/")
     config = load_config(repo)
     flow = detect_flow(gh, repo, config)
-    rng, commits = resolve_range(gh, repo, flow, tag, previous)
-    built = build_items(gh, repo, flow, config, rng, commits, source or config.source)
+    if branch:
+        tag = proposed_tag(tag, list_tags(gh, repo))
+    pulls = resolve_repo(gh, pulls_repo) if pulls_repo else repo
+    rng, commits = resolve_range(gh, repo, flow, tag, previous, branch)
+    built = build_items(gh, repo, flow, config, rng, commits, source or config.source, pulls)
     version = parse_version(tag)
     cache = repo_cache_dir(repo)
     paths = {
@@ -1713,12 +1825,13 @@ def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | No
     }
     collected: dict[str, Any] = {
         "schema": COLLECTED_SCHEMA,
-        "repo": {"host": repo.host, "owner": repo.owner, "name": repo.name, "url": repo.url},
+        "repo": _as_dict(repo),
+        "pulls": _as_dict(pulls),
         "flow": flow.__dict__,
         "range": _range_dict(rng),
-        "compare_url": repo.link(f"compare/{rng.previous}...{rng.tag}"),
+        "compare_url": repo.link(f"compare/{rng.previous}...{rng.head if branch else rng.tag}"),
         "commit_count": len(commits),
-        "release_context": _release_context(gh, repo, rng),
+        "release_context": open_release_context(gh, repo, branch) if branch else _release_context(gh, repo, rng),
         **built,
         "quality": quality_report(built["items"], commits),
         "artifacts": [
@@ -1729,6 +1842,10 @@ def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | No
         "paths": paths,
         "gh_calls": gh.calls,
     }
+    if branch:
+        # What a refresh needs to collect the same thing again, from the comment alone and on any machine.
+        given = {"branch": branch, "previous": previous, "source": source, "pulls_repo": pulls_repo}
+        collected["proposal"] = {k: v for k, v in given.items() if v}
     cache.mkdir(parents=True, exist_ok=True)
     Path(paths["json"]).write_text(json.dumps(collected, indent=2), encoding="utf-8", newline="\n")
     Path(paths["digest"]).write_text(render_digest(collected), encoding="utf-8", newline="\n")
@@ -1770,16 +1887,16 @@ class Links:
     shas: list[str] = field(default_factory=list)
 
 
-def _check_links(prose: str, repo: dict[str, Any], findings: list[Finding]) -> Links:
-    host = str(repo["host"]).lower()
-    slug = f"{repo['owner']}/{repo['name']}".lower()
+def _check_links(prose: str, collected: dict[str, Any], findings: list[Finding]) -> Links:
+    host = str(collected["repo"]["host"]).lower()
+    slugs = {f"{r['owner']}/{r['name']}".lower() for r in (collected["repo"], collected.get("pulls") or {}) if r}
     links = Links()
     for label, url in MD_LINK_RE.findall(prose):
         parsed = urllib.parse.urlparse(url)
         m = FORGE_PATH_RE.match(parsed.path)
         if not parsed.netloc or not m:
             continue
-        same_slug = f"{m['owner']}/{m['repo']}".lower() == slug
+        same_slug = f"{m['owner']}/{m['repo']}".lower() in slugs
         if parsed.netloc.lower() != host:
             if same_slug:
                 findings.append(
@@ -1812,7 +1929,7 @@ def words_missing(text: str, collected: dict[str, Any], dropped: Iterable[str] =
     if collected["range"]["delta"] == "initial":
         return []
     left_out = {_bare(d) for d in dropped if d.strip()}
-    links = _check_links(_section_text(notes_words(text), "action required"), collected["repo"], [])
+    links = _check_links(_section_text(notes_words(text), "action required"), collected, [])
     return [
         f"{_item_ref(i)} ({i['title']}) {why} and is not linked under Action required"
         for i in collected["items"]
@@ -1911,7 +2028,7 @@ def check_notes(text: str, collected: dict[str, Any], dropped: Iterable[str] = (
     findings: list[Finding] = []
     dropped = {_bare(d) for d in dropped if d.strip()} | set(notes_data(text).get("dropped") or ())
     words = notes_words(text)
-    links = _check_links(CODE_SPAN_RE.sub("", words), collected["repo"], findings)
+    links = _check_links(CODE_SPAN_RE.sub("", words), collected, findings)
     _check_computed(text, collected, findings)
     _check_known(collected, links, findings)
     _check_words(words, collected, findings)
@@ -1939,6 +2056,170 @@ def load_collected(repo: Repo, tag: str, explicit: str | None) -> dict[str, Any]
     if collected.get("schema") != COLLECTED_SCHEMA:
         raise HeraldError(f"{path} was collected by an older version of this skill; run `collect` again")
     return collected
+
+
+# --------------------------------------------------------------------------------------------
+# propose: the notes as one comment on the release pull request, until the merge freezes it.
+# --------------------------------------------------------------------------------------------
+
+PROPOSAL_MARKER = "<!-- herald:proposal -->"
+PROPOSAL_HEAD_RE = re.compile(r"\A<!-- herald:proposal -->\n.*?<!-- /herald:proposal -->\n+", re.DOTALL)
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+@dataclass(frozen=True)
+class Proposal:
+    comment: int
+    url: str
+    body: str
+
+    @property
+    def notes(self) -> str:
+        return PROPOSAL_HEAD_RE.sub("", self.body, count=1)
+
+
+def find_proposal(gh: Gh, repo: Repo, number: int) -> Proposal | None:
+    """The proposal on a pull request: its first comment that opens with the marker and was written by somebody
+    who can write to the repository."""
+    page = 1
+    while True:
+        batch = gh.api(repo.host, f"repos/{repo.slug}/issues/{number}/comments?per_page=100&page={page}") or []
+        for c in batch:
+            body = str(c.get("body") or "").replace("\r\n", "\n")
+            if body.startswith(PROPOSAL_MARKER) and c.get("author_association") in TRUSTED:
+                return Proposal(int(c["id"]), str(c.get("html_url") or ""), body)
+        if len(batch) < 100:
+            return None
+        page += 1
+
+
+def pull_head(gh: Gh, repo: Repo, number: int) -> tuple[str, str]:
+    """An open pull request's branch and its commit. A merged or closed one is refused: its proposal is frozen."""
+    pr = gh.api(repo.host, f"repos/{repo.slug}/pulls/{number}", missing_ok=True)
+    if not pr:
+        raise HeraldError(f"no pull request #{number} on {repo.url}")
+    if pr.get("state") != "open":
+        how = "merged" if pr.get("merged") or pr.get("merged_at") else "closed"
+        raise HeraldError(f"#{number} is {how}, so its proposal is frozen; edit the release itself instead")
+    return str(pr["head"]["ref"]), str(pr["head"]["sha"])
+
+
+def proposal_body(notes: str, collected: dict[str, Any]) -> str:
+    """The comment: what the release page will say, under a title and the commit it was drafted at."""
+    rng = collected["range"]
+    head, candidate = rng["head"][:7], rng.get("candidate") or ""
+    if candidate and rng.get("candidate_sha") == rng["head"]:
+        where = f"`{candidate}` ({head})"
+    else:
+        where = f"`{head}`" + (f", after `{candidate}`" if candidate else "")
+    top = (
+        f"{PROPOSAL_MARKER}\n# Release notes proposal for {rng['tag']}\n\n"
+        f"Drafted at {where}. What follows becomes the release page once {rng['tag']} is tagged.\n"
+        "<!-- /herald:proposal -->\n\n"
+    )
+    dropped = notes_data(notes).get("dropped") or ()
+    return top + seal_notes(notes, collected, dropped, limit=COMMENT_LIMIT, extra=len(top))
+
+
+def recollect(gh: Gh, repo: Repo, data: dict[str, Any], *, branch: str = "") -> dict[str, Any]:
+    """Collect again what a proposal's data block describes: at `branch`, or at its tag when no branch is given."""
+    given = data.get("proposal") or {}
+    return collect(
+        gh,
+        repo,
+        str(data["tag"]),
+        given.get("previous"),
+        given.get("source"),
+        branch=branch,
+        pulls_repo=given.get("pulls_repo"),
+    )
+
+
+def _write_comment(gh: Gh, repo: Repo, number: int, body: str, old: Proposal | None) -> tuple[str, str]:
+    """(created, updated or unchanged, the comment's URL)"""
+    if old and old.body.rstrip() == body.rstrip():
+        return "unchanged", old.url
+    payload = repo_state_dir(repo) / f"proposal-{number}.json"
+    payload.parent.mkdir(parents=True, exist_ok=True)
+    payload.write_text(json.dumps({"body": body}), encoding="utf-8", newline="\n")
+    method, path = ("PATCH", f"comments/{old.comment}") if old else ("POST", f"{number}/comments")
+    sent = gh.send(repo.host, method, f"repos/{repo.slug}/issues/{path}", payload) or {}
+    payload.unlink(missing_ok=True)
+    return ("updated" if old else "created"), str(sent.get("html_url") or (old.url if old else ""))
+
+
+def propose(gh: Gh, repo: Repo, number: int, notes_file: Path) -> tuple[list[Finding], str, str]:
+    """Check a notes file and put it on the pull request. Nothing is posted when `check` finds an error."""
+    if not notes_file.is_file():
+        raise HeraldError(f"no notes file at {notes_file}")
+    branch, head = pull_head(gh, repo, number)
+    text = notes_file.read_text(encoding="utf-8")
+    data = notes_data(text)
+    if not data.get("tag"):
+        raise HeraldError(f"{notes_file} has no data block; start from the draft `collect --proposed` prints")
+    cached = repo_cache_dir(repo) / f"{_safe(str(data['tag']))}.json"
+    collected = load_collected(repo, str(data["tag"]), None) if cached.is_file() else {}
+    if collected.get("range", {}).get("head") != head or not collected.get("proposal"):
+        collected = recollect(gh, repo, data, branch=branch)
+    if data.get("head") != head:  # written before the branch's last commits: only its computed part is old
+        text = seal_notes(text, collected, data.get("dropped") or ())
+        notes_file.write_text(text, encoding="utf-8", newline="\n")
+    findings = check_notes(text, collected)
+    if any(f.level == "error" for f in findings):
+        return findings, "", ""
+    return findings, *_write_comment(gh, repo, number, proposal_body(text, collected), find_proposal(gh, repo, number))
+
+
+def _new_and_unmentioned(notes: str, before: dict[str, Any], collected: dict[str, Any]) -> list[Finding]:
+    """Breaks and features that arrived since the proposal was last written, and that its words don't link."""
+    known = {str(c.get("ref")) for c in before.get("changes") or []}
+    links = _check_links(notes_words(notes), collected, [])
+    return [
+        Finding("error", f"{r['ref']} ({r['title']}) is new under {CHANGE_TYPES[r['type']]} and the words don't say so")
+        for r in changelog_rows(collected)
+        if r["ref"] not in known and not before.get("omitted")
+        if r["type"] == "breaking" or (r["type"] == "feature" and r["impact"] in ("major", "minor"))
+        if not (r["ref"].startswith("#") and int(r["ref"][1:]) in links.prs)
+        if not any(str(r["url"]).lower().split("/")[-1].startswith(sha) for sha in links.shas)
+    ]
+
+
+def refresh_proposal(gh: Gh, repo: Repo, number: int) -> tuple[list[Finding], str, str]:
+    """Renew the computed part of the proposal on a pull request, and say what its words now miss."""
+    branch, _head = pull_head(gh, repo, number)
+    old = find_proposal(gh, repo, number)
+    if old is None:
+        return [], "none", ""
+    before = notes_data(old.notes)
+    if not before.get("tag"):
+        raise HeraldError(f"the proposal on #{number} lost its data block; post it again with --notes-file")
+    collected = recollect(gh, repo, before, branch=branch)
+    text = seal_notes(old.notes, collected, before.get("dropped") or ())
+    findings = check_notes(text, collected) + _new_and_unmentioned(text, before, collected)
+    return findings, *_write_comment(gh, repo, number, proposal_body(text, collected), old)
+
+
+def notes_from_proposal(gh: Gh, repo: Repo, tag: str, number: int) -> tuple[Path, dict[str, Any]]:
+    """The proposal as the notes of the release it was for: no title, and every link at the tag."""
+    found = find_proposal(gh, repo, number)
+    if found is None:
+        raise HeraldError(f"#{number} on {repo.url} has no release notes proposal")
+    data = notes_data(found.notes)
+    if data.get("tag") != tag:
+        raise HeraldError(f"the proposal on #{number} is for {data.get('tag') or 'no version it names'}, not {tag}")
+    cached = repo_cache_dir(repo) / f"{_safe(tag)}.json"
+    collected = load_collected(repo, tag, None) if cached.is_file() else {}
+    if not collected or collected.get("proposal"):
+        collected = recollect(gh, repo, data)
+    branch = str((data.get("proposal") or {}).get("branch") or "")
+    text = found.notes
+    for ref in filter(None, (branch, data.get("head"))):
+        text = re.sub(rf"({re.escape(repo.url)}/(?:blob|tree))/{re.escape(ref)}(?=[/)])", rf"\g<1>/{tag}", text)
+    text = seal_notes(text, collected, data.get("dropped") or (), limit=RELEASE_LIMIT)
+    target = repo_state_dir(repo) / f"{_safe(tag)}.release.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8", newline="\n")
+    return target, collected
 
 
 # --------------------------------------------------------------------------------------------
@@ -2402,7 +2683,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--accept", type=Path, help="write this confirmed proposal as the repository's config")
 
     p = add("collect", "the release's change set, signals, quality report and digest")
-    p.add_argument("--tag", required=True, help="the release tag; must exist on the remote")
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--tag", help="the release tag; must exist on the remote")
+    which.add_argument("--proposed", metavar="VERSION", help="a version with no tag yet; needs --head")
+    p.add_argument("--head", metavar="BRANCH", help="with --proposed: the pushed branch it will be released from")
+    p.add_argument("--pulls-repo", metavar="REPO", help="read the pull requests from another copy of this history")
     p.add_argument("--previous", help="the previous release tag; default: derived by version")
     p.add_argument("--source", choices=("auto", "prs", "commits"), help="override the configured source")
 
@@ -2418,9 +2703,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--collected", help="the collected JSON; default: the cache entry for --tag")
     p.add_argument("--dropped", default="", help="changes that declare an action users need not take: 12,abc1234")
 
+    p = add("propose", "put the notes on the open release pull request as one comment, or refresh that comment")
+    p.add_argument("--pr", type=int, required=True)
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument("--notes-file", type=Path, help="the draft `collect --proposed` made, with its words written")
+    what.add_argument("--refresh", action="store_true", help="renew the computed part at the current head")
+
     p = add("publish", "create the release as a draft (or --live), or --update its notes")
     p.add_argument("--tag", required=True)
-    p.add_argument("--notes-file", type=Path, required=True)
+    notes = p.add_mutually_exclusive_group(required=True)
+    notes.add_argument("--notes-file", type=Path)
+    notes.add_argument("--notes-from-pr", type=int, metavar="N", help="the proposal on that pull request")
     p.add_argument("--title")
     p.add_argument("--live", action="store_true", help="publish immediately instead of creating a draft")
     p.add_argument("--update", action="store_true", help="replace the notes of an existing release")
@@ -2464,7 +2757,17 @@ def cmd_setup(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
 
 
 def cmd_collect(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
-    collected = collect(gh, repo, args.tag, args.previous, args.source)
+    if bool(args.proposed) != bool(args.head):
+        raise HeraldError("--proposed VERSION and --head BRANCH go together: a version without a tag needs its branch")
+    collected = collect(
+        gh,
+        repo,
+        args.tag or args.proposed,
+        args.previous,
+        args.source,
+        branch=args.head or "",
+        pulls_repo=args.pulls_repo,
+    )
     print(json.dumps(collected, indent=2) if args.json else render_summary(collected))
     return 0
 
@@ -2493,7 +2796,30 @@ def cmd_check(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
     return 1 if any(f.level == "error" for f in findings) else 0
 
 
+def cmd_propose(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
+    if args.refresh:
+        findings, done, url = refresh_proposal(gh, repo, args.pr)
+    else:
+        findings, done, url = propose(gh, repo, args.pr, args.notes_file)
+    errors = [f for f in findings if f.level == "error"]
+    if args.json:
+        report = {"proposal": done or "refused", "url": url, "findings": [f.__dict__ for f in findings]}
+        print(json.dumps(report, indent=2))
+        return 1 if errors else 0
+    print("\n".join(f"{f.level}: {f.message}" for f in findings), end="\n" if findings else "")
+    if done == "none":
+        print(f"#{args.pr} has no release notes proposal; nothing to refresh")
+    elif done:
+        print(f"proposal {done}: {url}")
+    else:
+        print(f"nothing posted: {len(errors)} error(s) above to fix in {args.notes_file}")
+    return 1 if errors else 0
+
+
 def cmd_publish(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
+    if args.notes_from_pr:
+        args.notes_file, _ = notes_from_proposal(gh, repo, args.tag, args.notes_from_pr)
+        print(f"notes: {args.notes_file}, from the proposal on #{args.notes_from_pr}")
     if not args.no_check:
         findings = _lint(args, repo, args.notes_file)
         for f in findings:
@@ -2514,6 +2840,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Gh, Repo], int]] = {
     "collect": cmd_collect,
     "seal": cmd_seal,
     "check": cmd_check,
+    "propose": cmd_propose,
     "publish": cmd_publish,
 }
 

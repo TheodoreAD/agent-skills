@@ -12,6 +12,7 @@
     sessions.py settle 3f9c --answer "8080, 80 is taken"     # or --filed <plan>, or --moot <why>
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
     sessions.py rivals                    # is something else already driving agents here?
+    sessions.py room                      # how many agents run now, and whether one more expensive one may start
     sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -28,6 +29,13 @@ records whether the choice was enough, so that the choices can be compared later
 
 `start` refuses while another way of driving agents is active in this session: a skill of another
 orchestrator that was loaded, a tool that started this session as its worker, or Claude Code's agent teams.
+It also refuses an expensive session when `room` finds none; --over-limit goes past that.
+
+`room` counts what runs, over every session on this machine; nobody has to sign in or out. Expensive is every
+model above the cheapest, and any agent with a worktree of its own, because it edits and runs tests. The limits
+are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_CONFIG_HOME honoured):
+expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
+start. It holds no place: two sessions that ask in the same second may both go ahead.
 
 Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects, and
 the headers of installed skills;
@@ -46,12 +54,13 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 Runner = Callable[[Sequence[str]], str]
 Record = dict[str, Any]
@@ -343,6 +352,152 @@ def family(model: str | None) -> str:
     return next((name for name in ("haiku", "sonnet", "opus", "fable") if name in (model or "")), model or "unknown")
 
 
+# --- how many agents may run -------------------------------------------------------------------------
+
+
+# A subagent without an end mark that wrote nothing for this long is not counted. No tool call seen in real work
+# came near it, except where the computer slept; it is there so that a mark never written holds no place for good.
+SILENT_SECONDS = 6 * 3600
+
+
+class Limits(NamedTuple):
+    per_driver: int = 4
+    on_machine: int = 8
+    cheap: tuple[str, ...] = ("haiku",)
+
+
+class Agent(NamedTuple):
+    """A subagent at work, or a session that another one started and that is at work."""
+
+    driver: str | None  # the session that started it
+    model: str
+    expensive: bool
+    what: str
+
+
+def limits() -> Limits:
+    """From the config file. What is missing or makes no sense there falls back to the default, and is said."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    path = Path(base) / "parallel-agents-taudelta" / "config.toml"
+    try:
+        said = tomllib.loads(path.read_text(encoding="utf-8")).get("limits", {})
+    except FileNotFoundError:
+        return Limits()
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        print(f"using the default limits, {path} cannot be read: {error}", file=sys.stderr)
+        return Limits()
+    if not isinstance(said, dict):
+        print(f"using the default limits, `limits` in {path} is not a table", file=sys.stderr)
+        return Limits()
+    chosen: dict[str, Any] = {}
+    for field, key in (("per_driver", "expensive-per-driver"), ("on_machine", "expensive-on-machine")):
+        if type(value := said.get(key)) is int and value > 0:
+            chosen[field] = value
+        elif value is not None:
+            print(f"using the default for {key}: {value!r} in {path} is not a number above 0", file=sys.stderr)
+    cheap = said.get("cheap-models")
+    if isinstance(cheap, list) and all(isinstance(name, str) and name for name in cheap):
+        chosen["cheap"] = tuple(cheap)
+    elif cheap is not None:
+        print(f"using the default for cheap-models: {cheap!r} in {path} is not a list of names", file=sys.stderr)
+    return Limits(**chosen)
+
+
+def interrupted(log: Path) -> bool:
+    """Whether a subagent's transcript ends with the line Claude Code writes when somebody stops it."""
+    with log.open("rb") as lines:
+        lines.seek(max(0, log.stat().st_size - 8192))  # that line is short, so a longer last one is another
+        last = lines.read().decode("utf-8", "replace").rstrip().rsplit("\n", 1)[-1]
+    try:
+        content = (json.loads(last).get("message") or {}).get("content")
+    except (json.JSONDecodeError, AttributeError):
+        return False
+    texts = [b.get("text") or "" for b in content if isinstance(b, dict)] if isinstance(content, list) else [content]
+    return any(isinstance(text, str) and text.startswith("[Request interrupted by user") for text in texts)
+
+
+def working_subagents(running: dict[str, dict[str, Any]], cheap: Sequence[str], at: float) -> Iterator[Agent]:
+    """The subagents that have not ended, of the sessions that run.
+
+    Claude Code marks one as finished in its .meta.json, and takes the mark away when a message wakes it. One
+    that was stopped gets no mark: its transcript ends with an interruption. One older than its session's
+    process ended with the process before that.
+    """
+    for meta in (config_folder() / "projects").glob("*/*/subagents/**/agent-*.meta.json"):
+        session = meta.relative_to(config_folder() / "projects").parts[1]
+        if session not in running:
+            continue
+        log = meta.with_name(meta.name.removesuffix(".meta.json") + ".jsonl")
+        try:
+            said = json.loads(meta.read_text(encoding="utf-8"))
+            written = max(path.stat().st_mtime for path in (meta, log) if path.exists())
+            since = max(at - SILENT_SECONDS, (running[session].get("startedAt") or 0) / 1000)
+            if said.get("finished") or written < since or (log.exists() and interrupted(log)):
+                continue
+        except (OSError, json.JSONDecodeError):
+            continue  # it is being written or removed this moment
+        model, own_tree = family(said.get("model")), bool(said.get("spawnedWithWorktree") or said.get("worktreePath"))
+        what = f"{said.get('description') or said.get('agentType') or 'subagent'}, wrote {at - written:.0f} s ago"
+        yield Agent(session, model, own_tree or model not in cheap, what + (", own worktree" if own_tree else ""))
+
+
+def working_sessions(running: dict[str, dict[str, Any]], cheap: Sequence[str]) -> Iterator[Agent]:
+    """The sessions at work that another one started, or that `claude --bg` did. A person's own are not agents."""
+    started = {record["session"]: record for record in records() if record["state"] == "open"}
+    for session, live in running.items():
+        record = started.get(session)
+        if live.get("status") != "busy" or (record is None and live.get("kind") != "background"):
+            continue
+        record = record or {}
+        model, own_tree = family(record.get("model")), bool(record.get("worktree"))
+        what = f"the session {live.get('name') or session[:8]}{', own worktree' if own_tree else ''}"
+        yield Agent(record.get("driver"), model, own_tree or model not in cheap, what)
+
+
+def working(running: dict[str, dict[str, Any]], cheap: Sequence[str], at: float) -> list[Agent]:
+    return [*working_subagents(running, cheap, at), *working_sessions(running, cheap)]
+
+
+def places(agents: Iterable[Agent], most: Limits) -> tuple[int, str]:
+    """How many more expensive agents this session may start, and the count behind it."""
+    expensive = [agent for agent in agents if agent.expensive]
+    mine = sum(agent.driver == this_session() for agent in expensive)
+    count = f"{mine} of {most.per_driver} for this session, {len(expensive)} of {most.on_machine} on this machine"
+    return max(0, min(most.per_driver - mine, most.on_machine - len(expensive))), count
+
+
+def need_room(running: dict[str, dict[str, Any]], model: str, own_tree: bool) -> None:
+    """Refuses a session that would be one expensive agent too many. A cheap one always fits."""
+    most = limits()
+    if family(model) in most.cheap and not own_tree:
+        return
+    left, count = places(working(running, most.cheap, time.time()), most)
+    if not left:
+        raise Refused(
+            f"no room for an expensive agent: {count} (`room` names them)",
+            "wait until one ends, or add --over-limit if the user wants more",
+        )
+
+
+def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], float] = time.time) -> int:
+    """What runs now, whose it is, and whether one more expensive agent may start."""
+    del args
+    running, most = claude_sessions(runner), limits()
+    agents = working(running, most.cheap, clock())
+    left, count = places(agents, most)
+    print(f"expensive agents: {count}")
+    cheap = [agent for agent in agents if not agent.expensive]
+    mine = sum(agent.driver == this_session() for agent in cheap)
+    print(f"cheap agents: {mine} for this session, {len(cheap)} on this machine")
+    for driver in dict.fromkeys(agent.driver for agent in agents):
+        name = running.get(driver or "", {}).get("name") or (driver or "unknown")[:8]
+        print(f"{name}{' (this session)' if driver and driver == this_session() else ''}")
+        for agent in (a for a in agents if a.driver == driver):
+            print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
+    print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
+    return 0 if left else 1
+
+
 # --- terminals and spaces ----------------------------------------------------------------------------
 
 
@@ -557,7 +712,10 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     }
     if record["worktree"] and Path(record["worktree"]).exists():
         raise Refused(f"{record['worktree']} exists already; take another name")
-    answer_to = claude_sessions(runner).get(driver or "", {}).get("name")
+    running = claude_sessions(runner)
+    if not args.over_limit:
+        need_room(running, args.model, args.worktree)
+    answer_to = running.get(driver or "", {}).get("name")
     record["driver_name"] = answer_to
     if answer_to:
         task += (
@@ -926,6 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--sole-driver", action="store_true", help="the user said that this skill drives, not the other one it names"
     )
+    one.add_argument("--over-limit", action="store_true", help="the user wants more agents than `room` allows")
     one.add_argument(
         "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"
     )
@@ -1005,6 +1164,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     others = commands.add_parser("rivals", help="whether something else drives agents in this session; exits 1 if so")
     others.set_defaults(act=rivals)
+
+    space = commands.add_parser("room", help="how many agents run now; exits 1 when no more expensive one may start")
+    space.set_defaults(act=room)
 
     spent = commands.add_parser("usage", help="which models and efforts this project's agents got, and the verdicts")
     spent.add_argument("--days", type=int, default=7)

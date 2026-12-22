@@ -140,6 +140,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     git(repo, "remote", "add", "origin", str(remote))
     git(repo, "push", "-q", "-u", "origin", "main")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
     # Nothing else drives agents here, whatever the machine that runs the tests has.
@@ -699,3 +700,190 @@ def test_usage_counts_what_agents_got_and_marks_what_is_no_choice(machine: Machi
     assert "1  sonnet on high  <- not one of the choices" in out
     assert "1  fable  <- not one of the choices" in out
     assert "1  sonnet on medium: enough" in out
+
+
+NOW = 1_800_000_000.0
+SONNET: dict[str, object] = {"model": "claude-sonnet-5-6"}
+IN_WORKTREE: dict[str, object] = {"spawnedWithWorktree": True, "worktreePath": "x"}
+# The last line Claude Code 2.1.355 wrote for an agent that was stopped, without the fields nobody reads here.
+STOPPED: dict[str, object] = {
+    "type": "user",
+    "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]},
+}
+WAITING: dict[str, object] = {
+    "type": "assistant",
+    "message": {"content": [{"type": "tool_use", "name": "PowerShell", "input": {}}]},
+}
+
+
+def subagent(
+    machine: Machine,
+    said: dict[str, object],
+    *,
+    session: str = "driver",
+    last: dict[str, object] = WAITING,
+    silent: float = 10,
+) -> None:
+    """The two files Claude Code keeps for a subagent, last written `silent` seconds before NOW."""
+    folder = machine.transcripts / session / "subagents"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"agent-{len(list(folder.iterdir()))}"
+    meta, log = folder / f"{name}.meta.json", folder / f"{name}.jsonl"
+    meta.write_text(json.dumps({"agentType": "general-purpose", "description": "a job", **said}), encoding="utf-8")
+    log.write_text(json.dumps(WAITING) + "\n" + json.dumps(last) + "\n", encoding="utf-8")
+    for path in (meta, log):
+        sessions.os.utime(path, (NOW - silent, NOW - silent))
+
+
+def room(machine: Machine, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    capsys.readouterr()
+    code = sessions.room(sessions.build_parser().parse_args(["room"]), machine, lambda: NOW)
+    return code, capsys.readouterr().out
+
+
+@pytest.fixture
+def limits_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "config" / "parallel-agents-taudelta" / "config.toml"
+    path.parent.mkdir(parents=True)
+    return path
+
+
+def test_cheap_agents_take_no_place_and_a_worktree_makes_one_expensive(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    for _ in range(12):
+        subagent(machine, {"model": "claude-haiku-5-5"})
+    subagent(machine, {"model": "haiku", **IN_WORKTREE})
+    subagent(machine, SONNET)
+    subagent(machine, {})  # no model named in the file: counted as expensive, the safe side
+
+    code, out = room(machine, capsys)
+
+    assert code == 0
+    assert "expensive agents: 3 of 4 for this session, 3 of 8 on this machine" in out
+    assert "cheap agents: 12 for this session" in out
+    assert "expensive  haiku: a job, wrote 10 s ago, own worktree" in out
+    assert "room for 1 more expensive" in out
+
+
+@pytest.mark.parametrize(
+    "leave_behind",
+    [
+        pytest.param(lambda m: subagent(m, {**SONNET, "finished": True}), id="finished"),
+        pytest.param(lambda m: subagent(m, SONNET, last=STOPPED), id="stopped"),
+        pytest.param(lambda m: subagent(m, SONNET, silent=7 * 3600), id="silent-for-hours"),
+        pytest.param(lambda m: subagent(m, SONNET, session="ended"), id="its-session-has-ended"),
+    ],
+)
+def test_an_agent_that_is_over_is_never_counted(
+    machine: Machine, capsys: pytest.CaptureFixture[str], leave_behind: Callable[[Machine], None]
+):
+    leave_behind(machine)
+
+    assert "0 of 4 for this session, 0 of 8 on this machine" in room(machine, capsys)[1]
+
+
+def test_an_agent_from_before_its_session_was_resumed_is_over(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    machine.running["driver"]["startedAt"] = (NOW - 300) * 1000
+    subagent(machine, SONNET, silent=600)
+    subagent(machine, SONNET, silent=200)
+
+    assert "1 of 4 for this session" in room(machine, capsys)[1]
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        pytest.param(WAITING, id="in-a-long-command"),
+        pytest.param(
+            {"message": {"content": [{"type": "tool_result", "content": "[Request interrupted by user"}]}},
+            id="it-read-that-phrase",
+        ),
+        pytest.param({"type": "user", "message": {"content": "x" * 20_000}}, id="a-last-line-longer-than-what-is-read"),
+    ],
+)
+def test_an_agent_silent_for_an_hour_still_counts(
+    machine: Machine, capsys: pytest.CaptureFixture[str], last: dict[str, object]
+):
+    subagent(machine, SONNET, silent=3600, last=last)
+
+    assert "1 of 4 for this session" in room(machine, capsys)[1]
+
+
+def test_the_machine_is_full_for_a_driver_that_runs_nothing(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    for other in ("one", "two"):
+        machine.running[other] = {"sessionId": other, "pid": 5, "name": f"driver {other}", "status": "busy"}
+        for _ in range(4):
+            subagent(machine, SONNET, session=other)
+
+    code, out = room(machine, capsys)
+
+    assert code == 1
+    assert "0 of 4 for this session, 8 of 8 on this machine" in out
+    assert "driver one\n" in out
+    assert "no room for an expensive agent" in out
+
+
+def test_a_session_counts_while_it_works_and_the_persons_own_never_does(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    machine.running["the-persons"] = {"sessionId": "the-persons", "pid": 6, "status": "busy", "kind": "interactive"}
+    assert "0 of 4 for this session, 0 of 8" in room(machine, capsys)[1]
+
+    machine.running[str(machine.terminals["t1"]["session"])]["status"] = "busy"
+    machine.running["bg"] = {"sessionId": "bg", "pid": 7, "status": "busy", "kind": "background", "name": "nightly"}
+
+    out = room(machine, capsys)[1]
+    assert "1 of 4 for this session, 2 of 8" in out
+    assert "the session nightly" in out
+
+
+def test_the_limits_and_the_cheap_models_come_from_the_config_file(
+    machine: Machine, capsys: pytest.CaptureFixture[str], limits_file: Path
+):
+    text = '[limits]\nexpensive-per-driver = 1\nexpensive-on-machine = 3\ncheap-models = ["haiku", "sonnet"]\n'
+    limits_file.write_text(text + "[another-table]\nx = 1\n", encoding="utf-8")
+    subagent(machine, SONNET)
+    subagent(machine, {"model": "opus"})
+
+    code, out = room(machine, capsys)
+
+    assert code == 1
+    assert "1 of 1 for this session, 1 of 3 on this machine" in out
+    assert "cheap agents: 1 for this session" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[limits",
+        'limits = "many"',
+        '[limits]\nexpensive-per-driver = 0\nexpensive-on-machine = "x"\ncheap-models = "haiku"\n',
+    ],
+)
+def test_a_config_file_that_makes_no_sense_is_said_and_the_defaults_hold(
+    capsys: pytest.CaptureFixture[str], limits_file: Path, text: str
+):
+    limits_file.write_text(text, encoding="utf-8")
+
+    assert sessions.limits() == (4, 8, ("haiku",))
+    assert "default" in capsys.readouterr().err
+
+
+def test_an_expensive_session_is_not_started_past_the_limit_unless_the_user_wants_it(machine: Machine):
+    for _ in range(4):
+        subagent(machine, SONNET)
+        newest = max((machine.transcripts / "driver" / "subagents").iterdir(), key=lambda path: path.name)
+        sessions.os.utime(newest)  # `start` reads the real clock
+    where = ("--folder", str(machine.repo), "--effort", "medium", "--task", "look")
+
+    with pytest.raises(sessions.Refused, match="4 of 4 for this session"):
+        act(machine, "start", "work", *where, "--model", "sonnet")
+    with pytest.raises(sessions.Refused, match="no room"):
+        act(machine, "start", "work", *where, "--model", "haiku", "--worktree")
+    assert machine.started == []
+
+    assert act(machine, "start", "look", *where, "--model", "haiku") == 0
+    assert act(machine, "start", "work", *where, "--model", "sonnet", "--over-limit") == 0

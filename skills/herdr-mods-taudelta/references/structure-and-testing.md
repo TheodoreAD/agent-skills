@@ -58,6 +58,11 @@ returns elements; an event handler calls one flow function. Test it on **stand-i
 ids and the handlers. It cannot show how anything looks or feels; say so in the repo's instructions,
 so a green run is not read as proof of either.
 
+**A `busy` flag that returns silently loses what a person asked for.** A mod that saves on a timer
+returned at once from Restore while a save ran, with no notice, so the press did nothing. Remember
+what was asked and run it when the work under way ends. Only the timer's own call may be dropped,
+and a second press of the same command during it is that command.
+
 ## Porting a Python helper
 
 1. Write the helper's output for hundreds of **invented** inputs to golden files

@@ -86,7 +86,13 @@ macOS behaviour is from the manual only.
   `gpui-kit.d.ts` and `jsconfig.json` into the mod folder (and sometimes `views/`); delete them and
   never commit them.** The running app writes the same two files whenever it reloads a mod (found
   2026-12-21: deleting a mod's old helpers made the app put them straight back), so a clean
-  installed folder is not a goal. Keep them out of the repo and leave the installed ones alone.
+  installed folder is not a goal. Keep them out of the repo and leave the installed ones alone:
+  check a deployed copy, never the source folder.
+- **On Windows `herdr-app check` now and then gives no answer**, and its process can take minutes to
+  go after a kill (3 of about 60 runs on 2026-12-22; the cause was not found, and the same check
+  passes when started again). It normally answers in about a second. A test that runs it waits 30 s
+  and starts it again, sends its output to a file (a pipe stays open until the dead process is
+  gone), and never asks twice for an answer it got, good or bad.
 - **`herdr-app status`** prints JSON: the active layout, the focused space, tab and pane,
   `overlays`, and `errors`. Read `errors` after every change to a mod; a syntax error in a reloaded
   file appears there with its line and column, and the old copy keeps running.

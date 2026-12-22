@@ -17,6 +17,9 @@ real sessions, 2026-12-20 and 2026-12-21; check them against a current file befo
   tree**: the terminal's shell pid, then the registry entry of a descendant that is a Claude Code
   process. Falling back to "the newest transcript in the folder" shows the wrong session whenever
   two run in one repo.
+- **A terminal that runs `claude attach <id>` has no session process under it**, only the attach.
+  Its session runs in the background, so find the registry entry whose `jobId` is that id, taken
+  from the attach process's command line.
 - **Subagents** keep their own transcripts in `<session id>/subagents/`, each with a `.meta.json`
   beside it saying what it is and whether it still runs.
 - The status line writes snapshots (model, context, limits) a mod may read; resolve the folder from
@@ -35,8 +38,9 @@ real sessions, 2026-12-20 and 2026-12-21; check them against a current file befo
   Its clock starts at its first `user` or `assistant` record.
 - **A command is best labelled by its `description`**, which Claude Code's shell tools send; it
   reads better than the first line of a script.
-- A line can be megabytes (a tool result), so a line over a limit (6 MiB here) is an error, and a
-  parse is bounded per load (64 MiB here), the rest taken on the next poll.
+- A line can be megabytes (a tool result, a request with its images), so a line over a limit is
+  stepped over and counted, never an error (`files-and-processes.md`, rule 13), and a parse is
+  bounded per load (64 MiB here), the rest taken on the next poll.
 - **Timestamps without an offset are refused** (null), where the Python this was ported from used
   the machine's local time: a transcript can be read from another machine or zone.
 
@@ -44,6 +48,10 @@ real sessions, 2026-12-20 and 2026-12-21; check them against a current file befo
 
 - **`hc send --if idle` refuses a finished agent.** `hc` keeps calling it `done` after it has been
   looked at, while the app shows `idle`. Check the app's status first and send without `--if`.
+- **A pane restored by a command keeps that command in its saved argv.** Add the next
+  `claude --resume <id>` to it and they pile up: after a few reboots, closing one session opens the
+  one before it. Take the commands an earlier restore left at the end off first, and leave one that
+  stands anywhere else, which is the pane's own.
 - **The app's `terminals()` records have no `agent` field**, though `hc ls --json` records do. Take
   a target from `agents()`.
 - **A theme's green and amber can be too pale to tell apart.** Make shape say what colour says (a

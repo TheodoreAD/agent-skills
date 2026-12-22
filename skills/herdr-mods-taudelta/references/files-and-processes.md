@@ -36,14 +36,16 @@ not design around Herdr adding them.
   reader. It returns `{ first, last, lines, text }`: the total **line count of the file** and the
   lines from line N (1-based), up to 8 MB per call, with `--on <machine>` for a remote one. **It
   refuses any file over 64 MB** (`is over 64 MB`, an error that returns in about 28 ms, so a timing
-  of "fast" can be a refusal: read the JSON before believing a number). Claude Code transcripts
-  reach 516 MB and a subagent's 164 MB here, so it cannot be the only reader (rule 9). So one call
-  is both the "has it grown" check (`lines` changed) and the read of what was appended, with a line
-  number as the cursor instead of a byte offset. An offset past the end is an error that names the
-  count ("offset 99999999: the file has 11436 lines"). `text` ended with a newline when the last
-  line was complete; hold back a last line that does not. **Measured in the app:** about 60 ms for a
-  tail read of a 32 MB, 11 k line file; no mtime and no byte size. Reading from the first line to
-  the end of a 32 MB file takes about 0.3 s, so read from the cursor, never from the start.
+  of "fast" can be a refusal: read the JSON before believing a number). **It also refuses a line
+  over 8 MB** (`line N is over 8 MB`), which reads much the same and wants a different answer: see
+  rule 13. Claude Code transcripts reach 516 MB and a subagent's 164 MB here, so it cannot be the
+  only reader (rule 9). So one call is both the "has it grown" check (`lines` changed) and the read
+  of what was appended, with a line number as the cursor instead of a byte offset. An offset past
+  the end is an error that names the count ("offset 99999999: the file has 11436 lines"). `text`
+  ended with a newline when the last line was complete; hold back a last line that does not.
+  **Measured in the app:** about 60 ms for a tail read of a 32 MB, 11 k line file; no mtime and no
+  byte size. Reading from the first line to the end of a 32 MB file takes about 0.3 s, so read from
+  the cursor, never from the start.
 - **`readTextFile(path, { on })`** for a file under 1 MiB, with no launch (the Claude session
   registry, the `.meta.json` beside each subagent, small snapshots).
 - **`readdir`** for names (a folder listing needs no launch; there are no sizes).
@@ -138,3 +140,10 @@ Herdr's `hc file read`, and the system shell for what it refuses.
     ms and two `hc` calls on a 36 MB transcript, early, middle or late. Anything a user can open
     later is worth a position in the first pass. A position is only as good as the file: a file with
     fewer lines than the position is a rewrite, and the answer is to start over.
+13. **Tell `hc file read`'s two size refusals apart.** `<path> is over 64 MB` is about the file: go
+    over to byte ranges (rule 8). `line N is over 8 MB` is about one line of a file it does read:
+    asked from an earlier line it answers up to that line, so step over it, count it so that later
+    positions stay right, and read on. Taken for the first, or thrown as an error, it stops every
+    later poll at the same place. Transcripts do hold such lines: seven in 874 files, up to 14 MB,
+    all requests kept with their images, which nothing draws. Reading one whole to parse it risks
+    the time limit. (Measured 2026-12-22.)

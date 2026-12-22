@@ -48,6 +48,13 @@ between them:
 The ended task is not rejected, so `try`/`catch`/`finally` around it never runs. A flag set before
 the work (`busy = true`) is never cleared. Every symptom below follows from that.
 
+**So a promise that several callers share needs a way to be given up.** Sharing one load, so that
+two callers never change the same state at once, is right until the engine ends that load: then
+every later caller waits for good. Hand the callers `Promise.race([load, givenUp])`, where the
+watchdog that notices the silence rejects `givenUp`. Drop with it whatever the load was changing in
+place, because it stopped half way: the next one starts from the last state that was written out.
+(Found by review 2026-12-22, in the session panel's `loadSession`.)
+
 ### Symptoms, and how to tell it from a slow job
 
 - A "reading…" or spinner state that never ends, while the rest of the app is responsive.
@@ -65,6 +72,11 @@ each, and when 60 ms have passed `await` a pause that is a timer or a host call.
 this for every long text (`eachPiece(clock, text, onPiece)`, with `clock = { now, pause }`) and is
 tested on a fake clock; see `structure-and-testing.md`. A pause is cheap (an `exists` call on the
 mod's own data folder, or `cx.sleep(0)`).
+
+**Slicing the read alone is not enough.** A flow that collects every line and parses them at the end
+is still one long stretch, only later. Fold each piece into the result as it comes. A panel that
+read a 163 MB subagent transcript this way stayed on "Reading…". It now folds each piece at once and
+starts from the place the first parse noted (`files-and-processes.md`, rule 12).
 
 What to count as a long job: parsing or splitting a read of more than a few hundred kilobytes,
 serialising a large state with `JSON.stringify` (3 ms for 290 KB; time it for yours), walking every

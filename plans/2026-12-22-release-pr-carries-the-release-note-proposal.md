@@ -1,5 +1,5 @@
 ---
-status: planned
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -109,3 +109,13 @@ Settled by the owner's answers above (2026-12-22); what is built is not yet any 
 7. A first release rehearsal (`plans/2026-12-22-herdr-tsukimori-first-release.md` in
    power-user-linux-setup) is where this is built and tried, since the first release is where the
    notes matter most.
+
+## Migrated to
+
+- The proposal comment, its refresh, what freezes it and what is published from it:
+  `skills/release-herald/SKILL.md`, "The proposal: notes that are reviewed with the release".
+- What Kubernetes, Rust, Home Assistant and GitHub's generated notes do:
+  `skills/release-herald/references/research.md`.
+- `pr_scribe.py refresh`: `skills/pr-scribe/references/format.md`, "Computed parts inside prose".
+- Not migrated: posting and editing the comment on a live host is unproven until the rehearsal,
+  which `plans/2026-12-22-release-tools-build.md` tracks.

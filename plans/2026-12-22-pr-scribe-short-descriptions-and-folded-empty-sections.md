@@ -1,5 +1,5 @@
 ---
-status: planned
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -87,3 +87,11 @@ exist yet (`9e65774`). **Not built:** folding an empty `breaking`, `actions` or 
 into one line (item 3 of the recommendation): it changes the template an author fills and what
 `seal` regenerates, so it needs its own look; and a different shape for a bundle's summary, which
 the replay writes by hand.
+
+## Migrated to
+
+- Folding, the bundle shape, the two length warnings and why the squash message keeps the whole
+  summary: `skills/pr-scribe/references/format.md`.
+- The measurement that set the bundle rule (2,650 words, 2,220 of them pasted bodies): the same
+  file, "A bundle: a release or a replay".
+- `open` on a branch that has a pull request now names `update N FILE`.

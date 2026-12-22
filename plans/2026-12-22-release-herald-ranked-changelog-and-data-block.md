@@ -1,5 +1,5 @@
 ---
-status: planned
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -88,3 +88,10 @@ defaulting `--previous` to the root commit (the compare API needs a base, so the
 listed through the commits API, which is a change to `resolve_range`), the quiet surface flag when
 there is no previous release, the two-layer notes with a ranked changelog and the `herald:data`
 block: they carry the open questions above and a design the owner has not seen.
+
+## Migrated to
+
+- The two layers, the ranking, the Internal group and the data block:
+  `skills/release-herald/SKILL.md` and `skills/release-herald/references/prompt.md`.
+- What other projects do, and why this differs: `skills/release-herald/references/research.md`.
+- Not migrated: the findings of the first rehearsal, each now fixed in the script.

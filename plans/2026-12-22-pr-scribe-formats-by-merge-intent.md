@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -63,10 +63,8 @@ actual result), file by file.
     decided ("i don't exactly know what should be in it"). Recommended: yes, with an empty residue
     stated as one line ("clean: no conflicts, only the version line moved"), so the usual case costs
     one sentence.
-- [NEEDS CLARIFICATION: Which other combinations need their own kind? Not yet thought through by the
-  owner. Candidates beyond the table: a merge from a long-lived integration branch, a rollback of a
-  whole release, a pull request that only moves files, and a replay of another repository's history
-  (a bundle).]
+- Which other combinations need their own kind is asked in
+  `plans/2026-12-22-pr-scribe-further-kinds.md`.
 - [DECISION: DECIDED 2026-12-22 by the owner: derived from the head name, overridable with describe
   --kind, shown on the first line. (decided 2026-12-22)]
   - The question as it stood: Is the kind a field the author sets (`describe --kind`) with the head
@@ -85,3 +83,13 @@ of `plans/2026-12-22-herdr-tsukimori-first-release.md` (power-user-linux-setup),
 release is where both are guaranteed to appear. `describe` derives the kind from the heads, `check`
 applies a per-kind section list, and the rest of the table follows one kind at a time as each shows
 up in real use.
+
+## Migrated to
+
+- The seven kinds, what each holds and where its facts come from:
+  `skills/pr-scribe/references/format.md`, "The kind of change". The back merge's residue is there
+  too.
+- The kinds not built, with the owner's open question:
+  `plans/2026-12-22-pr-scribe-further-kinds.md`.
+- Not migrated: the note that a `sync/*` branch carrying a feature is a mistake worth saying. The
+  residue shows it.

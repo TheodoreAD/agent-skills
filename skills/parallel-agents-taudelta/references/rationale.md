@@ -88,6 +88,55 @@ their own, and none was tried.
   on the driver's own Opus on high. A session does not read the subagent defaults, so the start
   command has to ask.
 
+### Why no classifier chooses the model
+
+The user, 2026-12-22: "is our skill instructing sessions to use the cheapest combination of model x
+effort for their task? maybe we could have some auto classifier for this like claude has for command
+execution, or something similar, see what the community does". Read that day:
+
+- **[Cursor's router](https://cursor.com/blog/how-cursor-router-works)** learned from hundreds of
+  thousands of turns of its users and what they did next. That is what makes it work, and nobody
+  else has it. Cursor reports users more satisfied than with Fable at 68% less cost, by its own
+  measure.
+- **[LangChain with NVIDIA's Switchyard](https://langchain.com/blog/switchyard-agent-routing-benchmark)**:
+  a small model judged every turn. 74% cheaper than Opus alone and 6 points less accurate, but only
+  2.3 points better than the cheap model alone at 4.2 times its cost, which is within the noise. The
+  judge took 21% of the bill.
+- **[TwinRouterBench](https://arxiv.org/abs/2605.18859)**, 100 SWE-bench issues: a trained router
+  solved 75 for $25.66, Opus alone 74 for $54.73. Two other routers spent $55.61 and, going by
+  rules, $172.56. A poor router costs more than none.
+- **Switching inside a conversation loses the cache**: in
+  [one test](https://towardsdatascience.com/the-hidden-cost-of-llm-routing-why-switching-models-costs-more/),
+  choosing for each request kept 13 of the 40 points of possible savings, choosing at the start of a
+  phase 29. Copilot's automatic choice also
+  [switches only at natural cache boundaries](https://docs.github.com/en/copilot/concepts/auto-model-selection).
+- **For Herdr** seven small projects choose an agent and model per task.
+  [herdr-router](https://github.com/Qingswe/herdr-router) has a free model score the difficulty and
+  picks from a table made from Artificial Analysis' numbers, the source of the table above.
+
+So: the start of an agent is the right moment, and the driver that writes the brief is the
+classifier. It has read the task already, where a second model would pay to read it again and knows
+less. What was missing is feedback, hence the verdicts and `usage`: on the day it was written, one
+project had started 60 subagents on Sonnet on high from an old rule, and nobody had noticed. **Look
+again** when there are a few hundred verdicts, or when `usage` keeps showing choices that are not
+among the four.
+
+## One driver at a time
+
+The user, 2026-12-22: "our skill should check that the herdr skill is not active at the same time,
+or other skills/systems that drive orchestration, so that it doesn't clash with them".
+
+- **Loaded, not installed, is what clashes.** A skill's text acts only once it is in the
+  conversation, and the transcript shows that. Herdr's own says to use it when the user mentions
+  Herdr, so where it is installed this will happen.
+- **Found by its description, not by a list of names**: the words for driving and for whom, tried on
+  that day's installed skills (none matched) and on the skills in about 150 cloned projects, where
+  it found the orchestrators named here and some others, such as reviewers. A wrong hit costs one
+  question to the user.
+- **The variables** are those that firstmate, Gas Town, Orca and Agent Orchestrator set for their
+  agents, read in their sources and docs. None of the four was run.
+- **Agent teams** make a subagent with a name a teammate, which has its own life and its own rules.
+
 ## The brief
 
 - **"Start no agents of your own"**: in September 2026 six research agents became twelve, the

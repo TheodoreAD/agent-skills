@@ -142,6 +142,10 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
+    # Nothing else drives agents here, whatever the machine that runs the tests has.
+    monkeypatch.chdir(repo)
+    for name in (*sessions.HOSTS, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"):
+        monkeypatch.delenv(name, raising=False)
     return Machine(repo, tmp_path / "claude" / "projects" / "app")
 
 
@@ -592,3 +596,92 @@ def test_a_job_cannot_finish_over_an_open_question(machine: Machine, how: str):
     with pytest.raises(sessions.Refused, match="no open question"):
         act(machine, "settle", port, how, "again")
     assert act(machine, "finish") == 0
+
+
+def install(folder: Path, name: str, description: str) -> None:
+    """A skill as a session is offered it."""
+    (folder / "skills" / name).mkdir(parents=True)
+    header = f"---\nname: {name}\ndescription: {description}\n---\n"
+    (folder / "skills" / name / "SKILL.md").write_text(header, encoding="utf-8")
+
+
+HERDR = '"Control Herdr, a terminal multiplexer for coding agents. Use to control panes or another agent."'
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> Path:
+    """Claude Code's own folder."""
+    return tmp_path / "claude"
+
+
+def test_another_driving_skill_stops_a_start_only_once_it_was_loaded(
+    machine: Machine, config: Path, capsys: pytest.CaptureFixture[str]
+):
+    install(config, "herdr", HERDR)
+    install(config, "parallel-agents-taudelta", "Start several agents and coordinate sessions.")
+    install(config, "pytest-help", "Use when writing tests.")
+    assert act(machine, "rivals") == 0
+    assert "could be loaded: herdr\n" in capsys.readouterr().out
+
+    use = {"type": "tool_use", "name": "Skill", "input": {"skill": "herdr"}}
+    line = {"type": "assistant", "uuid": "cccccccc", "message": {"content": [use]}}
+    machine.transcripts.mkdir(parents=True, exist_ok=True)
+    (machine.transcripts / "driver.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+
+    assert act(machine, "rivals") == 1
+    with pytest.raises(sessions.Refused, match="skill herdr was loaded"):
+        begin(machine)
+    assert machine.started == []
+    begin(machine, "--sole-driver")
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "said"),
+    [
+        ("GT_ROLE", "polecat", "Gas Town opened this session"),
+        ("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1", "agent teams are on"),
+    ],
+)
+def test_a_session_of_another_orchestrator_starts_none(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, name: str, value: str, said: str
+):
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(sessions.Refused, match=said):
+        begin(machine)
+
+
+def test_skills_of_the_project_and_of_enabled_plugins_count_and_a_typed_one_too(machine: Machine, config: Path):
+    install(machine.repo / ".claude", "orchestrate", ">-\n  Run work through a fleet of agents.\nargument-hint: x")
+    for plugin in ("on", "off"):
+        install(config / "plugins" / "cache" / "market" / plugin / "1.0", f"swarm-{plugin}", "Spawn many workers.")
+    (config / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"on@market": True, "off@market": False}}), encoding="utf-8"
+    )
+    assert sessions.driving_skills() == {"orchestrate", "swarm-on"}
+
+    machine.transcripts.mkdir(parents=True, exist_ok=True)
+    typed = {"type": "user", "message": {"content": "<command-name>/on:swarm-on</command-name>"}}
+    (machine.transcripts / "driver.jsonl").write_text(json.dumps(typed) + "\n", encoding="utf-8")
+    assert sessions.active_rivals(sessions.driving_skills()) == ["the skill swarm-on was loaded in this conversation"]
+
+
+def test_usage_counts_what_agents_got_and_marks_what_is_no_choice(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    machine.say("driver", "assistant", "dddddddd")
+    folder = machine.transcripts / "driver" / "subagents"
+    folder.mkdir(parents=True)
+    given = ({"model": "claude-sonnet-5-6"}, {"model": "sonnet", "effort": "high"}, {"model": "fable"})
+    for n, said in enumerate(given):
+        (folder / f"a{n}.meta.json").write_text(json.dumps(said), encoding="utf-8")
+    capsys.readouterr()
+
+    act(machine, "usage")
+
+    out = capsys.readouterr().out
+    assert "in 7 days: 3" in out
+    assert "1  sonnet\n" in out
+    assert "1  sonnet on high  <- not one of the choices" in out
+    assert "1  fable  <- not one of the choices" in out
+    assert "1  sonnet on medium: enough" in out

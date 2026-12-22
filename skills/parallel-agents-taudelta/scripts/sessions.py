@@ -11,6 +11,8 @@
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
     sessions.py settle 3f9c --answer "8080, 80 is taken"     # or --filed <plan>, or --moot <why>
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
+    sessions.py rivals                    # is something else already driving agents here?
+    sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
 in, with this session recorded as its parent. The person's view never moves.
@@ -24,7 +26,11 @@ Four choices of model and effort: haiku, sonnet or opus on medium, and opus on x
 Another one, up to xhigh, only when the user named it: --user-choice. `close`
 records whether the choice was enough, so that the choices can be compared later.
 
-Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects;
+`start` refuses while another way of driving agents is active in this session: a skill of another
+orchestrator that was loaded, a tool that started this session as its worker, or Claude Code's agent teams.
+
+Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects, and
+the headers of installed skills;
 writes one JSON record per session and per question under ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
 
@@ -41,6 +47,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +62,19 @@ ATTACH = re.compile(r"\battach\b['\"\s]+([0-9a-f]{6,})")
 CHOICES = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "xhigh"))
 USER_EFFORTS = ("low", "medium", "high", "xhigh")  # max is never used, whoever asks
 VERDICTS = ("enough", "fell-short", "more-than-needed")
+# How a skill that drives other agents describes itself: what it does, and to whom.
+DRIVES = re.compile(
+    r"\b(orchestrat|coordinat|delegat|dispatch|spawn|swarm|fleet|fans? out|hands? (a|off|work)\b|control herdr\b)",
+    re.IGNORECASE,
+)
+WHOM = re.compile(r"\b(agents?|sessions?|workers?|panes?)\b", re.IGNORECASE)
+# Set in every terminal the named tool opens for an agent.
+HOSTS = {
+    "FM_HOME": "firstmate",
+    "GT_ROLE": "Gas Town",
+    "ORCA_TERMINAL_HANDLE": "Orca",
+    "AO_SESSION_ID": "Agent Orchestrator",
+}
 START_SECONDS = 40
 RESTING = ("idle", "done")
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
@@ -212,6 +232,115 @@ def reading(path: Path | None) -> tuple[str, str, int]:
             text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             reply = text or reply
     return mark, reply, prompts
+
+
+# --- who else drives agents here ---------------------------------------------------------------------
+
+
+def config_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def skill_files() -> Iterator[Path]:
+    """Every skill Claude Code offers a session here: the user's, the project's and the enabled plugins'."""
+    bases = [config_folder()]
+    here = Path.cwd()
+    if root := next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None):
+        bases += [folder / ".claude" for folder in (here, *here.parents) if folder.is_relative_to(root)]
+    for base in bases:
+        yield from base.glob("skills/*/SKILL.md")
+    try:
+        enabled = json.loads((config_folder() / "settings.json").read_text(encoding="utf-8")).get("enabledPlugins")
+    except (OSError, json.JSONDecodeError):
+        return
+    for plugin, on in (enabled or {}).items():
+        name, _, market = plugin.partition("@")
+        if on:
+            yield from (config_folder() / "plugins" / "cache" / market / name).glob("**/SKILL.md")
+
+
+def driving_skills() -> set[str]:
+    """The names of the installed skills that drive other agents, without this one and a repo's own additions to it."""
+    found: set[str] = set()
+    for path in skill_files():
+        header = path.read_text(encoding="utf-8", errors="replace").split("\n---", 1)[0]
+        said = re.search(r"^description:(.*?)(?=^[\w-]+:|\Z)", header, re.MULTILINE | re.DOTALL)
+        name = re.search(r"^name:\s*[\"']?([\w.-]+)", header, re.MULTILINE)
+        label = name[1] if name else path.parent.name
+        if said and DRIVES.search(said[1]) and WHOM.search(said[1]) and "parallel-agents" not in label:
+            found.add(label)
+    return found
+
+
+def loaded_skills(path: Path | None) -> set[str]:
+    """The skills used in a conversation, by the agent or typed as a command, without a plugin's prefix."""
+    names: set[str] = set()
+    for record in turns(path) if path else ():
+        content = (record.get("message") or {}).get("content")
+        if isinstance(content, str):
+            names |= set(re.findall(r"<command-name>/?([^<]+)</command-name>", content))
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill":
+                names.add(str((block.get("input") or {}).get("skill")))
+    return {name.rsplit(":", 1)[-1] for name in names}
+
+
+def active_rivals(installed: set[str]) -> list[str]:
+    """What drives agents in this very session besides this skill."""
+    session = this_session()
+    loaded = loaded_skills(transcript(session)) if session else set()
+    found = [f"the skill {name} was loaded in this conversation" for name in sorted(installed & loaded)]
+    found += [f"{tool} opened this session ({name} is set)" for name, tool in HOSTS.items() if os.environ.get(name)]
+    if os.environ.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") == "1":
+        found.append("Claude Code's agent teams are on, which turn a subagent with a name into a teammate")
+    return found
+
+
+def rivals(args: argparse.Namespace, runner: Runner = run) -> int:
+    del args, runner
+    installed = driving_skills()
+    active = active_rivals(installed)
+    for reason in active:
+        print(f"active: {reason}")
+    if installed:
+        print(f"installed, and could be loaded: {', '.join(sorted(installed))}")
+    if not active:
+        print("nothing else drives agents in this session")
+    return 1 if active else 0
+
+
+# --- which models agents got -------------------------------------------------------------------------
+
+
+def usage(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Subagents of this project's sessions, and the verdicts on the sessions this script started."""
+    del runner
+    own = transcript(this_session() or "")
+    if own is None:
+        raise Refused("this session has no transcript, so its project is not known")
+    since = time.time() - args.days * 86400
+    given: Counter[tuple[str, str]] = Counter()
+    for path in own.parent.glob("*/subagents/*.meta.json"):
+        if path.stat().st_mtime < since:
+            continue
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        given[family(said.get("model")), said.get("effort") or ""] += 1
+    print(f"subagents of this project in {args.days} days: {given.total()}")
+    for (model, effort), count in given.most_common():
+        fits = any(model == c[0] and effort in ("", c[1]) for c in CHOICES)
+        print(f"  {count:4}  {model}{f' on {effort}' if effort else ''}{'' if fits else '  <- not one of the choices'}")
+    judged = Counter((f"{family(r['model'])} on {r['effort']}", r["verdict"]) for r in records() if r.get("verdict"))
+    print(f"sessions closed with a verdict, in every project: {judged.total()}")
+    for (choice, verdict), count in sorted(judged.items()):
+        print(f"  {count:4}  {choice}: {verdict}")
+    return 0
+
+
+def family(model: str | None) -> str:
+    return next((name for name in ("haiku", "sonnet", "opus", "fable") if name in (model or "")), model or "unknown")
 
 
 # --- terminals and spaces ----------------------------------------------------------------------------
@@ -402,6 +531,10 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task
     if not task.strip():
         raise Refused("the task is empty")
+    if not args.sole_driver and (active := active_rivals(driving_skills())):
+        raise Refused(
+            *active, "only one may drive: ask the user which, and add --sole-driver once they have named this skill"
+        )
     folder = str(
         Path(runner(["git", "-C", str(Path(args.folder).expanduser()), "rev-parse", "--show-toplevel"]).strip())
     )
@@ -784,6 +917,9 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("--user-choice", action="store_true", help="the user named this model and effort themselves")
     one.add_argument("--worktree", action="store_true", help="give it a worktree of its own")
     one.add_argument(
+        "--sole-driver", action="store_true", help="the user said that this skill drives, not the other one it names"
+    )
+    one.add_argument(
         "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"
     )
     task = one.add_mutually_exclusive_group(required=True)
@@ -853,6 +989,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     stray = commands.add_parser("show", help="open tabs for sessions started with `claude --bg`")
     stray.set_defaults(act=show)
+
+    others = commands.add_parser("rivals", help="whether something else drives agents in this session; exits 1 if so")
+    others.set_defaults(act=rivals)
+
+    spent = commands.add_parser("usage", help="which models and efforts this project's agents got, and the verdicts")
+    spent.add_argument("--days", type=int, default=7)
+    spent.set_defaults(act=usage)
     return parser
 
 

@@ -16,7 +16,8 @@ runs the full gate, pushes and keeps the plan.
 ## What this skill reads, runs and writes
 
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
-  terminals, and the transcripts of the sessions it started. Otherwise only what the work needs.
+  terminals, the transcripts of this session and of those it started, the headers of the installed
+  skills, and the small records of this project's subagents. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
   say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
@@ -25,6 +26,26 @@ runs the full gate, pushes and keeps the plan.
   in the Herdr window. `close` ends a session it started, and removes its tab, worktree and branch
   once its checks pass. Sessions and agents write in their own repos and worktrees.
 - **Network**: none of its own.
+
+## One driver at a time
+
+Two ways of driving agents in one conversation start work twice, close each other's sessions and
+give the user two lists. Other ones are Herdr's own `herdr` and `herdr-core` skills, the skills of
+Orca, firstmate, Gas Town, Agent Orchestrator and the like, and Claude Code's agent teams and
+workflows.
+
+**Before the first agent or session of a job, run `sessions.py rivals`.** It looks at what was
+loaded in this conversation, who opened this session and what is installed.
+
+- **It exits 1, or you know of another one at work here** (a workflow is running, the user named
+  another tool): start nothing. Ask the user which one drives. If it is this one, don't use the
+  other again in this conversation, and pass `--sole-driver` to `start`, which refuses otherwise.
+- **Another tool started this session as its worker**: that tool drives. Follow its rules and leave
+  this skill's sessions alone.
+- **Only installed**: go on, and don't load it.
+- **A repo's own skill for parallel work in that repo** adds to this one, and its rules win there.
+- `hc` and `herdr-app` commands are not a second driver, and neither is a review skill that starts
+  its own readers.
 
 ## Who does the work
 
@@ -39,7 +60,9 @@ why another repo's work goes to a session there: see "Across repos".
 
 ## Which model and effort
 
-Four choices, cheapest first, for a subagent and for a session alike:
+Four choices, cheapest first, for a subagent and for a session alike. **Take the first row that fits
+the task**, on every start: the task decides, not the job it belongs to. And if a command can answer
+it, use no agent.
 
 | Choice               | For                                                                                              | Never for                        |
 | -------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------- |
@@ -63,9 +86,12 @@ Four choices, cheapest first, for a subagent and for a session alike:
   so an Opus session starts Opus subagents: pass `model: "sonnet"` there.
 - **A session: choose for its job**, never copied from your own. `scripts/sessions.py start` takes
   only these four, and asks for a reason for Opus.
+- **Choose at the start, never in the middle.** A model that takes over a conversation reads all of
+  it again at full price. For another model, start another agent with a new brief.
 
 Say in the plan or the report when a task got anything but Sonnet on medium, why, and whether it was
-enough.
+enough. **`sessions.py usage`** counts what this project's agents really got and marks what is not
+one of the four: run it at the end of a long job, and correct the brief or the rule it came from.
 
 ## The brief
 

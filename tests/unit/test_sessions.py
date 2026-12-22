@@ -168,6 +168,7 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert command[-1].startswith("do it\n")
     assert '"the driver" started you' in command[-1]
     assert "do not use AskUserQuestion" in command[-1]
+    assert "LEFT: nothing" in command[-1]
 
 
 @pytest.mark.parametrize(
@@ -200,7 +201,18 @@ def test_a_choice_the_user_named_starts_but_never_max(machine: Machine):
 
 def test_the_verdict_on_the_choice_is_kept(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
-    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "fell-short", "--note", "missed two callers")
+    act(
+        machine,
+        "close",
+        "job",
+        "--read",
+        "bbbbbbbb",
+        "--verdict",
+        "fell-short",
+        "--note",
+        "missed two callers",
+        "--nothing-left",
+    )
 
     act(machine, "list", "--all")
 
@@ -213,7 +225,7 @@ def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
     (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work
     (tree / ".venv" / "x").write_text("x", encoding="utf-8")
 
-    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough") == 0
+    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left") == 0
 
     assert machine.terminals == {}
     assert list(machine.running) == ["driver"]
@@ -282,7 +294,7 @@ def test_a_session_somebody_still_needs_is_left_as_it_is(
     change(machine, tree)
 
     with pytest.raises(sessions.Refused) as refusal:
-        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough")
+        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
 
     [only] = refusal.value.args
     assert sessions.re.search(reason, only)
@@ -293,7 +305,7 @@ def test_a_session_somebody_still_needs_is_left_as_it_is(
 def test_closing_needs_the_mark_of_the_reply_that_was_read(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
     with pytest.raises(sessions.Refused, match="which reply you read"):
-        act(machine, "close", "job", "--verdict", "enough")
+        act(machine, "close", "job", "--verdict", "enough", "--nothing-left")
 
     act(machine, "read", "job")
 
@@ -309,7 +321,7 @@ def test_work_that_was_squash_merged_is_not_the_only_copy(machine: Machine):
     git(machine.repo, "commit", "-q", "-m", "work (#1)")
     git(machine.repo, "push", "-q")
 
-    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough") == 0
+    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left") == 0
     assert not tree.exists()
 
 
@@ -321,7 +333,7 @@ def test_work_only_its_own_clone_holds_keeps_a_session_open(machine: Machine, tm
     git(clone, "checkout", "-q", "-b", "side")
     unpushed(machine, clone)
     git(clone, "checkout", "-q", "main")  # the work is on a branch that is not checked out
-    words = ["close", "job", "--read", "bbbbbbbb", "--verdict", "enough"]
+    words = ["close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left"]
     words += ["--clone", str(clone)] if told_at == "close" else []
 
     with pytest.raises(sessions.Refused, match="not pushed"):
@@ -337,7 +349,7 @@ def test_a_terminal_address_used_again_is_not_killed(machine: Machine):
     machine.running.pop(str(machine.terminals["t1"]["session"]))
     machine.terminals["t1"] = {"address": "t1", "labels": {}, "state": "live"}  # Herdr gave it to something else
 
-    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough") == 0
+    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left") == 0
     assert "t1" in machine.terminals
 
 
@@ -346,19 +358,19 @@ def test_another_running_sessions_worker_is_not_ours_to_close(machine: Machine, 
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody-else")
 
     with pytest.raises(sessions.Refused, match="another session"):
-        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough")
+        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
 
 
 def test_a_closed_session_comes_back_with_its_conversation(machine: Machine):
     begin(machine)
-    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough")
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
 
     assert act(machine, "reopen", "job") == 0
 
     first, again = machine.started
     assert option(again, "--resume") == option(first, "--session-id")
     assert "--worktree" not in again  # it is gone, so the conversation opens in the main checkout
-    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough") == 0
+    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left") == 0
 
 
 def test_the_list_says_what_keeps_a_session_open(machine: Machine, capsys: pytest.CaptureFixture[str]):
@@ -417,3 +429,80 @@ def test_a_missing_program_exits_3_and_says_which(monkeypatch: pytest.MonkeyPatc
 
     assert sessions.main(["show"]) == 3
     assert "claude is not installed" in capsys.readouterr().err
+
+
+def test_closing_needs_a_word_on_what_is_left(machine: Machine):
+    begin(machine)
+
+    with pytest.raises(SystemExit) as stopped:
+        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough")
+
+    assert stopped.value.code == 2
+    assert "t1" in machine.terminals
+
+
+def test_a_job_finishes_only_when_every_session_is_closed_or_left_to_the_user(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    where = ("--folder", str(machine.repo), "--model", "haiku", "--effort", "medium", "--task", "look")
+    assert act(machine, "start", "other", *where) == 0
+
+    with pytest.raises(sessions.Refused) as refusal:
+        act(machine, "finish")
+    assert [reason.split()[0] for reason in refusal.value.args] == ["job", "other"]
+
+    item = "macOS untested: plans/ci.md"
+    assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--left", item) == 0
+    with pytest.raises(sessions.Refused, match="say why"):
+        act(machine, "finish", "--leave", "other")
+    capsys.readouterr()
+    assert act(machine, "finish", "--leave", "other=waits for an answer") == 0
+
+    out = capsys.readouterr().out
+    assert f"left by job: {item}" in out
+    assert "open: other: waits for an answer" in out
+    with pytest.raises(sessions.Refused, match="no unfinished job"):
+        act(machine, "finish")
+
+
+def test_the_tree_shows_who_started_whom_until_the_job_is_finished(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
+    where = ("--folder", str(machine.repo), "--model", "haiku", "--effort", "medium", "--task", "look")
+    act(machine, "start", "below", *where)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody-else")
+    capsys.readouterr()
+
+    act(machine, "tree")
+    lines = capsys.readouterr().out.splitlines()
+    assert [len(line) - len(line.lstrip()) for line in lines] == [0, 2, 4]
+    assert [line.split("  ")[0] for line in map(str.strip, lines)] == ["the driver", "job", "below"]
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
+    act(machine, "close", "below", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    act(machine, "finish")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    machine.running.pop("driver")  # the name comes from the record once the driver is gone
+    capsys.readouterr()
+    act(machine, "tree")
+    assert capsys.readouterr().out.startswith("the driver  ended\n  job  sonnet/medium  app  closed, enough")
+
+    act(machine, "finish")
+    capsys.readouterr()
+    act(machine, "tree")
+    assert capsys.readouterr().out == "no unfinished job\n"
+
+
+def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    [record] = sessions.records()
+    sessions.save({**record, "state": "closed", "closed": "x", "left": "worktree and branch removed"})
+    capsys.readouterr()
+
+    act(machine, "tree")
+
+    assert "nobody said what it leaves" in capsys.readouterr().out

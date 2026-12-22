@@ -3,7 +3,9 @@
     sessions.py start docs-fix --folder ~/projects/app --model sonnet --effort medium --worktree --task-file brief.md
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
-    sessions.py close docs-fix --read 1a2b3c4d --verdict enough
+    sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
+    sessions.py finish                    # the job is over: refuses while one is open, prints what is left
+    sessions.py tree                      # who started whom, over every job that is not finished
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
 
@@ -12,7 +14,8 @@ in, with this session recorded as its parent. The person's view never moves.
 
 `close` ends a session only when nothing speaks against it, and says what does: it is still working, it
 has said something since you read it, the person typed into it, pinned it or is looking at it, or its
-worktree holds work that exists nowhere else. It never forces. The conversation stays on disk.
+worktree holds work that exists nowhere else. It never forces. The conversation stays on disk. It asks
+what the session leaves undone (--left, once for each, with the file that says so, or --nothing-left).
 
 Four choices of model and effort: haiku, sonnet or opus on medium, and opus on xhigh. Opus needs --why.
 Another one, up to xhigh, only when the user named it: --user-choice. `close`
@@ -417,12 +420,17 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if record["worktree"] and Path(record["worktree"]).exists():
         raise Refused(f"{record['worktree']} exists already; take another name")
     answer_to = claude_sessions(runner).get(driver or "", {}).get("name")
+    record["driver_name"] = answer_to
     if answer_to:
         task += (
             f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
             " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Send it every"
             " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Ask about"
             " files that another session left from that session, if it is still open. Start no sessions of your own."
+            "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
+            " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
+            " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
+            " it, or LEFT: nothing."
         )
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     if args.worktree:
@@ -495,7 +503,8 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
             raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     left = "worktree kept" if args.keep_worktree else remove_worktree(runner, record, sleep)
-    save({**record, "state": "closed", "closed": now(), "left": left, "verdict": args.verdict, "note": args.note})
+    ending = {"state": "closed", "closed": now(), "left": left, "verdict": args.verdict, "note": args.note}
+    save({**record, **ending, "open_items": args.left or []})
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
     return 0
 
@@ -513,7 +522,9 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
         claude += ["--worktree", record["name"]]
     else:
         record = {**record, "worktree": None, "branch": None}
-    record = {**record, "state": "open", "driver": this_session(), "prompts": reading(path)[2]}
+    driver = this_session()
+    record = {**record, "state": "open", "driver": driver, "prompts": reading(path)[2], "finished": None}
+    record["driver_name"] = claude_sessions(runner).get(driver or "", {}).get("name")
     record["terminal"] = open_tab(runner, record, claude)
     save(record)
     await_start(runner, record, sleep)
@@ -553,6 +564,84 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     background = {s["id"] for s in running_background(runner)}
     if unseen := sorted(background - attached(runner)) if background else []:
         print(f"background sessions without a tab: {', '.join(unseen)} (`show` opens one for each)")
+    return 0
+
+
+# --- the job as a whole ------------------------------------------------------------------------------
+
+
+def finish(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Ends the job of this session. What it prints is the end of the report to the user."""
+    del runner
+    driver = this_session()
+    job = [r for r in records() if driver and r["driver"] == driver and not r.get("finished")]
+    if not job:
+        raise Refused("this session has no unfinished job")
+    leave = dict(pair.partition("=")[::2] for pair in args.leave)
+    still_open = {r["name"] for r in job if r["state"] == "open"}
+    problems = [f"{name} is not an open session of this job" for name in leave if name not in still_open]
+    problems += [f"say why {name} stays: --leave {name}='<why>'" for name, why in leave.items() if not why.strip()]
+    problems += [
+        f"{name} is still open: `close` it, or --leave {name}='<why the user keeps it>'"
+        for name in sorted(still_open - set(leave))
+    ]
+    if problems:
+        raise Refused(*problems)
+    for record in job:
+        save({**record, "finished": now(), "kept_for": leave.get(record["name"])})
+    print(f"finished: {len(job)} session(s), {len(leave)} left open")
+    for record in job:
+        if record["name"] in leave:
+            print(f"  open: {record['name']}: {leave[record['name']]}")
+        for item in record.get("open_items") or []:
+            print(f"  left by {record['name']}: {item}")
+        if "kept" in (record.get("left") or ""):
+            print(f"  left by {record['name']}: {record['left']}")
+    return 0
+
+
+def standing(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
+    """A session's line in the tree, and what is still to be settled about it."""
+    line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
+    if record["state"] == "open":
+        kept = record.get("kept_for")
+        status = running.get(record["session"], {}).get("status") or "not running"
+        return [f"{line}  open, {status}", *([f"  left to the user: {kept}"] if kept else [])]
+    items = record.get("open_items")
+    said = ["  nobody said what it leaves"] if items is None else [f"  left: {item}" for item in items]
+    return [f"{line}  closed, {record.get('verdict') or 'no verdict'}", *said]
+
+
+def branch(
+    driver: str | None, children: dict[str | None, list[Record]], running: dict[str, dict[str, Any]], every: bool
+) -> list[str]:
+    """The lines under one session: what it started, and what those started. Finished work only with every."""
+    lines: list[str] = []
+    for record in children.get(driver, []):
+        below = branch(record["session"], children, running, every)
+        if every or below or not record.get("finished") or record["session"] in running:
+            lines += [f"  {line}" for line in (*standing(record, running), *below)]
+    return lines
+
+
+def tree(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Every session under the one that started it. A session nobody recorded as started is at the top."""
+    running = claude_sessions(runner)
+    children: dict[str | None, list[Record]] = {}
+    for record in records():
+        children.setdefault(record["driver"], []).append(record)
+    started = {record["session"] for group in children.values() for record in group}
+    shown = False
+    for driver, group in children.items():
+        lines = [] if driver in started else branch(driver, children, running, args.all)
+        if lines:
+            shown = True
+            live = running.get(driver or "", {})
+            known = next((r["driver_name"] for r in group if r.get("driver_name")), None)
+            print(f"{live.get('name') or known or (driver or 'unknown')[:8]}  {live.get('status') or 'ended'}")
+            print("\n".join(lines))
+    if not shown:
+        print("no unfinished job")
     return 0
 
 
@@ -633,11 +722,24 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--read", metavar="MARK", help="the mark `read` printed with the reply you read")
     end.add_argument("--verdict", required=True, choices=VERDICTS, help="how its model and effort did for this job")
     end.add_argument("--note", help="one line on that verdict")
+    rest = end.add_mutually_exclusive_group(required=True)
+    rest.add_argument(
+        "--left", action="append", metavar="WHAT", help="something it leaves undone, with the file that says so"
+    )
+    rest.add_argument("--nothing-left", action="store_true", help="its last reply says so and you agree")
     end.add_argument("--clone", metavar="FOLDER", help="a clone it worked in, when `start` was not told")
     end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
     end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
     end.add_argument("--dry-run", action="store_true", help="only say whether it would close")
     end.set_defaults(act=close)
+
+    over = commands.add_parser("finish", help="end this session's job and print what it leaves")
+    over.add_argument("--leave", action="append", default=[], metavar="NAME=WHY", help="a session the user keeps")
+    over.set_defaults(act=finish)
+
+    graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
+    graph.add_argument("--all", action="store_true", help="finished jobs too")
+    graph.set_defaults(act=tree)
 
     again = commands.add_parser("reopen", help="bring a closed session's conversation back in a new tab")
     again.add_argument("name")

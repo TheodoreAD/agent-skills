@@ -20,9 +20,10 @@ runs the full gate, pushes and keeps the plan.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
   say so.
 - **Writes**: one small record per session it starts, in
-  `~/.local/state/parallel-agents-taudelta/sessions/`. `start`, `reopen` and `show` open tabs in the
-  Herdr window. `close` ends a session it started, and removes its tab, worktree and branch once its
-  checks pass. Sessions and agents write in their own repos and worktrees.
+  `~/.local/state/parallel-agents-taudelta/sessions/`: who started it, on which model, how that did
+  and what it left undone. `start`, `reopen` and `show` open tabs in the Herdr window. `close` ends
+  a session it started, and removes its tab, worktree and branch once its checks pass. Sessions and
+  agents write in their own repos and worktrees.
 - **Network**: none of its own.
 
 ## Who does the work
@@ -211,8 +212,9 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 
 ## Sessions you start
 
-The user watches their sessions in Herdr. Two things are true of every session you start: they can
-see it from its first second, and it is gone from their list once you have what you need.
+The user watches their sessions in Herdr. Three things are true of every session you start: they can
+see it from its first second, it is gone from their list once you have what you need, and what it
+left undone is written down where somebody will find it. **Cleaning up is your job, not theirs.**
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
 
@@ -221,9 +223,14 @@ see it from its first second, and it is gone from their list once you have what 
    who started it.
 2. **`read <name>`** prints its last reply, and the mark that says you read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
-   its result and no question left. It ends the session and removes the tab, the worktree and the
-   branch. The conversation stays on disk. The verdict is on its model and effort: be honest, the
-   choices above are revised from it.
+   its result and no question left, with `--left "<what>: <file>"` for each thing it leaves undone,
+   or `--nothing-left`. It ends the session and removes the tab, the worktree and the branch. The
+   conversation stays on disk. The verdict is on its model and effort: be honest, the choices above
+   are revised from it.
+   - **The session closes itself out first**, because only it knows what it skipped, and nobody asks
+     it later. `start` tells it to: run `session-harvest`, put what is open into a plan, and end
+     with a list headed LEFT. No such list in its last reply? Ask for it before you close.
+   - Open the files it names. A left item that is only in its reply is lost with it.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
      checks it for work that is nowhere else and leaves it in place.
    - It refuses, and says why, while the session works, has said more, holds work that is nowhere
@@ -231,8 +238,16 @@ see it from its first second, and it is gone from their list once you have what 
      go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
    - A session the user typed into is theirs. Leave it open and say so.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
-5. **`list` before your last report**: it names every session you started that is still open, and
-   what keeps it. Close it or tell the user why it stays.
+5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
+   or `--leave <name>="<why the user keeps it>"`. It prints everything the job leaves: put that in
+   the report, what the user must decide first. Then run `session-harvest` on yourself if the job
+   was long, and say whether your own tab can be closed.
+6. **`tree`** shows who started whom in every job that is not finished, from any session, with what
+   each one left. Use it when the user asks what is still running or what a job came to.
+
+**Close or clear?** A session you started is closed, never cleared: its conversation can be
+reopened, and a cleared one is an empty tab that still has to be closed. `/clear` is for the user's
+own tab, when they go on with something else in the same repo.
 
 Tell the user in one line what you started, on which model, and what you closed.
 

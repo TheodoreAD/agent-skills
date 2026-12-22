@@ -216,3 +216,21 @@ the planning session counted from the transcripts:
 - **The joint check's three rules** are that driver's too. Two programs counted words differently, a
   printed recovery was wrong at its last step, and the second release listed what the first had not.
   No session's own tests had shown any of them.
+- **What it leaves, and `finish`**: the user, 2026-12-22, after a day with three drivers: "how do we
+  make sure we don't leave loose ends? i don't want to scour all the sessions i have to find all the
+  spawned ones i need to clean up, the orchestrating session should help me take care of that". Of
+  the six sessions started that day none had run a harvest. Each had listed its leftovers in its
+  last reply, and nearly all were in a plan. One was not: a platform its tests had not passed on.
+  Two worktrees were still there, because the driver asked about them in its last paragraph.
+- **The session harvests itself.** `harvest.py sweep` run from another session listed that session's
+  own processes as the closed one's, and only the session knows what it skipped.
+- **Asked at the close, not advised near it**: `close` does not run without `--left` or
+  `--nothing-left`. What is left out by forgetting needs a slot to fill, not a reminder.
+- **The record is a pointer, the plan holds the work.** A second list of open work would go stale.
+- **How others do it**: firstmate's teardown refuses until the work has landed or the report exists,
+  and its `stow` skill files what only the session knows before a reset. Gas Town's worker pushes,
+  hands in its work and ends itself with one command, `gt done`. Orca keeps "the task is settled",
+  "the session is asleep" and "the process is gone" apart, closes a worker's terminal after an
+  accepted report unless told to keep it, and has its coordinator report per task. Agent
+  Orchestrator does not close a finished worker. None of the four was found to give the user one
+  list of what a whole job left, which is what `finish` prints.

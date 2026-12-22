@@ -225,6 +225,11 @@ rather than a call site.
 - Encapsulation: Python has no real privacy (PEP 8: single underscore is a "weak indicator," nothing
   more). Internal helper modules public-by-default; reserve `__all__` + underscore discipline for
   genuine package-public surfaces (MCP tool definitions, CLI entrypoints).
+- Loaded content (tables, a data file, a compiled document) is a parameter, and only its default
+  calls the cached loader. Nothing loads at import time. A function that calls the loader in its
+  body can only be tested against the real content.
+- Records and constants that several modules share go in a leaf module below them, so those modules
+  need not import each other.
 - Model default: **overrides, actively.** A model asked to "clean up" or even just implementing a
   feature proactively tends to extract shared helpers/abstractions on sight — this is the section
   most likely to be fought against if skipped, not a minor nudge.

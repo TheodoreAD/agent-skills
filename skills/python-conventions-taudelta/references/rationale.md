@@ -298,6 +298,12 @@ requires no API change later. **Recommendation: internal helper modules public-b
 definitions, CLI entrypoints) — the point at which unknown external callers, not just future-you,
 are reading the boundary.
 
+**Loaded content as a parameter, shared records in a leaf** (added 2026-12-22, from a game repo). A
+function that called a loader in its body could be tested only against the real content, 1.3 s of
+loading in every test worker. And moving records and the checks that used them down a layer cut one
+import cycle from 33 modules to 13 (2026-12-19). The "default calls the loader" shape keeps callers
+unchanged.
+
 ## 5. Modules-as-singletons and lazy-loading properties — the `globals.py` pattern
 
 **Modules-as-singletons is real, stdlib-endorsed practice**, not just a convenient accident: the

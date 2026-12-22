@@ -94,7 +94,13 @@ CHANGE_KINDS: dict[str, str] = {
     "feature": "Change",
     "back-merge": "Back merge",
     "release": "Release",
+    "hotfix": "Hotfix",
+    "revert": "Revert",
+    "dependency-bump": "Dependency bump",
+    "regeneration": "Regeneration",
 }
+# Kinds whose description code writes whole, so nothing of it is held against an author.
+CODE_WRITTEN = ("back-merge", "dependency-bump")
 
 # --------------------------------------------------------------------------------------------
 # What a changed file is. First match wins; a repository overrides with `[[rule]]` tables in its
@@ -795,10 +801,15 @@ def gather_facts(
     rows = rows_for(changes, settings)
     candidates, additions = find_candidates(base, head, changes, settings, cwd)
     additions += new_config_files(base, head, settings, cwd)
+    moves: list[dict[str, Any]] = []
     if kind == "back-merge":
         candidates = []  # answered in the pull requests that made them; the branch's own part is its residue
+    elif kind == "dependency-bump":
+        moves = dependency_moves(base, head, [c.path for c in changes], cwd)
+        candidates, additions = without_moved(candidates, moves), without_moved(additions, moves)
     return {
         "kind": kind,
+        "moves": moves,
         "synthetic": synthetic,
         "rollup": rollup or [],
         "changes": {
@@ -1036,10 +1047,455 @@ def release_sections(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict
         )
     return {
         "summary": "<TODO: what this release is for, in a few sentences; the list below says what is in it>\n\n"
+        + auto_block("version", "")
+        + "\n\n"
         + auto_block("members", blocks["members"]),
         "breaking": breaking,
         "actions": auto_block("actions", blocks["actions"]),
+        "review": NO_REVIEW,
     }
+
+
+# --------------------------------------------------------------------------------------------
+# What a hotfix, a revert, a dependency bump and a regenerated file say that another change does not.
+# --------------------------------------------------------------------------------------------
+
+VERSION_FILES = ("pyproject.toml", "package.json", "Cargo.toml", "mod.json", "setup.cfg", "__init__.py", "VERSION")
+VERSION_LINE = re.compile(r"""(?m)^\s*"?(?:__)?version(?:__)?"?\s*[:=]\s*["']?([^"'\s,]+)""")
+
+
+def file_at(ref: str, path: str, cwd: str | Path | None) -> str:
+    """A file's text at a commit; empty where it does not exist."""
+    return git("show", f"{ref}:{path}", cwd=cwd, check=False)
+
+
+def version_changes(base: str, head: str, paths: list[str], cwd: str | Path | None) -> list[tuple[str, str, str]]:
+    """Each changed file whose own version line moved: path, before, after."""
+
+    def version(ref: str, path: str) -> str:
+        text = file_at(ref, path, cwd)
+        found = VERSION_LINE.search(text)
+        return text.strip() if path.rsplit("/", 1)[-1] == "VERSION" else found.group(1) if found else ""
+
+    named = [p for p in paths if p.rsplit("/", 1)[-1] in VERSION_FILES]
+    moved = [(p, version(base, p), version(head, p)) for p in named]
+    return [(p, old, new) for p, old, new in moved if new and old != new]
+
+
+def tag_name(version: str, cwd: str | Path | None) -> str:
+    """The tag a version gets here: with a `v` unless this repository's tags have none."""
+    tags = git("tag", "--list", cwd=cwd).split()
+    bare = any(re.match(r"\d+\.\d", t) for t in tags) and not any(re.match(r"v\d", t) for t in tags)
+    return version if bare else f"v{version}"
+
+
+def branch_version(head_ref: str) -> str:
+    """The version a `release/*` or `hotfix/*` branch is named for."""
+    match = re.match(r"(?:release|hotfix)/v?(\d+\.\d+\S*)$", bare_ref(head_ref))
+    return match.group(1) if match else ""
+
+
+def open_branches(pattern: str, landed_in: str | None, cwd: str | Path | None) -> dict[str, str]:
+    """Branches matching a pattern, as this clone last saw them, without those that have wholly landed."""
+    found: dict[str, str] = {}
+    for prefix in ("refs/remotes/origin/", "refs/heads/"):
+        for ref in git("for-each-ref", "--format=%(refname)", prefix + pattern, cwd=cwd).split():
+            found.setdefault(ref.removeprefix(prefix), ref)
+    return {name: ref for name, ref in found.items() if not (landed_in and _contains(landed_in, ref, cwd))}
+
+
+def hotfix_block(facts: dict[str, Any], cwd: str | Path | None) -> str:
+    """The version line, and where else the fix has to land and what it will conflict with there."""
+    ch = facts["changes"]
+    paths = [c.path for c in numstat(ch["base"], ch["head"], cwd)]
+    versions = version_changes(ch["base"], ch["head"], paths, cwd)
+    named = branch_version(ch["head_ref"])
+    if versions:
+        moved = "; ".join(f"`{old or 'none'}` to `{new}` in `{path}`" for path, old, new in versions)
+        lines = [f"- Version: {moved}."]
+    elif named:
+        lines = [f"- Version: `{named}`, from the branch's name; no version line changes."]
+    else:
+        lines = ["- Version: none named, neither by the branch nor by a version line."]
+    target = bare_ref(ch["base_ref"])
+    if target.startswith("support/"):
+        return "\n".join([*lines, f"- Also has to reach: nothing. `{target}` is an old line, and no sync follows it."])
+    others = open_branches("release/*", ch["base"], cwd) or open_branches("develop", None, cwd)
+    others.pop(target, None)
+    if not others:
+        return "\n".join([*lines, "- Also has to reach: nothing. There is no open release and no `develop`."])
+    tag = tag_name(named, cwd) if named else "its tag"
+    for name, ref in sorted(others.items()):
+        then = "; `develop` gets it when that release comes back" if name.startswith("release/") else ""
+        lines.append(f"- Also has to reach: `{name}`, by the back merge that follows `{tag}`{then}.")
+        lines.append(f"  {_conflict_note(ref, name, ch['head'], [p for p, *_ in versions], cwd)}")
+    return "\n".join(lines)
+
+
+def _conflict_note(ref: str, name: str, head: str, version_files: list[str], cwd: str | Path | None) -> str:
+    merged = _auto_merge(ref, head, cwd)
+    if merged is None:
+        return "Whether it conflicts there is unknown: this git could not try the merge (it needs 2.38 or newer)."
+    conflicts = merged[1]
+    if not conflicts:
+        return "It merges there without a conflict."
+    own = [f"`{p}`" for p in conflicts if p in version_files]
+    rest = [f"`{p}`" for p in conflicts if p not in version_files]
+    notes = [f"on {', '.join(own)}, where the version line of `{name}` stays"] if own else []
+    notes += [f"on {', '.join(rest)}, which needs both sides read"] if rest else []
+    return f"It will conflict there {' and '.join(notes)}."
+
+
+REVERTED_RE = re.compile(r"This reverts commit ([0-9a-f]{7,64})")
+
+
+def reverted_commits(ch: dict[str, Any], cwd: str | Path | None) -> list[tuple[str, str]]:
+    """What a revert takes out, as commit and subject: from git's own sentence in the messages, else from the
+    pull request the branch is named for (`revert-12-feature/x`, as the host names it)."""
+    messages = git("log", "--reverse", "--format=%B", f"{ch['base']}..{ch['head']}", cwd=cwd)
+    shas = list(dict.fromkeys(REVERTED_RE.findall(messages)))
+    number = re.match(r"revert-(\d+)-", bare_ref(ch["head_ref"]))
+    if not shas and number:
+        suffix = f"(#{number.group(1)})"
+        shas = git("log", "-1", "--format=%H", "--fixed-strings", f"--grep={suffix}", ch["base"], cwd=cwd).split()
+        if not shas:
+            return [("", f"#{number.group(1)}")]
+    return [(sha, git("log", "-1", "--format=%s", sha, cwd=cwd, check=False).strip()) for sha in shas]
+
+
+def revert_block(facts: dict[str, Any], cwd: str | Path | None) -> str:
+    """What is taken out, and whether anybody already has it. Empty when neither the messages nor the branch say."""
+    ch = facts["changes"]
+    lines = []
+    for sha, subject in reverted_commits(ch, cwd):
+        if not sha or not subject:
+            lines.append(
+                f"- {subject or f'`{sha[:8]}`'}: its commit is not in this clone, so what shipped it is unknown."
+            )
+            continue
+        tag = next(iter(git("tag", "--contains", sha, "--sort=creatordate", cwd=cwd).splitlines()), "")
+        shipped = f"shipped in `{tag}`, so users may already rely on it" if tag else "in no tag, so no release has it"
+        holding = [n for n, r in open_branches("release/*", ch["base"], cwd).items() if _contains(r, sha, cwd)]
+        also = f"; also in the open `{'`, `'.join(sorted(holding))}`" if holding else ""
+        lines.append(f"- `{sha[:8]}` {subject}: {shipped}{also}.")
+    return "\n".join(["Takes out:", "", *lines]) if lines else ""
+
+
+# What each file that pins a dependency says, and where a reader finds that dependency's own history.
+REGISTRY_PAGES = {
+    "pypi": ("https://pypi.org/project/{name}/", "{version}/"),
+    "npm": ("https://www.npmjs.com/package/{name}", "/v/{version}"),
+    "crates": ("https://crates.io/crates/{name}", "/{version}"),
+    "go": ("https://pkg.go.dev/{name}", "@v{version}"),
+    "actions": ("https://github.com/{name}/releases", ""),
+}
+MANIFESTS = ("pyproject.toml", "package.json", "Cargo.toml")
+REQUIREMENT_RE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*((?:[=<>!~]=?|===).*)$")
+USES_RE = re.compile(r"(?m)^\s*(?:-\s*)?uses:\s*[\"']?([\w.-]+/[\w./-]+)@([^\s\"'#]+)[\"']?(?:\s*#\s*(\S+))?")
+FROM_RE = re.compile(r"(?mi)^FROM\s+(?:--\S+\s+)?([^\s:@]+):([^\s@]+)")
+GO_RE = re.compile(r"(?m)^\s*(?:require\s+)?([\w-]+(?:\.[\w-]+)+/\S+)\s+(v\d\S*)")
+MAX_LISTED = 10
+
+
+def _python_requirements(manifest: dict[str, Any]) -> dict[str, str]:
+    project = manifest.get("project") or {}
+    groups = [project.get("dependencies"), *(project.get("optional-dependencies") or {}).values()]
+    groups += [
+        *(manifest.get("dependency-groups") or {}).values(),
+        (manifest.get("build-system") or {}).get("requires"),
+    ]
+    found = [REQUIREMENT_RE.match(r.split(";")[0]) for g in groups for r in g or [] if isinstance(r, str)]
+    return {m.group(1): m.group(2).strip() for m in found if m}
+
+
+def _tables(manifest: dict[str, Any], *names: str) -> dict[str, str]:
+    pinned: dict[str, str] = {}
+    for name in names:
+        for key, value in (manifest.get(name) or {}).items():
+            version = value.get("version") if isinstance(value, dict) else value
+            if isinstance(version, str):
+                pinned[key] = version
+    return pinned
+
+
+def _pinned(path: str, text: str) -> tuple[str, dict[str, str]]:
+    """The ecosystem of a file that names dependencies, and each one's version or constraint in it."""
+    name = path.rsplit("/", 1)[-1]
+    if name in ("uv.lock", "poetry.lock", "Cargo.lock"):
+        own = ("editable", "virtual", "directory")
+        packages = [
+            p for p in tomllib.loads(text).get("package") or [] if not any(k in (p.get("source") or {}) for k in own)
+        ]
+        found = {p["name"]: p["version"] for p in packages if "version" in p}
+        return "crates" if name == "Cargo.lock" else "pypi", found
+    if name == "package-lock.json":
+        packages = json.loads(text).get("packages") or {}
+        return "npm", {
+            k.rpartition("node_modules/")[2]: v["version"]
+            for k, v in packages.items()
+            if "node_modules/" in k and "version" in v
+        }
+    if name == "pyproject.toml":
+        return "pypi", _python_requirements(tomllib.loads(text))
+    if re.fullmatch(r"requirements.*\.txt", name):
+        lines = [REQUIREMENT_RE.match(re.split(r";| #| --hash", x)[0]) for x in text.splitlines()]
+        return "pypi", {m.group(1): m.group(2).strip() for m in lines if m}
+    if name == "package.json":
+        kinds = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+        return "npm", _tables(json.loads(text), *kinds)
+    if name == "Cargo.toml":
+        return "crates", _tables(tomllib.loads(text), "dependencies", "dev-dependencies", "build-dependencies")
+    if name == "go.mod":
+        return "go", dict(GO_RE.findall(text))
+    if name.startswith("Dockerfile"):
+        return "docker", dict(FROM_RE.findall(text))
+    if name.endswith((".yml", ".yaml")):
+        return "actions", {"/".join(uses.split("/")[:2]): note or ref for uses, ref, note in USES_RE.findall(text)}
+    return "", {}
+
+
+def pinned(path: str, text: str) -> tuple[str, dict[str, str]]:
+    try:
+        return _pinned(path, text) if text else ("", {})
+    except (ValueError, AttributeError, TypeError, KeyError):
+        return "", {}  # not the shape its name promises: the change table still counts it
+
+
+def own_page(path: str, text: str, name: str) -> str | None:
+    """Where a locked package comes from when that is not its ecosystem's public registry: its git repository, or
+    "" for a private index. None says the public registry, whose page can be linked."""
+    try:
+        if path.endswith("package-lock.json"):
+            entry = (json.loads(text).get("packages") or {}).get(f"node_modules/{name}") or {}
+            origin = str(entry.get("resolved") or "https://registry.npmjs.org/")
+        elif path.endswith(".lock"):
+            packages = tomllib.loads(text).get("package") or []
+            source = next((p.get("source") for p in packages if p.get("name") == name), None) or ""
+            if isinstance(source, dict):
+                source = next((source[k] for k in ("git", "registry", "url") if k in source), "")
+            origin = str(source)
+        else:
+            return None
+    except (ValueError, AttributeError, TypeError):
+        return None
+    if not origin or re.search(r"//(pypi\.org|registry\.npmjs\.org|github\.com/rust-lang/crates\.io-index)", origin):
+        return None
+    repository = re.search(r"https://[^\s?#@]+", origin)
+    return repository.group(0) if repository and "git" in origin else ""
+
+
+def same_package(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def dependency_moves(base: str, head: str, paths: list[str], cwd: str | Path | None) -> list[dict[str, Any]]:
+    """Each dependency whose version differs between two commits, read from whole files and not from diff lines:
+    a lock file's version line does not say whose it is. A lock file's exact version wins over a constraint."""
+    moves: dict[str, dict[str, Any]] = {}
+    direct: set[str] = set()
+    exact = (".lock", "package-lock.json")
+    for path in sorted(paths, key=lambda p: p.endswith(exact), reverse=True):
+        (kind, old), (kind_now, new) = pinned(path, file_at(base, path, cwd)), pinned(path, file_at(head, path, cwd))
+        folder = path.rpartition("/")[0]
+        for manifest in MANIFESTS if path.endswith(exact) else ():
+            beside = f"{folder}/{manifest}" if folder else manifest
+            direct |= {same_package(n) for n in pinned(beside, file_at(head, beside, cwd))[1]}
+        for name in sorted({*old, *new}):
+            if old.get(name) == new.get(name):
+                continue
+            move = moves.setdefault(
+                same_package(name) if (kind_now or kind) == "pypi" else name,
+                {"name": name, "ecosystem": kind_now or kind, "old": old.get(name), "new": new.get(name), "files": []},
+            )
+            move["files"].append(path)
+            move.setdefault("page", own_page(path, file_at(head, path, cwd), name))
+            if not path.endswith(exact):
+                direct.add(same_package(name))
+    for move in moves.values():
+        move["direct"] = same_package(move["name"]) in direct
+    if not any(m["direct"] for m in moves.values()):
+        moves = {k: {**m, "direct": True} for k, m in moves.items()}
+    return sorted(moves.values(), key=lambda m: (not m["direct"], m["name"].lower()))
+
+
+def without_moved(found: list[dict[str, Any]], moves: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Candidates or additions without the ones that are only a dependency's own line in a manifest."""
+    names = {m["name"] for m in moves}
+    return [
+        c
+        for c in found
+        if c["path"].rsplit("/", 1)[-1] not in MANIFESTS
+        or not (c["name"] in names or any(n in c.get("text", "") for n in names))
+    ]
+
+
+UPSTREAM_NAME = re.compile(r"(?:Bumps|Updates|Update dependency) (?:the )?(?:\[([^\]]+)\]|`([^`]+)`)")
+UPSTREAM_LINK = re.compile(r"\[(Changelog|Release notes)\]\((https?://[^\s)]+)\)", re.IGNORECASE)
+
+
+def upstream_links(messages: str) -> dict[str, str]:
+    """The changelog a bot's commit message links for each dependency, release notes where it links none."""
+    links: dict[str, dict[str, str]] = {}
+    name = ""
+    for line in messages.splitlines():
+        if found := UPSTREAM_NAME.search(line):
+            name = found.group(1) or found.group(2)
+        for label, url in UPSTREAM_LINK.findall(line) if name else ():
+            links.setdefault(name, {})[label.lower()] = url
+    return {n: by.get("changelog") or by["release notes"] for n, by in links.items()}
+
+
+def used_by(move: dict[str, Any], head: str, cwd: str | Path | None) -> list[str]:
+    """The files that import a dependency by its own name. A package imported under another name is not found,
+    which is why the sentence says what was searched for."""
+    name = move["name"]
+    module = re.sub(r"[-.]", "_", name).lower()
+    quoted = name.replace(".", "[.]")
+    pattern, globs = {
+        "pypi": (rf"^[[:space:]]*(import|from)[[:space:]]+{module}([.,[:space:]]|$)", ["*.py"]),
+        "crates": (rf"(use|crate)[[:space:]]+{module}(::|;)", ["*.rs"]),
+        "npm": (
+            rf"(from|import|require\()[[:space:]]*[\"']{quoted}[\"'/]",
+            ["*.js", "*.mjs", "*.cjs", "*.ts", "*.tsx"],
+        ),
+        "go": (rf'"{quoted}["/]', ["*.go"]),
+    }.get(move["ecosystem"], ("", []))
+    if not pattern:
+        return []
+    listed = git("grep", "-l", "-i", "-E", pattern, head, "--", *globs, cwd=cwd, check=False)
+    return [x.partition(":")[2] for x in listed.splitlines()]
+
+
+def _span(move: dict[str, Any]) -> str:
+    if move["old"] and move["new"]:
+        return f"from `{move['old']}` to `{move['new']}`"
+    return f"added at `{move['new']}`" if move["new"] else f"removed, was `{move['old']}`"
+
+
+def _some(names: list[str], limit: int = 3) -> str:
+    rest = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return ", ".join(f"`{n}`" for n in names[:limit]) + rest
+
+
+def bump_line(move: dict[str, Any], links: dict[str, str], head: str, cwd: str | Path | None) -> str:
+    page = links.get(move["name"]) or move["page"]
+    if page is None and move["ecosystem"] in REGISTRY_PAGES:
+        root, versioned = REGISTRY_PAGES[move["ecosystem"]]
+        exact = re.fullmatch(r"(?:==|v)?(\d[\w.+-]*)", move["new"] or "")  # a constraint is no page
+        page = (root + (versioned if exact else "")).format(name=move["name"], version=exact.group(1) if exact else "")
+    where = f" ([{'changelog' if move['name'] in links else 'upstream'}]({page}))" if page else ""
+    line = f"- `{move['name']}` {_span(move)} in {_some(move['files'])}{where}."
+    if move["ecosystem"] in ("actions", "docker"):
+        return line
+    users = used_by(move, head, cwd)
+    return f"{line} Imported by {_some(users)}." if users else f"{line} No file here imports it by that name."
+
+
+def bump_blocks(facts: dict[str, Any], cwd: str | Path | None) -> dict[str, str]:
+    """All of a dependency bump's prose: what moved, where its history is, what here uses it."""
+    ch = facts["changes"]
+    direct = [m for m in facts["moves"] if m["direct"]]
+    carried = [m for m in facts["moves"] if not m["direct"]]
+    links = upstream_links(git("log", "--format=%B", f"{ch['base']}..{ch['head']}", cwd=cwd))
+    if direct:
+        lines = [bump_line(m, links, ch["head"], cwd) for m in direct[:MAX_LISTED]]
+        if len(direct) > MAX_LISTED:
+            lines.append(f"- and {len(direct) - MAX_LISTED} more")
+    else:
+        lines = ["No version moved in a manifest or lock file this script can read; the table below is the change."]
+    if carried:
+        lines += ["", f"The lock file moves with it: {_some([m['name'] for m in carried], 8)}."]
+    return {
+        "summary": "\n".join(lines),
+        "breaking": f"Semver impact: **{impact_floor(ch['rows'], set(), facts['additions'])}**\n\n"
+        "None. Only dependency versions move; whether one breaks its own users is in its changelog.",
+        "actions": NO_ACTIONS,
+        "review": NO_REVIEW,
+        "verification": gate_verification(facts, cwd),
+    }
+
+
+CI_NOT_RUN = "- CI, which had not run when this was written: the pull request's checks say how it went"
+NO_ACTIONS = "Required:\n- None\n\nRecommended:\n- None"
+NO_REVIEW = "Look at first:\n- None\n\nSafe to skip:\n- nothing to skip"
+
+
+def gate_verification(facts: dict[str, Any], cwd: str | Path | None) -> str:
+    """What the recorded gate runs prove for the commit described, for a kind whose check is only that."""
+    try:
+        ran = gate_trailers(cwd, resolve_repo(None, cwd), facts["changes"]["head"])
+    except ToolError:
+        ran = []
+    listed = "\n".join(f"- {t.removeprefix('Verified: ')}" for t in ran) or "- None"
+    return f"Ran:\n{listed}\n\nNot run:\n{CI_NOT_RUN}"
+
+
+REGENERATED_RE = re.compile(r"Regenerated by `([^`]+)`")
+
+
+def regeneration_blocks(text: str, facts: dict[str, Any], cwd: str | Path | None) -> dict[str, str]:
+    """What follows from the one thing an author says about a regenerated file: the command that wrote it."""
+    command = REGENERATED_RE.search(text)
+    skip = f"- the generated lines: run `{command.group(1)}` again and compare" if command else "- nothing to skip"
+    blocks = {
+        "actions": NO_ACTIONS,
+        "review": f"Look at first:\n- None\n\nSafe to skip:\n{skip}",
+        "verification": gate_verification(facts, cwd),
+    }
+    if not facts["candidates"]:
+        floor = impact_floor(facts["changes"]["rows"], set(), facts["additions"])
+        blocks["breaking"] = f"Semver impact: **{floor}**\n\nNone. No public name or key left a surface file."
+    return blocks
+
+
+def release_verdict(text: str, facts: dict[str, Any], cwd: str | Path | None) -> str:
+    """The version a release makes and what upgrading costs, read from its own sections."""
+    sections = parse_sections(text)
+    breaking = parse_breaking(sections.get("breaking", ""))
+    required = [
+        a
+        for a in parse_groups(sections.get("actions", ""), GROUPS["actions"])["Required:"]
+        if a.lower().rstrip(".") != "none"
+    ]
+    version = branch_version(facts["changes"]["head_ref"])
+    tag = f"Releases `{version}`, to be tagged `{tag_name(version, cwd)}`. " if version else ""
+    asks = [_count(len(breaking["items"]), "breaking change")] if breaking["items"] else []
+    asks += [_count(len(required), "required action")] if required else []
+    return (
+        f"{tag}Upgrade impact: **{breaking['impact']}**, {' and '.join(asks) or 'nothing breaks and nothing is asked'}."
+    )
+
+
+def kind_sections(facts: dict[str, Any], cwd: str | Path | None, seed: str) -> dict[str, str]:
+    """The sections a kind writes differently from a feature, computed parts marked. The rest is a feature's."""
+    kind = facts["kind"]
+    if kind == "back-merge":
+        return _marked(back_merge_blocks(facts, cwd))
+    if kind == "dependency-bump":
+        return _marked(_only_if_settled(bump_blocks(facts, cwd), facts))
+    if kind == "hotfix":
+        fix = seed or "<TODO: what was broken, for whom, and what fixes it. Not a list of features.>"
+        return {"summary": f"{fix}\n\n{auto_block('hotfix', hotfix_block(facts, cwd))}"}
+    if kind == "revert":
+        block = revert_block(facts, cwd)
+        what = auto_block("revert", block) if block else "Takes out <TODO: the commit or pull request this reverts>."
+        return {"summary": f"{what}\n\n<TODO: why it is taken out, and what somebody who relied on it does now>"}
+    if kind == "regeneration":
+        summary = (
+            "Regenerated by <TODO: the command, in backticks>. Every changed line is its output, none is an edit.\n\n"
+            "<TODO: what made it differ this time: a new upstream version, a changed source>"
+        )
+        return {"summary": summary, **_marked(regeneration_blocks("", facts, cwd))}
+    return {}
+
+
+def _marked(blocks: dict[str, str]) -> dict[str, str]:
+    return {sid: auto_block(sid, content) for sid, content in blocks.items()}
+
+
+def _only_if_settled(blocks: dict[str, str], facts: dict[str, Any]) -> dict[str, str]:
+    """Without the breaking section where a candidate is open: that one is an author's to answer."""
+    return {sid: c for sid, c in blocks.items() if sid != "breaking" or not facts["candidates"]}
 
 
 def add_coauthors(text: str, before: str | None, head: str, cwd: str | Path | None) -> str:
@@ -1067,7 +1523,14 @@ def description_kind(requested: str, head: str) -> str:
     return next((kind for prefix, kind in HEAD_KINDS if name.startswith(prefix)), "feature")
 
 
-HEAD_KINDS = (("sync/", "back-merge"), ("release/", "release"))
+HEAD_KINDS = (
+    ("sync/", "back-merge"),
+    ("release/", "release"),
+    ("hotfix/", "hotfix"),
+    ("revert-", "revert"),
+    ("dependabot/", "dependency-bump"),
+    ("renovate/", "dependency-bump"),
+)
 
 
 def kind_line(kind: str, changes: dict[str, Any]) -> str:
@@ -1192,10 +1655,7 @@ def back_merge_text(residue: dict[str, Any] | None, base: str) -> dict[str, str]
     """The prose of a back merge, which needs no author: the verdict, then the residue, and what a reviewer can
     skip. It says only what the commits show; CI has not run when it is written."""
     target = bare_ref(base)
-    verification = (
-        "Ran:\n- None\n\nNot run:\n- CI, which had not run when this was written: "
-        "the pull request's checks say how it went"
-    )
+    verification = f"Ran:\n- None\n\nNot run:\n{CI_NOT_RUN}"
     if residue is None:
         return {
             "summary": f"Brings production's changes into `{target}`. No merge commit was found on the branch, so "
@@ -1312,12 +1772,59 @@ def skeleton(
     return set_kind_line(text, kind_line(facts.get("kind") or "feature", ch))
 
 
-def description_trailers(trailers: list[str], *, rollup: bool) -> list[str]:
+def description_trailers(trailers: list[str], *, rollup: bool, people: bool = False) -> list[str]:
     """The trailers a description carries from its commits. A release's own are its authors: each member's
     Rejected and Plan lines stay in that member's commit, where `git log` finds them, instead of a thousand
-    words of them in the release description."""
-    kept = ("Co-Authored-By:",) if rollup else ("Co-Authored-By:", "Plan:", "Rejected:")
+    words of them in the release description. `people` keeps the same, for a kind code writes whole."""
+    kept = ("Co-Authored-By:",) if rollup or people else ("Co-Authored-By:", "Plan:", "Rejected:")
     return [t for t in trailers if t.startswith(kept)]
+
+
+def _move_title(move: dict[str, Any]) -> str:
+    if move["old"] and move["new"]:
+        return f"Bump {move['name']} from {move['old']} to {move['new']}"
+    return f"Add {move['name']} {move['new']}" if move["new"] else f"Remove {move['name']}"
+
+
+def kind_title(facts: dict[str, Any], cwd: str | Path | None) -> str:
+    """The title code can give, for the kinds where the facts are the title."""
+    kind, ch = facts["kind"], facts["changes"]
+    title = ""
+    if kind == "back-merge":
+        return f"Merge {bare_ref(ch['head_ref']).removeprefix('sync/')} into {bare_ref(ch['base_ref'])}"
+    if kind == "dependency-bump":
+        direct = [m for m in facts["moves"] if m["direct"]]
+        if len(direct) == 1:
+            title = _move_title(direct[0])
+        else:
+            title = f"Bump {len(direct)} dependencies" if direct else f"Update {bare_ref(ch['head_ref'])}"
+        return title.replace("--", "-")
+    if kind == "release" and (version := branch_version(ch["head_ref"])):
+        title = f"Release {version}"
+    elif kind == "revert" and len(found := reverted_commits(ch, cwd)) == 1:
+        title = f'Revert "{found[0][1]}"' if found[0][1] else ""
+    return title if title and len(title) <= MAX_TITLE and "--" not in title else "<TODO: title>"
+
+
+def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
+    """The summary a change's own commits make: their bodies, without their trailers."""
+    records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
+    kept = []
+    for record in (r for r in records if r.strip()):
+        subject, _, body = record.strip().partition("\x1f")
+        parts = [
+            p
+            for p in body.strip().split("\n\n")
+            if p.strip() and not all(TRAILER_RE.match(x) for x in p.strip().splitlines())
+        ]
+        kept.append((subject.strip(), parts))
+    # One commit: the PR is that commit, so its subject is the title and only the body is the seed.
+    # Several: each commit's subject leads its own paragraphs, so the seed still says which is which.
+    if len(kept) == 1:
+        return "\n\n".join(kept[0][1])
+    return "\n\n".join(
+        f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
+    )
 
 
 def cmd_describe(args: argparse.Namespace) -> int:
@@ -1342,34 +1849,18 @@ def cmd_describe(args: argparse.Namespace) -> int:
         facts["rollup"] = numbers
         own = release_sections(facts, rollup_items(numbers, repo))
     trailers = commit_trailers(ch["base"], ch["head"], cwd)
-    trailers = description_trailers(trailers, rollup=kind == "release")
+    trailers = description_trailers(trailers, rollup=kind == "release", people=kind in CODE_WRITTEN)
     trailers += gate_trailers(cwd, repo, ch["head"])
-    title = args.title or "<TODO: title>"
+    title = args.title or kind_title(facts, cwd)
     if kind == "back-merge":
-        own = {sid: auto_block(sid, content) for sid, content in back_merge_blocks(facts, cwd).items()}
         trailers = back_merge_trailers(trailers, facts)
-        title = args.title or f"Merge {bare_ref(ch['head_ref']).removeprefix('sync/')} into {bare_ref(ch['base_ref'])}"
-    seed = ""
-    if args.from_commits and kind == "feature":
-        records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
-        kept = []
-        for record in (r for r in records if r.strip()):
-            subject, _, body = record.strip().partition("\x1f")
-            parts = [
-                p
-                for p in body.strip().split("\n\n")
-                if p.strip() and not all(TRAILER_RE.match(x) for x in p.strip().splitlines())
-            ]
-            kept.append((subject.strip(), parts))
-        # One commit: the PR is that commit, so its subject is the title and only the body is the seed.
-        # Several: each commit's subject leads its own paragraphs, so the seed still says which is which.
-        if len(kept) == 1:
-            seed = "\n\n".join(kept[0][1])
-        else:
-            seed = "\n\n".join(
-                f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
-            )
-    text = skeleton(facts, title, trailers, seed, own)
+    elif kind == "dependency-bump":
+        trailers += [f"Dependency: {_move_title(m)}" for m in facts["moves"] if m["direct"]][:MAX_LISTED]
+        trailers = trailers or [f"Dependency: {bare_ref(ch['head_ref'])}"]
+    seed = commit_seed(ch, cwd) if args.from_commits and kind in ("feature", "hotfix") else ""
+    text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
+    if kind == "release":
+        text = replace_auto(text, "version", release_verdict(text, facts, cwd))
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -1385,7 +1876,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     shipped_code = any(r["kind"] == "code" and r["scope"] == "shipped" for r in ch["rows"])
-    if kind != "back-merge" and shipped_code and not facts["surface_files"]:
+    if kind not in CODE_WRITTEN and shipped_code and not facts["surface_files"]:
         print(
             "hint: shipped code changed but no changed file is on the surface, so no name or key can be "
             "flagged as removed. If this repository's public names live in other files, add "
@@ -1402,11 +1893,19 @@ def recorded_kind(data: dict[str, Any], head_ref: str) -> str:
     return "release" if data.get("rollup") else description_kind("auto", head_ref)
 
 
-def computed_blocks(facts: dict[str, Any], old: dict[str, Any], cwd: str | Path | None) -> dict[str, str]:
+def computed_blocks(text: str, facts: dict[str, Any], old: dict[str, Any], cwd: str | Path | None) -> dict[str, str]:
     """The computed parts inside this kind's prose, by the name of their markers. For a release it also settles
     which pull requests are in it, which `facts` then says."""
     if facts["kind"] == "back-merge":
         return back_merge_blocks(facts, cwd)
+    if facts["kind"] == "dependency-bump":
+        return bump_blocks(facts, cwd)
+    if facts["kind"] == "hotfix":
+        return {"hotfix": hotfix_block(facts, cwd)}
+    if facts["kind"] == "revert":
+        return {"revert": revert_block(facts, cwd)}
+    if facts["kind"] == "regeneration":
+        return regeneration_blocks(text, facts, cwd)
     if facts["kind"] == "release":
         repo = resolve_repo(None, cwd)
         facts["rollup"] = release_members(facts, old, repo, cwd)
@@ -1441,10 +1940,12 @@ def seal_text(
         rollup=old.get("rollup"),
         kind=recorded_kind(old, head),
     )
-    for name, content in computed_blocks(facts, old, cwd).items():
+    for name, content in computed_blocks(text, facts, old, cwd).items():
         text = replace_auto(text, name, content)
+    if facts["kind"] == "release":
+        text = replace_auto(text, "version", release_verdict(text, facts, cwd))
     text = replace_section(text, "changes", render_changes(facts))
-    if facts["kind"] in ("back-merge", "release"):
+    if facts["kind"] in (*CODE_WRITTEN, "release"):
         text = add_coauthors(text, recorded.get("head"), facts["changes"]["head"], cwd)
     text = refresh_verified(text, cwd, facts["changes"]["head"])
     text = set_kind_line(text, kind_line(facts["kind"], facts["changes"]))
@@ -1494,8 +1995,8 @@ CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 def _check_title(title: str, kind: str | None, found: Findings) -> None:
     if not title or "TODO" in title:
         found.errors.append("no title: `describe --title` or a `<!-- prs:title … -->` line")
-    elif kind == "back-merge":
-        return  # built from a tag and a branch name, which nobody can shorten here
+    elif kind in CODE_WRITTEN:
+        return  # built from a tag, a branch or a package's name, which nobody can shorten here
     elif len(title) > MAX_TITLE:
         found.errors.append(f"the title is {len(title)} characters; keep it to {MAX_TITLE}")
     elif "--" in title:
@@ -1510,6 +2011,15 @@ def _check_kind(text: str, data: dict[str, Any], found: Findings) -> None:
         found.errors.append(f"unknown kind {kind!r}: one of {', '.join(CHANGE_KINDS)}")
     elif kind_line(kind, data["changes"]) not in text.partition("<!-- prs:section ")[0].splitlines():
         found.errors.append("the first line does not say what kind of change this is: run `seal`")
+
+
+def _check_said(sections: dict[str, str], kind: str | None, found: Findings) -> None:
+    """The one thing some kinds are for, which their author has to say."""
+    summary = strip_auto(sections.get("summary", ""))
+    if kind == "revert" and not re.search(r"#\d+|\b[0-9a-f]{7,40}\b", summary):
+        found.errors.append("a revert names the commit or the pull request it takes out")
+    if kind == "regeneration" and not REGENERATED_RE.search(summary):
+        found.errors.append("a regeneration names the command that wrote it: Regenerated by `COMMAND`")
 
 
 def _check_shape(text: str, sections: dict[str, str], found: Findings, kind: str | None = None) -> None:
@@ -1548,7 +2058,7 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings, kind: str
         if TODO_RE.search(CODE_SPAN_RE.sub("", line))  # a file or a key may be called that; it is not a gap
     )
     _check_title(parse_title(text), kind, found)
-    if kind != "back-merge" and len(strip_auto(sections.get("summary", "")).split()) < 25:
+    if kind in (None, "feature", "hotfix") and len(strip_auto(sections.get("summary", "")).split()) < 25:
         found.warnings.append("the summary is under 25 words: say what changed, why, what it beat and what it cost")
     summary_words, total_words = visible_words(sections.get("summary", "")), visible_words(text)
     if summary_words > REVIEW_SUMMARY_WORDS:
@@ -1664,8 +2174,8 @@ def _check_trailers(
 ) -> None:
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
-    if kind == "back-merge":
-        return  # its trailers are the merged commits' own, people included, and code wrote the rest
+    if kind in CODE_WRITTEN:
+        return  # its trailers are its commits' own, people included, and code wrote the rest
     co = [t for t in trailers if t.startswith("Co-Authored-By: ")]
     if not co:
         found.errors.append("trailers need a `Co-Authored-By:` naming the model")
@@ -1730,7 +2240,8 @@ def check_text(
     _check_breaking(sections, facts, found)
     if data.get("rollup"):
         _check_rollup(sections, list(data["rollup"]), cwd, found)
-    ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind == "back-merge")
+    _check_said(sections, kind, found)
+    ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind in CODE_WRITTEN)
     _check_trailers(sections, cwd, ran, found, kind)
 
     derived = derive_data(text, facts)
@@ -2479,7 +2990,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--kind",
         choices=("auto", *CHANGE_KINDS),
         default="auto",
-        help="what the change is for; auto reads the head's name (sync/*, release/*), else a feature",
+        help="what the change is for; auto reads the head's name (sync/*, release/*, hotfix/*, revert-*, "
+        "dependabot/*, renovate/*), else a feature",
     )
     p.add_argument("--rollup-into", default="main", help="the production branch earlier releases merged into")
     p = add("seal", cmd_seal, "recompute the table and the data block")

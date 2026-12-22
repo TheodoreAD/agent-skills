@@ -48,7 +48,10 @@ changes and the semver impact), **actions** (configuration changes and what the 
 **verification** (what ran and what did not) and **trailers**. A hidden `prs:data` block at the end
 carries the same facts as JSON, derived from the prose by `seal`. Another skill finds a section by
 its tag, never by its heading: `sections get <file|PR> breaking`. The first visible line says what
-kind of change it is, which `describe` reads from the head's name and `--kind` overrides.
+kind of change it is, which `describe` reads from the head's name and `--kind` overrides: a feature,
+a back merge, a release, a hotfix, a revert, a dependency bump or a regeneration. Each kind has code
+write what only it needs and leaves you the rest as `<TODO>`s; `references/format.md` has the table.
+Pass `--kind regeneration` yourself when a command wrote the change, since no branch name says so.
 `scripts/pr_scribe.py explain` prints the grammar; [`references/format.md`](references/format.md)
 explains each rule and why.
 

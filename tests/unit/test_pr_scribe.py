@@ -1323,6 +1323,303 @@ def test_a_candidate_no_member_answered_is_the_release_authors_to_answer(
 
 
 # --------------------------------------------------------------------------------------------
+# A hotfix, a revert, a dependency bump and a regenerated file: each says what it is for.
+# --------------------------------------------------------------------------------------------
+
+
+def described(repo: Path, tmp_path: Path, base: str, head: str, *extra: str) -> str:
+    out = tmp_path / "kind.md"
+    assert scribe.main(["describe", "--base", base, "--head", head, "--out", str(out), *extra]) == 0
+    return out.read_text(encoding="utf-8")
+
+
+def resealed(repo: Path, tmp_path: Path, text: str) -> str:
+    out = tmp_path / "kind.md"
+    out.write_text(text, encoding="utf-8", newline="\n")
+    assert scribe.main(["seal", str(out)]) == 0
+    return out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("head", "kind"),
+    [
+        ("hotfix/1.0.1", "hotfix"),
+        ("origin/hotfix/1.0.1", "hotfix"),
+        ("revert-12-feature/x", "revert"),
+        ("dependabot/uv/httpx-0.28.1", "dependency-bump"),
+        ("renovate/httpx-0.x", "dependency-bump"),
+        ("reverting-things", "feature"),
+        ("release/1.0.0", "release"),
+    ],
+)
+def test_the_heads_name_says_the_kind(head: str, kind: str):
+    assert scribe.description_kind("auto", head) == kind
+
+
+@pytest.fixture
+def production(toy: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository at v1.0.0 on `main`, with a `develop` that has moved to the next version."""
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "pyproject.toml", '[project]\nname = "toy"\nversion = "1.0.0"\n')
+    commit(toy, f"Release 1.0.0\n\nBody.\n\n{MODEL}")
+    git(toy, "tag", "v1.0.0")
+    git(toy, "checkout", "-q", "-b", "develop")
+    write(toy / "pyproject.toml", '[project]\nname = "toy"\nversion = "1.1.0.dev0"\n')
+    commit(toy, f"Start 1.1.0\n\nBody.\n\n{MODEL}")
+    return toy
+
+
+def _hotfix(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "hotfix/1.0.1", "main")
+    write(repo / "pyproject.toml", '[project]\nname = "toy"\nversion = "1.0.1"\n')
+    write(repo / "src" / "fix.py", "x = 1\n")
+    commit(repo, f"Fix it\n\nBody.\n\n{MODEL}")
+
+
+def test_a_hotfix_says_where_else_it_must_land_and_what_conflicts_there(production: Path, tmp_path: Path):
+    _hotfix(production)
+    text = described(production, tmp_path, "main", "hotfix/1.0.1", "--title", "Fix it")
+    summary = scribe.parse_sections(text)["summary"]
+    assert "**Hotfix**: `hotfix/1.0.1` into `main`" in text
+    assert "`1.0.0` to `1.0.1` in `pyproject.toml`" in summary
+    assert "Also has to reach: `develop`, by the back merge that follows `v1.0.1`." in summary
+    assert "conflict there on `pyproject.toml`, where the version line of `develop` stays" in summary
+
+    git(production, "checkout", "-q", "-b", "release/1.1.0", "develop")
+    write(production / "src" / "fix.py", "x = 2\n")
+    commit(production, f"Write the same file\n\nBody.\n\n{MODEL}")
+    summary = scribe.parse_sections(resealed(production, tmp_path, text))["summary"]
+    assert "Also has to reach: `release/1.1.0`" in summary, "an open release takes the fix first"
+    assert "`develop` gets it when that release comes back" in summary
+    assert "on `src/fix.py`, which needs both sides read" in summary
+    assert "`develop`, by the back merge" not in summary
+
+
+def test_a_hotfix_of_an_old_line_or_without_a_develop_reaches_nothing_else(production: Path, tmp_path: Path):
+    _hotfix(production)
+    git(production, "branch", "support/1.0", "main")
+    assert "no sync follows" in described(production, tmp_path, "support/1.0", "hotfix/1.0.1")
+    git(production, "branch", "-q", "-D", "develop")
+    text = described(production, tmp_path, "main", "hotfix/1.0.1", "--title", "Fix it")
+    assert "Also has to reach: nothing." in text
+    text = re.sub(r"<TODO: what was broken[^>]*>", "The count was wrong for " + "every empty list " * 8, text)
+    errors, warnings = scribe.check_text(resealed(production, tmp_path, fill(text)), production)
+    assert (errors, [w for w in warnings if "Verified" not in w]) == ([], [])
+
+
+@pytest.mark.parametrize("released", [True, False])
+def test_a_revert_names_what_it_takes_out_and_whether_anybody_has_it(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, released: bool
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "src" / "extra.py", "x = 1\n")
+    sha = commit(toy, f"Add an extra (#12)\n\nBody.\n\n{MODEL}")
+    if released:
+        git(toy, "tag", "v1.0.0")
+    git(toy, "checkout", "-q", "-b", "revert-12-feature/extra")
+    git(toy, "revert", "--no-edit", sha)
+    git(toy, "commit", "-q", "--amend", "-m", f"Take it out\n\nThis reverts commit {sha}.\n\n{MODEL}")
+    text = described(toy, tmp_path, "main", "HEAD")
+    assert scribe.parse_title(text) == 'Revert "Add an extra (#12)"'
+    line = f"- `{sha[:8]}` Add an extra (#12): "
+    assert line + ("shipped in `v1.0.0`" if released else "in no tag") in text
+    assert "<TODO: why it is taken out" in text
+    text = re.sub(r"<TODO: why it is taken out[^>]*>", "It crashed on start.", text)
+    errors, _ = scribe.check_text(resealed(toy, tmp_path, fill(text)), toy)
+    assert errors == [], "a short reason is enough"
+
+
+def test_a_revert_found_by_the_branch_name_and_one_that_names_nothing(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "src" / "extra.py", "x = 1\n")
+    sha = commit(toy, f"Add an extra (#12)\n\nBody.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", "revert-12-feature/extra")
+    git(toy, "rm", "-q", "src/extra.py")
+    commit(toy, f"Take it out\n\nBody.\n\n{MODEL}")
+    assert f"- `{sha[:8]}` Add an extra (#12)" in described(toy, tmp_path, "main", "HEAD")
+    git(toy, "branch", "-m", "undo")
+    text = described(toy, tmp_path, "main", "HEAD", "--kind", "revert", "--title", "Undo it")
+    assert "Takes out <TODO: the commit or pull request this reverts>" in text
+    text = re.sub(r"<TODO: (?:the commit or pull|why it is taken)[^>]*>", "something", text)
+    errors, _ = scribe.check_text(resealed(toy, tmp_path, fill(text)), toy)
+    assert errors == ["a revert names the commit or the pull request it takes out"]
+
+
+LOCK = """version = 1
+
+[[package]]
+name = "toy"
+version = "{own}"
+source = {{ editable = "." }}
+
+[[package]]
+name = "httpx"
+version = "{httpx}"
+
+[[package]]
+name = "anyio"
+version = "{anyio}"
+"""
+BOT = """Bump httpx from 0.27.0 to 0.28.1
+
+Bumps [httpx](https://github.com/encode/httpx) from 0.27.0 to 0.28.1.
+- [Release notes](https://github.com/encode/httpx/releases)
+- [Changelog](https://github.com/encode/httpx/blob/master/CHANGELOG.md)
+
+Signed-off-by: dependabot[bot] <support@github.com>"""
+
+
+def _bump(repo: Path, message: str = BOT) -> None:
+    def pin(httpx: str, anyio: str) -> None:
+        write(
+            repo / "pyproject.toml",
+            f'[project]\nname = "toy"\nversion = "1"\ndependencies = ["httpx>={httpx}"]\n',
+        )
+        write(repo / "uv.lock", LOCK.format(own="1", httpx=httpx, anyio=anyio))
+
+    git(repo, "checkout", "-q", "main")
+    pin("0.27.0", "4.0.0")
+    write(repo / "src" / "client.py", "import httpx\n")
+    commit(repo, f"Pin\n\nBody.\n\n{MODEL}")
+    git(repo, "checkout", "-q", "-b", "dependabot/uv/httpx-0.28.1")
+    pin("0.28.1", "4.1.0")
+    commit(repo, message)
+
+
+def test_a_dependency_bump_is_written_whole_from_the_files(toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    _bump(toy)
+    text = described(toy, tmp_path, "main", "HEAD")
+    assert "TODO" not in text
+    assert scribe.parse_title(text) == "Bump httpx from 0.27.0 to 0.28.1"
+    summary = scribe.parse_sections(text)["summary"]
+    assert "`httpx` from `0.27.0` to `0.28.1` in `uv.lock`, `pyproject.toml`" in summary
+    assert "[changelog](https://github.com/encode/httpx/blob/master/CHANGELOG.md)" in summary
+    assert "Imported by `src/client.py`." in summary
+    assert "The lock file moves with it: `anyio`." in summary
+    assert "`toy`" not in summary, "the project's own entry in its lock is no dependency"
+    assert scribe.check_text(text, toy) == ([], [])
+    assert scribe.check_text(resealed(toy, tmp_path, text), toy) == ([], [])
+    message = scribe.squash_message(text)
+    assert "Dependency: Bump httpx from 0.27.0 to 0.28.1" in message.splitlines()
+
+
+def test_a_bump_without_a_bots_links_points_at_the_registry_and_carries_the_gates_proof(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    _bump(toy, "Move httpx")
+    gate = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "print(1)"])
+    assert scribe.cmd_gate(gate) == 0
+    text = described(toy, tmp_path, "main", "HEAD")
+    assert "([upstream](https://pypi.org/project/httpx/0.28.1/))" in text
+    assert "Ran:\n- None" not in text
+    assert scribe.check_text(text, toy) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "expected"),
+    [
+        ("package.json", '{"dependencies": {"a": "^1.0"}, "devDependencies": {"b": "2"}}', {"a": "^1.0", "b": "2"}),
+        (
+            "package-lock.json",
+            '{"packages": {"": {"version": "9"}, "node_modules/a": {"version": "1.2"}}}',
+            {"a": "1.2"},
+        ),
+        ("requirements-dev.txt", "# tools\npytest==8.0 ; python_version > '3'\n-r base.txt\n", {"pytest": "==8.0"}),
+        ("go.mod", "require (\n\tgithub.com/a/b v1.2.3\n)\n", {"github.com/a/b": "v1.2.3"}),
+        ("Cargo.toml", '[dependencies]\nserde = { version = "1.0" }\nlocal = { path = "x" }\n', {"serde": "1.0"}),
+        ("Dockerfile", "FROM python:3.12-slim AS base\n", {"python": "3.12-slim"}),
+        (
+            ".github/workflows/ci.yml",
+            "  - uses: actions/checkout@v4\n  - uses: a/b/sub@0123abc # v2.1.0\n",
+            {"actions/checkout": "v4", "a/b": "v2.1.0"},
+        ),
+        ("pyproject.toml", '[dependency-groups]\ndev = ["ruff>=0.5", {include-group = "x"}]\n', {"ruff": ">=0.5"}),
+        ("uv.lock", "not toml [", {}),
+        ("package.json", "[1, 2]", {}),
+    ],
+)
+def test_a_dependencys_version_is_read_from_each_kind_of_file(path: str, text: str, expected: dict[str, str]):
+    assert scribe.pinned(path, text)[1] == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "page"),
+    [
+        ("uv.lock", '[[package]]\nname = "a"\nsource = { registry = "https://pypi.org/simple" }\n', None),
+        ("uv.lock", '[[package]]\nname = "a"\nsource = { registry = "https://index.example/simple" }\n', ""),
+        (
+            "uv.lock",
+            '[[package]]\nname = "a"\nsource = { git = "https://host.example/o/a.git?rev=v1#0123" }\n',
+            "https://host.example/o/a.git",
+        ),
+        (
+            "Cargo.lock",
+            '[[package]]\nname = "a"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+            None,
+        ),
+        ("package-lock.json", '{"packages": {"node_modules/a": {"resolved": "https://npm.example/a.tgz"}}}', ""),
+        ("requirements.txt", "a==1\n", None),
+    ],
+)
+def test_a_package_from_elsewhere_is_not_linked_to_a_strangers_page(path: str, text: str, page: str | None):
+    assert scribe.own_page(path, text, "a") == page
+
+
+def test_a_dependency_key_that_moved_is_no_breaking_candidate_and_another_key_is(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "package.json", '{\n "main": "a.js",\n "dependencies": {\n  "left-pad": "^1.0.0"\n }\n}\n')
+    commit(toy, f"Add a manifest\n\nBody.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", "renovate/left-pad-2.x")
+    write(toy / "package.json", '{\n "main": "a.js",\n "dependencies": {\n  "left-pad": "^2.0.0"\n }\n}\n')
+    commit(toy, "Update dependency left-pad to v2")
+    text = described(toy, tmp_path, "main", "HEAD")
+    assert "TODO" not in text
+    assert "([upstream](https://www.npmjs.com/package/left-pad))" in text, "a range is no version's page"
+    assert scribe.parse_data(text)["impact"] == "none" or scribe.parse_data(text)["impact"] == "patch"
+    write(toy / "package.json", '{\n "dependencies": {\n  "left-pad": "^2.0.0"\n }\n}\n')
+    commit(toy, "And drop main")
+    text = described(toy, tmp_path, "main", "HEAD")
+    assert "removed `main`" in text
+    assert "TODO" in text, "that one is an author's to answer"
+
+
+def test_a_regenerated_file_needs_its_command_and_nothing_about_its_lines(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    git(toy, "checkout", "-q", "-b", "chore/pull")
+    write(toy / "docs" / "table.md", "generated\n")
+    commit(toy, f"Regenerate\n\nBody.\n\n{MODEL}")
+    text = described(toy, tmp_path, "main", "HEAD", "--kind", "regeneration", "--title", "Regenerate the table")
+    assert "**Regeneration**: `chore/pull` into `main`" in text
+    text = re.sub(r"<TODO: what made it differ[^>]*>", "Upstream renamed a rule.", text)
+    unsaid = resealed(toy, tmp_path, text.replace("<TODO: the command, in backticks>", "a tool"))
+    assert scribe.check_text(unsaid, toy)[0] == [
+        "a regeneration names the command that wrote it: Regenerated by `COMMAND`"
+    ]
+    said = resealed(toy, tmp_path, text.replace("<TODO: the command, in backticks>", "`inv docs.table`"))
+    assert "run `inv docs.table` again and compare" in scribe.parse_sections(said)["review"]
+    assert scribe.check_text(said, toy)[0] == []
+
+
+def test_a_release_says_its_version_its_tag_and_what_upgrading_costs(release: Origin):
+    summary = scribe.parse_sections(release.gh.prs[9]["body"])["summary"]
+    assert "Releases `0.2.0`, to be tagged `v0.2.0`." in summary
+    assert "Upgrade impact: **major**, 1 breaking change and 1 required action." in summary
+
+
+# --------------------------------------------------------------------------------------------
 # release-herald reads what this skill writes: one contract, tested from both sides.
 # --------------------------------------------------------------------------------------------
 

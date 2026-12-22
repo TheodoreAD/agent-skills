@@ -45,13 +45,17 @@ Four choices, cheapest first, for a subagent and for a session alike:
 | **Haiku on medium**  | A short look-up that edits nothing and is easy to check: find files, count, read one page or log | Edits, or a job of many steps    |
 | **Sonnet on medium** | The default: work with a clear brief, edits and tests included                                   | Settling what nobody has decided |
 | **Opus on medium**   | Design, a hard merge, a review against decisions, or what Sonnet got wrong                       | Work Sonnet does as well         |
-| **Opus on high**     | The same when a mistake is costly or cannot be undone, or when medium fell short                 | A first try at ordinary work     |
+| **Opus on xhigh**    | Work with a high chance of failure, work that cannot be undone, or when medium fell short        | A first try at ordinary work     |
 
 - **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
   a missing file or an unclear goal is not fixed by a stronger model.
-- **Nothing else is worth its price today**: not low, not Sonnet or Haiku on high, not `xhigh`, and
-  not Fable. `max`, `ultra` and `ultracode` are never used. If the user names another choice, theirs
-  wins.
+- **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
+  odds a little and makes nothing safe: before a step that cannot be undone, have a fresh agent on
+  Opus on medium check the work too.
+- **Use nothing else on your own.** Sonnet on high is fair value and left out only to keep the list
+  short, Opus on high is hardly different from medium, and the rest gains too little for its price.
+  If the user names another choice, theirs wins (`start --user-choice`). `max`, `ultra` and
+  `ultracode` are never used.
 - **A subagent: leave `model` and `effort` out of the call** for the default. This author's is
   Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` in the
   `env` of `~/.claude/settings.json`. Where neither is set, a subagent inherits the session's model,
@@ -72,7 +76,8 @@ you loaded. State, in this order:
 3. **What to read first**, by path, and which skills to load, by name. A general-purpose agent loads
    the repo's and the user's instruction files; the built-in Explore, Plan and web-fetch agents load
    none, so restate the rules that matter to them.
-4. **Numbered deliverables**, each with the check that proves it.
+4. **Numbered deliverables**, each with the check that proves it. Add one check of the whole result,
+   done the way its user would: "install it into an empty home by following the docs".
 5. **The limits**, from the list below.
 6. **The report**: a word limit, then what was done, what was run and what it said, what is not
    done, and the folder and branch. Not a retelling of the diff.

@@ -14,7 +14,8 @@ in, with this session recorded as its parent. The person's view never moves.
 has said something since you read it, the person typed into it, pinned it or is looking at it, or its
 worktree holds work that exists nowhere else. It never forces. The conversation stays on disk.
 
-Four choices of model and effort: haiku, sonnet or opus on medium, and opus on high. Opus needs --why. `close`
+Four choices of model and effort: haiku, sonnet or opus on medium, and opus on xhigh. Opus needs --why.
+Another one, up to xhigh, only when the user named it: --user-choice. `close`
 records whether the choice was enough, so that the choices can be compared later.
 
 Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects;
@@ -45,7 +46,8 @@ Record = dict[str, Any]
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")  # what `hc run --name` takes
 ATTACH = re.compile(r"\battach\b['\"\s]+([0-9a-f]{6,})")
 # The combinations worth their price, cheapest first; what was left out and why is in references/rationale.md.
-CHOICES = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "high"))
+CHOICES = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "xhigh"))
+USER_EFFORTS = ("low", "medium", "high", "xhigh")  # max is never used, whoever asks
 VERDICTS = ("enough", "fell-short", "more-than-needed")
 START_SECONDS = 40
 RESTING = ("idle", "done")
@@ -381,10 +383,13 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
     choice = next((c for c in CHOICES if c[0] in args.model and c[1] == args.effort), None)
-    if choice is None:
+    if choice is None and not (args.user_choice and args.effort in USER_EFFORTS):
         offered = ", ".join(f"{model} on {effort}" for model, effort in CHOICES)
-        raise Refused(f"{args.model} on {args.effort} is not one of the choices: {offered}")
-    if choice[0] == "opus" and not args.why:
+        raise Refused(
+            f"{args.model} on {args.effort} is not one of the choices: {offered}",
+            "if the user named it, add --user-choice (never above xhigh)",
+        )
+    if choice is not None and choice[0] == "opus" and not args.why:
         raise Refused("say with --why what sonnet on medium would miss")
     task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task
     if not task.strip():
@@ -404,7 +409,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         "clone": full(args.clone),
         "model": args.model,
         "effort": args.effort,
-        "why": args.why,
+        "why": args.why or ("the user named it" if args.user_choice else None),
         "task": task.strip().splitlines()[0][:200],
         "started": now(),
         "prompts": 1,
@@ -602,8 +607,9 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("name", help="its name, and its worktree's: 1 to 32 of a-z 0-9 - _")
     one.add_argument("--folder", required=True, help="the repository it works in")
     one.add_argument("--model", required=True, help="haiku, sonnet or opus, or a full id of one")
-    one.add_argument("--effort", required=True, help="medium, or high for opus")
+    one.add_argument("--effort", required=True, help="medium, or xhigh for opus")
     one.add_argument("--why", help="needed for opus: what sonnet on medium would miss")
+    one.add_argument("--user-choice", action="store_true", help="the user named this model and effort themselves")
     one.add_argument("--worktree", action="store_true", help="give it a worktree of its own")
     one.add_argument(
         "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"

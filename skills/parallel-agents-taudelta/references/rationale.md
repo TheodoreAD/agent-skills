@@ -61,10 +61,16 @@ their own, and none was tried.
 
   - Fable is beaten by Opus on high at every level, on score and on price.
   - Sonnet on `xhigh` is beaten by Opus on medium on both.
-  - Sonnet on high is a fair price for its score, and was left out to keep the list short: the next
-    step up from Sonnet on medium is Opus on medium.
-  - Opus moves two points from low to `xhigh` while its price doubles. High is kept for work where a
-    mistake is costly; `xhigh` adds one point for half as much again.
+  - Sonnet on high gains 3.4 points for $0.34, a fair price. It was left out to keep the list short,
+    and the user agreed on 2026-12-22: "we can keep things simple to start with and adjust later".
+    It is the first to add if verdicts show medium falling short.
+  - The top step is Opus on `xhigh`, not on high. High gains 1.1 points over medium for a quarter
+    more, which over 322 tasks is within what chance could give; `xhigh` gains 2.1 for nearly twice
+    the price. The user, 2026-12-22: "wouldn't it make more sense to choose opus xhigh if we really
+    want a difference for those rare cases where the work has high chance of failure or is crucial?"
+    A rare step may be dear, and two steps that differ give verdicts that mean something.
+  - The check by a fresh agent before a step that cannot be undone is a judgement, not a
+    measurement: a second reader can question an assumption that the first one keeps.
   - Haiku 5.5 is on the coding index only at `max`. On the wider
     [intelligence index](https://artificialanalysis.ai/models/claude-haiku-5-5) it scores 22 for
     $0.46 a task on medium and 26 for $0.84 on high, where Sonnet on medium scores 49 for $0.74. So
@@ -93,6 +99,9 @@ their own, and none was tried.
 - **A scratch subfolder each**: two agents wrote a script with the same name in the shared folder
   and ran each other's code.
 - **A timeout and a cap**: one script used about 40 GB of memory and starved every other session.
+- **A check of the whole result**: a session that had to install its work into an empty home by
+  following the docs found a home path with a space that broke it and docs that were untrue. Every
+  piece had passed its own check.
 - **Leave to disagree**: the user, 2026-12-12: "my guidance is not law. if you believe things don't
   fit well, push back or propose other things".
 

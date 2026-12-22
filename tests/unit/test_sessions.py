@@ -187,6 +187,16 @@ def test_only_the_listed_choices_start_and_opus_says_why(machine: Machine, model
     assert machine.started == []
 
 
+def test_a_choice_the_user_named_starts_but_never_max(machine: Machine):
+    words = ["start", "job", "--folder", str(machine.repo), "--model", "sonnet", "--task", "x", "--user-choice"]
+
+    with pytest.raises(sessions.Refused, match="never above xhigh"):
+        act(machine, *words, "--effort", "max")
+
+    assert act(machine, *words, "--effort", "high") == 0
+    assert sessions.records()[0]["why"] == "the user named it"
+
+
 def test_the_verdict_on_the_choice_is_kept(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
     act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "fell-short", "--note", "missed two callers")

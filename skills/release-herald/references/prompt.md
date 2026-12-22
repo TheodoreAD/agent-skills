@@ -289,7 +289,7 @@ required to upgrade." or "N changes require action — see below.">
 
 ### Configuration changes
 
-- `old.key` → `new.key`; `other.key` now defaults to `X` (was `Y`). ([#N](URL/pull/N))
+- `app.toml`: `old.key` → `new.key`; `other.key` now defaults to `X` (was `Y`). ([#N](URL/pull/N))
 
 ### Deprecations
 
@@ -335,6 +335,11 @@ Writing rules:
 - **Past tense, user's point of view.** Write "Added `max_retries` to `submit()`", not "Add retry
   param" or "Refactored the submit loop". Rewrite PR titles; never paste them, and never paste a
   commit log.
+- **Say each file once, with its keys inline.** A configuration or API change is one bullet per file
+  or module, the names listed on it: `app.toml`: added `a`, `b`; removed `c`; `d` now defaults to
+  `X` (was `Y`). Never one bullet per key, which repeats the file and the verb for every name. A new
+  file is one line and its keys are not listed; a first release adds every file, so there the
+  section is the files, and only a default or a requirement that users must act on is named.
 - **One entry per PR.** Link it compactly: the link text is `#N` and nothing else, with the author
   as a bare `@login` after it. `@login` renders as a link on the host and adds the author to the
   release's contributor list. A direct commit is linked by its short sha:

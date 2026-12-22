@@ -160,7 +160,7 @@ action — see below.">
 
 ### Configuration changes
 
-- `old.key` → `new.key`; `x` now defaults to `Y` (was `Z`). ([#N](URL/pull/N))
+- `app.toml`: `old.key` → `new.key`; `x` now defaults to `Y` (was `Z`). ([#N](URL/pull/N))
 
 ### Deprecations
 

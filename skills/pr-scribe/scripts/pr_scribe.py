@@ -2809,7 +2809,14 @@ def cmd_open(args: argparse.Namespace) -> int:
     ]
     if args.draft:
         cmd.append("--draft")
-    url = gh(*cmd).strip().splitlines()[-1]
+    try:
+        url = gh(*cmd).strip().splitlines()[-1]
+    except ToolError as exc:
+        if "already exists" not in str(exc):
+            raise
+        found = re.search(r"/pull/(\d+)", str(exc))
+        number = found.group(1) if found else "N"
+        raise ToolError(f"{head} already has a pull request: `update {number} {args.file}` edits it") from exc
     number = int(url.rstrip("/").rsplit("/", 1)[-1])
     pause(1.5)
     fetch_pr(repo, number)

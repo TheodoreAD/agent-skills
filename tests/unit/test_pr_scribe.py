@@ -550,6 +550,24 @@ def test_sync_writes_one_markdown_file_per_pr_and_wraps_other_peoples_text(
     assert "[#7](7.md)" in (repo.cache / "prs" / "index.md").read_text(encoding="utf-8")
 
 
+def test_open_on_a_branch_with_a_pull_request_names_the_command_to_use(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh, capsys: pytest.CaptureFixture[str]
+):
+    merge_ready(toy, monkeypatch, fake_gh)
+    original = fake_gh.__call__
+
+    def refusing(cmd: list[str], **kw: Any) -> str:
+        if cmd[1:3] == ["pr", "create"]:
+            raise scribe.ToolError(
+                "`gh pr create -R` failed (1): a pull request for branch already exists:\nhttps://x.example/a/b/pull/7"
+            )
+        return original(cmd, **kw)
+
+    monkeypatch.setattr(scribe, "run", refusing)
+    assert scribe.main(["open", "desc.md", "--base", "main", "--no-push"]) == 2
+    assert "feature/rename already has a pull request: `update 7 desc.md` edits it" in capsys.readouterr().err
+
+
 def test_a_second_sync_fetches_only_what_changed(toy: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh):
     monkeypatch.chdir(toy)
     scribe.main(["sync"])

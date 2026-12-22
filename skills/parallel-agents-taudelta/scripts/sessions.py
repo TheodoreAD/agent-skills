@@ -420,8 +420,9 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if answer_to:
         task += (
             f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
-            " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Start no"
-            " sessions of your own."
+            " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Send it every"
+            " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Ask about"
+            " files that another session left from that session, if it is still open. Start no sessions of your own."
         )
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     if args.worktree:

@@ -177,7 +177,13 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    to. Then reuse one that is in that repo, idle and on this subject, or start one: see "Sessions
    you start".
    - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
-     file, to send questions to you, and to message you when a piece is merged or it is stuck.
+     file, and to message you when a piece is merged or it is stuck.
+   - **Its questions come to you, not to the user**, so no `AskUserQuestion` in its brief. Answer
+     from the contract, the plans and what the user has said. Put what only the user can decide to
+     them yourself, once for all sessions, and pass on their words. Your answer is never their
+     approval.
+   - A question about files that another session left goes to that session. If it has closed, read
+     its plan and `git log`; if they don't say, leave the files alone and report them.
    - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
      setup command first.
    - Ask for a notice when it goes idle instead of checking on it.

@@ -174,6 +174,11 @@ it from a script, it messaged the session that started it, and a message woke it
 - **Gone when done**: the user, the same day: "we also don't want sessions other orchestrators
   closed to keep showing up after they are done if the orchestrators decided they got everything
   they needed from them".
+- **Questions go to the driver**: on 2026-12-22 a driver's brief told a session to ask the user
+  through `AskUserQuestion`. The user answered it: "shouldn't all this go to the orchestrating
+  agent?", and about files that another session had left: "ask that session, not me". Both sessions
+  that had written them were closed by then, hence the rule for that case. The skill had said "send
+  questions to you" in half a line, so `start` now says it to the session itself.
 - **An ordinary session in a tab, not `claude --bg` with a tab attached.** The first version did the
   latter. When such a session was stopped, its tab stayed behind as an empty shell, and its row
   could not be told from the user's own. `hc run` with Herdr's space and tab labels starts the

@@ -167,6 +167,7 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert (option(command, "--model"), option(command, "--effort")) == ("sonnet", "medium")
     assert command[-1].startswith("do it\n")
     assert '"the driver" started you' in command[-1]
+    assert "do not use AskUserQuestion" in command[-1]
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,45 @@
+{
+  "about": [
+    "Does the skill fire on the way the problem is felt, and leave its neighbours alone?",
+    "The contested ones are plan-conveyor (filing work for another repo), session-harvest (closing a",
+    "session) and research-library (delegated research). Negatives are requests a session should just do."
+  ],
+  "cases": [
+    {
+      "prompt": "Split this refactor between a few subagents and run them in parallel.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "Two of my agents overwrote each other's files yesterday. How should we set this up so it doesn't happen again?",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "Which model should the subagents use for this? They're burning through my tokens.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "The agents are done, each on its own branch. Merge their work.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "This change touches the library repo and the two apps that use it. How do we run that with agents?",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "I noticed a bug that belongs to another repo. Write it down there for later.",
+      "expect": "plan-conveyor"
+    },
+    {
+      "prompt": "Is it safe to compact this session, or is anything left dangling?",
+      "expect": "session-harvest"
+    },
+    {
+      "prompt": "Rename the variable tmp2 in this function to something readable.",
+      "expect": null
+    },
+    {
+      "prompt": "What does git rebase do?",
+      "expect": null
+    }
+  ]
+}

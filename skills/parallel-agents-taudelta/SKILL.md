@@ -1,0 +1,141 @@
+---
+name: parallel-agents-taudelta
+description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, and how to run one job across several repos. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
+compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight.
+---
+
+# Working with several agents
+
+For Claude Code only, for now. Where a repo has its own rules for this (its gate, its merge command,
+its shared lists), those win. The evidence behind each rule is in
+[`references/rationale.md`](references/rationale.md).
+
+"The driver" is the session that starts the agents. It decides what runs, writes the briefs, merges,
+runs the full gate, pushes and keeps the plan.
+
+## Who does the work
+
+| Choice                   | When                                                                                       | What you get back        |
+| ------------------------ | ------------------------------------------------------------------------------------------ | ------------------------ |
+| **Yourself**             | A few steps, or you need to see the details                                                | Everything               |
+| **A subagent**           | Laborious work in this repo whose details would fill your context; only the result matters | Its report               |
+| **A session over there** | Work that belongs to another repo                                                          | Commits, and a plan file |
+
+A subagent sent into another repo works under **this** repo's instructions, not that one's. That is
+why another repo's work goes to a session there: see "Across repos".
+
+## Which model and effort
+
+- **Most work: leave `model` and `effort` out of the call**, so the user's default applies. This
+  author's is Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and
+  `CLAUDE_CODE_SUBAGENT_EFFORT` in the `env` of `~/.claude/settings.json`. Where neither is set, a
+  subagent inherits the session's model, so an Opus session starts Opus subagents: pass
+  `model: "sonnet"` there.
+- **Cheaper, `model: "haiku"`**: simple work that edits nothing and whose answer is easy to check.
+  Finding files, counting and listing, reading long logs or pages for one fact.
+- **More effort, `effort: "high"`**: a task that fell short on medium, or one known to be hard.
+- **`model: "opus"`, only for**: a design call that settles several plans' questions, a hard merge
+  where both sides changed the same meaning, a review of a finished branch against written
+  decisions, or a failure two attempts did not explain.
+
+Say in the plan or the report when a task got anything but the default, and why.
+
+## The brief
+
+The brief is all the agent has. It does not see this conversation, the files you read or the skills
+you loaded. State, in this order:
+
+1. **The goal in the user's words**, quoted, and what is out of scope.
+2. **Where it works**: the folder, the branch, and what to merge first (see "Worktrees").
+3. **What to read first**, by path, and which skills to load, by name. A general-purpose agent loads
+   the repo's and the user's instruction files; the built-in Explore, Plan and web-fetch agents load
+   none, so restate the rules that matter to them.
+4. **Numbered deliverables**, each with the check that proves it.
+5. **The limits**, from the list below.
+6. **The report**: a word limit, then what was done, what was run and what it said, what is not
+   done, and the folder and branch. Not a retelling of the diff.
+7. **Leave to disagree**: where the request doesn't fit, say so and propose something better. For an
+   open question, take the choice that is easiest to undo and report it as open.
+
+Paste the limits that apply:
+
+- "Do the work yourself. Start no agents of your own." Without this line they do.
+- "Work only in `<folder>`. In the main checkout only read git: `log`, `show`, `diff`, and
+  `git --no-optional-locks status`."
+- "Commit small, one concern each, by path. No `git add -A`, no `git stash`, no push."
+- "Check with `<the repo's command for changed files>`. Never the full suite, and one heavy command
+  at a time." The full gate is the driver's.
+- "Scratch files go in `<scratch folder>/<your own subfolder>`. Give every script a timeout and a
+  cap on size."
+- "Delete nothing you did not create, and stop no process you did not start."
+- For research: "clone sources and search them locally; fetch a page only where there is no
+  repository" (the `research-library` skill, where installed).
+
+## Several at once
+
+- **Four at a time** unless the user says otherwise. A limit is on how many run at once, not on the
+  total. Messaging a finished agent starts it again, so it counts.
+- **Split by files.** No two running agents edit the same file. Work that needs the same file goes
+  to one agent, or one after the other.
+- **A list that every branch adds to will conflict every time.** Turn it into a folder with one file
+  per entry before running a batch over it.
+- **One writer in the checkout.** Agents that only read need no isolation. As soon as two write, or
+  one writes while you do, each agent that writes gets its own worktree.
+- **Don't ask for progress.** You are told when an agent finishes, and each check costs context.
+- **A longer job keeps its state in a plan file**, not in chat: `## Progress` updated as it works,
+  `## Handoff` for what it needs or leaves. One writer per plan file. The test is whether a fresh
+  session could carry on from the file alone.
+- **The machine is shared.** Several full test runs at once starve every session on it.
+
+## Worktrees
+
+Pass `isolation: "worktree"` to the Agent tool.
+
+- **It starts from the default branch on the remote, not from your work.** Your unpushed commits are
+  missing, and so is `develop` in a repo that uses gitflow. Commit first, then make the brief's
+  first step `git merge <your branch>`. The setting `worktree.baseRef: "head"` starts from your
+  current commit instead. Uncommitted changes never arrive either way.
+- **Ignored files are missing**: the virtual environment, `.env`, downloaded tools. Name the setup
+  command in the brief, or list the files in `.worktreeinclude`.
+- **Stashes, branches, git config and hooks are shared** with the main checkout. One agent's stash
+  shows up in another's list, and a branch can be checked out in only one place.
+- **A worktree with commits or changes stays behind** when the agent finishes. After the merges,
+  list them with `git worktree list`. Remove one only when its branch is merged, it is clean and
+  unlocked, and the user agreed. Never with `--force`.
+
+## Merging what they made
+
+One merger, one branch at a time:
+
+1. **Read the diff**, not the report.
+2. **Look for conflicts without touching the checkout**:
+   `git merge-tree --write-tree --name-only <base> <branch>` exits 1 and names the files.
+3. **Merge, then check the merged result.** Two branches can each pass and fail together.
+4. **If it is red, fix it before the next merge.**
+5. **Run the full gate once, after the last merge** and before the push.
+
+Regenerate generated files instead of merging them by hand. When the same thing breaks a merge
+twice, make it a check in that repo.
+
+**In a repo with pull requests, keep one open at a time.** The next piece waits for the merge, or is
+stacked on the first; it is not opened beside it.
+
+## Across repos
+
+Not tried on a real job yet, so treat this as the starting point:
+
+1. **Write the contract first**: what changes between the repos, exact names and formats, who
+   provides it and who uses it, the order, and the check that proves they fit.
+2. **File one brief per repo, each with the whole contract**, so no side has to guess the other's.
+   With `plan-conveyor` that is `new <topic> --for <repo>`. Edit no other repo unless the user has
+   approved that change.
+3. **One session per repo** takes its brief and works by that repo's rules. The user opens it unless
+   they asked you to.
+4. **The provider merges first**, and releases if it is a package. The others build on that.
+5. **The driver runs the joint check** and reads the changes themselves.
+
+## Keep this current
+
+When an agent goes wrong in a way this didn't prevent, or the user corrects how agents were used,
+add the rule in the skill's source repo, with its date in `references/rationale.md`. What is true of
+one repo only goes in that repo.

@@ -14,6 +14,7 @@ another skill needs to read a description. `scripts/pr_scribe.py explain` prints
 - [The data block](#the-data-block)
 - [What `check` enforces, and why](#what-check-enforces-and-why)
 - [The squash message](#the-squash-message)
+- [Which pull requests are not squashed](#which-pull-requests-are-not-squashed)
 - [The cache and the state](#the-cache-and-the-state)
 - [Reading a section from another skill](#reading-a-section-from-another-skill)
 
@@ -253,6 +254,22 @@ consumer) and `Dev:` (the kinds that only reach the people building it), so
 network. The full description stays on the PR, and every version of it in `history`. The summary is
 kept whole: cutting it to its first paragraph was tried and dropped, because in a bundle the list of
 members comes after that paragraph and is the part of the history worth keeping.
+
+## Which pull requests are not squashed
+
+`merge` reads the method from the head's name: `release/*`, `hotfix/*` and `sync/*` get a merge
+commit, anything else is squashed, and `--method` overrides it. A squash of any of the three puts a
+commit on one long-lived branch that the other does not hold, so the merge base stays behind.
+Rehearsed 2026-12-22: after a squashed release the next one came out `CONFLICTING` as soon as
+`develop` touched a file `main` holds, and a plain back merge conflicted too; after a merge commit
+it was `MERGEABLE`.
+
+- The merge commit's subject is the pull request's title with its number, and the release's list
+  stays in the pull request.
+- A ruleset sees the target branch and not the head, so `develop` has to allow both methods and the
+  choice is made here. `main` can allow merge commits alone.
+- Do not require `main`'s pull requests to be up to date with it: a release that follows a
+  merge-commit release shows as `BEHIND` and would be blocked.
 
 ## The cache and the state
 

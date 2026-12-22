@@ -792,6 +792,57 @@ def test_a_members_index_does_not_count_toward_the_length_a_reviewer_reads():
     assert scribe.visible_words("- #1x is prose, not a member line") > 0
 
 
+def _sync_branch(toy: Path, *, conflict: bool) -> None:
+    git(toy, "checkout", "-q", "main")
+    write(toy / "notes.txt", "one\n")
+    commit(toy, f"Add notes\n\n{MODEL}")
+    git(toy, "branch", "-f", "develop", "main")
+    write(toy / "notes.txt", "one\ntwo from main\n")
+    commit(toy, f"Main edits notes\n\n{MODEL}")
+    git(toy, "checkout", "-q", "develop")
+    if conflict:
+        write(toy / "notes.txt", "one\ntwo from develop\n")
+        commit(toy, f"Develop edits notes\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", "sync/v1")
+    done = subprocess.run(
+        ["git", "merge", "--no-ff", "-m", "Merge v1 into develop", "main"], cwd=toy, capture_output=True, check=False
+    )
+    assert (done.returncode != 0) == conflict
+    if conflict:
+        write(toy / "notes.txt", "one\ntwo merged by hand\n")
+    write(toy / "VERSION", "0.2.0.dev0\n")
+    commit(toy, f"Bump version to 0.2.0.dev0\n\n{MODEL}")
+
+
+def test_a_clean_back_merge_has_only_the_version_bump_as_its_residue(toy: Path):
+    _sync_branch(toy, conflict=False)
+    residue = scribe.merge_residue("develop", "sync/v1", toy)
+    assert residue is not None
+    assert residue["clean"] is True
+    assert [f["path"] for f in residue["files"]] == ["VERSION"]
+    assert residue["arrived"] == 1
+    assert scribe.description_kind("auto", "sync/v1") == "back-merge"
+    assert scribe.description_kind("auto", "feature/x") == "feature"
+    assert scribe.description_kind("feature", "sync/v1") == "feature"
+    text = scribe.back_merge_text(residue, "origin/develop")
+    assert "Clean" in text["summary"]
+    assert "`VERSION` (+1 -0)" in text["summary"]
+    assert "`git log --oneline develop.." in text["review"]
+
+
+def test_a_back_merge_that_conflicted_shows_how_it_was_resolved(toy: Path):
+    _sync_branch(toy, conflict=True)
+    residue = scribe.merge_residue("develop", "sync/v1", toy)
+    assert residue is not None
+    assert residue["clean"] is False
+    assert {f["path"] for f in residue["files"]} == {"VERSION", "notes.txt"}
+    assert "conflicted" in scribe.back_merge_text(residue, "develop")["summary"]
+
+
+def test_a_range_without_a_merge_commit_has_no_residue(toy: Path):
+    assert scribe.merge_residue("main", "feature/rename", toy) is None
+
+
 def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     changes = scribe.parse_sections(describe(toy))["changes"]

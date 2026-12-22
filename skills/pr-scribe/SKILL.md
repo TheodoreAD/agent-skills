@@ -91,7 +91,14 @@ Two sections need judgement the code cannot supply:
    open only a candidate none of them answered. `check` refuses a release that says less than its
    PRs did: a lower impact, a missing breaking change, a missing required action. A PR already in an
    earlier merged release is not listed again. Notes for users are then `release-herald`'s job; it
-   reads the sealed block, so the PR descriptions need not be re-read.
+   reads the sealed block, so the PR descriptions need not be re-read. A release description carries
+   only its authors' trailers (each member's `Rejected:` and `Plan:` stay in that member's commit)
+   and lists a new file once, without its keys; the one-line-per-PR index does not count toward the
+   length warning. **A back merge** (a `sync/*` head, or `--kind back-merge`) is not a feature and
+   has no story to tell. `describe` fills it in: the verdict (clean, or conflicted and resolved),
+   what arrived, and the residue, which is what the branch changed that is in neither parent (the
+   diff between the tree git builds by merging the merge commit's parents and the tree the branch
+   ended with). A clean merge plus a version bump is one line of residue.
 9. **Look it up later** with `show <n>`: the cached Markdown page, refreshed with `--refresh`;
    `sync` refreshes only the PRs the host says changed. `history <n>` lists every version of the
    description and `history <n> --show <part of a name>` prints one.

@@ -936,8 +936,96 @@ def breaking_lines(facts: dict[str, Any], floor: str, items: list[dict[str, Any]
     return lines
 
 
+KINDS = ("auto", "feature", "back-merge")
+
+
+def description_kind(requested: str, head: str) -> str:
+    """The kind of description this change gets. A `sync/*` head is a back merge: a merge of the production
+    branch into the development one, whose content is the merge's residue rather than a feature's story."""
+    if requested != "auto":
+        return requested
+    return "back-merge" if head.removeprefix("origin/").startswith("sync/") else "feature"
+
+
+def merge_residue(base: str, head: str, cwd: str | Path | None) -> dict[str, Any] | None:
+    """What a back merge changed that is in neither parent: the diff between the tree git would build by merging
+    the first merge commit's parents and the tree the branch ended with. None when the range has no merge commit."""
+    merge = git(
+        "log", "--merges", "--first-parent", "-1", "--format=%H", f"{base}..{head}", cwd=cwd, check=False
+    ).strip()
+    if not merge:
+        return None
+    parents = git("rev-list", "--parents", "-n", "1", merge, cwd=cwd).split()[1:]
+    if len(parents) != 2:
+        return None
+    tree_run = subprocess.run(
+        ["git", "merge-tree", "--write-tree", *parents],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    tree = tree_run.stdout.split("\n", 1)[0].strip()
+    if not tree:
+        return None
+    numstat = git("diff", "--numstat", tree, f"{head}^{{tree}}", cwd=cwd, check=False)
+    files = []
+    for line in numstat.splitlines():
+        added, removed, path = line.split("\t", 2)
+        files.append(
+            {
+                "path": path,
+                "added": int(added) if added.isdigit() else 0,
+                "removed": int(removed) if removed.isdigit() else 0,
+            }
+        )
+    arrived = git("rev-list", "--count", f"{parents[0]}..{parents[1]}", cwd=cwd, check=False).strip() or "0"
+    described = git("describe", "--tags", "--exact-match", parents[1], cwd=cwd, check=False).strip()
+    return {
+        "clean": tree_run.returncode == 0,
+        "other": described or parents[1][:8],
+        "arrived": int(arrived),
+        "files": files,
+    }
+
+
+def back_merge_text(residue: dict[str, Any], base: str) -> dict[str, str]:
+    """The sections of a back merge that need no author: the verdict, then the residue, and what a reviewer can
+    skip. The merged parents were reviewed in their own pull requests, so the residue is the only new thing."""
+    target = base.removeprefix("origin/")
+    verdict = (
+        "Clean: the merge had no conflicts."
+        if residue["clean"]
+        else "The merge conflicted; the residue shows how it was resolved."
+    )
+    files = residue["files"]
+    if files:
+        shown = "\n".join(f"- `{f['path']}` (+{f['added']} -{f['removed']})" for f in files)
+        residue_line = f"Residue, what the branch changed beyond the merge itself:\n\n{shown}"
+    else:
+        residue_line = "Residue: none, the branch is the merge and nothing else."
+    other, arrived = residue["other"], residue["arrived"]
+    review = (
+        "Look at first:\n- the residue in the summary, the only thing here that no earlier pull request showed\n\n"
+        f"Safe to skip:\n- the commits the merge brought across: `git log --oneline {target}..{other}` lists them, "
+        "and each was reviewed in the pull request that made it"
+    )
+    return {
+        "summary": f"Merges `{other}` ({arrived} commits) into `{target}`. {verdict}\n\n{residue_line}",
+        "review": review,
+        "verification": "Ran:\n- the gate on this branch, in CI\n\nNot run:\n- None",
+    }
+
+
 def skeleton(
-    facts: dict[str, Any], title: str, trailers: list[str], seed: str, items: list[dict[str, Any]] | None = None
+    facts: dict[str, Any],
+    title: str,
+    trailers: list[str],
+    seed: str,
+    items: list[dict[str, Any]] | None = None,
+    residue: dict[str, Any] | None = None,
 ) -> str:
     ch = facts["changes"]
     floor = impact_floor(ch["rows"], set(), facts["additions"])
@@ -979,6 +1067,13 @@ def skeleton(
         + "\n".join(trailers or ["Co-Authored-By: <TODO model and version> <noreply@vendor.example>"])
         + "\n```",
     }
+    if residue is not None:
+        sections.update(back_merge_text(residue, facts["changes"]["base_ref"]))
+        if not facts["candidates"]:
+            sections["breaking"] = (
+                f"Semver impact: **{floor}**\n\nNone. A back merge brings no change of its own; what it carries "
+                "was answered in the pull requests that made it."
+            )
     return assemble(title, sections, {"schema": FORMAT_VERSION})
 
 
@@ -1030,7 +1125,10 @@ def cmd_describe(args: argparse.Namespace) -> int:
             seed = "\n\n".join(
                 f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
             )
-    text = skeleton(facts, args.title or "<TODO: title>", trailers, seed, items)
+    residue = None
+    if description_kind(args.kind, args.head or "") == "back-merge" and not args.rollup:
+        residue = merge_residue(ch["base"], ch["head"], cwd)
+    text = skeleton(facts, args.title or "<TODO: title>", trailers, seed, items, residue)
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -2009,6 +2107,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from-commits", action="store_true", help="seed the summary from the commit bodies")
     p.add_argument("--synthetic", action="store_true", help="a replay of history: say so in the description")
     p.add_argument("--rollup", action="store_true", help="a release: aggregate the PRs squashed into the range")
+    p.add_argument(
+        "--kind",
+        choices=KINDS,
+        default="auto",
+        help="the kind of change; auto reads the head name (sync/* is a back merge)",
+    )
     p.add_argument("--rollup-into", default="main", help="the production branch earlier releases merged into")
     p = add("seal", cmd_seal, "recompute the table and the data block")
     p.add_argument("file")

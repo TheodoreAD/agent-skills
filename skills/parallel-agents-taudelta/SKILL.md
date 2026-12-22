@@ -84,6 +84,9 @@ you loaded. State, in this order:
 7. **Leave to disagree**: where the request doesn't fit, say so and propose something better. For an
    open question, take the choice that is easiest to undo and report it as open.
 
+**Try every command in it, and look up every fact, before you send it.** Take a list of files from
+`git diff --stat`, not from memory. The agent believes the brief over what it sees.
+
 Paste the limits that apply:
 
 - "Do the work yourself. Start no agents of your own." Without this line they do.
@@ -112,7 +115,9 @@ Paste the limits that apply:
 - **A longer job keeps its state in a plan file**, not in chat: `## Progress` updated as it works,
   `## Handoff` for what it needs or leaves. One writer per plan file. The test is whether a fresh
   session could carry on from the file alone.
-- **The machine is shared.** Several full test runs at once starve every session on it.
+- **The machine is shared.** Several full test runs at once starve every session on it, and then
+  gates fail for reasons outside the change. The driver says whose turn it is. A gate that failed
+  while others ran is run again alone before anything is changed.
 
 ## Worktrees
 
@@ -159,7 +164,7 @@ stacked on the first; it is not opened beside it.
 
 ## Across repos
 
-On trial since 2026-12-22: the steps come from one job that is still running.
+From one job over four repos, finished and reviewed on 2026-12-22.
 
 1. **Write the contract first**, as one file in the driver's repo with a version number. Only the
    driver changes it. It holds:
@@ -177,7 +182,8 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    to. Then reuse one that is in that repo, idle and on this subject, or start one: see "Sessions
    you start".
    - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
-     file, and to message you when a piece is merged or it is stuck.
+     file, and to message you when a piece is on the remote or it is stuck. Ask for the plan's first
+     entry before its first commit: a plan nobody asked about stayed empty.
    - **Its questions come to you, not to the user**, so no `AskUserQuestion` in its brief. Answer
      from the contract, the plans and what the user has said. Put what only the user can decide to
      them yourself, once for all sessions, and pass on their words. Your answer is never their
@@ -186,7 +192,8 @@ On trial since 2026-12-22: the steps come from one job that is still running.
      its plan and `git log`; if they don't say, leave the files alone and report them.
    - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
      setup command first.
-   - Ask for a notice when it goes idle instead of checking on it.
+   - Don't check on it. An idle notice (`notify_when_idle`) comes at every pause, also while it
+     waits for its own tests, so it is only a safety net for a session that never writes.
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
    interface builds against a fake. The provider still merges first, starting with the piece the
    joint check needs first.
@@ -197,6 +204,8 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    - Run the second round too, such as the next release after the first one.
    - Make each failure happen once, and follow the printed way out of it word for word. Reading it
      does not show that it is wrong.
+   - Read a document that moved to another repo as that repo's reader. Its gate does not see a
+     sentence that is no longer true there.
    - Each problem goes back to the session that owns it, as the exact output and the behaviour you
      want, not as a fix.
 

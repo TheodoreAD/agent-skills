@@ -166,6 +166,22 @@ setting it up, and each was checked against its files:
 Starting and messaging sessions was tried the same day with a throwaway one: `claude --bg` started
 it from a script, it messaged the session that started it, and a message woke it again once idle.
 
+The job ended the same day, with a public release that needed no hand edit. Its driver reported, and
+the planning session counted from the transcripts:
+
+- **What held**: version 1 of the contract was never changed, no name had to be changed when the
+  sides met, and no session was stopped by a permission prompt.
+- **What it cost**: five sessions, all on Opus on high because the user had named it, about $90 at
+  list prices in three hours. Four of them were compacted 11 times in all. No smaller model was
+  tried, so its verdict "enough" says nothing about what was needed.
+- **Commands and facts in a brief**: one command lacked the options it needs and stopped the release
+  for a question; one fact was two months out of date; a list of files missed two.
+- **Idle notices**: four came in a row that meant only that a session waited for its own tests.
+- **Full test runs in several sessions at once**: a check gave no answer for 30 seconds three times,
+  and git calls seem to have timed out. Whether the load was the only cause is not known.
+- **A second round after the first success** found three of the faults, and installing from a clean
+  clone found two that every gate had passed.
+
 ## Sessions you start
 
 - **Seen from the start**: the user, 2026-12-22: "i want to see things evolving as they happen if

@@ -76,7 +76,9 @@ Two sections need judgement the code cannot supply:
 3. **Write**, replacing every `<TODO>`. Write for the reader, in the words they would search for:
    what changed, by name; then what it is for, what it beat and what it cost.
 4. **Seal, then check.** `seal <file>` recomputes the table and the data block; `check <file>` must
-   exit 0. Read every warning. A finding names the line or the id it is about.
+   exit 0. Read every warning. A finding names the line or the id it is about. `seal` folds the
+   sections that declare nothing into one closed line each; to declare something in one later, write
+   its full form in its place and `seal` again.
 5. **Open.** `open <file> --base <branch>` checks again, pushes the branch and creates the PR with
    the file as its body. Pass `--base` explicitly: in a repository whose default branch is the
    released trunk, a PR opened without it targets the wrong branch.
@@ -96,11 +98,13 @@ Two sections need judgement the code cannot supply:
    filter on semver level and on what reached users without opening the PR), pinned to the head
    commit it checked. A repository with workflow files and no reported check is refused; a
    repository with no workflows is merged on the description alone and says so.
-8. **A release** is a PR like any other, described with `describe --base main --rollup`. It lists
-   the PRs squashed into the range, takes the highest impact among them, carries over every breaking
-   change, required action and dismissed candidate they answered (each marked `from #N`), and leaves
-   open only a candidate none of them answered. Those parts are computed: `seal` and `refresh` add a
-   pull request that arrived with a later candidate, with everything it declared, so write your own
+8. **A release** is a PR like any other, described with `describe --base main --rollup`. You write
+   an overview of at most 100 words, which `check` holds you to, as it does for a replay of several
+   commits; each member gets one line and keeps its reasoning in its own PR. It lists the PRs
+   squashed into the range, takes the highest impact among them, carries over every breaking change,
+   required action and dismissed candidate they answered (each marked `from #N`), and leaves open
+   only a candidate none of them answered. Those parts are computed: `seal` and `refresh` add a pull
+   request that arrived with a later candidate, with everything it declared, so write your own
    break, dismissal or action outside the `prs:auto` markers. `check` refuses a release that says
    less than its PRs did: a lower impact, a missing breaking change, a missing required action. A PR
    already in an earlier merged release is not listed again. Notes for users are then

@@ -1620,6 +1620,138 @@ def test_a_release_says_its_version_its_tag_and_what_upgrading_costs(release: Or
 
 
 # --------------------------------------------------------------------------------------------
+# What declares nothing is one closed line, and a bundle is an overview and a list.
+# --------------------------------------------------------------------------------------------
+
+
+def plain(repo: Path, monkeypatch: pytest.MonkeyPatch, breaking: str = "None. Only a guide is added.") -> str:
+    """A sealed description of a change that touches one document."""
+    monkeypatch.chdir(repo)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "checkout", "-q", "-b", "docs/guide")
+    write(repo / "docs" / "guide.md", "one\n")
+    commit(repo, f"Add a guide\n\nBody.\n\n{MODEL}")
+    text = describe(repo, title="Add a guide")
+    assert "<details>" not in text, "an author sees every section until nothing is left to fill"
+    text = re.sub(r"None\. <TODO: say what[^>]*>", breaking, text)
+    text = fill(text).replace("- `src/__init__.py` — public names changed", "- None")
+    return sealed(repo, monkeypatch, text)
+
+
+def test_sections_that_declare_nothing_are_folded_into_one_closed_block(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    text = plain(toy, monkeypatch)
+    assert text.count("<details>") == 1
+    assert "<summary>No breaking change (semver impact none), nothing to do, no review notes</summary>" in text
+    assert "**Breaking changes**: none. Semver impact: **none**. Only a guide is added." in text
+    assert "## Breaking changes" not in text
+    assert findings(toy, monkeypatch, text)[0] == []
+    assert set(scribe.parse_sections(text)) == set(scribe.SECTION_IDS)
+    assert scribe.parse_sections(text)["actions"] == scribe.NO_ACTIONS, "a program reads it as if it stood open"
+    assert sealed(toy, monkeypatch, text) == text, "sealing again changes nothing"
+    opened = scribe.unfold(text)
+    assert scribe.OPEN_RE.findall(opened) == list(scribe.SECTION_IDS)
+    assert "<details>" not in opened
+    assert findings(toy, monkeypatch, opened)[0] == [], "a description that was never folded stays valid"
+    assert scribe.fold(opened) == text
+    assert scribe.visible_words(text) < scribe.visible_words(opened) - 15
+
+
+def test_a_section_that_declares_something_stands_open_above_the_folded_ones(
+    toy: Path, monkeypatch: pytest.MonkeyPatch
+):
+    text = plain(toy, monkeypatch)
+    line = "**Configuration changes and user actions**: none."
+    edited = text.replace(line, "Required:\n- Read the guide\n\nRecommended:\n- None")
+    errors, _ = findings(toy, monkeypatch, edited)
+    assert any("actions is folded away and declares something: run `seal`" in e for e in errors)
+    text = sealed(toy, monkeypatch, edited)
+    assert findings(toy, monkeypatch, text)[0] == []
+    assert scribe.OPEN_RE.findall(text) == [
+        "summary", "actions", "breaking", "review", "changes", "verification", "trailers"
+    ]  # fmt: skip
+    assert "## Configuration changes and user actions\n\nRequired:\n- Read the guide" in text
+    assert "<summary>No breaking change (semver impact none), no review notes</summary>" in text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Semver impact: **patch**\n\n- **a name is gone** — use the other",
+        "Semver impact: **patch**\n\nNone. Sure.\n\nDismissed candidates:\n\n- `abcdef` nobody reads it",
+        "Semver impact: **patch**\n\nNone. Sure.\n\nA second paragraph that would be lost.",
+        "Semver impact: **major**\n\nNone. A contradiction a reader should see.",
+        "None. No impact line.",
+    ],
+)
+def test_a_breaking_section_with_more_than_a_none_is_never_folded(body: str):
+    assert scribe._one_line("breaking", body) is None
+
+
+def test_a_reason_wrapped_over_lines_is_kept_whole_when_folded():
+    line = scribe._one_line("breaking", "Semver impact: **patch**\n\nNone. The name moved\nand kept its alias.")
+    assert line == "**Breaking changes**: none. Semver impact: **patch**. The name moved and kept its alias."
+    assert scribe._open_body("breaking", line).endswith("None. The name moved and kept its alias.")
+
+
+def test_a_member_without_a_description_of_ours_is_listed_by_the_hosts_title(toy: Path, fake_gh: FakeGh):
+    fake_gh.prs[7]["title"] = 'Say "hello"'
+    item = scribe.rollup_items([7], scribe.Repo("github.com", "acme", "toy"))[0]
+    assert (item["title"], item["impact"]) == ('Say "hello"', "unknown")
+
+
+def _release_text(origin: Origin, overview: str) -> str:
+    return origin.gh.prs[9]["body"].replace("Makes the helper's name say what it returns.", overview)
+
+
+def test_a_releases_overview_is_short_and_every_member_has_its_line(release: Origin):
+    errors, _ = scribe.check_text(_release_text(release, "word " * 100), release.repo)
+    assert errors == []
+    errors, _ = scribe.check_text(_release_text(release, "word " * 101), release.repo)
+    assert any("the overview is 101 words" in e for e in errors)
+    body = release.gh.prs[9]["body"]
+    line = "- #3 Rename public_two (major)\n"
+    assert line in body
+    errors, _ = scribe.check_text(body.replace(line, ""), release.repo)
+    assert any("#3 has 0 lines in the summary" in e for e in errors)
+    errors, _ = scribe.check_text(body.replace(line, line * 2), release.repo)
+    assert any("#3 has 2 lines in the summary" in e for e in errors)
+
+
+def test_a_replay_of_several_commits_is_an_overview_and_a_dated_line_each(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    write(toy / "later.py", "x = 1\n")
+    git(toy, "add", "-A")
+    git(toy, "commit", "-q", "--date", "2026-03-04T10:00:00Z", "-m", f"Add a later file\n\nLong why.\n\n{MODEL}")
+    text = described(toy, tmp_path, "main", "HEAD", "--synthetic", "--from-commits", "--title", "Replay two")
+    summary = scribe.parse_sections(text)["summary"]
+    assert "- 2026-03-04 Add a later file" in summary
+    assert "Long why." not in summary, "a commit keeps its own reasoning"
+    text = re.sub(r"<TODO: what this set of changes[^>]*>", "The first weeks of the helper.", text)
+    text = fill(resolve_all(text, toy)).replace("**minor**", "**major**")
+    text = resealed(toy, tmp_path, text)
+    assert scribe.check_text(text, toy)[0] == []
+    errors, _ = scribe.check_text(text.replace("- 2026-03-04 Add a later file\n", ""), toy)
+    assert any("lists 1 of the 2 commits this replays" in e for e in errors)
+
+
+def test_a_bundle_counts_the_names_a_single_change_lists():
+    facts = {
+        "kind": "release",
+        "additions": [{"kind": "file", "path": f"f{n}.toml"} for n in range(28)]
+        + [{"path": f"m{n}/__init__.py", "name": f"name_{i}"} for n in range(9) for i in range(5)],
+        "candidates": [],
+    }
+    lines = scribe.render_surface(facts)
+    assert lines[0] == "- 28 new files: `f0.toml`, `f1.toml`, `f2.toml` and 25 more"
+    assert lines[1] == "- `m0/__init__.py` — added: `name_0`, `name_1`, `name_2` and 2 more"
+    assert lines[-1] == "- and 4 more files"
+    assert len(lines) == 7
+    assert len(scribe.render_surface({**facts, "kind": "feature"})) == 10
+
+
+# --------------------------------------------------------------------------------------------
 # release-herald reads what this skill writes: one contract, tested from both sides.
 # --------------------------------------------------------------------------------------------
 

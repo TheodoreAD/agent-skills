@@ -163,6 +163,7 @@ YAML_KEY = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*:")
 
 HOTSPOT_BIG_GENERATED = 500
 TRAILER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*): (\S.*)$")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 BULLET_RE = re.compile(r"^- (.*)$")
 CANDIDATE_RE = re.compile(r"^`([0-9a-f]{6})` (.*)$")
 
@@ -383,13 +384,17 @@ def totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 REVIEW_SUMMARY_WORDS = 150
 REVIEW_TOTAL_WORDS = 500
 VISIBLE_WORD = re.compile(r"[A-Za-z0-9][\w'.-]*")
-MEMBER_LINE = re.compile(r"(?m)^- #\d+ .*$")
+MEMBER_LINE = re.compile(r"(?m)^- (?:#\d+|\d{4}-\d\d-\d\d) .*$")
+# A release or a replay is read as an overview and a list. Its members' reasoning is in their own pull requests
+# and commits, and a bundle that repeats it is what made one description 2,650 words.
+BUNDLE_OVERVIEW_WORDS = 100
 
 
 def visible_words(text: str) -> int:
-    """Words a reader sees: hidden comments are not counted, neither is table punctuation, and neither are the
-    one-line-per-member list of a bundle or a release, which is an index to read by title and not prose."""
-    return len(VISIBLE_WORD.findall(MEMBER_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", text))))
+    """Words a reader sees: hidden comments are not counted, neither is table punctuation, what a closed
+    `<details>` holds, or the one-line-per-member list of a bundle, which is an index to read by title."""
+    text = re.sub(r"(?s)<details>\s*<summary>(.*?)</summary>.*?</details>", r"\1", re.sub(r"(?s)<!--.*?-->", "", text))
+    return len(VISIBLE_WORD.findall(MEMBER_LINE.sub("", text)))
 
 
 IGNORED_KEYS = frozenset({"version"})
@@ -554,8 +559,115 @@ HEADING_RE = re.compile(r"\A## [^\n]*\n+")
 
 def parse_sections(text: str) -> dict[str, str]:
     """Each section's text between its tags, without its `## Heading`: the tag names the section, and a
-    reader that wants the body (a squash message, another skill) does not want the title of it."""
-    return {m.group(1): HEADING_RE.sub("", m.group(2), count=1) for m in SECTION_RE.finditer(text)}
+    reader that wants the body (a squash message, another skill) does not want the title of it. A folded
+    section reads as if it stood open."""
+    return {
+        m.group(1): _open_body(m.group(1), HEADING_RE.sub("", m.group(2), count=1)) for m in SECTION_RE.finditer(text)
+    }
+
+
+# A section that declares nothing says so in one line, and all of those stand together in one closed `<details>`:
+# a reviewer reads one line, and a program still finds each section by its tag. `seal` folds and opens them.
+FOLDABLE = ("breaking", "actions", "review")
+FOLD_RE = re.compile(r"<!-- prs:folded -->\n.*?\n<!-- /prs:folded -->\n*", re.DOTALL)
+NO_ACTIONS = "Required:\n- None\n\nRecommended:\n- None"
+NO_REVIEW = "Look at first:\n- None\n\nSafe to skip:\n- nothing to skip"
+NOTHING_BREAKS = re.compile(r"Semver impact: \*\*(none|patch|minor)\*\*\n+None\.((?:[ \n](?!\n|- |Dismissed)[^\n]+)*)")
+ONE_LINE_RE = re.compile(r"\*\*[^*\n]+\*\*: none\.(?: Semver impact: \*\*(\w+)\*\*\.(?: ([^\n]*))?)?")
+AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1 -->", re.DOTALL)
+
+
+def _unmarked(body: str) -> tuple[str, str]:
+    """A section's text and the name of the computed part, when that part is all of it."""
+    whole = AUTO_WHOLE_RE.fullmatch(body.strip())
+    return (
+        (whole.group(2).strip(), whole.group(1)) if whole and "prs:auto" not in whole.group(2) else (body.strip(), "")
+    )
+
+
+def _one_line(sid: str, body: str) -> str | None:
+    """The line that says a section declares nothing, or None when it declares something."""
+    text, auto = _unmarked(body)
+    line = f"**{dict(SECTIONS)[sid]}**: none."
+    if sid == "breaking":
+        nothing = NOTHING_BREAKS.fullmatch(text)
+        if not nothing:
+            return None
+        line += f" Semver impact: **{nothing.group(1)}**. {' '.join(nothing.group(2).split())}"
+    elif re.sub(r"\n+", "\n", text) != re.sub(r"\n+", "\n", NO_ACTIONS if sid == "actions" else NO_REVIEW):
+        return None
+    return auto_block(auto, line.rstrip()) if auto else line.rstrip()
+
+
+def _open_body(sid: str, body: str) -> str:
+    """The full form of a section written as one line; any other text as it is."""
+    text, auto = _unmarked(body)
+    line = ONE_LINE_RE.fullmatch(text) if sid in FOLDABLE else None
+    if not line:
+        return body
+    full = {"actions": NO_ACTIONS, "review": NO_REVIEW}.get(sid) or (
+        f"Semver impact: **{line.group(1)}**\n\n" + f"None. {line.group(2) or ''}".rstrip()
+    )
+    return auto_block(auto, full) if auto else full
+
+
+def folded_sections(text: str) -> list[str]:
+    return [sid for block in FOLD_RE.findall(text) for sid in OPEN_RE.findall(block)]
+
+
+def _take_sections(text: str, sids: tuple[str, ...]) -> tuple[str, dict[str, str]]:
+    """The text without these sections, and their bodies in full."""
+    bodies = {sid: body for sid, body in parse_sections(text).items() if sid in sids}
+    for sid in bodies:
+        text = re.sub(
+            rf"<!-- prs:section {sid} -->\n.*?\n<!-- /prs:section {sid} -->\n*", "", text, count=1, flags=re.DOTALL
+        )
+    return text, bodies
+
+
+def unfold(text: str) -> str:
+    """Every section open and in the format's own order."""
+    if not FOLD_RE.search(text) or OPEN_RE.findall(text).count("changes") != 1:
+        return text
+    text, bodies = _take_sections(text, FOLDABLE)
+    text = FOLD_RE.sub("", text)
+    opened = [
+        f"<!-- prs:section {sid} -->\n## {heading}\n\n{bodies[sid].strip(chr(10))}\n<!-- /prs:section {sid} -->\n\n"
+        for sid, heading in SECTIONS
+        if sid in bodies
+    ]
+    return text.replace("<!-- prs:section changes -->", "".join(opened) + "<!-- prs:section changes -->", 1)
+
+
+def fold(text: str) -> str:
+    """The sections that declare nothing as one line each, together and closed, after those that say something.
+    Not while a placeholder is left: until then an author needs to see what there is to fill."""
+    if TODO_RE.search(CODE_SPAN_RE.sub("", text)) or OPEN_RE.findall(text).count("changes") != 1:
+        return text
+    lines = {sid: _one_line(sid, body) for sid, body in parse_sections(text).items() if sid in FOLDABLE}
+    empty = {sid: lines[sid] for sid in FOLDABLE if lines.get(sid)}
+    if not empty:
+        return text
+    impact = parse_breaking(parse_sections(text)["breaking"])["impact"] if "breaking" in empty else ""
+    says = {
+        "breaking": f"no breaking change (semver impact {impact})",
+        "actions": "nothing to do",
+        "review": "no review notes",
+    }
+    title = ", ".join(says[sid] for sid in empty)
+    text, _ = _take_sections(text, tuple(empty))
+    block = [
+        "<!-- prs:folded -->",
+        "<details>",
+        f"<summary>{title[0].upper()}{title[1:]}</summary>",
+        "",
+        *(f"<!-- prs:section {sid} -->\n{line}\n<!-- /prs:section {sid} -->\n" for sid, line in empty.items()),
+        "</details>",
+        "<!-- /prs:folded -->",
+        "",
+        "",
+    ]
+    return text.replace("<!-- prs:section changes -->", "\n".join(block) + "<!-- prs:section changes -->", 1)
 
 
 def parse_data(text: str) -> dict[str, Any] | None:
@@ -682,9 +794,19 @@ def derive_data(text: str, facts: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+BUNDLE_NAMES, BUNDLE_FILES = 3, 5
+
+
+def is_bundle(facts: dict[str, Any]) -> bool:
+    """A release, or a replay of more than one commit: many changes under one description."""
+    return facts.get("kind") == "release" or bool(facts.get("rollup")) or len(facts.get("replayed") or []) > 1
+
+
 def render_surface(facts: dict[str, Any]) -> list[str]:
     """What moved on surface files, one bullet per file with its names listed inline: the path is said once
-    instead of once per name, which is what made a pull request that adds a config file 200 lines long."""
+    instead of once per name, which is what made a pull request that adds a config file 200 lines long.
+    A bundle names the first few and counts the rest, since each member's own description has them all."""
+    short = is_bundle(facts)
     new_files = [a["path"] for a in facts.get("additions", []) if a.get("kind") == "file"]
     by_file: dict[str, dict[str, list[str]]] = {}
     for a in facts.get("additions", []):
@@ -693,14 +815,20 @@ def render_surface(facts: dict[str, Any]) -> list[str]:
             by_file.setdefault(a["path"], {}).setdefault("added", []).append(a["name"])
     for c in facts.get("candidates", []):
         by_file.setdefault(c["path"], {}).setdefault(c["kind"], []).append(c["name"])
-    lines = [f"- new files: {', '.join(f'`{p}`' for p in new_files)}"] if new_files else []
-    for path in sorted(by_file):
+    if short and len(new_files) > BUNDLE_NAMES:
+        lines = [f"- {len(new_files)} new files: {_some(new_files, BUNDLE_NAMES)}"]
+    else:
+        lines = [f"- new files: {', '.join(f'`{p}`' for p in new_files)}"] if new_files else []
+    shown = sorted(by_file)[: BUNDLE_FILES if short else None]
+    for path in shown:
         parts = [
-            f"{kind}: {', '.join(f'`{n}`' for n in by_file[path][kind])}"
+            f"{kind}: {_some(by_file[path][kind], BUNDLE_NAMES if short else None)}"
             for kind in ("added", "removed", "changed")
             if kind in by_file[path]
         ]
         lines.append(f"- `{path}` — {'; '.join(parts)}")
+    if len(by_file) > len(shown):
+        lines.append(f"- and {len(by_file) - len(shown)} more files")
     return lines
 
 
@@ -777,6 +905,16 @@ def commit_ref(ref: str, cwd: str | Path | None) -> str:
     return git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=cwd).strip()
 
 
+def replayed_commits(base: str, head: str, cwd: str | Path | None) -> list[str]:
+    """The commits of a replayed change, each with the day it was first made."""
+    listed = git("log", "--reverse", "--no-merges", "--date=short", "--format=%ad %s", f"{base}..{head}", cwd=cwd)
+    return listed.splitlines()
+
+
+def replay_block(facts: dict[str, Any]) -> str:
+    return "\n".join(["What it replays:", "", *(f"- {c}" for c in facts["replayed"])])
+
+
 def gather_facts(
     base_ref: str,
     head_ref: str,
@@ -811,6 +949,7 @@ def gather_facts(
         "kind": kind,
         "moves": moves,
         "synthetic": synthetic,
+        "replayed": replayed_commits(base, head, cwd) if synthetic else [],
         "rollup": rollup or [],
         "changes": {
             "base_ref": base_ref,
@@ -913,6 +1052,13 @@ def numbers_in_range(repo: Repo, base: str, head: str, cwd: str | Path | None) -
     return found
 
 
+def host_title(number: int, repo: Repo) -> str:
+    """What a cached pull request is called, for one whose description this skill did not write."""
+    page = repo.cache / "prs" / f"{number}.md"
+    found = re.search(r"(?m)^title: (\".*\")$", page.read_text(encoding="utf-8")) if page.is_file() else None
+    return json.loads(found.group(1)) if found else ""
+
+
 def is_back_merge(number: int, repo: Repo) -> bool:
     """A `sync/*` pull request lies in the next release's range and is no part of what it ships."""
     load_cached_body(repo, number, refresh=False)
@@ -927,7 +1073,7 @@ def rollup_items(numbers: list[int], repo: Repo) -> list[dict[str, Any]]:
         items.append(
             {
                 "number": number,
-                "title": data.get("title") or f"#{number}",
+                "title": data.get("title") or host_title(number, repo) or "(no title)",
                 "impact": data.get("impact") or "unknown",
                 "breaking": data.get("breaking") or [],
                 "dismissed": data.get("dismissed") or [],
@@ -1046,7 +1192,7 @@ def release_sections(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict
             ]
         )
     return {
-        "summary": "<TODO: what this release is for, in a few sentences; the list below says what is in it>\n\n"
+        "summary": "<TODO: what this release is for, in under 100 words; the list below says what is in it>\n\n"
         + auto_block("version", "")
         + "\n\n"
         + auto_block("members", blocks["members"]),
@@ -1372,8 +1518,8 @@ def _span(move: dict[str, Any]) -> str:
     return f"added at `{move['new']}`" if move["new"] else f"removed, was `{move['old']}`"
 
 
-def _some(names: list[str], limit: int = 3) -> str:
-    rest = f" and {len(names) - limit} more" if len(names) > limit else ""
+def _some(names: list[str], limit: int | None = 3) -> str:
+    rest = f" and {len(names) - limit} more" if limit and len(names) > limit else ""
     return ", ".join(f"`{n}`" for n in names[:limit]) + rest
 
 
@@ -1416,8 +1562,6 @@ def bump_blocks(facts: dict[str, Any], cwd: str | Path | None) -> dict[str, str]
 
 
 CI_NOT_RUN = "- CI, which had not run when this was written: the pull request's checks say how it went"
-NO_ACTIONS = "Required:\n- None\n\nRecommended:\n- None"
-NO_REVIEW = "Look at first:\n- None\n\nSafe to skip:\n- nothing to skip"
 
 
 def gate_verification(facts: dict[str, Any], cwd: str | Path | None) -> str:
@@ -1486,6 +1630,9 @@ def kind_sections(facts: dict[str, Any], cwd: str | Path | None, seed: str) -> d
             "<TODO: what made it differ this time: a new upstream version, a changed source>"
         )
         return {"summary": summary, **_marked(regeneration_blocks("", facts, cwd))}
+    if is_bundle(facts):
+        overview = "<TODO: what this set of changes is for, in under 100 words; the list below says what is in it>"
+        return {"summary": f"{overview}\n\n{auto_block('members', replay_block(facts))}"}
     return {}
 
 
@@ -1861,6 +2008,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
     text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
     if kind == "release":
         text = replace_auto(text, "version", release_verdict(text, facts, cwd))
+    text = fold(text)
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -1910,7 +2058,7 @@ def computed_blocks(text: str, facts: dict[str, Any], old: dict[str, Any], cwd: 
         repo = resolve_repo(None, cwd)
         facts["rollup"] = release_members(facts, old, repo, cwd)
         return release_blocks(facts, rollup_items(facts["rollup"], repo))
-    return {}
+    return {"members": replay_block(facts)} if is_bundle(facts) else {}
 
 
 def seal_text(
@@ -1925,6 +2073,7 @@ def seal_text(
     """The description with every computed part derived again. Without `base` and `head` it is for the same two
     branches as they are now: new commits are the usual reason to seal again. The two ids pin the comparison for
     a caller that knows better than this clone's branches."""
+    text = unfold(text)
     old = parse_data(text) or {}
     recorded = old.get("changes") or {}
     base, head = base or recorded.get("base_ref"), head or recorded.get("head_ref")
@@ -1948,7 +2097,7 @@ def seal_text(
     if facts["kind"] in (*CODE_WRITTEN, "release"):
         text = add_coauthors(text, recorded.get("head"), facts["changes"]["head"], cwd)
     text = refresh_verified(text, cwd, facts["changes"]["head"])
-    text = set_kind_line(text, kind_line(facts["kind"], facts["changes"]))
+    text = fold(set_kind_line(text, kind_line(facts["kind"], facts["changes"])))
     return replace_data(text, derive_data(text, facts))
 
 
@@ -1989,9 +2138,6 @@ class Findings:
     warnings: list[str] = field(default_factory=list)
 
 
-CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
-
-
 def _check_title(title: str, kind: str | None, found: Findings) -> None:
     if not title or "TODO" in title:
         found.errors.append("no title: `describe --title` or a `<!-- prs:title … -->` line")
@@ -2022,6 +2168,27 @@ def _check_said(sections: dict[str, str], kind: str | None, found: Findings) -> 
         found.errors.append("a regeneration names the command that wrote it: Regenerated by `COMMAND`")
 
 
+def _check_bundle(sections: dict[str, str], facts: dict[str, Any], found: Findings) -> None:
+    """An overview under a hundred words, then one line per member."""
+    summary = sections.get("summary", "")
+    lines = strip_auto(summary).splitlines()
+    members = [x for x in lines if MEMBER_LINE.match(x) or (facts["synthetic"] and x.startswith("- "))]
+    written = re.sub(r"(?s)<!-- prs:auto ([\w-]+) -->.*?<!-- /prs:auto \1 -->", "", summary)
+    overview = "\n".join(x for x in written.splitlines() if x not in members and not x.startswith(">"))
+    if (words := visible_words(overview)) > BUNDLE_OVERVIEW_WORDS:
+        found.errors.append(
+            f"the overview is {words} words; a release or a replay gets {BUNDLE_OVERVIEW_WORDS} and one line per "
+            "member, whose own pull request or commit keeps its reasoning"
+        )
+    for number in facts["rollup"]:
+        if (listed := sum(x.startswith(f"- #{number} ") for x in members)) != 1:
+            found.errors.append(f"#{number} has {listed} lines in the summary and needs one: `- #{number} title`")
+    if len(facts["replayed"]) > len(members) and not facts["rollup"]:
+        found.errors.append(
+            f"the summary lists {len(members)} of the {len(facts['replayed'])} commits this replays: one line each"
+        )
+
+
 def _check_shape(text: str, sections: dict[str, str], found: Findings, kind: str | None = None) -> None:
     """Markers, sections, placeholders, the title, the summary: what needs no diff."""
     if len(text) > MAX_BODY_CHARS:
@@ -2031,8 +2198,17 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings, kind: str
     version = VERSION_RE.search(text)
     if int(version.group(1) if version else 0) != FORMAT_VERSION:
         found.errors.append(f"no `<!-- prs:v{FORMAT_VERSION} -->` marker: not a pr-scribe description (run `describe`)")
-    opened = OPEN_RE.findall(text)
-    if opened != list(SECTION_IDS):
+    opened, folded = OPEN_RE.findall(text), folded_sections(text)
+    # What is folded stands together after the sections that say something, just before the change table.
+    away = [s for s in FOLDABLE if s in folded]
+    order = [s for s in SECTION_IDS if s not in away]
+    order[order.index("changes") : order.index("changes")] = away
+    found.errors.extend(
+        f"section {sid} is folded away and declares something: run `seal` (it opens what a reader has to see)"
+        for sid in folded
+        if sid in sections and (sid not in FOLDABLE or not _one_line(sid, sections[sid]))
+    )
+    if opened != order:
         missing = [s for s in SECTION_IDS if s not in opened]
         extra = [s for s in dict.fromkeys(opened) if s not in SECTION_IDS]
         repeated = [s for s in dict.fromkeys(opened) if opened.count(s) > 1]
@@ -2238,6 +2414,8 @@ def check_text(
     _check_kind(text, data, found)
     _check_table(sections, facts["changes"], found)
     _check_breaking(sections, facts, found)
+    if is_bundle(facts):
+        _check_bundle(sections, facts, found)
     if data.get("rollup"):
         _check_rollup(sections, list(data["rollup"]), cwd, found)
     _check_said(sections, kind, found)
@@ -2930,7 +3108,11 @@ then seven sections in this order, each wrapped in hidden tags a program finds b
 
   {chr(10).join(f"  {sid:<13} ## {heading}" for sid, heading in SECTIONS)}
 
-and ends with `<!-- prs:data ... -->`, JSON that `seal` derives; never edit it. Text between
+A `breaking`, `actions` or `review` section that declares nothing is one line (`**Heading**: none.`), and those
+stand together in one closed `<details>` before the change table. `seal` folds them once no TODO is left. To
+declare something in one, write its full form in its place and run `seal`, which opens it again.
+
+It ends with `<!-- prs:data ... -->`, JSON that `seal` derives; never edit it. Text between
 `<!-- prs:auto NAME -->` and its closing tag is computed too: `seal` rewrites it, so your words go outside.
 
 Grammar inside a section (every bullet is `- text`):

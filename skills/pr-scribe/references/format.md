@@ -8,6 +8,8 @@ another skill needs to read a description. `scripts/pr_scribe.py explain` prints
 - [The tags](#the-tags)
 - [The kind of change](#the-kind-of-change)
 - [Computed parts inside prose](#computed-parts-inside-prose)
+- [Sections that declare nothing](#sections-that-declare-nothing)
+- [A bundle: a release or a replay](#a-bundle-a-release-or-a-replay)
 - [The sections and their grammar](#the-sections-and-their-grammar)
 - [The data block](#the-data-block)
 - [What `check` enforces, and why](#what-check-enforces-and-why)
@@ -43,7 +45,7 @@ section. The cached copy keeps the description verbatim in `<n>.body.md` for the
 Markdown page wraps text in untrusted markers, and the body file is exactly what the host holds.
 
 The order is fixed: `summary`, `breaking`, `actions`, `review`, `changes`, `verification`,
-`trailers`. Each appears once.
+`trailers`. Each appears once. The only exception is a folded section, below.
 
 ## The kind of change
 
@@ -114,6 +116,46 @@ settled when it is described; a later `seal` or `refresh` adds those merged sinc
 branch tips instead of trusting this clone's, and takes the branch's own tip where the pull request
 still reports the commit before it, which happens for a moment after every push.
 
+## Sections that declare nothing
+
+A `breaking`, `actions` or `review` section with nothing in it cost a reviewer about 70 words before
+the first fact. `seal` writes each as one line and puts them together in one closed `<details>`,
+just before the change table and after the ones that say something:
+
+```text
+<!-- prs:folded -->
+<details>
+<summary>No breaking change (semver impact patch), nothing to do, no review notes</summary>
+
+<!-- prs:section breaking -->
+**Breaking changes**: none. Semver impact: **patch**. Only a guide is added.
+<!-- /prs:section breaking -->
+...
+</details>
+<!-- /prs:folded -->
+```
+
+- Each keeps its tag, and `prs:data` holds the same facts as before, so a program that reads either
+  needs nothing new. `sections get` prints the full form.
+- Nothing is folded while a `<TODO>` is left: until then an author has to see what there is to fill.
+- To declare something in a folded section, write its full form in place of the line and run `seal`,
+  which opens it. `check` refuses one that is folded and declares something.
+- A dismissed candidate, a second paragraph of reasons or a major impact keeps `breaking` open.
+- A description that was never folded stays valid.
+
+## A bundle: a release or a replay
+
+A release, and a replay (`--synthetic`) of more than one commit, put many changes under one
+description. Its summary is **an overview of at most 100 words and then one line per member**, and
+`check` refuses more words, a member without its line, or a member listed twice. Each member's
+reasoning stays in its own pull request or commit, where `git log` keeps it: the longest description
+written before this rule had 2,650 visible words, 2,220 of them members' bodies pasted into the
+summary. A replay's lines carry the day each commit was first made. The computed parts do not count
+toward the 100, and the list does not count toward the length warnings.
+
+The change table's list of names is short in a bundle too: three names per line, five files, and a
+count of the rest.
+
 ## The sections and their grammar
 
 Every bullet is `- text`. A group header is its own line.
@@ -154,6 +196,8 @@ its own comment or open a nested one.
 
 ## What `check` enforces, and why
 
+- **A bundle is an overview and a list**, and **nothing folded away declares something** (both
+  above).
 - **Every section, once, in order, closed.** A reader that finds sections by tag needs them.
 - **A revert names what it takes out, and a regeneration its command.** Each is the one thing its
   kind is for.

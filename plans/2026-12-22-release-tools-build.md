@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-22
 ---
 
@@ -23,7 +23,7 @@ machine are the driver's to update. `skills/parallel-agents-taudelta` belongs to
 
 ## Pieces
 
-All but the last are on `origin/main`:
+All are built:
 
 1. The back merge that passes `check` as written (`de80f04`).
 2. The ranked changelog, the Internal group, the hidden data block and a stricter `check`
@@ -31,9 +31,8 @@ All but the last are on `origin/main`:
 3. The proposal comment (`87a15ce`) and `pr_scribe.py refresh` (`4a59d06`).
 4. The kinds hotfix, revert, dependency bump and regeneration (`9ccbe6d`).
 5. Folded sections and the bundle shape (`4d65021`).
-6. **Waits for the driver**, after herdr-tsukimori has its first tag:
-   `skills/herdr-mods-taudelta/references/power-user-linux-setup.md` says that mods are authored in
-   herdr-tsukimori. Then retire this plan.
+6. `skills/herdr-mods-taudelta/references/herdr-tsukimori.md` says where the mods are authored and
+   how a release of them reaches a machine.
 
 ## What the rehearsals proved
 
@@ -48,9 +47,8 @@ listed (`herald.py`), and a direct commit's declared impact was missing from the
 
 - [DECISION: the limit of about 500 visible words leaves out a release's one-line-per-member list,
   as `check` counts it. The driver, 2026-12-22.]
-- [DEFERRED: a dependency bump opened by a real bot. No such pull request exists to try it on.]
-- [UNVERIFIED: a release whose branch holds a direct commit with an `Impact:` trailer, on a live
-  host.]
+
+What is still untried is in `plans/2026-12-22-pr-scribe-after-the-first-release.md`.
 
 The driver also sent what a review of the mods found; it is in `skills/herdr-mods-taudelta` and
 `skills/javascript-testing-conventions-taudelta`.
@@ -109,3 +107,15 @@ The driver also sent what a review of the mods found; it is in `skills/herdr-mod
 - [DECISION: a regeneration keeps its breaking candidates, because a generated schema that lost a
   key breaks its readers whoever wrote the file.]
 - [DECISION: folding waits until no placeholder is left, and a folded section keeps its tag.]
+
+## Migrated to
+
+- The kinds, the computed parts, folding and the bundle shape:
+  `skills/pr-scribe/references/format.md`.
+- The proposal, its marker, who may write it and why it names nobody with `@`:
+  `skills/release-herald/SKILL.md` and `skills/release-herald/references/research.md`.
+- What is untried or open after the first real release:
+  `plans/2026-12-22-pr-scribe-after-the-first-release.md`. Further kinds of merge:
+  `plans/2026-12-22-pr-scribe-further-kinds.md`.
+- Not migrated: the contract between the repositories, which each script's `--help` and tests now
+  hold, and the order of the work.

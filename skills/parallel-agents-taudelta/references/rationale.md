@@ -169,6 +169,23 @@ or other skills/systems that drive orchestration, so that it doesn't clash with 
   time to find, and a large batch meets the provider's rate limit all at once. Starting one is not
   free either: a Haiku agent that ran a single command and answered "done" used 55,865 tokens. The
   first batch of eight is a judgement, not a measurement.
+- **Haiku as a reviewer**: one design-review test on six documents with 12 known faults, 2026-12-23.
+  One reader with a checklist, two agents and one run for each level, scored by hand. One test, so
+  evidence and not proof.
+
+  | Model and effort     | Faults found | Findings | Tokens |
+  | -------------------- | ------------ | -------- | ------ |
+  | **Haiku on low**     | 8 of 12      | 38       | 359k   |
+  | **Haiku on medium**  | 10 of 12     | 62       | 454k   |
+  | **Haiku on high**    | 10 of 12     | 58       | 454k   |
+  | **Haiku on xhigh**   | 10 of 12     | 55       | 542k   |
+  | **Sonnet, two runs** | 12 and 11    |          |        |
+
+  - Medium is enough: more effort found no more.
+  - On low, 3 of 6 output files were not valid YAML.
+  - All four levels missed the same two faults, so copies of one brief add little.
+  - On the one document where every veto was checked, 4 of the 6 at high were wrong and the 3 at
+    xhigh were right. Hence the stronger model behind it.
 - **An agent that edits or runs tests is expensive on any model**, because price is not all that is
   scarce: see the shared machine below. `room` knows such an agent by its worktree. It cannot see
   one that edits in the checkout, which the choices of model rule out for the cheapest one anyway.

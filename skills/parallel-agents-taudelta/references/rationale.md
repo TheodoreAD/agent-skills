@@ -186,6 +186,14 @@ or other skills/systems that drive orchestration, so that it doesn't clash with 
   - All four levels missed the same two faults, so copies of one brief add little.
   - On the one document where every veto was checked, 4 of the 6 at high were wrong and the 3 at
     xhigh were right. Hence the stronger model behind it.
+- **Narrow questions**: the same test with one named role for each Haiku agent, which read only that
+  role's checklist. One run each on two documents, so evidence and not proof.
+  - Five roles found 4 of 5 faults together, as many as five Sonnet agents with the same roles.
+    General Haiku readers had found 3 on low and 4 from medium up, and all of them missed one that
+    the role responsible for it found. 28 findings, 632k tokens.
+  - Six roles found 0 of 1 on the other document: no role's checklist asked about that kind of
+    fault. 26 findings, 749k tokens, and of 8 serious objections at least 1 was wrong and 2
+    doubtful.
 - **An agent that edits or runs tests is expensive on any model**, because price is not all that is
   scarce: see the shared machine below. `room` knows such an agent by its worktree. It cannot see
   one that edits in the checkout, which the choices of model rule out for the cheapest one anyway.

@@ -145,8 +145,9 @@ Paste the limits that apply:
     cost more than the twenty agents.
 
   **Start with eight at most and check two of the answers yourself**, then start the rest. More
-  agents of one model with the same brief are no second opinion: they miss the same things. Give
-  each a different part or a different question.
+  agents of one model with the same brief are no second opinion: they miss the same things. **Give
+  each a different, narrow question.** They find what they are told to look for and little else, so
+  a gap in the questions stays a gap however many you run.
 
   **A review by Haiku is a first pass**: with a checklist it finds most faults, and some of what it
   objects to is wrong. Have a stronger model check its objections before anybody acts on them.

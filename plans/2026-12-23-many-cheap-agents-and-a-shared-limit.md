@@ -48,8 +48,8 @@ It changes `skills/parallel-agents-taudelta/`: the rule in `SKILL.md`, its reaso
 
 ## Open questions
 
-- Does Haiku do better as five separate personas with a stronger agent that merges? That test was
-  still running. Its result belongs beside the table in the rationale.
+- Would Haiku with a role each hold up on more than two documents and one run? The rule on narrow
+  questions rests on that test.
 - Is eight the right number for the machine, and is a first batch of eight cheap agents? Both are
   guesses. `room` exiting 1 often, or rate-limit errors in a batch, would say otherwise.
 - [UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows,

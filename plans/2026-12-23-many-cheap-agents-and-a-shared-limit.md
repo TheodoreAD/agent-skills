@@ -1,0 +1,44 @@
+---
+status: in-progress
+updated: 2026-12-23
+---
+
+# Many cheap agents, few expensive ones, and a limit that every driver shares
+
+## Context
+
+The user, 2026-12-23: "we should modify the global rule to allow as many haiku (or luna or other
+dirt cheap models) agents as necessary, to encourage an orchestrating agent to use more of them if
+it can. [...] push back if yhou think this is a bad idea or doesn't fit our orchestration
+principles. we should have a similar system with the testing to allow a maximum number of expensive
+agents per orchestrator, and one globally."
+
+It changes `skills/parallel-agents-taudelta/`: the rule in `SKILL.md`, its reasons in
+`references/rationale.md`, and a command in `scripts/sessions.py` that counts what runs.
+
+## Design
+
+- **Cheap agents have a condition, not a number**: the cheapest model, only reading, jobs that don't
+  depend on each other, answers that are easy to check, and output to files that one agent or a
+  script puts together.
+- **Expensive** is every model above the cheapest, and any agent that edits or runs tests.
+- **Two limits**: four for each driver, eight on the machine, in the `[limits]` table of
+  `~/.config/parallel-agents-taudelta/config.toml`. A table on subscriptions will join that file
+  later, from another piece of work.
+- **The count is measured.** Claude Code writes `"finished": true` into a subagent's
+  `agent-*.meta.json` when it ends, so a subagent runs while that is missing and the process of its
+  session is the one it was started in.
+- **A command, not a hook**, and advisory: two drivers that ask in the same second may both go
+  ahead.
+
+## Progress
+
+- 2026-12-23: read the skill, the script and the test ledger. Measured on the author's machine: 678
+  of 701 subagents carry the finish mark. Of the 23 without it, 14 belonged to sessions that had
+  ended, 5 were older than their session's process and 4 were at work. Silence says nothing: agents
+  that went on afterwards had been silent for up to 53 minutes in one tool call, and four for hours.
+
+## Open questions
+
+- How Haiku does on reviews with known answers. It is being measured elsewhere, and the rule says
+  nothing about reviews until the numbers are in.

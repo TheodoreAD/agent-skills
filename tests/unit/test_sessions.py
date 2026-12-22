@@ -528,7 +528,7 @@ def test_a_kept_worktree_is_named_at_the_end_only_while_it_exists(
 
 
 def ask(machine: Machine, text: str, *more: str) -> str:
-    assert act(machine, "ask", text, "--otherwise", "it waits", *more) == 0
+    assert act(machine, "ask", text, "--title", "The  port", "--otherwise", "it waits", *more) == 0
     [new] = [q["id"] for q in sessions.open_questions() if q["question"] == text]
     return new
 
@@ -566,9 +566,23 @@ def test_questions_that_hold_up_work_come_first_and_can_be_read_alone(
 )
 def test_a_question_without_a_real_choice_is_refused(machine: Machine, words: tuple[str, ...], reason: str):
     with pytest.raises(sessions.Refused, match=reason):
-        act(machine, "ask", "Which port?", "--otherwise", "it waits", *words)
+        act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits", *words)
 
     assert sessions.open_questions() == []
+
+
+@pytest.mark.parametrize(("title", "length"), [(" ", 0), ("Which port the server should listen on", 38)])
+def test_a_title_that_no_list_could_show_is_refused(machine: Machine, title: str, length: int):
+    with pytest.raises(sessions.Refused, match=f"at most 32 characters; this one has {length}"):
+        act(machine, "ask", "Which port?", "--title", title, "--otherwise", "it waits")
+
+    assert sessions.open_questions() == []
+
+
+def test_a_question_keeps_its_title_for_the_lists_that_show_it(machine: Machine):
+    ask(machine, "Which port should the server use?")
+
+    assert sessions.records("questions")[0]["title"] == "The port"
 
 
 def test_a_started_session_asks_its_starter_while_that_one_runs(machine: Machine, monkeypatch: pytest.MonkeyPatch):
@@ -576,7 +590,7 @@ def test_a_started_session_asks_its_starter_while_that_one_runs(machine: Machine
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
 
     with pytest.raises(sessions.Refused, match='"the driver" started you'):
-        act(machine, "ask", "Which port?", "--otherwise", "it waits")
+        act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
 
     machine.running.pop("driver")
     ask(machine, "Which port?")

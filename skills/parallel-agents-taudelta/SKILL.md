@@ -293,10 +293,11 @@ that way and tell the user that `claude agents` lists them.
 **One session asks: the driver.** While sessions work for you, don't use `AskUserQuestion`: an open
 dialog may keep their messages from you. Use the list instead, and go on working:
 
-1. **`ask "<question>" --choice … --choice … --recommend <n> --blocks "<work>" --otherwise "<what
+1. **`ask "<question>" --title "<a few words>" --choice … --choice … --recommend <n> --blocks "<work>" --otherwise "<what
    happens without an answer>"`**,
    with `--asked-by <session>` when you pass one on and `--file` for the details. Write it for
-   somebody who has read nothing else. Join questions that belong together.
+   somebody who has read nothing else. The title is all that a sidebar shows of it: say what it is
+   about (`Port of the server`), not that it is a question. Join questions that belong together.
 2. **End every reply with the ones still open** (`questions --mine`), the ones that hold up work
    first. The user may answer any of them in any order, in their own words.
 3. **`settle <id> --answer "<their words>"`** as the first thing when the answer comes, then tell

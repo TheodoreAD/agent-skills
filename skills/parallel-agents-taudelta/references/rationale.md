@@ -299,6 +299,10 @@ to the proposal below: "yes, build it".
   session takes its question along. The record is what a sidebar can list.
 - **`--otherwise` is required** because it shows whether it is a question at all: if the answer is
   "I would take the second one", take it.
+- **`--title` is required, 32 characters at most.** The user, 2026-12-23, on the sidebar's list:
+  "the questions will never fit on one line to read from there". A row there has room for about that
+  much. Eight other tools were read for it: none shows the questions in its list, most only say that
+  somebody waits.
 - **Plans' open questions stay out of the list.** Most are notes for work nobody has started.
 - **From others**: T3 Code lists every open question over all its runs under "Needs you". firstmate
   treats a decision as "simply a task waiting on the captain" that outlives the session that found

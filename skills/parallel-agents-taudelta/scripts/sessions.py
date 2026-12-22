@@ -793,6 +793,9 @@ def tree(args: argparse.Namespace, runner: Runner = run) -> int:
 # --- questions for the user ----------------------------------------------------------------------------
 
 
+TITLE_LENGTH = 32  # what fits on one row of a sidebar
+
+
 def open_questions() -> list[Record]:
     """What waits for the user: a question that holds up work first, then the oldest."""
     waiting = [q for q in records("questions") if q["state"] == "open"]
@@ -809,9 +812,13 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
         raise Refused(f"--recommend is the number of a choice, 1 to {len(args.choice)}")
     if len(args.choice) == 1:
         raise Refused("one choice is not a question: do it and say so, or name the other")
+    title = " ".join(args.title.split())
+    if not 0 < len(title) <= TITLE_LENGTH:
+        raise Refused(f"--title is a few words, at most {TITLE_LENGTH} characters; this one has {len(title)}")
     question: Record = {
         "id": uuid.uuid4().hex[:4],
         "state": "open",
+        "title": title,
         "question": args.question.strip(),
         "choices": args.choice,
         "recommended": args.recommend,
@@ -961,6 +968,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     question = commands.add_parser("ask", help="put a question on the user's list and go on working")
     question.add_argument("question", help="clear to somebody who has read nothing else")
+    question.add_argument(
+        "--title",
+        required=True,
+        metavar="WORDS",
+        help=f"what it is about, for a list: at most {TITLE_LENGTH} characters, such as 'Port of the server'",
+    )
     question.add_argument(
         "--choice", action="append", default=[], metavar="TEXT", help="a possible answer; two or more"
     )

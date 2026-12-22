@@ -448,8 +448,7 @@ https://ghes.example/acme/app/issues/1
 # --------------------------------------------------------------------------------------------
 
 
-GOOD_NOTES = f"""Adds bounded retries; `timeout` is now in seconds.
-1 change requires action — see below.
+GOOD_NOTES = f"""Adds bounded retries; `timeout` is now in seconds. 1 change requires action, see below.
 
 ## ⚠ Action required
 
@@ -463,20 +462,8 @@ Previously milliseconds. Now seconds. To migrate, divide by 1000.
 ### Bounded retries
 
 Pass `max_retries=` to `submit()`.
-
-## All changes
-
-### Features
-
-- Added `max_retries` to `submit()` ([#7]({URL}/pull/7), @alice)
-- **Breaking:** `timeout` is now in seconds ([#9]({URL}/pull/9), @bob)
-
-### Fixes
-
-- Fixed a crash on an empty config file ([{sha("4")[:7]}]({URL}/commit/{sha("4")}))
-
-**Full Changelog**: [v1.0.0...v1.1.0]({URL}/compare/v1.0.0...v1.1.0)
 """
+"""The words alone, as an author writes them; `seal` adds the computed layer."""
 
 
 @pytest.fixture
@@ -489,39 +476,213 @@ def levels(findings) -> list[tuple[str, str]]:
 
 
 def test_good_notes_are_clean(collected):
-    assert levels(herald.check_notes(GOOD_NOTES, collected)) == []
-
-
-def test_a_missing_item_is_an_error_unless_dropped(collected):
-    notes = GOOD_NOTES.replace(f"- Added `max_retries` to `submit()` ([#7]({URL}/pull/7), @alice)\n", "")
-    errors = [m for lvl, m in levels(herald.check_notes(notes, collected)) if lvl == "error"]
-    assert errors == ["#7 (Add max_retries to submit) is neither in the notes nor in --dropped"]
-    assert herald.check_notes(notes, collected, dropped=["7"]) == []
-
-
-def test_a_link_to_the_wrong_host_is_an_error(collected):
-    notes = GOOD_NOTES.replace(f"{URL}/pull/7", "https://github.com/acme/app/pull/7")
-    errors = [m for lvl, m in levels(herald.check_notes(notes, collected)) if lvl == "error"]
-    assert any("github.com" in e for e in errors)
+    assert levels(herald.check_notes(herald.seal_notes(GOOD_NOTES, collected), collected)) == []
 
 
 @pytest.mark.parametrize(
     ("edit", "expected"),
     [
-        (lambda t: t.replace(f"[#7]({URL}/pull/7)", f"[PR 7]({URL}/pull/7)"), "link text should be just `#7`"),
+        (
+            lambda t: t.replace(f"- Add max_retries to submit ([#7]({URL}/pull/7), @alice)\n", ""),
+            "is not what the change",
+        ),
+        (lambda t: t.replace('"tag":"v1.1.0"', '"tag":"v9"'), "is not what the change"),
+        (lambda t: t.split("<!-- herald:auto")[0], "is missing: run `seal`"),
+        (lambda t: t.replace(f"{URL}/pull/9))\nPrev", "https://github.com/acme/app/pull/9))\nPrev"), "github.com"),
+    ],
+)
+def test_a_computed_part_that_was_edited_or_a_wrong_host_is_an_error(collected, edit, expected):
+    text = herald.seal_notes(GOOD_NOTES, collected)
+    assert edit(text) != text
+    errors = [m for lvl, m in levels(herald.check_notes(edit(text), collected)) if lvl == "error"]
+    assert any(expected in e for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda t: t.replace(f"[#9]({URL}/pull/9)", f"[PR 9]({URL}/pull/9)"), "link text should be just `#9`"),
         (lambda t: t + "\nSee #7.\n", "bare `#7`"),
-        (lambda t: t.replace("**Full Changelog**", "Full").replace("/compare/", "/tree/"), "no compare link"),
-        (lambda t: t.replace(f"([#9]({URL}/pull/9))\nPreviously", "\nPreviously"), "#9 carries a breaking signal"),
+        (lambda t: t.replace(f" ([#9]({URL}/pull/9))", ""), "#9 carries a breaking signal"),
+        (lambda t: t.replace("1 change requires action, see below.", ""), "no upgrade verdict"),
+        (lambda t: t + f"\nAlso [#99]({URL}/pull/99).\n", "#99 is linked but is not one"),
+        (lambda t: t + "".join(f"\n### More {n}\n\nWords.\n" for n in range(3)), "4 highlights"),
     ],
 )
 def test_warnings(collected, edit: Callable[[str], str], expected):
-    messages = [m for _, m in levels(herald.check_notes(edit(GOOD_NOTES), collected))]
+    text = herald.seal_notes(edit(GOOD_NOTES), collected)
+    messages = [m for lvl, m in levels(herald.check_notes(text, collected)) if lvl == "warning"]
     assert any(expected in m for m in messages), messages
 
 
 def test_an_empty_section_is_an_error(collected):
-    notes = GOOD_NOTES.replace("## Highlights", "### Deprecations\n\n## Highlights")
-    assert ("error", "section `Deprecations` is empty; omit it") in levels(herald.check_notes(notes, collected))
+    text = herald.seal_notes(GOOD_NOTES.replace("## Highlights", "### Deprecations\n\n## Highlights"), collected)
+    assert ("error", "section `Deprecations` is empty; omit it") in levels(herald.check_notes(text, collected))
+
+
+# --------------------------------------------------------------------------------------------
+# The computed layer: the ranked changelog and the data block.
+# --------------------------------------------------------------------------------------------
+
+
+def change(number: int, title: str, **over: Any) -> dict[str, Any]:
+    """One collected item, as small as the changelog needs it."""
+    return {
+        "kind": "pr",
+        "number": number,
+        "url": f"{URL}/pull/{number}",
+        "title": title,
+        "login": "alice",
+        "labels": [],
+        "declared": None,
+        "trailers": {},
+        "signals": {"breaking": []},
+        **over,
+    }
+
+
+def declared(impact: str, shipped: tuple[str, ...] = ("python",), **over: Any) -> dict[str, Any]:
+    return {"impact": impact, "shipped": list(shipped), "breaking": [], "required": [], "type": "", **over}
+
+
+@pytest.mark.parametrize(
+    ("title", "over", "expected"),
+    [
+        ("Timeout is seconds", {"declared": declared("major", breaking=[{"what": "x", "migration": "y"}])}, "breaking"),
+        ("Rework the loop", {"trailers": {"type": "performance"}, "signals": {"breaking": ["text"]}}, "performance"),
+        ("Rework the loop", {"signals": {"breaking": ["text"]}}, "breaking"),
+        ("Rework the loop", {"trailers": {"impact": "major"}}, "breaking"),
+        ("Rework the loop", {"declared": declared("minor"), "signals": {"breaking": ["text"]}}, "feature"),
+        ("feat(cli): dry run", {}, "feature"),
+        ("chore: tidy", {}, "internal"),
+        ("Rework the loop", {"labels": ["bug"]}, "fix"),
+        ("Add a retry guide", {"declared": declared("none", ("docs",))}, "documentation"),
+        ("Add a test helper", {"declared": declared("none", ())}, "internal"),
+        ("Raise the floor", {"trailers": {"shipped": "deps"}}, "dependency"),
+        ("cli: fix the empty config crash", {}, "fix"),
+        ("Added --dry-run", {}, "feature"),
+        ("Uploads are faster", {}, "performance"),
+        ("Rework the loop", {"trailers": {"impact": "minor"}}, "feature"),
+        (
+            "Name the version",
+            {"files": ["docs/a.md"], "signals": {"breaking": [], "docs": ["docs/a.md"]}},
+            "documentation",
+        ),
+        ("Rework the loop", {}, "other"),
+    ],
+)
+def test_the_type_of_a_change_comes_from_what_was_said_then_from_its_title(title, over, expected):
+    assert herald.change_type(change(1, title, **over)) == expected
+
+
+def test_changes_are_ranked_by_type_then_impact_then_reach(collected):
+    collected["items"] = [
+        change(1, "Fix the docs link", declared=declared("patch", ("docs",), type="fix")),
+        change(2, "Add a dev helper flag", trailers={"impact": "minor", "type": "feature", "dev": "tests"}),
+        change(3, "Add retries", declared=declared("minor")),
+        change(4, "Fix a crash", declared=declared("minor", type="fix")),
+        change(5, "Rename the key", declared=declared("major", breaking=[{"what": "x", "migration": "y"}])),
+        change(6, "Add a colour", declared=declared("patch", type="feature")),
+    ]
+    order = [r["ref"] for r in herald.changelog_rows(collected) if r["type"] not in ("internal", "dependency")]
+    assert order == ["#5", "#3", "#2", "#6", "#4", "#1"]
+
+
+def test_a_line_carries_link_author_impact_and_reach():
+    row = {"ref": "#3", "url": f"{URL}/pull/3", "title": "Add <T> to `f<T>`", "login": "bot[bot]"}
+    line = herald.changelog_line({**row, "type": "feature", "impact": "minor", "reach": ["config", "python"]})
+    assert line == f"- Add &lt;T> to `f<T>` ([#3]({URL}/pull/3), @bot): minor; config, python"
+    internal = herald.changelog_line({**row, "type": "internal", "impact": "none", "reach": []})
+    assert internal.endswith("@bot)"), "an internal change is listed, never described"
+
+
+def test_what_only_touches_internals_is_listed_and_what_only_moves_commits_is_not():
+    out = herald.collect(make_gh(trunk_world()), repo(), "v0.2.0", None, None)
+    rows = {r["title"]: r["type"] for r in herald.changelog_rows(out)}
+    assert rows == {
+        "cli: add --dry-run": "feature",
+        "plans: file the next idea": "internal",
+        "ci: pin actions": "internal",
+    }
+
+
+def test_collect_writes_a_draft_that_only_asks_for_words(collected):
+    draft = Path(collected["paths"]["draft"]).read_text(encoding="utf-8")
+    errors = [m for lvl, m in levels(herald.check_notes(draft, collected)) if lvl == "error"]
+    assert errors
+    assert all(e.startswith("an unfilled placeholder") for e in errors), errors
+
+
+def test_collecting_again_keeps_the_words_and_renews_the_changelog(collected):
+    draft = Path(collected["paths"]["draft"])
+    draft.write_text(herald.seal_notes(GOOD_NOTES, {**collected, "items": collected["items"][:1]}), encoding="utf-8")
+    again = herald.collect(make_gh(gitflow_world()), repo(), "v1.1.0", None, None)
+    text = draft.read_text(encoding="utf-8")
+    assert text.startswith(GOOD_NOTES.splitlines()[0])
+    assert levels(herald.check_notes(text, again)) == []
+
+
+def test_the_data_block_survives_hostile_titles_and_reads_back(collected):
+    collected["items"][0]["title"] = "Close --> the comment <!-- herald:data"
+    text = herald.seal_notes(GOOD_NOTES, collected)
+    data = herald.notes_data(text)
+    assert data["tag"] == "v1.1.0"
+    assert next(c for c in data["changes"] if c["ref"] == "#7")["title"] == collected["items"][0]["title"]
+    assert herald.seal_notes(text, collected) == text, "sealing twice changes nothing"
+
+
+def test_notes_too_long_for_the_host_lose_whole_lines_from_the_least_important_end(collected):
+    collected["items"] += [change(n, f"Tidy part {n}", trailers={"type": "internal"}) for n in range(100, 400)]
+    text = herald.seal_notes(GOOD_NOTES, collected, limit=20_000)
+    assert len(text) <= 20_000
+    data = herald.notes_data(text)
+    assert data["omitted"] > 0
+    assert f"The {data['omitted']} least important changes are left out" in text
+    assert {"#9", "#7"} <= {c["ref"] for c in data["changes"]}
+    assert all(line.endswith(")") for line in text.splitlines() if line.startswith("- Tidy part"))
+    with pytest.raises(herald.HeraldError, match="words alone"):
+        herald.seal_notes("word " * 5000, collected, limit=20_000)
+
+
+def test_what_an_author_declared_users_must_do_cannot_go_missing(collected):
+    item = next(i for i in collected["items"] if i["number"] == 7)
+    item["declared"] = declared("minor", required=["Run `app migrate`"])
+    text = herald.seal_notes(GOOD_NOTES, collected)
+    errors = [m for lvl, m in levels(herald.check_notes(text, collected)) if lvl == "error"]
+    assert errors == ["#7 (Add max_retries to submit) asks users to act and is not linked under Action required"]
+    assert levels(herald.check_notes(text, collected, ["#7"])) == [], "judged away for this one run"
+    dropped = herald.seal_notes(GOOD_NOTES, collected, ["#7"])
+    assert levels(herald.check_notes(dropped, collected)) == [], "what was dropped is recorded in the data block"
+
+
+@pytest.mark.parametrize(
+    ("added", "expected"),
+    [
+        ("Verified: pytest, 2409 passed", "belongs to the pull request"),
+        ("- Co-Authored-By: A Model <noreply@example.com>", "belongs to the pull request"),
+        ("## Verification\n\nAll green.", "is about the review"),
+        ("## All changes\n\n- by hand", "a hand-written `All changes`"),
+        ("No action is required to upgrade.", "says no action is required"),
+        ("<TODO: usage>", "an unfilled placeholder"),
+    ],
+)
+def test_words_that_do_not_belong_in_release_notes_are_errors(collected, added, expected):
+    text = herald.seal_notes(GOOD_NOTES + "\n" + added + "\n", collected)
+    errors = [m for lvl, m in levels(herald.check_notes(text, collected)) if lvl == "error"]
+    assert any(expected in e for e in errors), errors
+
+
+def test_a_comment_in_a_code_fence_is_not_a_section(collected):
+    usage = "Pass `max_retries=` to `submit()`.\n\n```shell\n# try it\n# Verified: nothing\napp run\n```"
+    text = herald.seal_notes(GOOD_NOTES.replace("Pass `max_retries=` to `submit()`.", usage), collected)
+    assert levels(herald.check_notes(text, collected)) == []
+
+
+def test_a_cache_from_an_older_version_is_refused_by_name(collected):
+    path = Path(collected["paths"]["json"])
+    path.write_text(json.dumps({**collected, "schema": 1}), encoding="utf-8")
+    with pytest.raises(herald.HeraldError, match="older version"):
+        herald.load_collected(repo(), "v1.1.0", None)
 
 
 # --------------------------------------------------------------------------------------------

@@ -30,8 +30,11 @@ asks for.
 - **Writes**:
   - `setup --accept` writes the per-repository config at
     `~/.config/release-herald/repos/<host>/<owner>/<repo>.toml`.
-  - `collect` writes the collected JSON and the digest to `~/.cache/release-herald/…`.
-  - `setup` writes its proposal to `~/.local/state/release-herald/…`, where drafts also go.
+  - `collect` writes the collected JSON and the digest to `~/.cache/release-herald/…`, and the draft
+    under `~/.local/state/release-herald/…`: a new one with its words left to fill in, or only the
+    computed part of the one already there.
+  - `seal` rewrites the computed part of the notes file it is given.
+  - `setup` writes its proposal to `~/.local/state/release-herald/…`.
   - `publish` creates a GitHub release: a **draft** unless `--live`; `--update` replaces an existing
     release's notes. Nothing else changes on the host.
   - Nothing is ever written into the repository's working tree.
@@ -52,7 +55,8 @@ directory.
 python3 $S/scripts/herald.py repo [--repo HOST/OWNER/REPO]       # host, flow, config path
 python3 $S/scripts/herald.py setup                               # first time per repo: a proposal
 python3 $S/scripts/herald.py setup --accept <proposal.toml>      # after the user confirms it
-python3 $S/scripts/herald.py collect --tag v1.2.0                # change set, quality, digest
+python3 $S/scripts/herald.py collect --tag v1.2.0                # change set, digest, the draft
+python3 $S/scripts/herald.py seal <draft.md> --tag v1.2.0        # renew its computed part
 python3 $S/scripts/herald.py check <draft.md> --tag v1.2.0 [--dropped 12,15]
 python3 $S/scripts/herald.py publish --tag v1.2.0 --notes-file <draft.md>   # a draft release
 python3 $S/scripts/herald.py explain                             # how quality is graded
@@ -88,10 +92,11 @@ script. Every subcommand takes `--json`.
    warning** (half or more of the kept items thin or empty), say plainly that there is little to go
    on and list the weakest items with their links. Let the user choose: enrich those PRs first, or
    proceed, with those entries written from title and diff only.
-5. **Draft** from the digest, into the path `collect` printed (`draft to:`), following the template
-   below.
-6. **Check.** `check <draft> --tag <tag> --dropped <items you left out on purpose>`. Fix every
-   error; read every warning.
+5. **Draft** from the digest, in the file `collect` printed (`draft to:`): replace every
+   `<TODO: …>`, following the template below, and leave what is between the `herald:auto` markers
+   alone.
+6. **Check.** `check <draft> --tag <tag>`. Fix every error; read every warning. When it says the
+   computed part is not what the change set says, run `seal`.
 7. **Show the user the notes** together with:
    - the range and flow used
    - what was excluded, and why
@@ -118,7 +123,9 @@ with no PR are kept as **direct commits**.
   The one with fewer commits is used. When release PRs are squash-merged into `main`, the previous
   tag reaches back to the start of history and the previous release's tip does not. For a hotfix it
   is the other way round. For merge-committed releases the two agree.
-- Back-merges (`sync/*`), version bumps and merge commits are excluded and listed.
+- Back-merges (`sync/*`), version bumps and merge commits are excluded, and the digest says so. A
+  change that touches only internal paths is excluded from the digest's items and still listed in
+  the notes, under Internal.
 
 **Squash-merged PRs** contribute their description and their squash commit message.
 **Merge-committed PRs** contribute their description **and** their individual commit messages. Read
@@ -149,7 +156,7 @@ must act on, whether or not anyone labelled it.
 ```markdown
 <Overview: what users get, in their terms. Patch: one line at most. Minor: one to three sentences.
 Major: one short paragraph.> <Always: "No action is required to upgrade." or "N changes require
-action — see below.">
+action, see below.">
 
 ## ⚠ Action required
 
@@ -178,40 +185,42 @@ action — see below.">
 <One to three sentences.> <Usage a reader can copy, e.g. "Pass `max_retries=` to `submit()` to stop
 retrying after N attempts."> See [docs/retries.md](URL/blob/TAG/docs/retries.md).
 
-## All changes
+## Try it
 
-### Features
+- `<command, key or setting>`: <what the reader will see>
 
-- Added <what> to <where> ([#N](URL/pull/N), @login)
-  - <nested detail only where a reader needs it>
-
-### Fixes / Performance / Documentation / Dependencies
-
-- …
-
-## Artifacts
-
-- <kind>: <name> <version> — <destination>
-
-**Full Changelog**: [PREV...TAG](URL/compare/PREV...TAG)
+<!-- herald:auto changes --> … the computed layer … <!-- /herald:auto changes -->
+<!-- herald:data … -->
 ```
 
+**The notes have two layers, and only the first is yours.** The words, down to "Try it", are for a
+person deciding whether to upgrade. Below them the script writes every change on one line, grouped
+by type (Breaking, Features, Fixes, Performance, Other, Documentation, Dependencies, Internal) and
+ranked inside each group by declared impact, then by whether it reaches users. Then come the
+artifacts, the compare link, and the same rows as JSON in a hidden `herald:data` comment, which is
+what a program reads. `collect` writes that layer into the draft, `seal` renews it, and `check`
+fails when it was edited by hand. A change in the wrong group is fixed at its source: a `Type:`
+trailer in its pull request (`feature`, `fix`, `performance`, `documentation`, `dependency`,
+`internal`, `breaking`) decides over everything the script infers.
+
 - **Omit every empty section.** A patch release has no Highlights.
-- **Past tense, from the user's side.** Rewrite PR titles into what changed for a user. Never paste
-  a title or a commit log.
-- **Compact links.** The link text is `#N` and nothing more, followed by the author as a bare
-  `@login`. A direct commit is linked by its short sha. Every link is built from the URL the digest
-  names as its link base: never a bare `#N`, which links only inside a release body, and never a
-  typed host.
-- **Action-required items come first and are repeated in place**: each breaking or configuration
-  entry also appears under "All changes" with a leading **Breaking:**.
+- **Past tense, from the user's side.** The words say what changed for a user. The titles are
+  already in the list below, so never repeat them as prose, and never paste a commit log.
+- **Nothing from the review.** No `Verified:` line, no trailer, no verification or review section:
+  `check` refuses them. They stay in the pull requests, one click away.
+- **Compact links.** The link text is `#N` and nothing more. A direct commit is linked by its short
+  sha. Every link is built from the URL the digest names as its link base: never a bare `#N`, which
+  links only inside a release body, and never a typed host.
+- **What an author declared users must do is always under Action required.** `check` fails when a
+  sealed description's breaking change or required action is not linked there. When you judge that
+  it does not concern users after all, say so with `seal --dropped N`, which records it, and tell
+  the user.
 - **Name the exact key, flag, function, parameter, endpoint or environment variable**, in backticks.
 - A deprecation names its removal version. If none is given, write "in a future release" and tell
   the user.
-- **Highlights** carry usage and a link to the documentation at the tag. That is where "how to use
-  the new feature" lives: next to the feature, near the top, where a skimming reader still is.
-- Group "All changes" by type. Collapse dependency-bot PRs into one line, unless a bump changes
-  something users see.
+- **One to three highlights**, each with usage and a link to the documentation at the tag. That is
+  where "how to use the new feature" lives: next to the feature, near the top, where a skimming
+  reader still is.
 
 Why this shape and not another is in [`references/research.md`](references/research.md): 21
 projects' release notes, the published writing guides, and the `gh` and API behaviour every step

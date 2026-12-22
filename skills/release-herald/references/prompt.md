@@ -185,12 +185,12 @@ Exclude, and list for the user what you excluded and why:
 - version-bump commits ("Bump version: …", "chore(release): …")
 - merge commits with no PR of their own
 - PRs or commits that change only CI, tests, build plumbing, or planning documents (for example a
-  `plans:` title prefix)
+  `plans:` title prefix): no words, but each still gets its line under Internal
 - PRs labelled `internal`, `skip-changelog` or `no-release-note`
 - the repository's `.github/release.yml` `exclude` labels and authors, if it has one
 
-Bot dependency PRs (`dependabot[bot]`, `renovate[bot]`) collapse into one "Dependencies" line,
-unless a bump changes something users see.
+Bot dependency PRs (`dependabot[bot]`, `renovate[bot]`) are listed under Dependencies, one line
+each, and need no words unless a bump changes something users see.
 
 ## 7. Signals per item
 
@@ -277,7 +277,7 @@ Size by the version delta. Omit every section that would be empty.
 ```markdown
 <Overview: what users get from this release, in user terms. Patch: one line at most. Minor: one to
 three sentences. Major: one short paragraph of themes.> <Upgrade verdict, always: "No action is
-required to upgrade." or "N changes require action — see below.">
+required to upgrade." or "N changes require action, see below.">
 
 ## ⚠ Action required
 
@@ -308,33 +308,34 @@ required to upgrade." or "N changes require action — see below.">
 `submit()` to stop retrying after a fixed number of attempts."> See
 [docs/retries.md](URL/blob/TAG/docs/retries.md).
 
+## Try it
+
+- `<command, key or setting>`: <what the reader will see>
+
 ## All changes
 
-### Features
+### Breaking / Features / Fixes / Performance / Other changes / Documentation / Dependencies
 
-- Added <what> to <where> ([#N](URL/pull/N), @login)
-  - <nested detail only where a reader needs it>
+- <title> ([#N](URL/pull/N), @login): <major|minor|patch, when declared>; <what it reaches>
 
-### Fixes
+### Internal
 
-- Fixed <what the user saw> ([#N](URL/pull/N), @login)
-
-### Performance / Documentation / Dependencies
-
-- …
+- <title> ([#N](URL/pull/N), @login)
 
 ## Artifacts
 
-- <kind>: <name> <version> — <destination link>
+- <kind>: <name> <version>, <destination link>
 
 **Full Changelog**: [PREVIOUS_TAG...TAG](URL/compare/PREVIOUS_TAG...TAG)
 ```
 
 Writing rules:
 
-- **Past tense, user's point of view.** Write "Added `max_retries` to `submit()`", not "Add retry
-  param" or "Refactored the submit loop". Rewrite PR titles; never paste them, and never paste a
-  commit log.
+- **Two layers.** Everything above "All changes" is prose for a person deciding whether to upgrade.
+  "All changes" is an index: every change, one line, its title as it stands.
+- **Past tense, user's point of view, in the prose.** Write "Added `max_retries` to `submit()`", not
+  "Add retry param" or "Refactored the submit loop". Never paste a commit log.
+- **Nothing from the review**: no `Verified:` line, no commit trailer, no verification section.
 - **Say each file once, with its keys inline.** A configuration or API change is one bullet per file
   or module, the names listed on it: `app.toml`: added `a`, `b`; removed `c`; `d` now defaults to
   `X` (was `Y`). Never one bullet per key, which repeats the file and the verb for every name. A new
@@ -346,25 +347,28 @@ Writing rules:
   `([abc1234](URL/commit/SHA))`.
 - **Use explicit links, never bare `#N`.** A bare `#N` autolinks in a release body, but not in a
   `CHANGELOG.md` or anywhere the text is copied to.
-- **Action required comes first, and it is repeated in place.** Every breaking or configuration item
-  also appears in "All changes" with a leading **Breaking:** marker.
+- **Action required comes first.** The same change also has its line in "All changes", like every
+  other.
 - **Name the exact thing**: the key, flag, function, parameter, endpoint or environment variable, in
   backticks.
 - A deprecation names its removal version. If the PR does not say, write "in a future release" and
   tell the user it needs a version.
 - **Highlights** are for minor and major releases only: one to three headline features, each with
   usage a reader can copy and a link to the documentation at `TAG`. A patch release has none.
-- Group "All changes" by type: Features, Fixes, Performance, Documentation, Dependencies. Within a
-  type, an area prefix (`**cli**:`) is fine when the project is large.
+- **Rank "All changes"**: by type in the order above, then by the author's declared impact (a
+  pr-scribe description or an `Impact:` trailer says it), then what reaches users before what is for
+  development only, then merge order. A `Type:` trailer decides a change's type; without one take
+  the conventional prefix, the labels, what it reaches, and the title's verb, in that order.
 - Use the gitflow release PR's description and the overall diff for the overview. Never put
   contributor-facing detail there.
 
 ## 11. Check before handing over
 
-- Every item you kept is referenced, and everything you dropped is in your list for the user.
+- Every change has its line in "All changes", and everything you left out is in your list for the
+  user.
 - Every link uses the repository's own host and `OWNER/REPO`.
 - No section is empty. The sections appear in the template's order.
-- Every breaking or configuration item is under "Action required" and repeated in "All changes".
+- Every breaking or configuration item is under "Action required".
 - The compare link is present.
 
 ## 12. Output

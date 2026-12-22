@@ -10,7 +10,8 @@ on.
 
 release-herald gives your agent a script that collects the whole change set through `gh` and grades
 how much the descriptions actually say. The agent then writes the notes the way the best-run
-projects do: what users must change first, then highlights with usage, then everything else.
+projects do: what users must change first, then highlights with usage. Everything else is listed
+below, ranked, by the script.
 
 ## What you get
 
@@ -25,11 +26,15 @@ projects do: what users must change first, then highlights with usage, then ever
 - **Breaking and configuration changes surfaced.** Labels, `!:` titles and "BREAKING CHANGE" text
   are flagged, and so is any change to a file that counts as user-facing surface. Those files' diffs
   are included, so a renamed key or a changed default gets noticed.
-- **A notes template.** An overview ending in an upgrade verdict, then Action required (breaking,
-  configuration, deprecations, security), Highlights with usage and a docs link, then all changes
-  with compact `[#123](url), @user` links.
-- **A lint for the draft.** It checks every PR is covered or deliberately dropped, every link uses
-  the right host, and no section is left empty.
+- **Notes in two layers.** First words for people: an overview ending in an upgrade verdict, Action
+  required (breaking, configuration, deprecations, security), up to three highlights with usage, and
+  how to try what is new. Then a changelog the script writes: every change on one line with its
+  link, author, impact and reach, grouped by type and ranked by importance.
+- **The same changelog for programs.** A hidden JSON block on the release page, so another agent can
+  read the release without parsing prose.
+- **A lint for the draft.** It fails when the changelog was edited by hand, when something an author
+  said users must do is missing, when a line belongs to the review and not the release, when a link
+  uses the wrong host, and when a section is empty.
 - **Artifacts from your release workflows.** Packages, images and charts, on any registry, JFrog and
   internal ones included. What the workflows cannot say is asked once and kept.
 - **A draft GitHub release, only when you ask.** It is never published live unless you say so, and

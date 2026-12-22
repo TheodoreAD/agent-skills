@@ -27,8 +27,8 @@ read with `gh release view`. No web page was the source of a claim below.
 - GitHub's own `release.yml` example lists "Breaking Changes" first.
 - Keep a Changelog 2.0 makes the order a rule: _"Ordering by urgency puts what a reader must act on
   above what is only good to know."_ It dissents in one respect: in a changelog file it marks breaks
-  inline rather than collecting them. That is why the template does both — a section at the top, and
-  a **Breaking:** marker repeated in place.
+  inline rather than collecting them. That is why the notes do both: a section at the top, and a
+  Breaking group first in the changelog.
 
 **uv's breaking-change entry is the best template found.** Each entry has a bold title and the PR
 link, then _Previously … Now …_, who is affected, how to migrate, and whether you can opt out. From
@@ -84,6 +84,41 @@ contents are the checklist behind "name the exact thing":
 
 Its style rule is _"Write your release notes in the past tense."_ Past tense was chosen with the
 user 2026-11-08, over uv and ruff's imperative.
+
+## The changelog is computed, ranked, and also data
+
+Added 2026-12-22. The request was for a release page a person can skim and a program can read, with
+the most important changes first. Four projects were read again for it, from their live releases and
+pull requests:
+
+- **Kubernetes** groups by kind (Deprecation, API Change, Feature, Documentation, Failing Test, Bug
+  or Regression, Other), with "Urgent Upgrade Notes" above all of it and dependencies last. Taken:
+  the fixed order of kinds, and an "Other" group for what nobody classified. Not taken: the full
+  sentence per change, which its release team writes and edits by hand for hundreds of pull
+  requests.
+- **Rust** groups `RELEASES.md` by area, one linked line each. Taken: one line per change, with the
+  link. Not taken: areas, which need a map of the codebase in every repository.
+- **Home Assistant** publishes a patch release as the plain list,
+  `title ([@author] - [#N]) (docs
+  link) (dependency)`. Taken: the title as it stands, with author
+  and link, and a marker at the end of the line for what the change is. Its 461 lines in merge order
+  for 2026.12.3 are also the case for ranking.
+- **GitHub's generated notes** group only by label, from `.github/release.yml`, and put everything
+  unlabelled in one group. Taken: labels as one source of a change's type. Not taken: labels as the
+  only source, because most repositories here have none.
+
+**No project ranks inside a group**, so that part is ours: declared impact first, then whether the
+change reaches users. Both come from pr-scribe's description or its trailers in the squash commit,
+and a change that declares neither ranks last in its group rather than being guessed at.
+
+**Internal changes are listed, one line each, and never described.** The survey above found that
+curated projects drop them. Here a reader of the page can also be an agent asking whether a change
+is in the release, and a dropped line reads as "not in it".
+
+**The list is written by the script and checked against the change set**, so an agent spends its
+words on the overview, the actions and the highlights, and cannot lose a pull request while editing.
+The `herald:data` block holds the same rows as JSON with `--` and `<` escaped, so that no title can
+end the comment that hides it.
 
 ## `gh` and the API, on any host
 

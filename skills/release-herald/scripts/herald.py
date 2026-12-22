@@ -5,6 +5,7 @@
     herald.py setup   [--repo …]                         # first-time proposal: flow, surface, artifacts
     herald.py setup   --accept PROPOSAL.toml             # write the confirmed proposal as config
     herald.py collect --tag v1.2.0 [--previous v1.1.0]   # the change set, signals, quality, digest
+    herald.py seal    NOTES.md --tag v1.2.0              # rewrite a draft's computed part
     herald.py check   NOTES.md --tag v1.2.0              # lint a draft against what was collected
     herald.py publish --tag v1.2.0 --notes-file NOTES.md # a draft release; --live to publish
     herald.py explain                                    # how quality is graded (offline)
@@ -14,6 +15,12 @@
 names it explicitly: `-R HOST/OWNER/REPO` for repository commands and `--hostname HOST` for `gh api`,
 which otherwise talks to `gh`'s default host whatever repository it is pointed at. No host is ever
 written into this file, so a GitHub Enterprise Server repository works exactly like a github.com one.
+
+**Notes have two layers.** The words come first and are yours: overview, upgrade verdict, what to do,
+highlights, how to try it. The computed layer follows, between `<!-- herald:auto changes -->` markers: every
+change on one line, grouped by type and ranked by importance, then the artifacts and the compare link, then
+the same rows as JSON in a hidden `<!-- herald:data -->` comment. `collect` and `seal` write that layer, and
+`check` refuses one that is not what the change set says.
 
 **The gitflow change set is chosen by the smaller of two comparisons.** A release is the merged pull
 request into the production branch (identified by its *base*, so a mis-named release branch is still
@@ -167,7 +174,7 @@ DOC_PATTERNS = ("docs/*", "doc/*", "*.md", "*.rst")
 DOC_IGNORE = ("CHANGELOG*", "*/CHANGELOG*", "HISTORY*", "NEWS*")
 BREAKING_LABELS = frozenset({"breaking", "breaking-change", "breaking change", "semver-major", "major"})
 BREAKING_TITLE_RE = re.compile(r"^\w+(\([^)]*\))?!:")
-BREAKING_TEXT_RE = re.compile(r"BREAKING[ -]CHANGE|(?i:action required)")
+BREAKING_TEXT_RE = re.compile(r"BREAKING[ -]CHANGE|(?i:(?<!no )action required)")
 DEPRECATION_RE = re.compile(r"\bdeprecat", re.IGNORECASE)
 SECURITY_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
 BUMP_RE = re.compile(r"^(bump version|chore\(release\)|release v?\d|prepare (the )?release)", re.IGNORECASE)
@@ -823,7 +830,17 @@ def read_prs(body: str) -> dict[str, Any] | None:
         ),
         "rollup": [int(n) for n in data.get("rollup") or []],
         "synthetic": bool(data.get("synthetic")),
+        "type": next((t[6:].strip() for t in data.get("trailers") or [] if str(t).startswith("Type: ")), ""),
     }
+
+
+RANK_TRAILER_RE = re.compile(r"(?m)^(Impact|Shipped|Dev|Type): +(\S.*?) *$")
+
+
+def message_trailers(text: str) -> dict[str, str]:
+    """The trailers that rank a change: `Impact:`, `Shipped:` and `Dev:` as pr-scribe computes them for a squash
+    commit, and `Type:`, which an author may add to say what kind of change it is."""
+    return {m.group(1).lower(): m.group(2) for m in RANK_TRAILER_RE.finditer(text)}
 
 
 def _split_message(message: str) -> tuple[str, str]:
@@ -887,6 +904,16 @@ class Rules:
         hit = next((p for p in self.title_prefixes if title.startswith(p)), None)
         return f"title prefix {hit!r}" if hit else None
 
+    @staticmethod
+    def is_listed(title: str, reason: str) -> bool:
+        """An excluded change is still listed, undescribed, under Internal. What only moves commits or versions
+        about is not a change, and a label that asks to be left out of the changelog is obeyed."""
+        if reason == "touches only internal paths":
+            return True
+        if reason.startswith("label "):
+            return "internal" in reason.lower() or "no-release-note" in reason.lower()
+        return reason.startswith("title prefix") and not BUMP_RE.match(title)
+
     def is_dependency_bot(self, login: str) -> bool:
         return login.lower().removesuffix("[bot]") in self.dependency_authors
 
@@ -917,6 +944,7 @@ def make_pr_item(pr: dict[str, Any], range_commits: list[dict[str, Any]], rules:
         "url": pr.get("url"),
         "title": title,
         "author": str((pr.get("author") or {}).get("login") or "ghost"),
+        "login": str((pr.get("author") or {}).get("login") or ""),
         "labels": labels,
         "base": pr.get("baseRefName"),
         "head": str(pr.get("headRefName") or ""),
@@ -924,6 +952,7 @@ def make_pr_item(pr: dict[str, Any], range_commits: list[dict[str, Any]], rules:
         "merge": "squash" if squashed else "merge-or-rebase",
         "body": _trim(body),
         "declared": read_prs(body),
+        "trailers": message_trailers(squash_body if squashed else body),
         "squash_message_body": _trim(squash_body, 1200),
         "commits": [] if squashed else pr_commits,
         "commits_total": (pr.get("commits") or {}).get("totalCount", len(pr_commits)),
@@ -962,6 +991,8 @@ def make_commit_item(
         "url": repo.link(f"commit/{sha}"),
         "title": headline,
         "author": str(author),
+        "login": str((c.get("author") or {}).get("login") or ""),
+        "trailers": message_trailers(body),
         "pr": pr_number,
         "body": _trim(body),
         "files": files,
@@ -977,6 +1008,10 @@ def _item_ref(item: dict[str, Any]) -> str:
 
 def _ref(item: dict[str, Any]) -> dict[str, Any]:
     return {"ref": _item_ref(item), "url": item["url"], "title": item["title"]}
+
+
+def _excluded(item: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {**_ref(item), "login": item["login"], "reason": reason, "listed": Rules.is_listed(item["title"], reason)}
 
 
 @dataclass
@@ -1014,11 +1049,11 @@ def _add_pr_items(
         item = make_pr_item(pr, by_pr[number], rules)
         reason = rules.pr_exclusion(item["title"], item["head"], item["labels"])
         if reason:
-            out.excluded.append({**_ref(item), "reason": reason})
+            out.excluded.append(_excluded(item, reason))
         elif rules.is_dependency_bot(item["author"]):
-            out.dependencies.append({**_ref(item), "author": item["author"]})
+            out.dependencies.append({**_ref(item), "author": item["author"], "login": item["login"]})
         elif item["files_total"] == len(item["files"]) and rules.internal_only(item["files"]):
-            out.excluded.append({**_ref(item), "reason": "touches only internal paths"})
+            out.excluded.append(_excluded(item, "touches only internal paths"))
         else:
             out.items.append(item)
     return orphans
@@ -1032,10 +1067,7 @@ def _add_commit_items(
         headline = _split_message(str(c["commit"]["message"]))[0]
         reason = rules.commit_exclusion(headline, len(c.get("parents") or []), pr_number is not None)
         if reason:
-            sha = str(c["sha"])
-            out.excluded.append(
-                {"ref": sha[:7], "url": repo.link(f"commit/{sha}"), "title": headline, "reason": reason}
-            )
+            out.excluded.append(_excluded(make_commit_item(repo, c, pr_number, {}, rules), reason))
             continue
         detail: dict[str, Any] = {}
         if detailed < MAX_DIRECT_COMMIT_DETAILS:
@@ -1043,7 +1075,7 @@ def _add_commit_items(
             detailed += 1
         item = make_commit_item(repo, c, pr_number, detail, rules)
         if rules.internal_only(item["files"]):
-            out.excluded.append({**_ref(item), "reason": "touches only internal paths"})
+            out.excluded.append(_excluded(item, "touches only internal paths"))
         else:
             out.items.append(item)
 
@@ -1121,6 +1153,292 @@ def quality_report(items: list[dict[str, Any]], commits: list[dict[str, Any]]) -
 
 
 # --------------------------------------------------------------------------------------------
+# The changelog: every change on one line, by type and then by importance. Computed, never typed.
+# --------------------------------------------------------------------------------------------
+
+CHANGE_TYPES: dict[str, str] = {
+    "breaking": "Breaking",
+    "feature": "Features",
+    "fix": "Fixes",
+    "performance": "Performance",
+    "other": "Other changes",
+    "documentation": "Documentation",
+    "dependency": "Dependencies",
+    "internal": "Internal",
+}
+"""In the order they are shown, which is also the order a release too long for the host is shortened from the end."""
+
+IMPACT_ORDER = ("major", "minor", "patch", "none")
+
+TYPE_WORDS: dict[str, str] = {
+    **dict.fromkeys(("breaking", "major"), "breaking"),
+    **dict.fromkeys(("feature", "features", "feat", "enhancement", "minor"), "feature"),
+    **dict.fromkeys(("fix", "fixes", "bug", "bugfix", "security", "hotfix", "revert"), "fix"),
+    **dict.fromkeys(("performance", "perf"), "performance"),
+    **dict.fromkeys(("documentation", "docs", "doc"), "documentation"),
+    **dict.fromkeys(("dependency", "dependencies", "deps"), "dependency"),
+    **dict.fromkeys(("internal", "ci", "test", "tests", "build", "chore", "refactor", "style"), "internal"),
+    "other": "other",
+}
+"""How a `Type:` trailer, a conventional title prefix or a label spells each type."""
+
+CONVENTIONAL_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:\s")
+AREA_RE = re.compile(r"^[\w./ -]{1,40}:\s+")
+TITLE_VERBS = (
+    (
+        "fix",
+        re.compile(
+            r"^(fix(es|ed)?|correct(s|ed)?|repair(s|ed)?|stop(s|ped)?|prevent(s|ed)?|avoid(s|ed)?)\b", re.IGNORECASE
+        ),
+    ),
+    ("performance", re.compile(r"^(speed(s)? up|optimi[sz]e[sd]?)\b|\bfaster\b", re.IGNORECASE)),
+    ("documentation", re.compile(r"^(document(s|ed)?|docs)\b", re.IGNORECASE)),
+    ("feature", re.compile(r"^(add(s|ed)?|support(s|ed)?|allow(s|ed)?|introduce[sd]?|new)\b", re.IGNORECASE)),
+)
+
+
+def change_type(item: dict[str, Any]) -> str:
+    """What kind of change this is: what somebody said (a declared break, a `Type:` trailer, a breaking signal
+    nobody contradicted, a conventional title, a label), then what it reaches, then its title's verb, then its
+    impact. `other` when nothing says."""
+    declared = item.get("declared") or {}
+    trailers = item.get("trailers") or {}
+    typed = TYPE_WORDS.get((declared.get("type") or trailers.get("type") or "").lower())
+    if declared.get("breaking") or typed == "breaking":
+        return "breaking"
+    if typed:
+        return typed
+    if not declared and (item["signals"]["breaking"] or trailers.get("impact") == "major"):
+        return "breaking"
+    conventional = CONVENTIONAL_RE.match(item["title"])
+    for word in (conventional.group(1) if conventional else "", *item.get("labels", ())):
+        if (kind := TYPE_WORDS.get(word.lower())) and kind != "breaking":
+            return kind
+    reach = _reach(item)
+    if reach is not None:
+        by_reach = {"": "internal", "docs": "documentation", "deps": "dependency"}
+        if (kind := by_reach.get(",".join(reach))) is not None:
+            return kind
+    elif (files := item.get("files")) and set(files) == set(item["signals"].get("docs") or ()):
+        return "documentation"
+    title = AREA_RE.sub("", item["title"])
+    if verb := next((kind for kind, pattern in TITLE_VERBS if pattern.search(title)), None):
+        return verb
+    return "feature" if _impact(item) in ("major", "minor") else "other"
+
+
+def _impact(item: dict[str, Any]) -> str:
+    said = (item.get("declared") or {}).get("impact") or (item.get("trailers") or {}).get("impact") or ""
+    return said if said in IMPACT_ORDER else ""
+
+
+def _reach(item: dict[str, Any]) -> list[str] | None:
+    """The kinds of file that reach a user, an empty list for development only, None when nobody said."""
+    if declared := item.get("declared"):
+        return list(declared["shipped"])
+    trailers = item.get("trailers") or {}
+    if "shipped" in trailers:
+        return sorted(p.strip() for p in trailers["shipped"].split(",") if p.strip())
+    return [] if "dev" in trailers else None
+
+
+def changelog_rows(collected: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every change, most important first: by type, then impact, then what reaches users before what does not,
+    then the order they were merged in."""
+    rows = [
+        {
+            **_ref(i),
+            "type": change_type(i),
+            "impact": _impact(i),
+            "reach": _reach(i),
+            "login": i.get("login") or "",
+        }
+        for i in collected["items"]
+    ]
+    rows += [
+        {**{k: d[k] for k in ("ref", "url", "title")}, "type": "dependency", "impact": "", "reach": None}
+        | {"login": d.get("login") or ""}
+        for d in collected["dependencies"]
+    ]
+    rows += [
+        {**{k: e[k] for k in ("ref", "url", "title")}, "type": "internal", "impact": "", "reach": []}
+        | {"login": e.get("login") or ""}
+        for e in collected["excluded"]
+        if e.get("listed")
+    ]
+    kinds, impacts = list(CHANGE_TYPES), [*IMPACT_ORDER, ""]
+    return sorted(rows, key=lambda r: (kinds.index(r["type"]), impacts.index(r["impact"]), r["reach"] == []))
+
+
+def _plain(title: str) -> str:
+    """A title as text: markup in it must not open a tag or a comment on the release page."""
+    parts = re.split(r"(`[^`]*`)", title)
+    return "".join(p if p.startswith("`") else p.replace("<", "&lt;") for p in parts)
+
+
+def changelog_line(row: dict[str, Any]) -> str:
+    who = f", @{row['login'].removesuffix('[bot]')}" if row["login"] else ""
+    line = f"- {_plain(row['title'])} ([{row['ref']}]({row['url']}){who})"
+    if row["type"] == "internal":
+        return line  # listed, never described
+    reach = row["reach"]
+    facts = [row["impact"], ", ".join(reach) if reach else "development only" if reach == [] else ""]
+    said = "; ".join(f for f in facts if f)
+    return f"{line}: {said}" if said else line
+
+
+def render_changes(collected: dict[str, Any], rows: list[dict[str, Any]], omitted: int = 0) -> str:
+    """The computed layer a reader sees: the changelog, what the release publishes, and the compare link."""
+    out = ["## All changes", ""]
+    for kind, heading in CHANGE_TYPES.items():
+        if group := [changelog_line(r) for r in rows if r["type"] == kind]:
+            out += [f"### {heading}", "", *group, ""]
+    if omitted:
+        noun = "change is" if omitted == 1 else "changes are"
+        out += [f"The {omitted} least important {noun} left out here to fit the page; the link below has them.", ""]
+    if collected["artifacts"]:
+        out += ["## Artifacts", ""]
+        out += [
+            f"- {a.get('kind')}: {a.get('name') or collected['repo']['name']}"
+            + (f", {a['destination']}" if a.get("destination") else "")
+            for a in collected["artifacts"]
+        ]
+        out.append("")
+    rng = collected["range"]
+    end = rng.get("branch") or rng["tag"]
+    if rng["delta"] == "initial":
+        out.append(f"**Full Changelog**: [every commit]({collected['repo']['url']}/commits/{end})")
+    else:
+        out.append(f"**Full Changelog**: [{rng['previous']}...{rng['tag']}]({collected['compare_url']})")
+    return "\n".join(out)
+
+
+NOTES_AUTO_RE = re.compile(r"<!-- herald:auto changes -->\n.*?\n<!-- /herald:auto changes -->", re.DOTALL)
+NOTES_DATA_RE = re.compile(r"<!-- herald:data\n(.*?)\n-->", re.DOTALL)
+COMMENT_LIMIT = 65_000
+"""GitHub refuses a comment over 65,536 characters; a little is kept back for how the host counts some of them."""
+RELEASE_LIMIT = 124_000
+"""The same for a release body, whose limit is 125,000."""
+
+
+def notes_data(text: str) -> dict[str, Any]:
+    """What a notes file or a published release says about itself, for an agent that will not parse prose."""
+    found = NOTES_DATA_RE.search(text)
+    try:
+        data = json.loads(found.group(1)) if found else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _data_block(collected: dict[str, Any], rows: list[dict[str, Any]], omitted: int, dropped: Iterable[str]) -> str:
+    rng = collected["range"]
+    data = {
+        "schema": 1,
+        "tag": rng["tag"],
+        "previous": rng["previous"],
+        "head": rng["head"],
+        "delta": rng["delta"],
+        "repo": collected["repo"]["url"],
+        "changes": [{k: r[k] for k in ("ref", "url", "type", "impact", "reach", "login", "title")} for r in rows],
+        **({"omitted": omitted} if omitted else {}),
+        **({"dropped": sorted(dropped)} if dropped else {}),
+        **collected.get("proposal", {}),
+    }
+    lines = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("--", "\\u002d\\u002d")
+    return f"<!-- herald:data\n{lines.replace('<', chr(92) + 'u003c')}\n-->"
+
+
+def seal_notes(
+    text: str, collected: dict[str, Any], dropped: Iterable[str] = (), *, limit: int | None = None, extra: int = 0
+) -> str:
+    """The notes with their computed layer derived again and the words left alone. Over `limit` characters
+    (`extra` more are added around it), whole lines go from the least important end and the page says how many."""
+    rows = changelog_rows(collected)
+    dropped = {_bare(d) for d in dropped if d.strip()}
+
+    def build(kept: int) -> str:
+        omitted = len(rows) - kept
+        block = "\n".join(
+            (
+                "<!-- herald:auto changes -->",
+                render_changes(collected, rows[:kept], omitted),
+                "<!-- /herald:auto changes -->",
+            )
+        )
+        out = NOTES_AUTO_RE.sub(lambda _: block, text, count=1) if NOTES_AUTO_RE.search(text) else ""
+        out = out or f"{NOTES_DATA_RE.sub('', text).rstrip()}\n\n{block}"
+        data = _data_block(collected, rows[:kept], omitted, dropped)
+        if NOTES_DATA_RE.search(out):
+            return NOTES_DATA_RE.sub(lambda _: data, out, count=1).rstrip() + "\n"
+        return f"{out.rstrip()}\n\n{data}\n"
+
+    kept = len(rows)
+    if limit is not None and len(build(kept)) + extra > limit:
+        low, high = 0, kept
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (middle, high) if len(build(middle)) + extra <= limit else (low, middle - 1)
+        kept = low
+        if len(build(kept)) + extra > limit:
+            raise HeraldError(f"the words alone are over the {limit} characters the host allows; shorten them")
+    return build(kept)
+
+
+def notes_words(text: str) -> str:
+    """The author's layer: the notes without what code writes, and without what is inside a code fence, where a
+    `#` starts a comment and not a section."""
+    return FENCE_RE.sub("(code)", COMMENT_RE.sub("", NOTES_DATA_RE.sub("", NOTES_AUTO_RE.sub("", text))))
+
+
+def _bare(ref: str) -> str:
+    return ref.strip().lstrip("#").lower()
+
+
+def asks_users_to_act(item: dict[str, Any]) -> str:
+    """Why a change belongs under Action required, by its author's own declaration; empty when it does not."""
+    declared = item.get("declared") or {}
+    if declared.get("breaking"):
+        return "declares a breaking change"
+    return "asks users to act" if declared.get("required") else ""
+
+
+def _overview_hint(delta: str) -> str:
+    if delta == "initial":
+        return "what this is and what a user can do with it, in one short paragraph"
+    size = {"major": "one short paragraph of themes", "minor": "one to three sentences"}.get(
+        delta.split("-", maxsplit=1)[0]
+    )
+    return f"what users get, in their terms: {size or 'one line at most'}"
+
+
+def draft_words(collected: dict[str, Any]) -> str:
+    """A new draft's first layer: what the authors declared is filled in, and the rest is asked for."""
+    delta = str(collected["range"]["delta"])
+    acting = [] if delta == "initial" else [i for i in collected["items"] if asks_users_to_act(i)]
+    if delta == "initial":
+        verdict = "This is the first release, so there is nothing to upgrade from."
+    elif acting:
+        one = len(acting) == 1
+        verdict = f"{len(acting)} change{'' if one else 's'} require{'s' if one else ''} action, see below."
+    else:
+        verdict = "No action is required to upgrade."
+    out = [f"<TODO: {_overview_hint(delta)}> {verdict}", ""]
+    if acting:
+        out += ["## ⚠ Action required", ""]
+        for item in acting:
+            link = f"([{_item_ref(item)}]({item['url']}))"
+            out += [f"**{b['what']}** {link} {b['migration']}\n" for b in item["declared"]["breaking"]]
+            out += [f"- {action} {link}" for action in item["declared"]["required"]] + [""]
+    types = {change_type(i) for i in collected["items"]}
+    if not delta.startswith("patch"):
+        out += ["## Highlights", "", "<TODO: one to three, each under its own `###` with usage a reader can copy>", ""]
+    if types & {"feature", "breaking"}:
+        out += ["## Try it", "", "- <TODO: per user-facing change, one line on how to see it working>", ""]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+
+
+# --------------------------------------------------------------------------------------------
 # Rendering: the digest the agent reads, and the summary the user sees.
 # --------------------------------------------------------------------------------------------
 
@@ -1177,6 +1495,7 @@ def _digest_item(item: dict[str, Any]) -> list[str]:
     if item["kind"] == "pr":
         meta += f", {item['merge']}" + (f", labels: {', '.join(item['labels'])}" if item["labels"] else "")
     out = [f"### {_item_ref(item)} {item['title']}", "", f"- {meta}", f"- url: {item['url']}"]
+    out.append(f"- listed under: {CHANGE_TYPES[change_type(item)]}")
     if flags := _digest_flags(sig):
         out.append(f"- signals: {', '.join(flags)}")
     details = (("breaking evidence", sig["breaking"]), ("surface files", sig["surface"]), ("docs files", sig["docs"]))
@@ -1206,7 +1525,7 @@ def _digest_tail(collected: dict[str, Any]) -> list[str]:
     ]
     out: list[str] = []
     for title, lines in (
-        ("Dependency PRs (collapse to one line)", deps),
+        ("Dependency PRs (listed under Dependencies)", deps),
         ("Excluded (tell the user)", excluded),
         ("Artifacts (from the confirmed setup)", artifacts),
     ):
@@ -1369,6 +1688,17 @@ def _setup_is_stale(gh: Gh, repo: Repo, config: RepoConfig) -> bool:
     return bool(config.exists and recorded and recorded != _workflow_listing(gh, repo)[1])
 
 
+COLLECTED_SCHEMA = 2
+
+
+def write_draft(collected: dict[str, Any]) -> None:
+    """A new draft with its words asked for, or the existing one with only its computed layer brought up to date."""
+    draft = Path(collected["paths"]["draft"])
+    text = draft.read_text(encoding="utf-8") if draft.is_file() else draft_words(collected)
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text(seal_notes(text, collected, notes_data(text).get("dropped") or ()), encoding="utf-8", newline="\n")
+
+
 def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | None) -> dict[str, Any]:
     config = load_config(repo)
     flow = detect_flow(gh, repo, config)
@@ -1382,7 +1712,7 @@ def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | No
         "draft": str(repo_state_dir(repo) / f"{_safe(tag)}.md"),
     }
     collected: dict[str, Any] = {
-        "schema": 1,
+        "schema": COLLECTED_SCHEMA,
         "repo": {"host": repo.host, "owner": repo.owner, "name": repo.name, "url": repo.url},
         "flow": flow.__dict__,
         "range": _range_dict(rng),
@@ -1402,7 +1732,7 @@ def collect(gh: Gh, repo: Repo, tag: str, previous: str | None, source: str | No
     cache.mkdir(parents=True, exist_ok=True)
     Path(paths["json"]).write_text(json.dumps(collected, indent=2), encoding="utf-8", newline="\n")
     Path(paths["digest"]).write_text(render_digest(collected), encoding="utf-8", newline="\n")
-    Path(paths["draft"]).parent.mkdir(parents=True, exist_ok=True)
+    write_draft(collected)
     return collected
 
 
@@ -1415,7 +1745,14 @@ MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
 BARE_REF_RE = re.compile(r"(?<![\w/\[#&])#(\d+)\b")
 FENCE_RE = re.compile(r"^```.*?^```", re.DOTALL | re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
-SECTION_ORDER = ("action required", "highlights", "all changes", "artifacts")
+SECTION_ORDER = ("action required", "highlights", "try it", "all changes", "artifacts")
+TODO_RE = re.compile(r"<TODO\b")
+REVIEW_LINE_RE = re.compile(
+    r"(?m)^\s*(?:[-*]\s+)?((?:Verified|Not-verified|Co-Authored-By|Rejected|Plan|Impact|Shipped|Dev): .*)$",
+    re.IGNORECASE,
+)
+REVIEW_HEADINGS = ("verification", "review guide", "trailers", "what changed")
+MAX_HIGHLIGHTS = 3
 FORGE_PATH_RE = re.compile(
     r"^/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>pull|issues|commit|compare|blob|tree)/(?P<rest>.+)$"
 )
@@ -1463,26 +1800,74 @@ def _check_links(prose: str, repo: dict[str, Any], findings: list[Finding]) -> L
     return links
 
 
-def _is_covered(item: dict[str, Any], links: Links, dropped: set[str]) -> bool:
+def _links_item(links: Links, item: dict[str, Any]) -> bool:
     if item["kind"] == "pr":
-        return item["number"] in links.prs or str(item["number"]) in dropped
-    if item.get("pr") and item["pr"] in links.prs:
-        return True
-    sha = str(item["sha"]).lower()
-    return any(sha.startswith(s) for s in links.shas) or any(sha.startswith(d) for d in dropped if len(d) >= 7)
+        return item["number"] in links.prs
+    return any(str(item["sha"]).lower().startswith(s) for s in links.shas)
 
 
-def _check_coverage(collected: dict[str, Any], links: Links, dropped: set[str], findings: list[Finding]) -> None:
-    findings.extend(
-        Finding("error", f"{_item_ref(i)} ({i['title']}) is neither in the notes nor in --dropped")
+def words_missing(text: str, collected: dict[str, Any], dropped: Iterable[str] = ()) -> list[str]:
+    """What an author declared users must act on and the words do not tell them. A first release has nobody to
+    upgrade, so it owes nothing here."""
+    if collected["range"]["delta"] == "initial":
+        return []
+    left_out = {_bare(d) for d in dropped if d.strip()}
+    links = _check_links(_section_text(notes_words(text), "action required"), collected["repo"], [])
+    return [
+        f"{_item_ref(i)} ({i['title']}) {why} and is not linked under Action required"
         for i in collected["items"]
-        if not _is_covered(i, links, dropped)
-    )
-    known = {int(i["number"]) for i in collected["items"] if i["kind"] == "pr"}
-    known |= {int(str(d["ref"]).lstrip("#")) for d in collected["dependencies"]}
+        if (why := asks_users_to_act(i)) and _bare(_item_ref(i)) not in left_out and not _links_item(links, i)
+    ]
+
+
+def _check_words(words: str, collected: dict[str, Any], findings: list[Finding]) -> None:
+    """The author's layer: nothing left to fill in, nothing out of the review, a verdict, a handful of highlights."""
     findings.extend(
-        Finding("warning", f"#{n} is linked but is not one of this release's items") for n in sorted(links.prs - known)
+        Finding("error", f"an unfilled placeholder: {line.strip()[:80]!r}")
+        for line in words.splitlines()
+        if TODO_RE.search(CODE_SPAN_RE.sub("", line))
     )
+    findings.extend(
+        Finding("error", f"this belongs to the pull request, not to its release: {m.group(1)[:80]!r}")
+        for m in REVIEW_LINE_RE.finditer(words)
+    )
+    heads = _headings(words.splitlines())
+    findings.extend(
+        Finding("error", f"section `{title}` is about the review; release notes are for users")
+        for _, _, title in heads
+        if title.lower() in REVIEW_HEADINGS
+    )
+    if any(title.lower() == "all changes" for _, _, title in heads):
+        findings.append(Finding("error", "a hand-written `All changes`: `seal` writes that section, so remove it"))
+    first = collected["range"]["delta"] == "initial"
+    calm = re.search(r"\bno action is required\b", words, re.IGNORECASE)
+    if calm and _section_text(words, "action required").strip():
+        findings.append(Finding("error", "the overview says no action is required and Action required lists some"))
+    if not first and not calm and not re.search(r"\brequires? action\b", words, re.IGNORECASE):
+        findings.append(Finding("warning", "no upgrade verdict: say how many changes require action, or that none do"))
+    shown = [t for _, level, t in _headings(_section_text(words, "highlights").splitlines()) if level == 3]
+    if len(shown) > MAX_HIGHLIGHTS:
+        findings.append(Finding("warning", f"{len(shown)} highlights; more than {MAX_HIGHLIGHTS} highlight nothing"))
+
+
+def _check_computed(text: str, collected: dict[str, Any], findings: list[Finding]) -> None:
+    if not NOTES_AUTO_RE.search(text) or not NOTES_DATA_RE.search(text):
+        findings.append(Finding("error", "the computed changelog or its data block is missing: run `seal`"))
+        return
+    data = notes_data(text)
+    limit = RELEASE_LIMIT if data.get("omitted") else None
+    if seal_notes(text, collected, data.get("dropped") or (), limit=limit).rstrip() != text.rstrip():
+        findings.append(Finding("error", "the computed changelog is not what the change set says: run `seal`"))
+
+
+def _check_known(collected: dict[str, Any], links: Links, findings: list[Finding]) -> None:
+    rows = {r["ref"]: r for r in changelog_rows(collected)}
+    for number in sorted(links.prs):
+        row = rows.get(f"#{number}")
+        if row is None:
+            findings.append(Finding("warning", f"#{number} is linked but is not one of this release's items"))
+        elif row["type"] == "internal":
+            findings.append(Finding("warning", f"#{number} is internal; it is listed below and needs no words"))
 
 
 def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
@@ -1522,22 +1907,23 @@ def _section_text(text: str, name: str) -> str:
 
 
 def check_notes(text: str, collected: dict[str, Any], dropped: Iterable[str] = ()) -> list[Finding]:
+    """`dropped` names changes whose author declared something users must act on and the drafter judged otherwise."""
     findings: list[Finding] = []
-    prose = CODE_SPAN_RE.sub("", FENCE_RE.sub("", text))
-    links = _check_links(prose, collected["repo"], findings)
-    dropped_set = {d.strip().lstrip("#").lower() for d in dropped if d.strip()}
-    _check_coverage(collected, links, dropped_set, findings)
-    _check_sections(text, str(collected["range"]["delta"]), findings)
-    action = _section_text(text, "action required")
+    dropped = {_bare(d) for d in dropped if d.strip()} | set(notes_data(text).get("dropped") or ())
+    words = notes_words(text)
+    links = _check_links(CODE_SPAN_RE.sub("", words), collected["repo"], findings)
+    _check_computed(text, collected, findings)
+    _check_known(collected, links, findings)
+    _check_words(words, collected, findings)
+    _check_sections(FENCE_RE.sub("(code)", COMMENT_RE.sub("", text)), str(collected["range"]["delta"]), findings)
+    findings.extend(Finding("error", problem) for problem in words_missing(text, collected, dropped))
+    action = _section_text(words, "action required")
     findings.extend(
         Finding("warning", f"#{i['number']} carries a breaking signal but is not under Action required")
         for i in collected["items"]
-        if i["kind"] == "pr" and i["signals"]["breaking"] and f"/pull/{i['number']})" not in action
+        if i["kind"] == "pr" and i["signals"]["breaking"] and not i.get("declared")
+        if f"/pull/{i['number']})" not in action and str(i["number"]) not in dropped
     )
-    if "/compare/" not in prose:
-        findings.append(
-            Finding("warning", "no compare link; end with **Full Changelog**: [PREV...TAG](…/compare/PREV...TAG)")
-        )
     return findings
 
 
@@ -1549,7 +1935,10 @@ def load_collected(repo: Repo, tag: str, explicit: str | None) -> dict[str, Any]
             "from inside that repository or with `--repo HOST/OWNER/REPO`: the repository is read from the working "
             "directory, so another one's cache looks empty"
         )
-    return json.loads(path.read_text(encoding="utf-8"))
+    collected = json.loads(path.read_text(encoding="utf-8"))
+    if collected.get("schema") != COLLECTED_SCHEMA:
+        raise HeraldError(f"{path} was collected by an older version of this skill; run `collect` again")
+    return collected
 
 
 # --------------------------------------------------------------------------------------------
@@ -2017,11 +2406,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--previous", help="the previous release tag; default: derived by version")
     p.add_argument("--source", choices=("auto", "prs", "commits"), help="override the configured source")
 
+    p = add("seal", "rewrite a notes file's computed part from what was collected, keeping the words")
+    p.add_argument("notes", type=Path)
+    p.add_argument("--tag", required=True)
+    p.add_argument("--collected", help="the collected JSON; default: the cache entry for --tag")
+    p.add_argument("--dropped", default="", help="as for check, and recorded in the data block")
+
     p = add("check", "lint a drafted notes file against what was collected")
     p.add_argument("notes", type=Path)
     p.add_argument("--tag", required=True)
     p.add_argument("--collected", help="the collected JSON; default: the cache entry for --tag")
-    p.add_argument("--dropped", default="", help="comma-separated items deliberately left out: 12,15,abc1234")
+    p.add_argument("--dropped", default="", help="changes that declare an action users need not take: 12,abc1234")
 
     p = add("publish", "create the release as a draft (or --live), or --update its notes")
     p.add_argument("--tag", required=True)
@@ -2080,6 +2475,15 @@ def _lint(args: argparse.Namespace, repo: Repo, notes: Path) -> list[Finding]:
     return check_notes(notes.read_text(encoding="utf-8"), collected, dropped)
 
 
+def cmd_seal(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
+    collected = load_collected(repo, args.tag, args.collected)
+    text = args.notes.read_text(encoding="utf-8")
+    dropped = {*args.dropped.split(","), *(notes_data(text).get("dropped") or ())}
+    args.notes.write_text(seal_notes(text, collected, dropped), encoding="utf-8", newline="\n")
+    print(f"sealed {args.notes}: {len(changelog_rows(collected))} changes listed")
+    return 0
+
+
 def cmd_check(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
     findings = _lint(args, repo, args.notes)
     if args.json:
@@ -2108,6 +2512,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Gh, Repo], int]] = {
     "repo": cmd_repo,
     "setup": cmd_setup,
     "collect": cmd_collect,
+    "seal": cmd_seal,
     "check": cmd_check,
     "publish": cmd_publish,
 }

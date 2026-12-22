@@ -1,7 +1,7 @@
 ---
 name: parallel-agents-taudelta
-description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, and how to run one job across several repos. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
-compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/show_sessions.py needs Python 3.11+ and the Herdr desktop app with herdr-core (hc); it is optional.
+description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, how to run one job across several repos, and how to start, show, close or reopen the sessions that do it. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
+compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/sessions.py needs Python 3.11+ and the Herdr desktop app with herdr-core (hc); it is optional.
 ---
 
 # Working with several agents
@@ -15,12 +15,14 @@ runs the full gate, pushes and keeps the plan.
 
 ## What this skill reads, runs and writes
 
-- **Reads**: with `scripts/show_sessions.py`, the lists of Claude Code sessions and of Herdr's
-  spaces and terminals. Otherwise only what the work itself needs.
-- **Runs**: `claude agents`, `herdr-app` and `hc` in that script; `git`, and `claude --bg` to start
-  a session, where the steps below say so.
-- **Writes**: no file. The script opens tabs in the Herdr window and never closes one. Sessions and
-  agents write in their own repos and worktrees.
+- **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
+  terminals, and the transcripts of the sessions it started. Otherwise only what the work needs.
+- **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
+  say so.
+- **Writes**: one small record per session it starts, in
+  `~/.local/state/parallel-agents-taudelta/sessions/`. `start`, `reopen` and `show` open tabs in the
+  Herdr window. `close` ends a session it started, and removes its tab, worktree and branch once its
+  checks pass. Sessions and agents write in their own repos and worktrees.
 - **Network**: none of its own.
 
 ## Who does the work
@@ -47,6 +49,15 @@ why another repo's work goes to a session there: see "Across repos".
 - **`model: "opus"`, only for**: a design call that settles several plans' questions, a hard merge
   where both sides changed the same meaning, a review of a finished branch against written
   decisions, or a failure two attempts did not explain.
+
+- **Never above `xhigh`**: no `max`, no `ultra`, no `ultracode`, for a subagent or a session.
+  `xhigh` itself only after `high` fell short on that task, or where a measurement says it helps.
+- **Raise one thing at a time.** Skipped a file or a test: more effort. Tried properly and still got
+  it wrong: a stronger model.
+
+**A session you start gets a model and an effort for its job**, chosen the same way and never
+inherited from yours: Sonnet on medium for work with a clear brief, Opus on medium where it has to
+design. `scripts/sessions.py start` asks for both, and for a reason above Sonnet on medium.
 
 Say in the plan or the report when a task got anything but the default, and why.
 
@@ -149,17 +160,12 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    `new <topic> --for <repo>`; the session there may absorb it into its own repo, after which the
    driver can no longer edit it. Edit no other repo unless the user has approved that change.
 3. **One session per repo**, working by that repo's rules. The user opens it unless they asked you
-   to. Then reuse one that is in that repo, idle and on this subject, or start one from the repo's
-   folder with `claude --bg --name <repo>-<topic> "<prompt>"`.
+   to. Then reuse one that is in that repo, idle and on this subject, or start one: see "Sessions
+   you start".
    - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
      file, to send questions to you, and to message you when a piece is merged or it is stuck.
    - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
      setup command first.
-   - **Show it**: the user wants to see every session as it starts, none hidden. A `claude --bg`
-     session has no window, so where Herdr is installed run
-     `python3 <skill>/scripts/show_sessions.py` right after starting it. It opens a tab in that
-     repo's space, without moving the user's view. Elsewhere, tell the user that `claude agents`
-     lists them.
    - Ask for a notice when it goes idle instead of checking on it.
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
    interface builds against a fake. The provider still merges first, starting with the piece the
@@ -168,6 +174,32 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    A session that needs a change asks for it and does not work around it.
 6. **The driver runs the joint check** and reads the changes themselves. Each problem goes back to
    the session that owns it.
+
+## Sessions you start
+
+The user watches their sessions in Herdr. Two things are true of every session you start: they can
+see it from its first second, and it is gone from their list once you have what you need.
+
+`python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
+
+1. **`start <name> --folder <repo> --model … --effort … --worktree --task-file <brief>`** opens it
+   in a tab of its own, in that repo's space, without moving the user's view. It tells the session
+   who started it.
+2. **`read <name>`** prints its last reply, and the mark that says you read it.
+3. **`close <name> --read <mark>`** as soon as you have its result and no question left. It ends the
+   session and removes the tab, the worktree and the branch. The conversation stays on disk.
+   - It refuses, and says why, while the session works, has said more, holds work that is nowhere
+     else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
+     go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
+   - A session the user typed into is theirs. Leave it open and say so.
+4. **`reopen <name>`** brings the conversation back when a question turns up later.
+5. **`list` before your last report**: it names every session you started that is still open, and
+   what keeps it. Close it or tell the user why it stays.
+
+Tell the user in one line what you started, on which model, and what you closed.
+
+A session started with `claude --bg` has no tab; `show` gives it one. Without Herdr, start sessions
+that way and tell the user that `claude agents` lists them.
 
 ## Keep this current
 

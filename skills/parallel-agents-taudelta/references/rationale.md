@@ -45,6 +45,32 @@ their own, and none was tried.
 - The environment variables don't reach everything. Explore and Plan ignore the model one, and forks
   keep the session's model and effort.
 
+- **Nothing above `xhigh`**: the user, 2026-12-22: "i'd like the skill to prohibit using anything
+  more expensive than xhigh". In the 30 days measured, `max` was never used, `low` for three
+  replies, and `xhigh` in 33 of 867 session and subagent transcripts.
+- **What `xhigh` buys**, looked up the same day:
+  - Artificial Analysis on Opus 5.6, as
+    [reported by one developer](https://www.alekseialeinikov.com/en/blog/topics/ai/claude-opus-5-6-vs-sonnet-5-6-benchmarks-pricing-fallback):
+    59 points on low and medium, 61 on high, 62 on `xhigh`, 65 on `max`, with 34k, 45k, 68k and 199k
+    output tokens per task from medium up. On a coding benchmark all five levels were within two
+    points, the best at `xhigh`.
+  - Anthropic's effort page: `xhigh` for long work "where you've measured a gain", and for Sonnet
+    5.6 `max` "can use many more tokens for no gain".
+  - [222 Claude Code runs on Opus 5.5](https://stackchief.com/blog/Best%20Claude%20Code%20Settings%202026:%20Effort,%20Models,%20Ultracode%20Benchmarked):
+    every level passed every task; `xhigh` took twice as long as medium.
+  - [GPT-6.1 Terra in Codex](https://nerdschalk.com/gpt-6-1-terra-codex-reasoning-effort/): medium
+    and `xhigh` both passed all nine hard runs, `xhigh` at 1.49 times the cost.
+- **Start lower and step up after a checked failure**: over four benchmarks this
+  [matched or beat a fixed top effort](https://arxiv.org/abs/2610.34491) for every model tried, and
+  higher effort often failed tasks that lower effort had solved.
+- **Model or effort**:
+  [Anthropic's guide](https://claude.com/resources/articles/claude-model-and-effort-level-in-claude-code)
+  gives the test used here: did it not know enough, or not try hard enough.
+- **Sessions too**: the user, 2026-12-22: "make sure that when an agent starts another session that
+  it uses the right model for the right job". The first two sessions of the job below were started
+  on the driver's own Opus on high. A session does not read the subagent defaults, so the start
+  command has to ask.
+
 ## The brief
 
 - **"Start no agents of your own"**: in September 2026 six research agents became twelve, the
@@ -115,9 +141,27 @@ setting it up, and each was checked against its files:
 Starting and messaging sessions was tried the same day with a throwaway one: `claude --bg` started
 it from a script, it messaged the session that started it, and a message woke it again once idle.
 
-**Showing sessions**: the user, 2026-12-22: "i want to see things evolving as they happen if other
-sessions are popping up, i don't want hidden sessions". Two sessions had been started with
-`claude --bg` and appeared nowhere in Herdr, which lists terminals. A tab running
-`claude attach <id>` shows the session with its live status, and closing it leaves the session
-running. Starting the session inside a Herdr tab instead was not chosen: closing that tab would end
-it, and it would not move into its own worktree by itself.
+## Sessions you start
+
+- **Seen from the start**: the user, 2026-12-22: "i want to see things evolving as they happen if
+  other sessions are popping up, i don't want hidden sessions". Two sessions had been started with
+  `claude --bg` and appeared nowhere in Herdr, which lists terminals.
+- **Gone when done**: the user, the same day: "we also don't want sessions other orchestrators
+  closed to keep showing up after they are done if the orchestrators decided they got everything
+  they needed from them".
+- **An ordinary session in a tab, not `claude --bg` with a tab attached.** The first version did the
+  latter. When such a session was stopped, its tab stayed behind as an empty shell, and its row
+  could not be told from the user's own. `hc run` with Herdr's space and tab labels starts the
+  session in a tab of its own, records who started it, and one command ends both. Tried on
+  2026-12-22 with throwaway sessions.
+- **`--outlive-parent`**: without it Herdr ends the children when the driver's terminal ends, in the
+  middle of their work.
+- **The read mark**: an orchestrator that closes on "it went idle" loses a last question or a late
+  result. The mark is the id of the newest message, so anything said since makes `close` refuse.
+- **What stops a close** was gathered from how some eighteen session managers do it, and from what
+  they got wrong: work lost with a worktree, a session closed while its user was typing in it.
+  Anything that cannot be found out counts as a reason to keep it.
+- **Ignored files count as work**: `.env` or a local database in a worktree is gone with it, and
+  `git worktree remove` does not mention it.
+- **The conversation is kept**: the transcript is Claude Code's own and stays, so closing too early
+  costs one `reopen`.

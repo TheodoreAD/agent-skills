@@ -1,0 +1,384 @@
+"""Tests for `skills/parallel-agents-taudelta/scripts/sessions.py`.
+
+What can go wrong quietly: a session ended while somebody still needs it, work lost with its worktree,
+the wrong terminal killed, and a strong model started without a reason. Herdr and Claude Code are faked;
+git is real, in repositories under tmp_path.
+"""
+
+# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
+# importable package, so every symbol it exposes is Any by construction.
+# pyright: reportAny=false
+
+import importlib.util
+import json
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "skills" / "parallel-agents-taudelta" / "scripts" / "sessions.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("sessions_script", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+sessions = _load()
+
+
+def git(folder: Path, *command: str) -> str:
+    identity = ("-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    done = subprocess.run(
+        ["git", *identity, "-C", str(folder), *command],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    return done.stdout
+
+
+def option(command: Sequence[str], name: str) -> str:
+    return command[command.index(name) + 1]
+
+
+class Machine:
+    """Herdr and Claude Code as far as the script sees them. `hc run` starts a session that has answered."""
+
+    def __init__(self, repo: Path, transcripts: Path) -> None:
+        self.repo = repo
+        self.transcripts = transcripts
+        self.spaces: list[dict[str, object]] = [{"id": "sp1", "folder": str(repo), "machine": None, "tabs": []}]
+        self.terminals: dict[str, dict[str, object]] = {}
+        self.running: dict[str, dict[str, object]] = {"driver": {"sessionId": "driver", "pid": 1, "name": "the driver"}}
+        self.background: list[dict[str, object]] = []
+        self.focused: str | None = None
+        self.started: list[list[str]] = []
+        self.opened: list[list[str]] = []
+
+    def __call__(self, command: Sequence[str]) -> str:  # noqa: C901 - one case per program asked
+        match list(command):
+            case ["git", *_]:
+                return sessions.run(command)
+            case ["claude", "agents", "--json"]:
+                return json.dumps(list(self.running.values()))
+            case ["claude", "agents", "--json", "--all"]:
+                return json.dumps([*self.running.values(), *self.background])
+            case ["herdr-app", "ls"]:
+                return json.dumps({"spaces": self.spaces})
+            case ["herdr-app", "status"]:
+                return json.dumps({"focused_pane": self.focused})
+            case ["herdr-app", "do", *_]:
+                self.opened.append(list(command))
+                return "{}"
+            case ["hc", "ls", *_]:
+                return json.dumps({"terminals": list(self.terminals.values())})
+            case ["hc", "get", address, *_]:
+                return json.dumps(self.terminals[address])
+            case ["hc", "run", *_]:
+                return self.start(list(command))
+            case ["hc", "kill", address, *_]:
+                self.running.pop(str(self.terminals[address]["session"]))
+                return "{}"
+            case ["hc", "rm", address, *_]:
+                del self.terminals[address]
+                return "{}"
+            case other:
+                raise AssertionError(f"unexpected command {other}")
+
+    def start(self, command: list[str]) -> str:
+        self.started.append(command)
+        address = f"t{len(self.started)}"
+        labels = dict(command[i + 1].split("=", 1) for i, word in enumerate(command) if word == "--label")
+        resumed = "--resume" in command
+        session = option(command, "--resume" if resumed else "--session-id")
+        self.terminals[address] = {
+            "address": address,
+            "labels": labels,
+            "status": {"state": "done"},
+            "state": "live",
+            "session": session,
+        }
+        self.running[session] = {"sessionId": session, "pid": 2, "status": "idle"}
+        if "--worktree" in command and not resumed:
+            name = option(command, "--worktree")
+            tree = self.repo / ".claude" / "worktrees" / name
+            git(self.repo, "worktree", "add", "-q", "-b", f"worktree-{name}", str(tree), "origin/main")
+            git(self.repo, "worktree", "lock", "--reason", f"claude session {name} (pid 2)", str(tree))
+        if not resumed:
+            self.say(session, "user", "aaaaaaaa", origin={"kind": "human"})
+            self.say(session, "assistant", "bbbbbbbb", text="all done")
+        return json.dumps({"address": address})
+
+    def say(self, session: str, kind: str, uuid: str, text: str = "", **more: object) -> None:
+        self.transcripts.mkdir(parents=True, exist_ok=True)
+        record = {"type": kind, "uuid": uuid, "message": {"content": [{"type": "text", "text": text}]}, **more}
+        with (self.transcripts / f"{session}.jsonl").open("a", encoding="utf-8") as lines:
+            lines.write(json.dumps(record) + "\n")
+
+
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
+    remote, repo = tmp_path / "remote.git", tmp_path / "app"
+    remote.mkdir()
+    repo.mkdir()
+    git(remote, "init", "-q", "--bare", "-b", "main")
+    git(repo, "init", "-q", "-b", "main")
+    (repo / ".gitignore").write_text(".claude/\n.venv/\n.env\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "first")
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
+    return Machine(repo, tmp_path / "claude" / "projects" / "app")
+
+
+def act(machine: Machine, *words: str) -> int:
+    args = sessions.build_parser().parse_args(words)
+    if args.command in ("start", "close", "reopen"):
+        return args.act(args, machine, lambda _seconds: None)
+    return args.act(args, machine)
+
+
+def begin(machine: Machine, *more: str) -> Path:
+    where = ("--folder", str(machine.repo), "--model", "sonnet", "--effort", "medium", "--task", "do it")
+    assert act(machine, "start", "job", *where, "--worktree", *more) == 0
+    return machine.repo / ".claude" / "worktrees" / "job"
+
+
+def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(machine: Machine):
+    begin(machine)
+
+    [command] = machine.started
+    assert {"--bg", "--outlive-parent"} <= set(command)
+    assert "herdr.space=sp1" in command
+    assert (option(command, "--model"), option(command, "--effort")) == ("sonnet", "medium")
+    assert command[-1].startswith("do it\n")
+    assert '"the driver" started you' in command[-1]
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"),
+    [
+        pytest.param("opus", "medium", id="strong-model"),
+        pytest.param("sonnet", "high", id="strong-effort"),
+        pytest.param("default", "medium", id="unknown-model"),
+    ],
+)
+def test_a_strong_choice_needs_a_reason(machine: Machine, model: str, effort: str):
+    words = ("start", "job", "--folder", str(machine.repo), "--model", model, "--effort", effort, "--task", "x")
+
+    with pytest.raises(sessions.Refused, match="--why"):
+        act(machine, *words)
+    assert machine.started == []
+
+    assert act(machine, *words, "--why", "two attempts failed") == 0
+
+
+def test_nothing_above_xhigh_can_be_asked_for(machine: Machine):
+    with pytest.raises(SystemExit):
+        begin(machine, "--effort", "max")
+
+
+def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
+    tree = begin(machine)
+    (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work
+    (tree / ".venv" / "x").write_text("x", encoding="utf-8")
+
+    assert act(machine, "close", "job", "--read", "bbbbbbbb") == 0
+
+    assert machine.terminals == {}
+    assert list(machine.running) == ["driver"]
+    assert not tree.exists()
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def working(machine: Machine, _tree: Path) -> None:
+    machine.terminals["t1"]["status"] = {"state": "working"}
+
+
+def said_more(machine: Machine, _tree: Path) -> None:
+    machine.say(str(machine.terminals["t1"]["session"]), "assistant", "cccccccc", text="one more thing")
+
+
+def person_typed(machine: Machine, _tree: Path) -> None:
+    queued = {"type": "queued_command", "origin": {"kind": "human"}}
+    machine.say(str(machine.terminals["t1"]["session"]), "attachment", "dddddddd", attachment=queued)
+
+
+def pinned(machine: Machine, _tree: Path) -> None:
+    machine.terminals["t1"]["labels"] = {"worker": machine.terminals["t1"]["session"], "herdr.pinned": "1"}
+
+
+def looked_at(machine: Machine, _tree: Path) -> None:
+    machine.focused = "pane-1"
+    machine.spaces[0]["tabs"] = [{"terminals": [{"terminal": "t1", "pane": "pane-1"}]}]
+
+
+def has_a_child(machine: Machine, _tree: Path) -> None:
+    machine.terminals["t9"] = {"address": "t9", "parent": "t1", "state": "live"}
+
+
+def uncommitted(_machine: Machine, tree: Path) -> None:
+    (tree / "new.txt").write_text("x", encoding="utf-8")
+
+
+def only_copy_ignored(_machine: Machine, tree: Path) -> None:
+    (tree / ".env").write_text("x", encoding="utf-8")
+
+
+def unpushed(_machine: Machine, tree: Path) -> None:
+    uncommitted(_machine, tree)
+    git(tree, "add", ".")
+    git(tree, "commit", "-q", "-m", "work")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (working, "not at rest"),
+        (said_more, "said more"),
+        (person_typed, "typed into it"),
+        (pinned, "pinned"),
+        (looked_at, "looking at it"),
+        (has_a_child, "still open"),
+        (uncommitted, "uncommitted"),
+        (only_copy_ignored, r"ignored files.*\.env"),
+        (unpushed, "not pushed"),
+    ],
+)
+def test_a_session_somebody_still_needs_is_left_as_it_is(
+    machine: Machine, change: Callable[[Machine, Path], None], reason: str
+):
+    tree = begin(machine)
+    change(machine, tree)
+
+    with pytest.raises(sessions.Refused) as refusal:
+        act(machine, "close", "job", "--read", "bbbbbbbb")
+
+    [only] = refusal.value.args
+    assert sessions.re.search(reason, only)
+    assert "t1" in machine.terminals
+    assert tree.exists()
+
+
+def test_closing_needs_the_mark_of_the_reply_that_was_read(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    with pytest.raises(sessions.Refused, match="which reply you read"):
+        act(machine, "close", "job")
+
+    act(machine, "read", "job")
+
+    out = capsys.readouterr().out
+    assert "all done" in out
+    assert "read mark: bbbbbbbb" in out
+
+
+def test_work_that_was_squash_merged_is_not_the_only_copy(machine: Machine):
+    tree = begin(machine)
+    unpushed(machine, tree)
+    git(machine.repo, "merge", "-q", "--squash", "worktree-job")
+    git(machine.repo, "commit", "-q", "-m", "work (#1)")
+    git(machine.repo, "push", "-q")
+
+    assert act(machine, "close", "job", "--read", "bbbbbbbb") == 0
+    assert not tree.exists()
+
+
+def test_a_terminal_address_used_again_is_not_killed(machine: Machine):
+    begin(machine)
+    machine.running.pop(str(machine.terminals["t1"]["session"]))
+    machine.terminals["t1"] = {"address": "t1", "labels": {}, "state": "live"}  # Herdr gave it to something else
+
+    assert act(machine, "close", "job", "--read", "bbbbbbbb") == 0
+    assert "t1" in machine.terminals
+
+
+def test_another_running_sessions_worker_is_not_ours_to_close(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    begin(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody-else")
+
+    with pytest.raises(sessions.Refused, match="another session"):
+        act(machine, "close", "job", "--read", "bbbbbbbb")
+
+
+def test_a_closed_session_comes_back_with_its_conversation(machine: Machine):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb")
+
+    assert act(machine, "reopen", "job") == 0
+
+    first, again = machine.started
+    assert option(again, "--resume") == option(first, "--session-id")
+    assert "--worktree" not in again  # it is gone, so the conversation opens in the main checkout
+    assert act(machine, "close", "job", "--read", "bbbbbbbb") == 0
+
+
+def test_the_list_says_what_keeps_a_session_open(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    pinned(machine, begin(machine))
+    machine.background = [{"id": "abcdef12", "kind": "background", "pid": 3, "cwd": str(machine.repo)}]
+
+    act(machine, "list")
+
+    out = capsys.readouterr().out
+    assert "job  sonnet/medium  app  idle" in out
+    assert "keeps it open: the person pinned it" in out
+    assert "without a tab: abcdef12" in out
+
+
+@pytest.mark.parametrize(
+    ("folder", "command"), [("app", "tab.new"), ("elsewhere", "space.new")], ids=["known-space", "new-space"]
+)
+def test_a_background_session_gets_a_tab_without_taking_the_view(machine: Machine, folder: str, command: str):
+    cwd = machine.repo.parent / folder / ".claude" / "worktrees" / "x"
+    machine.background = [{"id": "abcdef12", "kind": "background", "pid": 3, "cwd": str(cwd), "name": "bg"}]
+
+    act(machine, "show")
+
+    [opened] = machine.opened
+    assert opened[2] == command
+    assert option(opened, "--folder") == str(machine.repo.parent / folder)
+    assert json.loads(option(opened, "--argv")) == ["claude", "attach", "abcdef12"]
+    assert option(opened, "--focus") == "false"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["claude", "attach", "abcdef12"], ["pwsh.exe", "-Command", "& 'claude' 'attach' 'abcdef12'"]],
+    ids=["direct", "through-powershell"],
+)
+def test_a_background_session_already_shown_is_not_opened_twice(machine: Machine, argv: list[str]):
+    machine.background = [{"id": "abcdef12", "kind": "background", "pid": 3, "cwd": str(machine.repo)}]
+    machine.terminals["t5"] = {"address": "t5", "argv": argv}
+
+    act(machine, "show")
+
+    assert machine.opened == []
+
+
+def test_a_similar_folder_or_another_machine_is_not_the_same_space():
+    app = {"id": "a", "folder": "C:/work/app", "machine": None}
+    outer = {"id": "b", "folder": "C:/work", "machine": None}
+
+    assert sessions.space_for("c:\\work\\app\\src", [app, outer]) == app
+    assert sessions.space_for("C:/work/app-two", [app]) is None
+    assert sessions.space_for("C:/work/app", [{**app, "machine": "server"}]) is None
+
+
+def test_a_missing_program_exits_3_and_says_which(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr(sessions.shutil, "which", lambda _name: None)
+
+    assert sessions.main(["show"]) == 3
+    assert "claude is not installed" in capsys.readouterr().err

@@ -1,0 +1,628 @@
+"""Start, read, close and reopen Claude Code sessions that work for this one, as tabs in the Herdr app.
+
+    sessions.py start docs-fix --folder ~/projects/app --model sonnet --effort medium --worktree --task-file brief.md
+    sessions.py list                      # the sessions this one started, and what keeps each open
+    sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
+    sessions.py close docs-fix --read 1a2b3c4d
+    sessions.py reopen docs-fix           # the same conversation in a new tab
+    sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
+
+Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
+in, with this session recorded as its parent. The person's view never moves.
+
+`close` ends a session only when nothing speaks against it, and says what does: it is still working, it
+has said something since you read it, the person typed into it, pinned it or is looking at it, or its
+worktree holds work that exists nowhere else. It never forces. The conversation stays on disk.
+
+Anything above haiku or sonnet on medium needs --why, so that it is a choice. xhigh is the most there is.
+
+Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects;
+writes one JSON record per session under ~/.local/state/parallel-agents-taudelta/sessions
+($XDG_STATE_HOME honoured). Stdlib only.
+
+Exit codes: 0 done, 1 refused or not possible, with the reasons printed, 2 argparse usage, 3 Claude Code,
+Herdr or git could not be asked.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+Runner = Callable[[Sequence[str]], str]
+Record = dict[str, Any]
+
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")  # what `hc run --name` takes
+ATTACH = re.compile(r"\battach\b['\"\s]+([0-9a-f]{6,})")
+EFFORTS = ("low", "medium", "high", "xhigh")  # max is left out on purpose: see references/rationale.md
+EVERYDAY_MODELS = ("haiku", "sonnet")  # any other name needs --why, `default` and new ones included
+EVERYDAY_EFFORTS = ("low", "medium")
+START_SECONDS = 40
+RESTING = ("idle", "done")
+# Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
+REGENERATED = {
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".pyrefly_cache",
+    ".hypothesis",
+}
+
+
+class Unavailable(Exception):
+    """A program this script asks is missing, or answered with an error."""
+
+
+class Refused(Exception):
+    """The request was understood and is not carried out. Each argument is one reason."""
+
+
+# --- asking other programs ---------------------------------------------------------------------------
+
+
+def run(command: Sequence[str]) -> str:
+    program = shutil.which(command[0])
+    if program is None:
+        raise Unavailable(f"{command[0]} is not installed")
+    try:
+        done = subprocess.run(
+            [program, *command[1:]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise Unavailable(f"{command[0]} did not answer in 30 seconds") from error
+    if done.returncode != 0:
+        said = (done.stderr.strip() or done.stdout.strip() or "no message").splitlines()
+        raise Unavailable(f"{' '.join(command[:3])}: {' '.join(said)}")
+    return done.stdout
+
+
+def ask(runner: Runner, *command: str) -> Any:
+    try:
+        return json.loads(runner(command))
+    except json.JSONDecodeError as error:
+        raise Unavailable(f"{' '.join(command[:3])} did not print JSON") from error
+
+
+def claude_sessions(runner: Runner) -> dict[str, dict[str, Any]]:
+    """The sessions with a running process, by session id."""
+    rows = ask(runner, "claude", "agents", "--json")
+    return {row["sessionId"]: row for row in rows if row.get("sessionId") and row.get("pid")}
+
+
+def spaces(runner: Runner) -> list[dict[str, Any]]:
+    return ask(runner, "herdr-app", "ls")["spaces"]
+
+
+# --- records -----------------------------------------------------------------------------------------
+
+
+def state_folder() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "parallel-agents-taudelta" / "sessions"
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def save(record: Record) -> None:
+    folder = state_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{record['session']}.json"
+    part = target.with_suffix(".part")
+    part.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    part.replace(target)
+
+
+def records() -> list[Record]:
+    """Every record that can be read, oldest first."""
+    found: list[Record] = []
+    for path in state_folder().glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            print(f"skipped a damaged record: {path}", file=sys.stderr)
+            continue
+        found.append(record)
+    return sorted(found, key=lambda r: r["started"])
+
+
+def pick(name: str, state: str) -> Record:
+    """The newest record in that state with this name, or whose session id starts with it."""
+    matching = [r for r in records() if r["state"] == state and (r["name"] == name or r["session"].startswith(name))]
+    if not matching:
+        raise Refused(f"no {state} session named {name} was started from here; `list --all` shows every one")
+    return matching[-1]
+
+
+def this_session() -> str | None:
+    return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+# --- transcripts -------------------------------------------------------------------------------------
+
+
+def transcript(session: str) -> Path | None:
+    """Found by id: a session that entered or left a worktree keeps it under another project folder."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    found = [path for path in root.glob(f"*/{session}.jsonl") if path.is_file()]
+    return max(found, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def turns(path: Path) -> Iterator[dict[str, Any]]:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # the last line while it is being written
+            if isinstance(record, dict) and not record.get("isSidechain"):
+                yield record
+
+
+def typed(record: dict[str, Any]) -> bool:
+    """Whether a person wrote it: at rest it is a prompt of its own, during a turn a queued command."""
+    source = record.get("attachment") if record.get("type") == "attachment" else record
+    return isinstance(source, dict) and (source.get("origin") or {}).get("kind") == "human"
+
+
+def reading(path: Path | None) -> tuple[str, str, int]:
+    """The mark of the newest message, the last reply's text, and how many prompts a person typed.
+
+    The task a session starts with counts as typed: it arrives as a prompt on its command line.
+    """
+    mark, reply, prompts = "", "", 0
+    for record in turns(path) if path else ():
+        prompts += typed(record)
+        if record.get("type") not in ("user", "assistant"):
+            continue
+        mark = str(record.get("uuid") or "")[:8]
+        if record["type"] == "assistant":
+            content = (record.get("message") or {}).get("content")
+            blocks = content if isinstance(content, list) else []
+            text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            reply = text or reply
+    return mark, reply, prompts
+
+
+# --- terminals and spaces ----------------------------------------------------------------------------
+
+
+def parts(folder: str) -> tuple[str, ...]:
+    """Compared case-insensitively with either slash: Herdr and Claude spell one Windows path both ways."""
+    return tuple(p for p in folder.replace("\\", "/").casefold().split("/") if p)
+
+
+def space_for(cwd: str, known: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    """The space of the deepest folder holding cwd. A session's worktree sits inside its repository.
+
+    A space on another machine is skipped: the same path there is a different folder.
+    """
+    here = parts(cwd)
+    holding = [
+        s
+        for s in known
+        if not s.get("machine") and (folder := parts(s.get("folder") or "")) and here[: len(folder)] == folder
+    ]
+    return max(holding, key=lambda s: len(parts(s["folder"])), default=None)
+
+
+def terminal_of(runner: Runner, record: Record) -> dict[str, Any] | None:
+    """The live terminal this script started for a session. The label proves it: addresses are used again."""
+    for row in ask(runner, "hc", "ls", "--json")["terminals"]:
+        if row["address"] == record["terminal"]:
+            terminal = ask(runner, "hc", "get", row["address"], "--json")
+            if (terminal.get("labels") or {}).get("worker") == record["session"]:
+                return terminal
+    return None
+
+
+def looked_at(runner: Runner, address: str) -> bool:
+    try:
+        focused = ask(runner, "herdr-app", "status").get("focused_pane")
+        panes = [t for s in spaces(runner) for tab in s["tabs"] for t in tab["terminals"]]
+    except Unavailable:
+        return False  # no window is open, so nobody looks at it
+    return any(t["terminal"] == address and t.get("pane") == focused for t in panes)
+
+
+def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> str:
+    """Runs claude in a tab of its own and returns the terminal's address.
+
+    A space id Herdr does not know becomes a new space in the terminal's folder. --outlive-parent keeps a
+    session working when the one that started it ends; without it both end together.
+    """
+    space = space_for(record["folder"], spaces(runner))
+    labels = {
+        "herdr.space": space["id"] if space else f"space-{record['session'][:8]}",
+        "herdr.tab": f"{record['name']}-{uuid.uuid4().hex[:6]}",
+        "worker": record["session"],
+    }
+    answer = ask(
+        runner,
+        *("hc", "run", "--bg", "--json", "--keep", "--outlive-parent"),
+        *("--name", record["name"], "--cwd", record["folder"]),
+        *(word for key, value in labels.items() for word in ("--label", f"{key}={value}")),
+        "--",
+        "claude",
+        *claude,
+    )
+    return answer["address"]
+
+
+def await_start(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
+    for _ in range(START_SECONDS):
+        if record["session"] in claude_sessions(runner):
+            return
+        if terminal_of(runner, record) is None:
+            raise Refused(f"{record['name']} ended while starting; see `hc read {record['terminal']}`")
+        sleep(1)
+    raise Refused(f"{record['name']} has not started after {START_SECONDS} seconds; its tab may be asking something")
+
+
+# --- worktrees ---------------------------------------------------------------------------------------
+
+
+def worktree_problems(runner: Runner, record: Record, drop_ignored: bool) -> list[str]:
+    folder = record["worktree"]
+    if not folder or not Path(folder).is_dir():
+        return []
+    problems: list[str] = []
+    changed: list[str] = []
+    ignored: list[str] = []
+    for line in runner(["git", "-C", folder, "status", "--porcelain", "--ignored"]).splitlines():
+        path = line[3:].strip('"')
+        if not line.startswith("!!"):
+            changed.append(path)
+        elif not REGENERATED & set(path.rstrip("/").split("/")):
+            ignored.append(path)
+    if changed:
+        problems.append(f"uncommitted in its worktree: {', '.join(changed[:8])}")
+    if ignored and not drop_ignored:
+        problems.append(
+            f"ignored files that git does not keep: {', '.join(ignored[:8])}"
+            " (--drop-ignored once you have looked at them)"
+        )
+    elsewhere = ["--not", "--remotes", f"--exclude={record['branch']}", "--branches"]
+    alone = runner(["git", "-C", folder, "log", "--format=%h %s", "HEAD", *elsewhere]).splitlines()
+    if alone and not squashed(runner, folder):
+        problems.append(f"commits on no other branch and not pushed: {'; '.join(alone[:5])}")
+    return problems
+
+
+def squashed(runner: Runner, folder: str) -> bool:
+    """Whether some remote branch already holds all this one changed: merging it in would change nothing.
+
+    A squash-merged pull request leaves its commits on no branch once the remote one is deleted.
+    """
+    listing = ["git", "-C", folder, "for-each-ref", "refs/remotes", "--format=%(refname) %(tree)"]
+    for line in runner(listing).splitlines():
+        ref, _, tree = line.partition(" ")
+        try:
+            merged = runner(["git", "-C", folder, "merge-tree", "--write-tree", ref, "HEAD"])
+        except Unavailable:
+            continue  # it conflicts, so this branch holds something else
+        if merged.split() == [tree]:
+            return True
+    return False
+
+
+def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], None]) -> str:
+    """Removes a checked worktree and its branch. What git refuses stays, and is said."""
+    folder, branch = record["worktree"], record["branch"]
+    if not folder or not Path(folder).is_dir():
+        return "no worktree to remove"
+    main = record["folder"]
+    # Claude Code locks the worktree it makes with "claude session <name> (pid <n>)"; that session is over.
+    listing = runner(["git", "-C", main, "worktree", "list", "--porcelain"]).split("\n\n")
+    own = next(
+        (entry for entry in listing if parts(entry.split("\n")[0].removeprefix("worktree ")) == parts(folder)), ""
+    )
+    if f"\nlocked claude session {record['name']} " in own:
+        runner(["git", "-C", main, "worktree", "unlock", folder])
+    for attempt in range(5):
+        try:
+            runner(["git", "-C", main, "worktree", "remove", folder])
+            break
+        except Unavailable as error:
+            if attempt == 4:
+                return f"worktree kept at {folder}: {error}"
+            sleep(1)  # Windows holds the folder until the ended session's last process is gone
+    try:
+        runner(["git", "-C", main, "branch", "-d", branch])
+    except Unavailable as error:
+        return f"worktree removed, branch kept: {error}"
+    return "worktree and branch removed"
+
+
+# --- commands ----------------------------------------------------------------------------------------
+
+
+def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    if not NAME.fullmatch(args.name):
+        raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
+    everyday = args.effort in EVERYDAY_EFFORTS and any(word in args.model for word in EVERYDAY_MODELS)
+    if not everyday and not args.why:
+        raise Refused(f"{args.model} on {args.effort} is a strong choice: say with --why what a cheaper one would miss")
+    task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task
+    if not task.strip():
+        raise Refused("the task is empty")
+    folder = str(
+        Path(runner(["git", "-C", str(Path(args.folder).expanduser()), "rev-parse", "--show-toplevel"]).strip())
+    )
+    session, driver = str(uuid.uuid4()), this_session()
+    record: Record = {
+        "session": session,
+        "name": args.name,
+        "state": "open",
+        "driver": driver,
+        "folder": folder,
+        "worktree": str(Path(folder) / ".claude" / "worktrees" / args.name) if args.worktree else None,
+        "branch": f"worktree-{args.name}" if args.worktree else None,
+        "model": args.model,
+        "effort": args.effort,
+        "why": args.why,
+        "task": task.strip().splitlines()[0][:200],
+        "started": now(),
+        "prompts": 1,
+    }
+    if record["worktree"] and Path(record["worktree"]).exists():
+        raise Refused(f"{record['worktree']} exists already; take another name")
+    answer_to = claude_sessions(runner).get(driver or "", {}).get("name")
+    if answer_to:
+        task += (
+            f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
+            " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Start no"
+            " sessions of your own."
+        )
+    claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
+    if args.worktree:
+        claude += ["--worktree", args.name]
+    record["terminal"] = open_tab(runner, record, [*claude, "--", task])
+    save(record)
+    await_start(runner, record, sleep)
+    print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
+    return 0
+
+
+def terminal_reasons(runner: Runner, terminal: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    status = (terminal.get("status") or {}).get("state")
+    if status not in RESTING:
+        reasons.append(f"it is not at rest: {status or 'status unknown'}")
+    others = ask(runner, "hc", "ls", "--json")["terminals"]
+    if any(t.get("parent") == terminal["address"] and t.get("state") == "live" for t in others):
+        reasons.append("sessions it started are still open")
+    if (terminal.get("labels") or {}).get("herdr.pinned") == "1":
+        reasons.append("the person pinned it")
+    if looked_at(runner, terminal["address"]):
+        reasons.append("the person is looking at it")
+    return reasons
+
+
+def reasons_to_keep(runner: Runner, record: Record, read: str | None, running: dict[str, dict[str, Any]]) -> list[str]:
+    """What speaks against ending a session. Something that cannot be known counts against it."""
+    reasons: list[str] = []
+    if record["driver"] != this_session() and record["driver"] in running:
+        reasons.append("another session that is still running started it")
+    terminal = terminal_of(runner, record)
+    if terminal is None:
+        if record["session"] in running:
+            reasons.append("it runs in a terminal this script did not start; close that tab by hand")
+    else:
+        reasons += terminal_reasons(runner, terminal)
+    path = transcript(record["session"])
+    mark, _, prompts = reading(path)
+    if path is None:
+        reasons.append("its transcript was not found")
+    elif read is None:
+        reasons.append("you have not said which reply you read; `read` prints the mark")
+    elif read != mark:
+        reasons.append("it has said more since you read it; `read` it again")
+    if prompts > record["prompts"]:
+        reasons.append("the person typed into it, so it is theirs to close")
+    return reasons
+
+
+def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    record = pick(args.name, "open")
+    reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner))
+    if not args.keep_worktree:
+        reasons += worktree_problems(runner, record, args.drop_ignored)
+    if reasons:
+        raise Refused(*reasons)
+    if args.dry_run:
+        print(f"would close {record['name']}: nothing speaks against it")
+        return 0
+    if terminal_of(runner, record) is not None:
+        runner(["hc", "kill", record["terminal"], "--json"])
+        for _ in range(10):
+            if record["session"] not in claude_sessions(runner):
+                break
+            sleep(1)
+        else:
+            raise Refused("it was told to end and still runs; nothing else was touched")
+        runner(["hc", "rm", record["terminal"], "--json"])
+    left = "worktree kept" if args.keep_worktree else remove_worktree(runner, record, sleep)
+    save({**record, "state": "closed", "closed": now(), "left": left})
+    print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    return 0
+
+
+def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    record = pick(args.name, "closed")
+    if record["session"] in claude_sessions(runner):
+        raise Refused("that conversation is already running somewhere")
+    path = transcript(record["session"])
+    if path is None:
+        raise Refused("its transcript is gone")
+    claude = ["--resume", record["session"], "--name", record["name"]]
+    claude += ["--model", record["model"], "--effort", record["effort"]]
+    if record["worktree"] and Path(record["worktree"]).is_dir():
+        claude += ["--worktree", record["name"]]
+    else:
+        record = {**record, "worktree": None, "branch": None}
+    record = {**record, "state": "open", "driver": this_session(), "prompts": reading(path)[2]}
+    record["terminal"] = open_tab(runner, record, claude)
+    save(record)
+    await_start(runner, record, sleep)
+    print(f"reopened {record['name']} in {record['worktree'] or record['folder']}")
+    return 0
+
+
+def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
+    del runner
+    record = pick(args.name, "open")
+    mark, reply, _ = reading(transcript(record["session"]))
+    print(reply or "(it has not answered yet)")
+    print(f"\nread mark: {mark or 'none'}")
+    return 0
+
+
+def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
+    running = claude_sessions(runner)
+    mine = [r for r in records() if args.all or (r["state"] == "open" and r["driver"] in (this_session(), None))]
+    orphans = [r for r in records() if r["state"] == "open" and r["driver"] not in running and r not in mine]
+    for record in [*mine, *orphans]:
+        line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
+        if record["state"] != "open":
+            print(f"{line}  closed {record['closed']}: {record['left']}")
+            continue
+        status = running.get(record["session"], {}).get("status") or "not running"
+        owner = "  (the session that started it is gone)" if record in orphans else ""
+        print(f"{line}  {status}{owner}")
+        mark = reading(transcript(record["session"]))[0]
+        for reason in [
+            *reasons_to_keep(runner, record, mark, running),
+            *worktree_problems(runner, record, drop_ignored=False),
+        ]:
+            print(f"    keeps it open: {reason}")
+    if not mine and not orphans:
+        print("no sessions")
+    background = {s["id"] for s in running_background(runner)}
+    if unseen := sorted(background - attached(runner)) if background else []:
+        print(f"background sessions without a tab: {', '.join(unseen)} (`show` opens one for each)")
+    return 0
+
+
+# --- sessions started with `claude --bg` -------------------------------------------------------------
+
+
+def running_background(runner: Runner) -> list[dict[str, Any]]:
+    """A finished one keeps its row and loses its pid; there is nothing left to watch in it."""
+    rows = ask(runner, "claude", "agents", "--json", "--all")
+    return [s for s in rows if s.get("kind") == "background" and s.get("pid") and s.get("id")]
+
+
+def attached(runner: Runner) -> set[str]:
+    """The background sessions that some live terminal already shows."""
+    terminals = ask(runner, "hc", "ls", "--json")["terminals"]
+    argvs = [ask(runner, "hc", "get", t["address"], "--json").get("argv") or [] for t in terminals]
+    return {found for argv in argvs for found in ATTACH.findall(" ".join(argv))}
+
+
+def show(args: argparse.Namespace, runner: Runner = run) -> int:
+    del args
+    sessions, seen = running_background(runner), attached(runner)
+    for session in sessions:
+        label = f"{session.get('name') or 'unnamed'} ({session['id']})"
+        if session["id"] in seen:
+            print(f"already shown: {label}")
+            continue
+        # The checkout a session's worktree belongs to. Read again each time: the last tab may have made the space.
+        folder = re.split(r"[\\/]\.claude[\\/]worktrees[\\/]", session["cwd"], maxsplit=1)[0]
+        space = space_for(folder, spaces(runner))
+        name = session.get("name") or session["id"]
+        where = (
+            ["tab.new", "--space", space["id"], "--name", name, "--folder", space["folder"]]
+            if space
+            else ["space.new", "--name", Path(folder).name, "--folder", folder, "--tab", name]
+        )
+        argv = json.dumps(["claude", "attach", session["id"]])
+        runner(["herdr-app", "do", *where, "--argv", argv, "--focus", "false"])
+        print(f"shown: {label}")
+    if not sessions:
+        print("no background session to show")
+    return 0
+
+
+# --- command line ------------------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    one = commands.add_parser("start", help="start a session in its own tab")
+    one.add_argument("name", help="its name, and its worktree's: 1 to 32 of a-z 0-9 - _")
+    one.add_argument("--folder", required=True, help="the repository it works in")
+    one.add_argument("--model", required=True, help="haiku, sonnet, opus, fable or a full model id")
+    one.add_argument("--effort", required=True, choices=EFFORTS)
+    one.add_argument("--why", help="needed above haiku or sonnet on medium: what a cheaper one would miss")
+    one.add_argument("--worktree", action="store_true", help="give it a worktree of its own")
+    task = one.add_mutually_exclusive_group(required=True)
+    task.add_argument("--task", help="its first message")
+    task.add_argument("--task-file", help="a file holding its first message")
+    one.set_defaults(act=start)
+
+    every = commands.add_parser("list", help="the sessions this one started, and what keeps each open")
+    every.add_argument("--all", action="store_true", help="closed ones and other sessions' too")
+    every.set_defaults(act=list_sessions)
+
+    reply = commands.add_parser("read", help="print a session's last reply and its read mark")
+    reply.add_argument("name")
+    reply.set_defaults(act=read_reply)
+
+    end = commands.add_parser("close", help="end a session, its tab and its worktree, when nothing speaks against it")
+    end.add_argument("name")
+    end.add_argument("--read", metavar="MARK", help="the mark `read` printed with the reply you read")
+    end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
+    end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
+    end.add_argument("--dry-run", action="store_true", help="only say whether it would close")
+    end.set_defaults(act=close)
+
+    again = commands.add_parser("reopen", help="bring a closed session's conversation back in a new tab")
+    again.add_argument("name")
+    again.set_defaults(act=reopen)
+
+    stray = commands.add_parser("show", help="open tabs for sessions started with `claude --bg`")
+    stray.set_defaults(act=show)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.act(args)
+    except Refused as refusal:
+        for reason in refusal.args:
+            print(f"not done: {reason}", file=sys.stderr)
+        return 1
+    except (Unavailable, OSError) as error:
+        print(f"could not ask: {error}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

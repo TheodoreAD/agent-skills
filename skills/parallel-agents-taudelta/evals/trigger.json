@@ -26,6 +26,10 @@
       "expect": "parallel-agents-taudelta"
     },
     {
+      "prompt": "Start a session in the library repo to do its half, and close it when you have what you need.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
       "prompt": "I noticed a bug that belongs to another repo. Write it down there for later.",
       "expect": "plan-conveyor"
     },

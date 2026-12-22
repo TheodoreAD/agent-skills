@@ -95,8 +95,10 @@ Pass `isolation: "worktree"` to the Agent tool.
   missing, and so is `develop` in a repo that uses gitflow. Commit first, then make the brief's
   first step `git merge <your branch>`. The setting `worktree.baseRef: "head"` starts from your
   current commit instead. Uncommitted changes never arrive either way.
-- **Ignored files are missing**: the virtual environment, `.env`, downloaded tools. Name the setup
-  command in the brief, or list the files in `.worktreeinclude`.
+- **Ignored files are missing**: the virtual environment, `.env`, downloaded tools. In Python, a
+  project installed as editable in the main checkout's environment is imported from there, so
+  without its own environment the worktree's tests check the wrong code. Name the setup command in
+  the brief, or list the files in `.worktreeinclude`.
 - **Stashes, branches, git config and hooks are shared** with the main checkout. One agent's stash
   shows up in another's list, and a branch can be checked out in only one place.
 - **A worktree with commits or changes stays behind** when the agent finishes. After the merges,
@@ -122,17 +124,35 @@ stacked on the first; it is not opened beside it.
 
 ## Across repos
 
-Not tried on a real job yet, so treat this as the starting point:
+On trial since 2026-12-22: the steps come from one job that is still running.
 
-1. **Write the contract first**: what changes between the repos, exact names and formats, who
-   provides it and who uses it, the order, and the check that proves they fit.
-2. **File one brief per repo, each with the whole contract**, so no side has to guess the other's.
-   With `plan-conveyor` that is `new <topic> --for <repo>`. Edit no other repo unless the user has
-   approved that change.
-3. **One session per repo** takes its brief and works by that repo's rules. The user opens it unless
-   they asked you to.
-4. **The provider merges first**, and releases if it is a package. The others build on that.
-5. **The driver runs the joint check** and reads the changes themselves.
+1. **Write the contract first**, as one file in the driver's repo with a version number. Only the
+   driver changes it. It holds:
+   - who provides what, who uses it, and the order
+   - exact names, flags, formats and exit codes, marked as existing or new
+   - how one side finds the other, and what it does when the other is missing or fails
+   - what must work without anybody editing the result by hand
+   - which version or commit the users build on, and who may release
+   - the check that proves the sides fit, the ways it should fail included
+2. **File one brief per repo**: that repo's part, plus the contract's path and version. Point to the
+   contract, don't copy it, so a change is made once. With `plan-conveyor` a brief is
+   `new <topic> --for <repo>`; the session there may absorb it into its own repo, after which the
+   driver can no longer edit it. Edit no other repo unless the user has approved that change.
+3. **One session per repo**, working by that repo's rules. The user opens it unless they asked you
+   to. Then reuse one that is in that repo, idle and on this subject, or start one from the repo's
+   folder with `claude --bg --name <repo>-<topic> "<prompt>"`.
+   - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
+     file, to send questions to you, and to message you when a piece is merged or it is stuck.
+   - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
+     setup command first.
+   - Ask for a notice when it goes idle instead of checking on it.
+4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
+   interface builds against a fake. The provider still merges first, starting with the piece the
+   joint check needs first.
+5. **When the contract changes**, raise its version and tell every session it affects what changed.
+   A session that needs a change asks for it and does not work around it.
+6. **The driver runs the joint check** and reads the changes themselves. Each problem goes back to
+   the session that owns it.
 
 ## Keep this current
 

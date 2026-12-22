@@ -93,3 +93,24 @@ their own, and none was tried.
   were open at the same time as another. Of overlapping pairs, 20% conflicted when one agent wrote
   both and 42% when two did. GitHub's merge queue needs an organization, so a personal account can't
   lean on it.
+
+## Across repos
+
+The first job run this way began on 2026-12-22: two skills, the release tasks that call them, and a
+repository released with both. One driver, one new session per repo. Its driver reported these while
+setting it up, and each was checked against its files:
+
+- **What a contract holds**: names and formats were not enough. It also had to fix exit codes, how
+  one program finds the other, what happens when the other is missing, and what must pass with no
+  hand edit.
+- **One file, not copies**: this skill first said to put the whole contract in every brief. That
+  made four copies of one text, and absorbing a brief moves it into a repo the driver may not edit,
+  so "update every brief" could not be done. A session can read the driver's file at its path. Not
+  tried yet.
+- **Building at once**: "the provider merges first" left the other side idle. With names, flags and
+  exit codes fixed, it could start against a fake script.
+- **Releases**: nothing said who may release the provider's package. That job said nobody, and
+  pinned a commit.
+
+Starting and messaging sessions was tried the same day with a throwaway one: `claude --bg` started
+it from a script, it messaged the session that started it, and a message woke it again once idle.

@@ -44,28 +44,39 @@ their own, and none was tried.
   choice.
 - The environment variables don't reach everything. Explore and Plan ignore the model one, and forks
   keep the session's model and effort.
+- **As few choices as are useful**: the user, 2026-12-22: "ideally we should end up with the least
+  amount of useful combinations, so we can keep complexity low and statistics more valuable in terms
+  of correlating results with model x effort combos". And on the cap: "i'd like the skill to
+  prohibit using anything more expensive than xhigh".
+- **The numbers behind the four**, read on 2026-12-22 from
+  [Artificial Analysis](https://artificialanalysis.ai/agents/coding-agents). The coding index runs
+  each model in its own command-line agent, 322 tasks three times each. Score, then dollars per task
+  at list prices:
 
-- **Nothing above `xhigh`**: the user, 2026-12-22: "i'd like the skill to prohibit using anything
-  more expensive than xhigh". In the 30 days measured, `max` was never used, `low` for three
-  replies, and `xhigh` in 33 of 867 session and subagent transcripts.
-- **What `xhigh` buys**, looked up the same day:
-  - Artificial Analysis on Opus 5.6, as
-    [reported by one developer](https://www.alekseialeinikov.com/en/blog/topics/ai/claude-opus-5-6-vs-sonnet-5-6-benchmarks-pricing-fallback):
-    59 points on low and medium, 61 on high, 62 on `xhigh`, 65 on `max`, with 34k, 45k, 68k and 199k
-    output tokens per task from medium up. On a coding benchmark all five levels were within two
-    points, the best at `xhigh`.
-  - Anthropic's effort page: `xhigh` for long work "where you've measured a gain", and for Sonnet
-    5.6 `max` "can use many more tokens for no gain".
-  - [222 Claude Code runs on Opus 5.5](https://stackchief.com/blog/Best%20Claude%20Code%20Settings%202026:%20Effort,%20Models,%20Ultracode%20Benchmarked):
-    every level passed every task; `xhigh` took twice as long as medium.
-  - [GPT-6.1 Terra in Codex](https://nerdschalk.com/gpt-6-1-terra-codex-reasoning-effort/): medium
-    and `xhigh` both passed all nine hard runs, `xhigh` at 1.49 times the cost.
+  | Model          | low        | medium     | high       | xhigh       | max         |
+  | -------------- | ---------- | ---------- | ---------- | ----------- | ----------- |
+  | **Sonnet 5.6** | 48.5, 0.51 | 50.2, 0.66 | 53.6, 1.00 | 57.2, 1.68  | 57.3, 3.93  |
+  | **Opus 5.6**   | 57.5, 1.56 | 57.6, 1.64 | 58.7, 2.06 | 59.7, 3.11  | 59.8, 10.92 |
+  | **Fable 5.2**  | 48.0, 2.49 | 53.0, 2.89 | 58.2, 7.51 | 58.5, 15.47 | 55.7, 44.22 |
+
+  - Fable is beaten by Opus on high at every level, on score and on price.
+  - Sonnet on `xhigh` is beaten by Opus on medium on both.
+  - Sonnet on high is a fair price for its score, and was left out to keep the list short: the next
+    step up from Sonnet on medium is Opus on medium.
+  - Opus moves two points from low to `xhigh` while its price doubles. High is kept for work where a
+    mistake is costly; `xhigh` adds one point for half as much again.
+  - Haiku 5.5 is on the coding index only at `max`. On the wider
+    [intelligence index](https://artificialanalysis.ai/models/claude-haiku-5-5) it scores 22 for
+    $0.46 a task on medium and 26 for $0.84 on high, where Sonnet on medium scores 49 for $0.74. So
+    it is cheap only when the job is short.
+- **What was used before**: in the 30 days measured, `max` never, `low` for three replies, and
+  `xhigh` in 33 of 867 session and subagent transcripts.
+- **When to look again**: a new model in one of these families, or enough verdicts in
+  `~/.local/state/parallel-agents-taudelta/sessions/` to say that a choice falls short or is more
+  than needed. An index is not this author's work; the verdicts are.
 - **Start lower and step up after a checked failure**: over four benchmarks this
   [matched or beat a fixed top effort](https://arxiv.org/abs/2610.34491) for every model tried, and
   higher effort often failed tasks that lower effort had solved.
-- **Model or effort**:
-  [Anthropic's guide](https://claude.com/resources/articles/claude-model-and-effort-level-in-claude-code)
-  gives the test used here: did it not know enough, or not try hard enough.
 - **Sessions too**: the user, 2026-12-22: "make sure that when an agent starts another session that
   it uses the right model for the right job". The first two sessions of the job below were started
   on the driver's own Opus on high. A session does not read the subagent defaults, so the start
@@ -165,3 +176,8 @@ it from a script, it messaged the session that started it, and a message woke it
   `git worktree remove` does not mention it.
 - **The conversation is kept**: the transcript is Claude Code's own and stays, so closing too early
   costs one `reopen`.
+- **A clone of its own**: the third session of the job above had to leave the user's checkout alone
+  and worked in a scratch clone, which `close` could not see. Its driver reported it.
+- **The joint check's three rules** are that driver's too. Two programs counted words differently, a
+  printed recovery was wrong at its last step, and the second release listed what the first had not.
+  No session's own tests had shown any of them.

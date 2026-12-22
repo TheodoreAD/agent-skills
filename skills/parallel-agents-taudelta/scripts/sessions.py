@@ -3,7 +3,7 @@
     sessions.py start docs-fix --folder ~/projects/app --model sonnet --effort medium --worktree --task-file brief.md
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
-    sessions.py close docs-fix --read 1a2b3c4d
+    sessions.py close docs-fix --read 1a2b3c4d --verdict enough
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
 
@@ -14,7 +14,8 @@ in, with this session recorded as its parent. The person's view never moves.
 has said something since you read it, the person typed into it, pinned it or is looking at it, or its
 worktree holds work that exists nowhere else. It never forces. The conversation stays on disk.
 
-Anything above haiku or sonnet on medium needs --why, so that it is a choice. xhigh is the most there is.
+Four choices of model and effort: haiku, sonnet or opus on medium, and opus on high. Opus needs --why. `close`
+records whether the choice was enough, so that the choices can be compared later.
 
 Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects;
 writes one JSON record per session under ~/.local/state/parallel-agents-taudelta/sessions
@@ -43,9 +44,9 @@ Record = dict[str, Any]
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")  # what `hc run --name` takes
 ATTACH = re.compile(r"\battach\b['\"\s]+([0-9a-f]{6,})")
-EFFORTS = ("low", "medium", "high", "xhigh")  # max is left out on purpose: see references/rationale.md
-EVERYDAY_MODELS = ("haiku", "sonnet")  # any other name needs --why, `default` and new ones included
-EVERYDAY_EFFORTS = ("low", "medium")
+# The combinations worth their price, cheapest first; what was left out and why is in references/rationale.md.
+CHOICES = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "high"))
+VERDICTS = ("enough", "fell-short", "more-than-needed")
 START_SECONDS = 40
 RESTING = ("idle", "done")
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
@@ -281,10 +282,23 @@ def await_start(runner: Runner, record: Record, sleep: Callable[[float], None]) 
 # --- worktrees ---------------------------------------------------------------------------------------
 
 
-def worktree_problems(runner: Runner, record: Record, drop_ignored: bool) -> list[str]:
-    folder = record["worktree"]
-    if not folder or not Path(folder).is_dir():
-        return []
+def unsaved_work(runner: Runner, record: Record, drop_ignored: bool) -> list[str]:
+    """What only its worktree holds, and what only a clone of its own holds. The clone is never removed."""
+    problems: list[str] = []
+    tree, clone = record["worktree"], record.get("clone")
+    if tree and Path(tree).is_dir():
+        problems += uncommitted(runner, tree, drop_ignored)
+        elsewhere = ("--remotes", f"--exclude={record['branch']}", "--branches")
+        problems += unpushed(runner, tree, "HEAD", elsewhere)
+    if clone and Path(clone).is_dir():
+        problems += uncommitted(runner, clone, drop_ignored=True)
+        heads = runner(["git", "-C", clone, "for-each-ref", "refs/heads", "--format=%(refname:short)"]).split()
+        for revision in ("HEAD", *heads):
+            problems += unpushed(runner, clone, revision, ("--remotes",))
+    return list(dict.fromkeys(problems))
+
+
+def uncommitted(runner: Runner, folder: str, drop_ignored: bool) -> list[str]:
     problems: list[str] = []
     changed: list[str] = []
     ignored: list[str] = []
@@ -295,20 +309,23 @@ def worktree_problems(runner: Runner, record: Record, drop_ignored: bool) -> lis
         elif not REGENERATED & set(path.rstrip("/").split("/")):
             ignored.append(path)
     if changed:
-        problems.append(f"uncommitted in its worktree: {', '.join(changed[:8])}")
+        problems.append(f"uncommitted in {folder}: {', '.join(changed[:8])}")
     if ignored and not drop_ignored:
         problems.append(
             f"ignored files that git does not keep: {', '.join(ignored[:8])}"
             " (--drop-ignored once you have looked at them)"
         )
-    elsewhere = ["--not", "--remotes", f"--exclude={record['branch']}", "--branches"]
-    alone = runner(["git", "-C", folder, "log", "--format=%h %s", "HEAD", *elsewhere]).splitlines()
-    if alone and not squashed(runner, folder):
-        problems.append(f"commits on no other branch and not pushed: {'; '.join(alone[:5])}")
     return problems
 
 
-def squashed(runner: Runner, folder: str) -> bool:
+def unpushed(runner: Runner, folder: str, revision: str, elsewhere: Sequence[str]) -> list[str]:
+    alone = runner(["git", "-C", folder, "log", "--format=%h %s", revision, "--not", *elsewhere]).splitlines()
+    if not alone or squashed(runner, folder, revision):
+        return []
+    return [f"commits in {folder} on no other branch and not pushed: {'; '.join(alone[:5])}"]
+
+
+def squashed(runner: Runner, folder: str, revision: str) -> bool:
     """Whether some remote branch already holds all this one changed: merging it in would change nothing.
 
     A squash-merged pull request leaves its commits on no branch once the remote one is deleted.
@@ -317,7 +334,7 @@ def squashed(runner: Runner, folder: str) -> bool:
     for line in runner(listing).splitlines():
         ref, _, tree = line.partition(" ")
         try:
-            merged = runner(["git", "-C", folder, "merge-tree", "--write-tree", ref, "HEAD"])
+            merged = runner(["git", "-C", folder, "merge-tree", "--write-tree", ref, revision])
         except Unavailable:
             continue  # it conflicts, so this branch holds something else
         if merged.split() == [tree]:
@@ -356,12 +373,19 @@ def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], Non
 # --- commands ----------------------------------------------------------------------------------------
 
 
+def full(folder: str | None) -> str | None:
+    return str(Path(folder).expanduser().resolve()) if folder else None
+
+
 def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
-    everyday = args.effort in EVERYDAY_EFFORTS and any(word in args.model for word in EVERYDAY_MODELS)
-    if not everyday and not args.why:
-        raise Refused(f"{args.model} on {args.effort} is a strong choice: say with --why what a cheaper one would miss")
+    choice = next((c for c in CHOICES if c[0] in args.model and c[1] == args.effort), None)
+    if choice is None:
+        offered = ", ".join(f"{model} on {effort}" for model, effort in CHOICES)
+        raise Refused(f"{args.model} on {args.effort} is not one of the choices: {offered}")
+    if choice[0] == "opus" and not args.why:
+        raise Refused("say with --why what sonnet on medium would miss")
     task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task
     if not task.strip():
         raise Refused("the task is empty")
@@ -377,6 +401,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         "folder": folder,
         "worktree": str(Path(folder) / ".claude" / "worktrees" / args.name) if args.worktree else None,
         "branch": f"worktree-{args.name}" if args.worktree else None,
+        "clone": full(args.clone),
         "model": args.model,
         "effort": args.effort,
         "why": args.why,
@@ -444,9 +469,11 @@ def reasons_to_keep(runner: Runner, record: Record, read: str | None, running: d
 
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     record = pick(args.name, "open")
+    if args.clone:
+        record["clone"] = full(args.clone)
     reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner))
-    if not args.keep_worktree:
-        reasons += worktree_problems(runner, record, args.drop_ignored)
+    checked = {**record, "worktree": None} if args.keep_worktree else record
+    reasons += unsaved_work(runner, checked, args.drop_ignored)
     if reasons:
         raise Refused(*reasons)
     if args.dry_run:
@@ -462,7 +489,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
             raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     left = "worktree kept" if args.keep_worktree else remove_worktree(runner, record, sleep)
-    save({**record, "state": "closed", "closed": now(), "left": left})
+    save({**record, "state": "closed", "closed": now(), "left": left, "verdict": args.verdict, "note": args.note})
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
     return 0
 
@@ -504,7 +531,7 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     for record in [*mine, *orphans]:
         line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
         if record["state"] != "open":
-            print(f"{line}  closed {record['closed']}: {record['left']}")
+            print(f"{line}  {record.get('verdict') or 'no verdict'}  closed {record['closed']}: {record['left']}")
             continue
         status = running.get(record["session"], {}).get("status") or "not running"
         owner = "  (the session that started it is gone)" if record in orphans else ""
@@ -512,7 +539,7 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
         mark = reading(transcript(record["session"]))[0]
         for reason in [
             *reasons_to_keep(runner, record, mark, running),
-            *worktree_problems(runner, record, drop_ignored=False),
+            *unsaved_work(runner, record, drop_ignored=False),
         ]:
             print(f"    keeps it open: {reason}")
     if not mine and not orphans:
@@ -574,10 +601,13 @@ def build_parser() -> argparse.ArgumentParser:
     one = commands.add_parser("start", help="start a session in its own tab")
     one.add_argument("name", help="its name, and its worktree's: 1 to 32 of a-z 0-9 - _")
     one.add_argument("--folder", required=True, help="the repository it works in")
-    one.add_argument("--model", required=True, help="haiku, sonnet, opus, fable or a full model id")
-    one.add_argument("--effort", required=True, choices=EFFORTS)
-    one.add_argument("--why", help="needed above haiku or sonnet on medium: what a cheaper one would miss")
+    one.add_argument("--model", required=True, help="haiku, sonnet or opus, or a full id of one")
+    one.add_argument("--effort", required=True, help="medium, or high for opus")
+    one.add_argument("--why", help="needed for opus: what sonnet on medium would miss")
     one.add_argument("--worktree", action="store_true", help="give it a worktree of its own")
+    one.add_argument(
+        "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"
+    )
     task = one.add_mutually_exclusive_group(required=True)
     task.add_argument("--task", help="its first message")
     task.add_argument("--task-file", help="a file holding its first message")
@@ -594,6 +624,9 @@ def build_parser() -> argparse.ArgumentParser:
     end = commands.add_parser("close", help="end a session, its tab and its worktree, when nothing speaks against it")
     end.add_argument("name")
     end.add_argument("--read", metavar="MARK", help="the mark `read` printed with the reply you read")
+    end.add_argument("--verdict", required=True, choices=VERDICTS, help="how its model and effort did for this job")
+    end.add_argument("--note", help="one line on that verdict")
+    end.add_argument("--clone", metavar="FOLDER", help="a clone it worked in, when `start` was not told")
     end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
     end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
     end.add_argument("--dry-run", action="store_true", help="only say whether it would close")

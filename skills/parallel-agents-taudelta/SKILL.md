@@ -38,28 +38,29 @@ why another repo's work goes to a session there: see "Across repos".
 
 ## Which model and effort
 
-- **Most work: leave `model` and `effort` out of the call**, so the user's default applies. This
-  author's is Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and
-  `CLAUDE_CODE_SUBAGENT_EFFORT` in the `env` of `~/.claude/settings.json`. Where neither is set, a
-  subagent inherits the session's model, so an Opus session starts Opus subagents: pass
-  `model: "sonnet"` there.
-- **Cheaper, `model: "haiku"`**: simple work that edits nothing and whose answer is easy to check.
-  Finding files, counting and listing, reading long logs or pages for one fact.
-- **More effort, `effort: "high"`**: a task that fell short on medium, or one known to be hard.
-- **`model: "opus"`, only for**: a design call that settles several plans' questions, a hard merge
-  where both sides changed the same meaning, a review of a finished branch against written
-  decisions, or a failure two attempts did not explain.
+Four choices, cheapest first, for a subagent and for a session alike:
 
-- **Never above `xhigh`**: no `max`, no `ultra`, no `ultracode`, for a subagent or a session.
-  `xhigh` itself only after `high` fell short on that task, or where a measurement says it helps.
-- **Raise one thing at a time.** Skipped a file or a test: more effort. Tried properly and still got
-  it wrong: a stronger model.
+| Choice               | For                                                                                              | Never for                        |
+| -------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------- |
+| **Haiku on medium**  | A short look-up that edits nothing and is easy to check: find files, count, read one page or log | Edits, or a job of many steps    |
+| **Sonnet on medium** | The default: work with a clear brief, edits and tests included                                   | Settling what nobody has decided |
+| **Opus on medium**   | Design, a hard merge, a review against decisions, or what Sonnet got wrong                       | Work Sonnet does as well         |
+| **Opus on high**     | The same when a mistake is costly or cannot be undone, or when medium fell short                 | A first try at ordinary work     |
 
-**A session you start gets a model and an effort for its job**, chosen the same way and never
-inherited from yours: Sonnet on medium for work with a clear brief, Opus on medium where it has to
-design. `scripts/sessions.py start` asks for both, and for a reason above Sonnet on medium.
+- **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
+  a missing file or an unclear goal is not fixed by a stronger model.
+- **Nothing else is worth its price today**: not low, not Sonnet or Haiku on high, not `xhigh`, and
+  not Fable. `max`, `ultra` and `ultracode` are never used. If the user names another choice, theirs
+  wins.
+- **A subagent: leave `model` and `effort` out of the call** for the default. This author's is
+  Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` in the
+  `env` of `~/.claude/settings.json`. Where neither is set, a subagent inherits the session's model,
+  so an Opus session starts Opus subagents: pass `model: "sonnet"` there.
+- **A session: choose for its job**, never copied from your own. `scripts/sessions.py start` takes
+  only these four, and asks for a reason for Opus.
 
-Say in the plan or the report when a task got anything but the default, and why.
+Say in the plan or the report when a task got anything but Sonnet on medium, why, and whether it was
+enough.
 
 ## The brief
 
@@ -172,8 +173,13 @@ On trial since 2026-12-22: the steps come from one job that is still running.
    joint check needs first.
 5. **When the contract changes**, raise its version and tell every session it affects what changed.
    A session that needs a change asks for it and does not work around it.
-6. **The driver runs the joint check** and reads the changes themselves. Each problem goes back to
-   the session that owns it.
+6. **The driver runs the joint check** and reads the changes themselves. It finds what no session's
+   own tests can.
+   - Run the second round too, such as the next release after the first one.
+   - Make each failure happen once, and follow the printed way out of it word for word. Reading it
+     does not show that it is wrong.
+   - Each problem goes back to the session that owns it, as the exact output and the behaviour you
+     want, not as a fix.
 
 ## Sessions you start
 
@@ -186,8 +192,12 @@ see it from its first second, and it is gone from their list once you have what 
    in a tab of its own, in that repo's space, without moving the user's view. It tells the session
    who started it.
 2. **`read <name>`** prints its last reply, and the mark that says you read it.
-3. **`close <name> --read <mark>`** as soon as you have its result and no question left. It ends the
-   session and removes the tab, the worktree and the branch. The conversation stays on disk.
+3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
+   its result and no question left. It ends the session and removes the tab, the worktree and the
+   branch. The conversation stays on disk. The verdict is on its model and effort: be honest, the
+   choices above are revised from it.
+   - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
+     checks it for work that is nowhere else and leaves it in place.
    - It refuses, and says why, while the session works, has said more, holds work that is nowhere
      else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
      go around it with `hc kill`, `claude rm` or `git worktree remove --force`.

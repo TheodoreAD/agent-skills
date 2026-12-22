@@ -156,9 +156,27 @@ or other skills/systems that drive orchestration, so that it doesn't clash with 
 
 ## Several at once
 
-- **Four**: the user, 2026-12-19: "four agents at a time is enough, we're burning tokens faster than
-  i thought". On "at once": a driver had counted finished agents against a limit of ten and stopped
-  early.
+- **Four for each driver**: the user, 2026-12-19: "four agents at a time is enough, we're burning
+  tokens faster than i thought". On "at once": a driver had counted finished agents against a limit
+  of ten and stopped early.
+- **Many cheap ones, and two limits for the rest**: the user, 2026-12-23: "allow as many haiku (or
+  luna or other dirt cheap models) agents as necessary, to encourage an orchestrating agent to use
+  more of them if it can", and "we should have a similar system with the testing to allow a maximum
+  number of expensive agents per orchestrator, and one globally". Until then four was the limit for
+  every model.
+- **Conditions instead of a number for cheap ones.** What a cheap agent costs is not its price: its
+  report fills the driver's context, a wrong answer in a confident voice costs an expensive model's
+  time to find, and a large batch meets the provider's rate limit all at once. Starting one is not
+  free either: a Haiku agent that ran a single command and answered "done" used 55,865 tokens. The
+  first batch of eight is a judgement, not a measurement.
+- **An agent that edits or runs tests is expensive on any model**, because price is not all that is
+  scarce: see the shared machine below. `room` knows such an agent by its worktree. It cannot see
+  one that edits in the checkout, which the choices of model rule out for the cheapest one anyway.
+- **Eight on the machine** is a first guess, two drivers with four each. Nothing was measured for
+  it.
+- **Other providers' models**: the Agent tool offers `sonnet`, `opus`, `haiku` and `fable`, no
+  others (2.1.356). Adding a provider sends the user's work to one more company and costs money, so
+  it is theirs to decide.
 - **Shared lists**: ten merges had 85 conflict hunks, 52 of them in nine files that every branch
   added to. Those became folders with one file per entry.
 - **Don't ask for progress**:
@@ -167,6 +185,31 @@ or other skills/systems that drive orchestration, so that it doesn't clash with 
 - **The shared machine**: ten agents each running the full suite on a 20-thread machine made it
   unusable and crashed test workers with memory errors.
 - **Plans, not chat**: the user, 2026-12-12: "use the plan conveyor for inter-agent communication".
+
+### How `room` counts
+
+Read and tried on 2026-12-23 with Claude Code 2.1.355 and 2.1.356, on 709 subagents of one machine.
+None of this is documented by Claude Code, so look again when the count stops fitting.
+
+- **Measured, not declared.** The test ledger that the user named gives a run a file with its
+  process id and drops it when the process is gone. A subagent has no process of its own, and an
+  agent that has to sign out forgets to. Claude Code keeps the state itself.
+- **Finished**: `"finished": true` in the subagent's `agent-*.meta.json`, written as it ends. 678
+  had it. Waking the agent with a message took the mark away, and it counted again.
+- **Stopped**: no mark. The transcript then ends with `[Request interrupted by user`. All 19 that
+  had been stopped ended that way, and none of the finished ones did.
+- **From before a restart**: a session that is resumed gets a new process and leaves its old
+  subagents behind, so one that wrote nothing since that process started is over.
+- **Silence is no sign.** Agents that went on afterwards had been silent for up to 53 minutes during
+  one tool call, and four of them for three to ten hours. The cap of six hours is only there so that
+  a mark that was never written cannot hold a place for good.
+- **Sessions**: one that another session started, or `claude --bg`, counts while Claude Code calls
+  it busy. The user's own sessions don't count, drivers included: the limit is on what drivers
+  start, and the user's work must not use it up.
+- **No reservation.** Two drivers that ask in the same second may both start. The limit is a
+  courtesy between sessions, and a lock would have to be given back by somebody.
+- **A command and not a hook**: the user wants agents that know what to run, not a mechanism that
+  corrects them unseen.
 
 ## Worktrees
 

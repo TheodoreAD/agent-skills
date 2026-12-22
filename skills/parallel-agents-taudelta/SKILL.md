@@ -1,7 +1,7 @@
 ---
 name: parallel-agents-taudelta
 description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, how to run one job across several repos, and how to start, show, close or reopen the sessions that do it. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
-compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/sessions.py needs Python 3.11+ and the Herdr desktop app with herdr-core (hc); it is optional.
+compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/sessions.py is optional and needs Python 3.11+; its commands for sessions also need the Herdr desktop app with herdr-core (hc).
 ---
 
 # Working with several agents
@@ -17,7 +17,10 @@ runs the full gate, pushes and keeps the plan.
 
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
   terminals, the transcripts of this session and of those it started, the headers of the installed
-  skills, and the small records of this project's subagents. Otherwise only what the work needs.
+  skills, the small records of this project's subagents, and those of every running session with the
+  last line of each transcript. Its limits come from the `[limits]` table of
+  `~/.config/parallel-agents-taudelta/config.toml`, where that exists. Otherwise only what the work
+  needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
   say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
@@ -71,6 +74,9 @@ it, use no agent.
 | **Opus on medium**   | Design, a hard merge, a review against decisions, or what Sonnet got wrong                       | Work Sonnet does as well         |
 | **Opus on xhigh**    | Work with a high chance of failure, work that cannot be undone, or when medium fell short        | A first try at ordinary work     |
 
+- **Prefer many agents of the first row to one of the second** where a job splits into look-ups that
+  fit it: one Haiku agent for each part, with `model: "haiku"` in the call. In another harness the
+  first row is the cheapest model it offers. "Several at once" has the conditions.
 - **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
   a missing file or an unclear goal is not fixed by a stronger model.
 - **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
@@ -130,8 +136,25 @@ Paste the limits that apply:
 
 ## Several at once
 
-- **Four at a time** unless the user says otherwise. A limit is on how many run at once, not on the
-  total. Messaging a finished agent starts it again, so it counts.
+- **Cheap agents: as many as the job has parts.** Cheap means the first row's model, and all of
+  this:
+  - It only reads. The one thing it writes is its findings, in a file of its own.
+  - No part waits for another part's answer.
+  - You can check an answer without doing the work again: it names the file and line, or the count.
+  - One agent or a script puts the files together, and you read that. Twenty reports in your context
+    cost more than the twenty agents.
+
+  **Start with eight at most and check two of the answers yourself**, then start the rest. More
+  agents of one model on the same question are no second opinion: they make the same mistakes.
+- **Expensive agents: four for each driver, eight on the whole machine.** Expensive is every other
+  model, and any agent that edits or runs tests, whatever its model: it costs processor time and a
+  merge. A limit is on how many run at once, not on the total. Messaging a finished agent starts it
+  again, so it counts.
+- **Run `sessions.py room` before you start expensive ones.** It counts what really runs, in every
+  session on the machine, says whose it is and how many more may start, and exits 1 when none may.
+  Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
+  limit. If it cannot tell (exit 3), go by your own four. The user's word changes the limits, and
+  the config file keeps them.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file
@@ -246,7 +269,7 @@ left undone is written down where somebody will find it. **Cleaning up is your j
 
 1. **`start <name> --folder <repo> --model … --effort … --worktree --task-file <brief>`** opens it
    in a tab of its own, in that repo's space, without moving the user's view. It tells the session
-   who started it.
+   who started it. It refuses an expensive one when `room` finds no place.
 2. **`read <name>`** prints its last reply, and the mark that says you read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
    its result and no question left, with `--left "<what>: <file>"` for each thing it leaves undone,

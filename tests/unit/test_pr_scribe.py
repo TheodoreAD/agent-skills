@@ -16,6 +16,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -74,10 +75,17 @@ def commit(repo: Path, message: str) -> str:
 
 
 @pytest.fixture
-def toy(tmp_path: Path) -> Path:
-    """A repository with a base commit on `main` and a feature branch that removes a public name,
+def toy(toy_template: Path, tmp_path: Path) -> Path:
+    """This test's own copy of the toy repository."""
+    return Path(shutil.copytree(toy_template, tmp_path / "toy"))
+
+
+@pytest.fixture(scope="session")
+def toy_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Built once per worker and copied, since starting git a dozen times is most of what a test here costs.
+    A repository with a base commit on `main` and a feature branch that removes a public name,
     adds one, edits a key of a manifest, and touches a test and a doc."""
-    repo = tmp_path / "toy"
+    repo = tmp_path_factory.mktemp("template") / "toy"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     git(repo, "config", "user.name", "Test Author")
@@ -609,6 +617,7 @@ def test_merge_of_a_release_head_is_a_merge_commit(toy: Path, monkeypatch: pytes
     call = next(c for c in fake_gh.calls if c[1:3] == ["pr", "merge"])
     assert "--merge" in call
     assert "--squash" not in call
+    assert call[call.index("--subject") + 1] == "Rename (#7)", "the pull request's own title, not the sealed one"
 
 
 def test_the_pull_head_fetch_waits_for_a_ref_github_has_not_made_yet(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -843,6 +852,171 @@ def test_a_range_without_a_merge_commit_has_no_residue(toy: Path):
     assert scribe.merge_residue("main", "feature/rename", toy) is None
 
 
+# --------------------------------------------------------------------------------------------
+# A back merge's description passes `check` exactly as `describe` wrote it, whatever the range holds.
+# --------------------------------------------------------------------------------------------
+
+HUMAN = "Co-Authored-By: Jo Bloggs <jo@example.invalid>"
+
+
+def _back_merge(toy: Path, case: str) -> tuple[str, str]:
+    """Build one shape of back merge; returns its target and its head. No commit names a model."""
+    target, head = "develop", "sync/v1.0.0"
+    git(toy, "checkout", "-q", "main")
+    git(toy, "branch", "develop")
+    write(toy / "notes.txt", "from production\n")
+    if case == "a public name and a key are gone":
+        write(toy / "src" / "__init__.py", "def public_one():\n    return 1\n")
+        write(toy / "mod.json", '{\n "name": "toy",\n "version": "1.0.0"\n}\n')
+        write(toy / "TODO: later.json" if sys.platform != "win32" else toy / "later.json", '{"TODO: x": 1}\n')
+    trailer = f"\n\nBody.\n\n{HUMAN}\nPlan: plans/retired.md" if case == "a person is a co-author" else ""
+    commit(toy, f"Release{trailer}")
+    git(toy, "tag", "v1.0.0")
+    if case == "an open release is the target":
+        target = "release/1.1.0"
+        git(toy, "branch", target, "develop")
+    git(toy, "checkout", "-q", target)
+    if case in ("a conflict", "a second merge on the branch"):
+        write(toy / "notes.txt", "from development\n")
+        commit(toy, "Develop writes notes too")
+    if case == "the branch is named for no tag":
+        head = "sync/main"
+    if case == "no merge commit":
+        git(toy, "checkout", "-q", "-b", head)
+        write(toy / "notes.txt", "from production\n")
+        commit(toy, "Copy production's change")
+        return target, head
+    if case == "production's side merged the target":
+        git(toy, "commit", "-q", "--allow-empty", "-m", "Develop moves on")
+        git(toy, "checkout", "-q", "-b", head, "v1.0.0")
+        git(toy, "merge", "-q", "--no-ff", "-m", "Merge develop", target)
+        return target, head
+    git(toy, "checkout", "-q", "-b", head)
+    done = subprocess.run(["git", "merge", "--no-ff", "-m", "Merge", "main"], cwd=toy, capture_output=True, check=False)
+    if done.returncode:
+        write(toy / "notes.txt", "from production and development\n")
+        commit(toy, "Merge")
+    if case == "nothing but the merge":
+        return target, head
+    write(toy / "VERSION", "1.1.0.dev0\n")
+    commit(toy, "Set the next version")
+    if case == "a second merge on the branch":
+        git(toy, "checkout", "-q", target)
+        write(toy / "later.txt", "merged while the sync was open\n")
+        commit(toy, "A feature lands meanwhile")
+        git(toy, "checkout", "-q", head)
+        git(toy, "merge", "-q", "--no-ff", "-m", "Merge develop", target)
+    return target, head
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no co-author at all",
+        "a person is a co-author",
+        "a public name and a key are gone",
+        "a conflict",
+        "a second merge on the branch",
+        "an open release is the target",
+        "the branch is named for no tag",
+        "production's side merged the target",
+        "nothing but the merge",
+        "no merge commit",
+    ],
+)
+def test_a_back_merge_description_passes_as_written_and_again_after_a_later_commit(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    target, head = _back_merge(toy, case)
+    monkeypatch.chdir(toy)
+    out = tmp_path / "sync.md"
+    argv = ["describe", "--base", target, "--out", str(out)]
+    assert scribe.main([*argv, "--head", head, "--kind", "back-merge"]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert scribe.main(argv) == 0
+    assert out.read_text(encoding="utf-8") == text, "from the branch itself, with nothing said, it is the same"
+    assert "<TODO" not in text
+    assert scribe.check_text(text, toy, expect_head=git(toy, "rev-parse", head).strip()) == ([], [])
+    assert text.partition("-->\n\n")[2].startswith(f"**Back merge**: `{head}` into `{target}`\n")
+    assert scribe.parse_data(text)["kind"] == "back-merge"
+    assert "Ran:\n- None" in text, "CI has not run when this is written"
+
+    write(toy / "last.txt", "one more\n")
+    commit(toy, "A last commit")
+    assert scribe.main(["seal", str(out)]) == 0
+    again = out.read_text(encoding="utf-8")
+    assert scribe.check_text(again, toy, expect_head=git(toy, "rev-parse", head).strip()) == ([], [])
+    assert ("`last.txt` (+1 -0)" in again) == (case != "no merge commit"), "the residue follows the head"
+
+
+def test_a_conflict_says_which_side_was_kept_even_after_a_second_merge(toy: Path):
+    _, head = _back_merge(toy, "a second merge on the branch")
+    base = git(toy, "merge-base", "develop", head).strip()
+    residue = scribe.merge_residue(base, head, toy, head)
+    assert residue["other"] == "v1.0.0"
+    assert residue["conflicts"] == {"notes.txt": "both"}, "the first merge's conflict is not hidden by the second"
+    assert "settled by combining the two sides" in scribe.back_merge_text(residue, "origin/develop")["summary"]
+
+
+def test_words_an_author_adds_to_a_back_merge_survive_a_seal(
+    toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    target, head = _back_merge(toy, "a conflict")
+    monkeypatch.chdir(toy)
+    out = tmp_path / "sync.md"
+    assert scribe.main(["describe", "--base", target, "--head", head, "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    why = "Production's wording won because the page is already public."
+    marker = "<!-- /prs:auto summary -->\n"
+    out.write_text(text.replace(marker, f"{marker}\n{why}\n"), encoding="utf-8", newline="\n")
+    write(toy / "last.txt", "one more\n")
+    commit(toy, "A last commit")
+    assert scribe.main(["seal", str(out)]) == 0
+    again = out.read_text(encoding="utf-8")
+    assert why in again
+    message = scribe.squash_message(again)
+    assert why in message
+    assert "<!--" not in message, "the markers stay out of `git log`"
+    assert message.rstrip().split("\n\n")[-1].startswith("Back-merge: v1.0.0 into develop"), message
+
+
+def test_a_description_sealed_before_kinds_were_recorded_still_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    data = scribe.parse_data(text)
+    del data["kind"]
+    data["changes"]["rows"].reverse()
+    old = re.sub(r"(?m)^\*\*Change\*\*: .*\n\n", "", scribe.replace_data(text, data))
+    errors, _ = findings(toy, monkeypatch, old)
+    assert [e for e in errors if "kind" in e] == []
+    data["changes"]["rows"].reverse()
+    assert findings(toy, monkeypatch, scribe.replace_data(old, data))[0] == []
+    assert "**Change**: `feature/rename` into `main`" in sealed(toy, monkeypatch, old), "a seal brings it up to date"
+
+
+def test_the_first_line_must_match_the_recorded_kind(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    errors, _ = findings(toy, monkeypatch, text.replace("**Change**:", "**Release**:"))
+    assert any("what kind of change" in e for e in errors)
+
+
+def test_the_change_table_lists_shipped_code_first(toy: Path):
+    rows = scribe.rows_for(scribe.numstat("main", "feature/rename", toy))
+    assert [r["kind"] for r in rows] == ["code", "config", "docs"]
+
+
+def test_evidence_from_another_commit_is_not_claimed_for_the_head_described(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(toy)
+    gate = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "print(1)"])
+    assert scribe.cmd_gate(gate) == 0
+    repo = scribe.resolve_repo(None, toy)
+    assert scribe.gate_trailers(toy, repo, "feature/rename")
+    assert scribe.gate_trailers(toy, repo, "main") == [], "the gate ran on this tree and not on that one"
+
+
 def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     changes = scribe.parse_sections(describe(toy))["changes"]
@@ -881,6 +1055,7 @@ def test_renaming_a_published_package_is_a_breaking_candidate(toy: Path, monkeyp
 
 
 def test_a_long_summary_and_a_long_description_each_get_a_warning(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
     short = fill(resolve_all(describe(toy), toy))
     _, warnings = findings(toy, monkeypatch, sealed(toy, monkeypatch, short))
     assert not any("words" in w and "reads as a log" in w for w in warnings), warnings

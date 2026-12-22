@@ -6,6 +6,8 @@ another skill needs to read a description. `scripts/pr_scribe.py explain` prints
 ## Contents
 
 - [The tags](#the-tags)
+- [The kind of change](#the-kind-of-change)
+- [Computed parts inside prose](#computed-parts-inside-prose)
 - [The sections and their grammar](#the-sections-and-their-grammar)
 - [The data block](#the-data-block)
 - [What `check` enforces, and why](#what-check-enforces-and-why)
@@ -21,6 +23,8 @@ all of them:
 ```text
 <!-- prs:v1 -->
 <!-- prs:title The title, at most 72 characters, never containing two hyphens in a row -->
+
+**Change**: `feature/x` into `develop`
 
 <!-- prs:section summary -->
 ## Summary
@@ -40,6 +44,37 @@ Markdown page wraps text in untrusted markers, and the body file is exactly what
 
 The order is fixed: `summary`, `breaking`, `actions`, `review`, `changes`, `verification`,
 `trailers`. Each appears once.
+
+## The kind of change
+
+The first visible line says what the change is for, and `prs:data` holds the same as `kind`.
+`describe` reads it from the head's name (`sync/*` is a back merge, `release/*` a release, anything
+else a change), and `--kind` overrides it. A description sealed before kinds were recorded has
+neither and stays valid; the next `seal` adds both.
+
+**A back merge needs no author, and passes `check` exactly as `describe` wrote it.** Its own diff is
+a copy of what already shipped, so what matters is the **residue**: what the branch changed that is
+in neither side. Code derives that by letting git merge the two sides on its own
+(`git merge-tree --write-tree`) and comparing the result with the branch. Each conflicted file is
+listed with the side that was kept, every other file with its size. Four things follow from nobody
+writing it:
+
+- It raises no candidates. A public name that differs came across from the other side and was
+  answered in the pull request that made it.
+- It needs no `Co-Authored-By:`. The merged commits' own are carried, people included, and a
+  `Back-merge: v1.2.0 into develop` line keeps the block from being empty.
+- It claims no verification. CI has not run when it is written, so it says that.
+- The sides are the target commit the branch last took and the tag its name carries, not one merge
+  commit's parents, so merging the target again while the pull request is open does not hide how the
+  first conflict was settled.
+
+A reason why a conflict was settled one way is worth adding by hand, outside the computed part.
+
+## Computed parts inside prose
+
+Text between `<!-- prs:auto NAME -->` and `<!-- /prs:auto NAME -->` is computed. `seal` rewrites it
+for the current head and leaves everything around it alone, so an author's words go outside the
+markers. A block somebody deleted is not put back. The markers never reach a commit message.
 
 ## The sections and their grammar
 
@@ -70,7 +105,7 @@ Every bullet is `- text`. A group header is its own line.
 
 `seal` derives it from the prose and the live diff. **Nobody edits it**: `check` re-derives it and
 reports any key that differs, which is how a hand edit, or a prose edit made without sealing, shows.
-Keys: `schema`, `title`, `impact`, `synthetic`, `breaking` (each with `candidate`, `what`,
+Keys: `schema`, `kind`, `title`, `impact`, `synthetic`, `breaking` (each with `candidate`, `what`,
 `migration`), `dismissed`, `actions` (`required`, `recommended`), `risk` (`path`, `why`), `skip`
 (`what`, `detail`), `verification` (`ran`, `not_ran`), `trailers`, `plan`, `candidates` (the ids the
 diff produced), `rollup` (the PR numbers a release description aggregates; empty for any other) and
@@ -116,9 +151,12 @@ carry tables: the title, the summary, one `BREAKING CHANGE: what — migration` 
 change, one `Action required: …` line per required action, then the trailers as the last block. The
 two prefixes are the ones `release-herald` already treats as breaking and action-required signals.
 The title gets the host's `(#N)` back, because an explicit subject replaces it and it is how a
-commit finds its PR. Three trailers are computed and appended unless the author wrote the key:
-`Impact:` (none, patch, minor or major), `Shipped:` (the kinds of file that reach a consumer) and
-`Dev:` (the kinds that only reach the people building it), so
+commit finds its PR. A merge commit (a release, a hotfix, a back merge) takes its subject from the
+pull request's title instead, with the same suffix, so the history reads
+`Merge v1.2.0 into develop
+(#41)`. Three trailers are computed and appended unless the author wrote
+the key: `Impact:` (none, patch, minor or major), `Shipped:` (the kinds of file that reach a
+consumer) and `Dev:` (the kinds that only reach the people building it), so
 `git log --format='%(trailers:key=Impact,valueonly)'` answers a question about semver level with no
 network. The full description stays on the PR, and every version of it in `history`.
 

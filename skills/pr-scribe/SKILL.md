@@ -46,8 +46,10 @@ changes and the semver impact), **actions** (configuration changes and what the 
 **review** (what to look at first and what is safe to skip), **changes** (a computed table),
 **verification** (what ran and what did not) and **trailers**. A hidden `prs:data` block at the end
 carries the same facts as JSON, derived from the prose by `seal`. Another skill finds a section by
-its tag, never by its heading: `sections get <file|PR> breaking`. `scripts/pr_scribe.py explain`
-prints the grammar; [`references/format.md`](references/format.md) explains each rule and why.
+its tag, never by its heading: `sections get <file|PR> breaking`. The first visible line says what
+kind of change it is, which `describe` reads from the head's name and `--kind` overrides.
+`scripts/pr_scribe.py explain` prints the grammar; [`references/format.md`](references/format.md)
+explains each rule and why.
 
 Two sections need judgement the code cannot supply:
 
@@ -94,11 +96,11 @@ Two sections need judgement the code cannot supply:
    reads the sealed block, so the PR descriptions need not be re-read. A release description carries
    only its authors' trailers (each member's `Rejected:` and `Plan:` stay in that member's commit)
    and lists a new file once, without its keys; the one-line-per-PR index does not count toward the
-   length warning. **A back merge** (a `sync/*` head, or `--kind back-merge`) is not a feature and
-   has no story to tell. `describe` fills it in: the verdict (clean, or conflicted and resolved),
-   what arrived, and the residue, which is what the branch changed that is in neither parent (the
-   diff between the tree git builds by merging the merge commit's parents and the tree the branch
-   ended with). A clean merge plus a version bump is one line of residue.
+   length warning. **A back merge** (a `sync/*` head, or `--kind back-merge`) needs nothing from
+   you: `describe` writes all of it, and it passes `check` as written. It says whether the merge was
+   clean, what arrived, and the residue, which is what the branch changed that is in neither side,
+   with the side kept for each conflicted file. If you settled a conflict, add why in a sentence
+   outside the `prs:auto` markers. `seal` after another commit derives the rest again.
 9. **Look it up later** with `show <n>`: the cached Markdown page, refreshed with `--refresh`;
    `sync` refreshes only the PRs the host says changed. `history <n>` lists every version of the
    description and `history <n> --show <part of a name>` prints one.

@@ -87,6 +87,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "verification": ("Ran:", "Not run:"),
 }
 
+# What a change is for, which decides what its description holds: the name `--kind` takes and the words a
+# reader sees on the first line.
+CHANGE_KINDS: dict[str, str] = {
+    "feature": "Change",
+    "back-merge": "Back merge",
+    "release": "Release",
+}
+
 # --------------------------------------------------------------------------------------------
 # What a changed file is. First match wins; a repository overrides with `[[rule]]` tables in its
 # `pr-scribe.toml` (kind, scope, glob), which are tried before these.
@@ -290,7 +298,8 @@ class FileChange:
 
 
 def numstat(base: str, head: str, cwd: str | Path | None = None) -> list[FileChange]:
-    raw = git("diff", "--numstat", "--no-renames", "-z", f"{base}..{head}", cwd=cwd)
+    """Lines added and removed per file between two commits or two trees."""
+    raw = git("diff", "--numstat", "--no-renames", "-z", base, head, cwd=cwd)
     changes = []
     for record in raw.split("\0"):
         if not record.strip():
@@ -523,6 +532,8 @@ OPEN_RE = re.compile(r"<!-- prs:section (\w+) -->")
 DATA_RE = re.compile(r"<!-- prs:data\n(.*?)\n-->", re.DOTALL)
 TITLE_RE = re.compile(r"<!-- prs:title (.*?) -->")
 VERSION_RE = re.compile(r"<!-- prs:v(\d+) -->")
+AUTO_MARK_RE = re.compile(r"(?m)^<!-- /?prs:auto [\w-]+ -->\n?")
+KIND_LINE_RE = re.compile(rf"^\*\*(?:{'|'.join(CHANGE_KINDS.values())})\*\*: `[^`\n]*` into `[^`\n]*`$")
 
 
 def dump_data(data: dict[str, Any]) -> str:
@@ -636,6 +647,8 @@ def derive_data(text: str, facts: dict[str, Any]) -> dict[str, Any]:
     plan = next((t.split(": ", 1)[1] for t in trailers if t.startswith("Plan: ")), None)
     return {
         "schema": FORMAT_VERSION,
+        # Absent in a description sealed before kinds were recorded, which stays valid until it is sealed again.
+        **({"kind": facts["kind"]} if facts.get("kind") else {}),
         "title": parse_title(text),
         "impact": breaking["impact"],
         "synthetic": bool(facts.get("synthetic")),
@@ -693,7 +706,8 @@ def render_changes(facts: dict[str, Any]) -> str:
         for row in ch["rows"]
     )
     lines.append(f"| **Total** | | {ch['files']} | {ch['added']} | {ch['removed']} |")
-    surface = render_surface(facts)
+    # What a back merge carries was listed where it was made; repeated here it would hide the residue.
+    surface = [] if facts.get("kind") == "back-merge" else render_surface(facts)
     if surface:
         lines += ["", "Public names and keys that moved on a surface file:", "", *surface]
     return "\n".join(lines)
@@ -759,6 +773,7 @@ def gather_facts(
     head_sha: str | None = None,
     synthetic: bool = False,
     rollup: list[int] | None = None,
+    kind: str | None = None,
 ) -> dict[str, Any]:
     """`base_sha`/`head_sha` pin a recorded comparison, so a check run later sees the same diff. `rollup` is the
     PR numbers a release description aggregates, fixed when it was written."""
@@ -773,7 +788,10 @@ def gather_facts(
     rows = rows_for(changes, settings)
     candidates, additions = find_candidates(base, head, changes, settings, cwd)
     additions += new_config_files(base, head, settings, cwd)
+    if kind == "back-merge":
+        candidates = []  # answered in the pull requests that made them; the branch's own part is its residue
     return {
+        "kind": kind,
         "synthetic": synthetic,
         "rollup": rollup or [],
         "changes": {
@@ -791,13 +809,14 @@ def gather_facts(
     }
 
 
-def gate_trailers(cwd: str | Path | None, repo: Repo | None) -> list[str]:
-    """`Verified:` lines from evidence recorded for this exact tree, clean working copy only."""
+def gate_trailers(cwd: str | Path | None, repo: Repo | None, head: str = "HEAD") -> list[str]:
+    """`Verified:` lines from evidence recorded for the tree of the commit described, and only from a run on a
+    clean working copy."""
     if repo is None:
         return []
-    tree = git("rev-parse", "HEAD^{tree}", cwd=cwd).strip()
-    dirty = bool(git("status", "--porcelain", cwd=cwd).strip())
-    if dirty:
+    tree = git("rev-parse", f"{head}^{{tree}}", cwd=cwd).strip()
+    checked_out = git("rev-parse", "HEAD^{tree}", cwd=cwd).strip()
+    if tree == checked_out and git("status", "--porcelain", cwd=cwd).strip():
         return []
     path = repo.state / "evidence.jsonl"
     if not path.is_file():
@@ -805,13 +824,13 @@ def gate_trailers(cwd: str | Path | None, repo: Repo | None) -> list[str]:
     lines, seen = [], set()
     for raw in path.read_text(encoding="utf-8").splitlines():
         rec = json.loads(raw)
-        if rec["tree"] == tree and rec["exit"] == 0 and rec["cmd"] not in seen:
+        if rec["tree"] == tree and not rec.get("dirty") and rec["exit"] == 0 and rec["cmd"] not in seen:
             seen.add(rec["cmd"])
             lines.append(f"Verified: {rec['cmd']} (exit 0, {rec['seconds']}s)")
     return lines
 
 
-def refresh_verified(text: str, cwd: str | Path | None) -> str:
+def refresh_verified(text: str, cwd: str | Path | None, head: str = "HEAD") -> str:
     """Re-seal after a fix: the `Verified:` lines the ledger can back for this tree replace the ones written
     when the description was started, so a description carries the proof of the commit it describes. With no
     evidence for this tree (dirty, never run, or failing) the block is left alone."""
@@ -819,7 +838,7 @@ def refresh_verified(text: str, cwd: str | Path | None) -> str:
         repo: Repo | None = resolve_repo(None, cwd)
     except ToolError:
         return text
-    fresh = gate_trailers(cwd, repo)
+    fresh = gate_trailers(cwd, repo, head)
     if not fresh:
         return text
     lines, _ = parse_trailers(parse_sections(text).get("trailers", ""))
@@ -874,6 +893,13 @@ def numbers_in_range(repo: Repo, base: str, head: str, cwd: str | Path | None) -
         if match and match.group(1) in in_range:
             found.add(int(page.stem))
     return found
+
+
+def is_back_merge(number: int, repo: Repo) -> bool:
+    """A `sync/*` pull request lies in the next release's range and is no part of what it ships."""
+    load_cached_body(repo, number, refresh=False)
+    page = (repo.cache / "prs" / f"{number}.md").read_text(encoding="utf-8")
+    return re.search(r'(?m)^head: "sync/', page) is not None
 
 
 def rollup_items(numbers: list[int], repo: Repo) -> list[dict[str, Any]]:
@@ -936,30 +962,77 @@ def breaking_lines(facts: dict[str, Any], floor: str, items: list[dict[str, Any]
     return lines
 
 
-KINDS = ("auto", "feature", "back-merge")
+def bare_ref(ref: str) -> str:
+    """A branch as a reader names it: without the remote, and a full commit id shortened."""
+    name = ref.removeprefix("origin/")
+    return name[:8] if re.fullmatch(r"[0-9a-f]{40}", name) else name
 
 
 def description_kind(requested: str, head: str) -> str:
-    """The kind of description this change gets. A `sync/*` head is a back merge: a merge of the production
-    branch into the development one, whose content is the merge's residue rather than a feature's story."""
+    """The kind of description this change gets: what was asked for, else what the head's name says."""
     if requested != "auto":
         return requested
-    return "back-merge" if head.removeprefix("origin/").startswith("sync/") else "feature"
+    name = bare_ref(head)
+    return next((kind for prefix, kind in HEAD_KINDS if name.startswith(prefix)), "feature")
 
 
-def merge_residue(base: str, head: str, cwd: str | Path | None) -> dict[str, Any] | None:
-    """What a back merge changed that is in neither parent: the diff between the tree git would build by merging
-    the first merge commit's parents and the tree the branch ended with. None when the range has no merge commit."""
-    merge = git(
-        "log", "--merges", "--first-parent", "-1", "--format=%H", f"{base}..{head}", cwd=cwd, check=False
-    ).strip()
-    if not merge:
+HEAD_KINDS = (("sync/", "back-merge"), ("release/", "release"))
+
+
+def kind_line(kind: str, changes: dict[str, Any]) -> str:
+    """The description's first visible line."""
+    return f"**{CHANGE_KINDS[kind]}**: `{bare_ref(changes['head_ref'])}` into `{bare_ref(changes['base_ref'])}`"
+
+
+def set_kind_line(text: str, line: str) -> str:
+    """Put the kind on the first visible line, in place of the one a previous seal wrote."""
+    head, tag, rest = text.partition("<!-- prs:section ")
+    kept = [x for x in head.splitlines() if x.strip() and not KIND_LINE_RE.match(x)]
+    title = next((i for i, x in enumerate(kept) if TITLE_RE.search(x)), len(kept) - 1)
+    kept[title + 1 : title + 1] = ["", line, ""]
+    return "\n".join(kept).rstrip("\n") + "\n\n" + tag + rest
+
+
+# --------------------------------------------------------------------------------------------
+# A back merge: the production branch coming back into the development one. Code writes all of it, so its
+# description passes `check` with no hand on it, whatever the range holds.
+# --------------------------------------------------------------------------------------------
+
+MAX_RESIDUE_FILES = 40
+
+
+def _contains(commit: str, other: str, cwd: str | Path | None) -> bool:
+    """Whether `commit` has `other` in its history."""
+    return not git("rev-list", "-1", other, f"^{commit}", cwd=cwd).strip()
+
+
+def _brought(base: str, head: str, head_ref: str, cwd: str | Path | None) -> tuple[str, str] | None:
+    """The commit a back merge brings across, and its name: the tag the branch is named for, else the parent a
+    merge on the branch took from outside the target. None when nothing was merged."""
+    name = bare_ref(head_ref).removeprefix("sync/")
+    tagged = git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{commit}}", cwd=cwd, check=False).strip()
+    if tagged and _contains(head, tagged, cwd):
+        return tagged, name
+    outside: list[str] = []
+    for merge in git("rev-list", "--merges", "--first-parent", f"{base}..{head}", cwd=cwd).split():
+        first, *others = git("rev-list", "--parents", "-n", "1", merge, cwd=cwd).split()[1:]
+        found = [p for p in others if not _contains(base, p, cwd)]
+        if found:
+            outside = found
+            break
+        if not outside and not _contains(base, first, cwd):
+            outside = [first]
+    if not outside:
         return None
-    parents = git("rev-list", "--parents", "-n", "1", merge, cwd=cwd).split()[1:]
-    if len(parents) != 2:
-        return None
-    tree_run = subprocess.run(
-        ["git", "merge-tree", "--write-tree", *parents],
+    tag = git("describe", "--tags", "--exact-match", outside[0], cwd=cwd, check=False).strip()
+    return outside[0], tag or outside[0][:8]
+
+
+def _auto_merge(ours: str, theirs: str, cwd: str | Path | None) -> tuple[str, list[str]] | None:
+    """The tree git builds by merging two commits on its own, and the files it could not merge. None where git
+    cannot say (older than 2.38, or histories with nothing in common)."""
+    done = subprocess.run(
+        ["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -967,56 +1040,141 @@ def merge_residue(base: str, head: str, cwd: str | Path | None) -> dict[str, Any
         errors="replace",
         check=False,
     )
-    tree = tree_run.stdout.split("\n", 1)[0].strip()
-    if not tree:
+    tree, *conflicted = [part for part in done.stdout.split("\0") if part] or [""]
+    if done.returncode not in (0, 1) or not re.fullmatch(r"[0-9a-f]{40,64}", tree):
         return None
-    numstat = git("diff", "--numstat", tree, f"{head}^{{tree}}", cwd=cwd, check=False)
-    files = []
-    for line in numstat.splitlines():
-        added, removed, path = line.split("\t", 2)
-        files.append(
-            {
-                "path": path,
-                "added": int(added) if added.isdigit() else 0,
-                "removed": int(removed) if removed.isdigit() else 0,
-            }
-        )
-    arrived = git("rev-list", "--count", f"{parents[0]}..{parents[1]}", cwd=cwd, check=False).strip() or "0"
-    described = git("describe", "--tags", "--exact-match", parents[1], cwd=cwd, check=False).strip()
+    return tree, conflicted
+
+
+def merge_residue(base: str, head: str, cwd: str | Path | None, head_ref: str = "") -> dict[str, Any] | None:
+    """What a back merge changed that is in neither side: the diff between the tree git builds by merging the
+    two sides on its own and the tree the branch ended with. The sides are the target commit the branch last
+    took and the commit it brings, not one merge commit's parents, so a second merge on the branch cannot hide
+    how the first was resolved. None when the branch brings nothing by a merge."""
+    brought = _brought(base, head, head_ref, cwd)
+    if brought is None:
+        return None
+    theirs, name = brought
+    merged = _auto_merge(base, theirs, cwd)
+    arrived = git("rev-list", "--count", f"{base}..{theirs}", cwd=cwd).strip()
+
+    def blob(ref: str, path: str) -> str:
+        return git("rev-parse", "--verify", "--quiet", f"{ref}:{path}", cwd=cwd, check=False).strip()
+
+    conflicts = {}
+    for path in merged[1] if merged else []:
+        now = blob(head, path)
+        conflicts[path] = "ours" if now == blob(base, path) else "theirs" if now == blob(theirs, path) else "both"
     return {
-        "clean": tree_run.returncode == 0,
-        "other": described or parents[1][:8],
+        "clean": not conflicts if merged else None,
+        "other": name,
         "arrived": int(arrived),
-        "files": files,
+        "conflicts": conflicts,
+        "files": [vars(c) for c in numstat(merged[0], f"{head}^{{tree}}", cwd)] if merged else [],
     }
 
 
-def back_merge_text(residue: dict[str, Any], base: str) -> dict[str, str]:
-    """The sections of a back merge that need no author: the verdict, then the residue, and what a reviewer can
-    skip. The merged parents were reviewed in their own pull requests, so the residue is the only new thing."""
-    target = base.removeprefix("origin/")
-    verdict = (
-        "Clean: the merge had no conflicts."
-        if residue["clean"]
-        else "The merge conflicted; the residue shows how it was resolved."
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _residue_lines(residue: dict[str, Any], target: str) -> list[str]:
+    """One line per file: how a conflict was settled, or how much the branch changed on its own."""
+    side = {
+        "ours": f"conflicted, `{target}`'s side kept",
+        "theirs": f"conflicted, `{residue['other']}`'s side taken",
+        "both": "conflicted, settled by combining the two sides",
+    }
+    lines = [f"- `{path}`: {side[how]}" for path, how in residue["conflicts"].items()]
+    lines += [
+        f"- `{f['path']}` (+{f['added']} -{f['removed']})"
+        for f in residue["files"]
+        if f["path"] not in residue["conflicts"]
+    ]
+    if len(lines) > MAX_RESIDUE_FILES:
+        rest = len(lines) - MAX_RESIDUE_FILES
+        lines = [*lines[:MAX_RESIDUE_FILES], f"- and {_count(rest, 'more file')}"]
+    return lines
+
+
+def back_merge_text(residue: dict[str, Any] | None, base: str) -> dict[str, str]:
+    """The prose of a back merge, which needs no author: the verdict, then the residue, and what a reviewer can
+    skip. It says only what the commits show; CI has not run when it is written."""
+    target = bare_ref(base)
+    verification = (
+        "Ran:\n- None\n\nNot run:\n- CI, which had not run when this was written: "
+        "the pull request's checks say how it went"
     )
-    files = residue["files"]
-    if files:
-        shown = "\n".join(f"- `{f['path']}` (+{f['added']} -{f['removed']})" for f in files)
-        residue_line = f"Residue, what the branch changed beyond the merge itself:\n\n{shown}"
+    if residue is None:
+        return {
+            "summary": f"Brings production's changes into `{target}`. No merge commit was found on the branch, so "
+            "there is no residue to show: everything in the table below is the branch's own change.",
+            "review": "Look at first:\n- the whole diff, since no merge separates what arrived from what was written "
+            "here\n\nSafe to skip:\n- nothing to skip",
+            "verification": verification,
+        }
+    verdict = {
+        True: "Clean: the merge had no conflicts.",
+        False: "The merge conflicted; the residue shows how it was settled.",
+        None: "This git could not repeat the merge (it needs 2.38 or newer), so the residue is unknown.",
+    }[residue["clean"]]
+    lines = _residue_lines(residue, target)
+    if residue["clean"] is None:
+        found = ""
+    elif lines:
+        found = "\n\nResidue, what this branch changed that neither side had:\n\n" + "\n".join(lines)
     else:
-        residue_line = "Residue: none, the branch is the merge and nothing else."
-    other, arrived = residue["other"], residue["arrived"]
-    review = (
-        "Look at first:\n- the residue in the summary, the only thing here that no earlier pull request showed\n\n"
-        f"Safe to skip:\n- the commits the merge brought across: `git log --oneline {target}..{other}` lists them, "
-        "and each was reviewed in the pull request that made it"
-    )
+        found = "\n\nResidue: none, the branch is the merge and nothing else."
+    other = residue["other"]
     return {
-        "summary": f"Merges `{other}` ({arrived} commits) into `{target}`. {verdict}\n\n{residue_line}",
-        "review": review,
-        "verification": "Ran:\n- the gate on this branch, in CI\n\nNot run:\n- None",
+        "summary": f"Merges `{other}` ({_count(residue['arrived'], 'commit')}) into `{target}`. {verdict}{found}",
+        "review": "Look at first:\n- the residue in the summary, the only part that did not come from either side\n\n"
+        f"Safe to skip:\n- what the merge brought across, already on the other branch: "
+        f"`git log --oneline {target}..{other}` lists it",
+        "verification": verification,
     }
+
+
+def back_merge_blocks(facts: dict[str, Any], cwd: str | Path | None) -> dict[str, str]:
+    """Every computed part of a back merge, by section, for `describe` to write and `seal` to write again."""
+    ch = facts["changes"]
+    residue = merge_residue(ch["base"], ch["head"], cwd, ch["head_ref"])
+    floor = impact_floor(ch["rows"], set(), facts["additions"])
+    return {
+        **back_merge_text(residue, ch["base_ref"]),
+        "breaking": f"Semver impact: **{floor}**\n\nNone. A back merge makes no change of its own beyond the residue; "
+        "what it carries was declared where it was made.",
+        "actions": "Required:\n- None\n\nRecommended:\n- None",
+    }
+
+
+def back_merge_trailers(trailers: list[str], facts: dict[str, Any]) -> list[str]:
+    """The merged commits' co-authors, and one line of its own so the block is never empty."""
+    ch = facts["changes"]
+    name = bare_ref(ch["head_ref"]).removeprefix("sync/")
+    own = f"Back-merge: {name} into {bare_ref(ch['base_ref'])}"
+    return [*(t for t in trailers if t.startswith(("Co-Authored-By:", "Verified:"))), own]
+
+
+# --------------------------------------------------------------------------------------------
+# Computed parts inside prose: between markers, so a later seal rewrites them and nothing else.
+# --------------------------------------------------------------------------------------------
+
+
+def auto_block(name: str, content: str) -> str:
+    return f"<!-- prs:auto {name} -->\n{content.strip(chr(10))}\n<!-- /prs:auto {name} -->"
+
+
+def replace_auto(text: str, name: str, content: str) -> str:
+    """Rewrite one computed block in place. A description without it (an older one, or an author who deleted the
+    block to say it themselves) is left alone."""
+    pattern = re.compile(rf"<!-- prs:auto {re.escape(name)} -->\n.*?\n<!-- /prs:auto {re.escape(name)} -->", re.DOTALL)
+    return pattern.sub(lambda _: auto_block(name, content), text, count=1)
+
+
+def strip_auto(text: str) -> str:
+    """The prose without the markers, for a reader that wants the words: a commit message, another skill."""
+    return AUTO_MARK_RE.sub("", text)
 
 
 def skeleton(
@@ -1025,7 +1183,7 @@ def skeleton(
     trailers: list[str],
     seed: str,
     items: list[dict[str, Any]] | None = None,
-    residue: dict[str, Any] | None = None,
+    blocks: dict[str, str] | None = None,
 ) -> str:
     ch = facts["changes"]
     floor = impact_floor(ch["rows"], set(), facts["additions"])
@@ -1067,14 +1225,9 @@ def skeleton(
         + "\n".join(trailers or ["Co-Authored-By: <TODO model and version> <noreply@vendor.example>"])
         + "\n```",
     }
-    if residue is not None:
-        sections.update(back_merge_text(residue, facts["changes"]["base_ref"]))
-        if not facts["candidates"]:
-            sections["breaking"] = (
-                f"Semver impact: **{floor}**\n\nNone. A back merge brings no change of its own; what it carries "
-                "was answered in the pull requests that made it."
-            )
-    return assemble(title, sections, {"schema": FORMAT_VERSION})
+    sections.update({sid: auto_block(sid, content) for sid, content in (blocks or {}).items()})
+    text = assemble(title, sections, {"schema": FORMAT_VERSION})
+    return set_kind_line(text, kind_line(facts.get("kind") or "feature", ch))
 
 
 def description_trailers(trailers: list[str], *, rollup: bool) -> list[str]:
@@ -1087,26 +1240,36 @@ def description_trailers(trailers: list[str], *, rollup: bool) -> list[str]:
 
 def cmd_describe(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
-    facts = gather_facts(args.base, args.head, cwd, synthetic=args.synthetic)
+    # The branch's own name says the kind; `HEAD` does not, so it is resolved before it is read.
+    head_name = current_branch(cwd) if args.head == "HEAD" else args.head
+    kind = "release" if args.rollup else description_kind(args.kind, head_name)
+    facts = gather_facts(args.base, args.head, cwd, synthetic=args.synthetic, kind=kind)
     ch = facts["changes"]
     try:
         repo: Repo | None = resolve_repo(args.repo, cwd)
     except ToolError:
         repo = None
     items: list[dict[str, Any]] = []
-    if args.rollup:
+    if kind == "release":
         if repo is None:
-            raise ToolError("--rollup needs the repository (run inside a clone, or pass --repo)")
+            raise ToolError("a release needs the repository (run inside a clone, or pass --repo)")
         sync_repo(repo, 30)  # the merge commits of recent PRs are what ties them to this range
         found = numbers_in_range(repo, ch["base"], ch["head"], cwd)
-        numbers = sorted(found - released_numbers(repo, args.rollup_into))
+        found -= released_numbers(repo, args.rollup_into)
+        numbers = [n for n in sorted(found) if not is_back_merge(n, repo)]
         items = rollup_items(numbers, repo)
         facts["rollup"] = numbers
     trailers = commit_trailers(ch["base"], ch["head"], cwd)
-    trailers = description_trailers(trailers, rollup=args.rollup)
-    trailers += gate_trailers(cwd, repo)
+    trailers = description_trailers(trailers, rollup=kind == "release")
+    trailers += gate_trailers(cwd, repo, ch["head"])
+    title = args.title or "<TODO: title>"
+    blocks = None
+    if kind == "back-merge":
+        blocks = back_merge_blocks(facts, cwd)
+        trailers = back_merge_trailers(trailers, facts)
+        title = args.title or f"Merge {bare_ref(ch['head_ref']).removeprefix('sync/')} into {bare_ref(ch['base_ref'])}"
     seed = ""
-    if args.from_commits and not args.rollup:
+    if args.from_commits and kind == "feature":
         records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
         kept = []
         for record in (r for r in records if r.strip()):
@@ -1125,15 +1288,13 @@ def cmd_describe(args: argparse.Namespace) -> int:
             seed = "\n\n".join(
                 f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
             )
-    residue = None
-    if description_kind(args.kind, args.head or "") == "back-merge" and not args.rollup:
-        residue = merge_residue(ch["base"], ch["head"], cwd)
-    text = skeleton(facts, args.title or "<TODO: title>", trailers, seed, items, residue)
+    text = skeleton(facts, title, trailers, seed, items, blocks)
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8", newline="\n")
-        print(f"wrote {args.out}: fill every <TODO>, then `seal`, then `check`")
+        todo = "fill every <TODO>, then `seal`, then `check`" if TODO_RE.search(text) else "complete as written"
+        print(f"wrote {args.out}: {todo}")
     else:
         print(text)
     floor = impact_floor(ch["rows"], set(), facts["additions"])
@@ -1142,7 +1303,8 @@ def cmd_describe(args: argparse.Namespace) -> int:
         f"{ch['files']} files +{ch['added']} -{ch['removed']}",
         file=sys.stderr,
     )
-    if not facts["surface_files"] and any(r["kind"] == "code" and r["scope"] == "shipped" for r in ch["rows"]):
+    shipped_code = any(r["kind"] == "code" and r["scope"] == "shipped" for r in ch["rows"])
+    if kind != "back-merge" and shipped_code and not facts["surface_files"]:
         print(
             "hint: shipped code changed but no changed file is on the surface, so no name or key can be "
             "flagged as removed. If this repository's public names live in other files, add "
@@ -1152,47 +1314,47 @@ def cmd_describe(args: argparse.Namespace) -> int:
     return 0
 
 
-def facts_from_text(text: str, cwd: str | Path | None, base: str | None, head: str | None) -> dict[str, Any]:
-    data = parse_data(text) or {}
-    recorded = data.get("changes") or {}
-    synthetic = bool(data.get("synthetic"))
-    if base or head or not recorded:
-        if not (base and head):
-            raise ToolError("this description records no comparison; pass --base and --head")
-        return gather_facts(base, head, cwd, synthetic=synthetic, rollup=data.get("rollup"))
-    return gather_facts(
-        recorded["base_ref"],
-        recorded["head_ref"],
+def recorded_kind(data: dict[str, Any], head_ref: str) -> str:
+    """The kind a description says it is, or for one sealed before kinds were recorded, what it looks like."""
+    if data.get("kind") in CHANGE_KINDS:
+        return data["kind"]
+    return "release" if data.get("rollup") else description_kind("auto", head_ref)
+
+
+def seal_text(text: str, cwd: str | Path | None, base: str | None = None, head: str | None = None) -> str:
+    """The description with every computed part derived again. Without `base` and `head` it is for the same two
+    branches as they are now: new commits are the usual reason to seal again."""
+    old = parse_data(text) or {}
+    recorded = old.get("changes") or {}
+    base, head = base or recorded.get("base_ref"), head or recorded.get("head_ref")
+    if not (base and head):
+        raise ToolError("this description records no comparison; pass --base and --head")
+    facts = gather_facts(
+        base,
+        head,
         cwd,
-        base_sha=recorded["base"],
-        head_sha=recorded["head"],
-        synthetic=synthetic,
-        rollup=data.get("rollup"),
+        synthetic=bool(old.get("synthetic")),
+        rollup=old.get("rollup"),
+        kind=recorded_kind(old, head),
     )
+    if facts["kind"] == "back-merge":
+        for name, content in back_merge_blocks(facts, cwd).items():
+            text = replace_auto(text, name, content)
+    text = replace_section(text, "changes", render_changes(facts))
+    text = refresh_verified(text, cwd, facts["changes"]["head"])
+    text = set_kind_line(text, kind_line(facts["kind"], facts["changes"]))
+    return replace_data(text, derive_data(text, facts))
 
 
 def cmd_seal(args: argparse.Namespace) -> int:
-    cwd = Path.cwd()
     path = Path(args.file)
-    text = path.read_text(encoding="utf-8")
-    old = parse_data(text) or {}
-    base, head = args.base, args.head
-    if not (base or head) and old.get("changes"):
-        # Re-seal against the branch tip as it is now: new commits are the usual reason to seal again.
-        rec = old["changes"]
-        facts = gather_facts(
-            rec["base_ref"], rec["head_ref"], cwd, synthetic=bool(old.get("synthetic")), rollup=old.get("rollup")
-        )
-    else:
-        facts = facts_from_text(text, cwd, base, head)
-    text = replace_section(text, "changes", render_changes(facts))
-    text = refresh_verified(text, cwd)
-    text = replace_data(text, derive_data(text, facts))
+    text = seal_text(path.read_text(encoding="utf-8"), Path.cwd(), args.base, args.head)
     path.write_text(text, encoding="utf-8", newline="\n")
-    ch = facts["changes"]
+    data = parse_data(text) or {}
+    ch = data["changes"]
     print(
         f"sealed {path}: {ch['files']} files +{ch['added']} -{ch['removed']} at {ch['head'][:8]}; "
-        f"{len(facts['candidates'])} candidate(s)"
+        f"{len(data['candidates'])} candidate(s)"
     )
     return 0
 
@@ -1221,7 +1383,31 @@ class Findings:
     warnings: list[str] = field(default_factory=list)
 
 
-def _check_shape(text: str, sections: dict[str, str], found: Findings) -> None:
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+
+
+def _check_title(title: str, kind: str | None, found: Findings) -> None:
+    if not title or "TODO" in title:
+        found.errors.append("no title: `describe --title` or a `<!-- prs:title … -->` line")
+    elif kind == "back-merge":
+        return  # built from a tag and a branch name, which nobody can shorten here
+    elif len(title) > MAX_TITLE:
+        found.errors.append(f"the title is {len(title)} characters; keep it to {MAX_TITLE}")
+    elif "--" in title:
+        found.errors.append("a title cannot contain `--` (it would end the hidden comment)")
+
+
+def _check_kind(text: str, data: dict[str, Any], found: Findings) -> None:
+    kind = data.get("kind")
+    if kind is None:
+        return  # sealed before kinds were recorded
+    if kind not in CHANGE_KINDS:
+        found.errors.append(f"unknown kind {kind!r}: one of {', '.join(CHANGE_KINDS)}")
+    elif kind_line(kind, data["changes"]) not in text.partition("<!-- prs:section ")[0].splitlines():
+        found.errors.append("the first line does not say what kind of change this is: run `seal`")
+
+
+def _check_shape(text: str, sections: dict[str, str], found: Findings, kind: str | None = None) -> None:
     """Markers, sections, placeholders, the title, the summary: what needs no diff."""
     if len(text) > MAX_BODY_CHARS:
         found.errors.append(
@@ -1254,16 +1440,10 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings) -> None:
     found.errors.extend(
         f"line {lineno}: an unfilled placeholder: {line.strip()[:80]!r}"
         for lineno, line in enumerate(text.splitlines(), 1)
-        if TODO_RE.search(line)
+        if TODO_RE.search(CODE_SPAN_RE.sub("", line))  # a file or a key may be called that; it is not a gap
     )
-    title = parse_title(text)
-    if not title or "TODO" in title:
-        found.errors.append("no title: `describe --title` or a `<!-- prs:title … -->` line")
-    elif len(title) > MAX_TITLE:
-        found.errors.append(f"the title is {len(title)} characters; keep it to {MAX_TITLE}")
-    elif "--" in title:
-        found.errors.append("a title cannot contain `--` (it would end the hidden comment)")
-    if len(sections.get("summary", "").split()) < 25:
+    _check_title(parse_title(text), kind, found)
+    if kind != "back-merge" and len(strip_auto(sections.get("summary", "")).split()) < 25:
         found.warnings.append("the summary is under 25 words: say what changed, why, what it beat and what it cost")
     summary_words, total_words = visible_words(sections.get("summary", "")), visible_words(text)
     if summary_words > REVIEW_SUMMARY_WORDS:
@@ -1280,7 +1460,8 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings) -> None:
 def _check_table(sections: dict[str, str], live: dict[str, Any], found: Findings) -> None:
     rows, total = parse_table(sections.get("changes", ""))
     want = [(r["kind"], r["scope"], r["files"], r["added"], r["removed"]) for r in live["rows"]]
-    if rows != want or total != (live["files"], live["added"], live["removed"]):
+    # Sorted: descriptions sealed on 2026-12-22 have the same rows in another order.
+    if sorted(rows) != sorted(want) or total != (live["files"], live["added"], live["removed"]):
         found.errors.append("the change table does not match the diff: run `seal` (it recomputes the table)")
 
 
@@ -1351,7 +1532,7 @@ def _check_rollup(sections: dict[str, str], numbers: list[int], cwd: str | Path 
         )
 
 
-def _check_groups(sections: dict[str, str], found: Findings, synthetic: bool) -> list[str]:
+def _check_groups(sections: dict[str, str], found: Findings, *, claims_nothing: bool) -> list[str]:
     """Actions, review and verification: each group needs a bullet. Returns what `Ran:` lists."""
     for sid, label in (("actions", "configuration and user actions"), ("review", "review guide")):
         for group, items in parse_groups(sections.get(sid, ""), GROUPS[sid]).items():
@@ -1368,14 +1549,18 @@ def _check_groups(sections: dict[str, str], found: Findings, synthetic: bool) ->
     if not verification["Ran:"] or not verification["Not run:"]:
         found.errors.append("verification needs both `Ran:` and `Not run:` (each may be `- None`)")
     ran = [i for i in verification["Ran:"] if i.lower().rstrip(".") != "none"]
-    if not ran and not synthetic:
+    if not ran and not claims_nothing:
         found.warnings.append("nothing is listed under `Ran:`: the description claims no verification")
     return ran
 
 
-def _check_trailers(sections: dict[str, str], cwd: str | Path | None, ran: list[str], found: Findings) -> None:
+def _check_trailers(
+    sections: dict[str, str], cwd: str | Path | None, ran: list[str], found: Findings, kind: str | None
+) -> None:
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
+    if kind == "back-merge":
+        return  # its trailers are the merged commits' own, people included, and code wrote the rest
     co = [t for t in trailers if t.startswith("Co-Authored-By: ")]
     if not co:
         found.errors.append("trailers need a `Co-Authored-By:` naming the model")
@@ -1397,10 +1582,11 @@ def check_text(
 ) -> tuple[list[str], list[str]]:
     found = Findings()
     sections = parse_sections(text)
-    _check_shape(text, sections, found)
+    data = parse_data(text)
+    kind = (data or {}).get("kind")
+    _check_shape(text, sections, found, kind)
     if not VERSION_RE.search(text):
         return found.errors, found.warnings
-    data = parse_data(text)
     if data is None:
         found.errors.append(
             "the `prs:data` block is missing or not JSON: run `seal FILE --base BASE --head HEAD` (it writes the block)"
@@ -1421,6 +1607,7 @@ def check_text(
             head_sha=recorded["head"],
             synthetic=bool(data.get("synthetic")),
             rollup=data.get("rollup"),
+            kind=kind,
         )
     except ToolError as exc:
         span = f"{recorded.get('base', '?')[:8]}..{recorded.get('head', '?')[:8]}"
@@ -1431,12 +1618,13 @@ def check_text(
             f"the description is for {recorded['head'][:8]} and the branch is at {expect_head[:8]}: "
             "run `seal`, review the new commits, `update`"
         )
+    _check_kind(text, data, found)
     _check_table(sections, facts["changes"], found)
     _check_breaking(sections, facts, found)
     if data.get("rollup"):
         _check_rollup(sections, list(data["rollup"]), cwd, found)
-    ran = _check_groups(sections, found, bool(data.get("synthetic")))
-    _check_trailers(sections, cwd, ran, found)
+    ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind == "back-merge")
+    _check_trailers(sections, cwd, ran, found, kind)
 
     derived = derive_data(text, facts)
     stored = {k: data.get(k) for k in derived}
@@ -1493,11 +1681,9 @@ def squash_message(text: str, number: int | None = None) -> str:
     sections = parse_sections(text)
     if data is None or not sections:
         raise ToolError("not a sealed pr-scribe description")
-    summary = (
-        re.sub(r"^>.*\n+", "", sections["summary"].strip(), flags=re.MULTILINE).strip()
-        if data.get("synthetic")
-        else sections["summary"].strip()
-    )
+    summary = strip_auto(sections["summary"]).strip()
+    if data.get("synthetic"):
+        summary = re.sub(r"^>.*\n+", "", summary, flags=re.MULTILINE).strip()
     # GitHub's own `(#N)` suffix, which an explicit subject otherwise loses: it is how a commit finds its PR.
     parts = [data["title"] + (f" (#{number})" if number else ""), "", summary]
     breaking = [f"BREAKING CHANGE: {b['what']} — {b['migration']}" for b in data["breaking"]]
@@ -1938,6 +2124,9 @@ def cmd_merge(args: argparse.Namespace) -> int:
     wait_for_checks(repo, pr, args.number, head, args.wait, ci_none=args.ci == "none")
     message = squash_message(body, args.number)
     subject, _, rest = message.partition("\n")
+    if method == "merge":
+        # A release and a back merge are found in the history by what the pull request was called.
+        subject = f"{pr['title']} (#{args.number})"
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", newline="\n") as handle:
         handle.write(rest.lstrip("\n"))
         body_file = handle.name
@@ -2042,8 +2231,9 @@ def cmd_commit_check(args: argparse.Namespace) -> int:
 
 EXPLAIN = f"""pr-scribe format {FORMAT_VERSION}
 
-A description opens with `<!-- prs:v{FORMAT_VERSION} -->` and `<!-- prs:title TITLE -->`, then seven sections
-in this order, each wrapped in hidden tags a program finds by name:
+A description opens with `<!-- prs:v{FORMAT_VERSION} -->` and `<!-- prs:title TITLE -->`, then one line saying
+what kind of change it is ({", ".join(CHANGE_KINDS)}),
+then seven sections in this order, each wrapped in hidden tags a program finds by name:
 
   <!-- prs:section NAME -->
   ## Heading
@@ -2052,7 +2242,8 @@ in this order, each wrapped in hidden tags a program finds by name:
 
   {chr(10).join(f"  {sid:<13} ## {heading}" for sid, heading in SECTIONS)}
 
-and ends with `<!-- prs:data ... -->`, JSON that `seal` derives; never edit it.
+and ends with `<!-- prs:data ... -->`, JSON that `seal` derives; never edit it. Text between
+`<!-- prs:auto NAME -->` and its closing tag is computed too: `seal` rewrites it, so your words go outside.
 
 Grammar inside a section (every bullet is `- text`):
   breaking      `Semver impact: **none|patch|minor|major**`, then `None.` or `- **what** — migration`
@@ -2106,12 +2297,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out")
     p.add_argument("--from-commits", action="store_true", help="seed the summary from the commit bodies")
     p.add_argument("--synthetic", action="store_true", help="a replay of history: say so in the description")
-    p.add_argument("--rollup", action="store_true", help="a release: aggregate the PRs squashed into the range")
+    p.add_argument("--rollup", action="store_true", help="the same as --kind release: aggregate the PRs in the range")
     p.add_argument(
         "--kind",
-        choices=KINDS,
+        choices=("auto", *CHANGE_KINDS),
         default="auto",
-        help="the kind of change; auto reads the head name (sync/* is a back merge)",
+        help="what the change is for; auto reads the head's name (sync/*, release/*), else a feature",
     )
     p.add_argument("--rollup-into", default="main", help="the production branch earlier releases merged into")
     p = add("seal", cmd_seal, "recompute the table and the data block")

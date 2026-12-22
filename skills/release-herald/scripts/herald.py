@@ -737,6 +737,7 @@ COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 PRS_DATA_RE = re.compile(r"<!-- prs:data\s*\n(.*?)\n-->", re.DOTALL)
 PRS_SECTION_RE = re.compile(r"<!-- prs:section (\w+) -->\n?(.*?)<!-- /prs:section \1 -->", re.DOTALL)
 PRS_HEADING_RE = re.compile(r"\A## [^\n]*\n+")
+PRS_AUTO_RE = re.compile(r"(?m)^<!-- /?prs:auto [\w-]+ -->\n?")
 LINK_ONLY_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:!?\[[^\]]*\]\([^)]*\)|<?https?://\S+>?)\s*$")
 CHECKBOX_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
 WORD_RE = re.compile(r"[A-Za-z0-9][\w'`.-]*")
@@ -806,7 +807,8 @@ def read_prs(body: str) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
     sections = {
-        m.group(1): PRS_HEADING_RE.sub("", m.group(2).strip(), count=1).strip() for m in PRS_SECTION_RE.finditer(body)
+        m.group(1): PRS_AUTO_RE.sub("", PRS_HEADING_RE.sub("", m.group(2).strip(), count=1)).strip()
+        for m in PRS_SECTION_RE.finditer(body)
     }
     actions = data.get("actions") or {}
     return {

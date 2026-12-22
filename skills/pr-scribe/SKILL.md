@@ -21,18 +21,19 @@ description records.
 ## What this skill reads, runs and writes
 
 - **Reads**: the repository's git history and diff (`git diff`, `git log`, `git merge-base`,
-  `git rev-parse`, `git status`), an optional `pr-scribe.toml` in its root, and through `gh` the
-  pull requests of the repository (`gh pr view`, `gh pr list`, and one `gh api` call for workflow
-  files).
+  `git rev-parse`, `git status`; `git ls-remote` and `git fetch` of the pull request's two branches
+  for `refresh` and `merge`), an optional `pr-scribe.toml` in its root, and through `gh` the pull
+  requests of the repository (`gh pr view`, `gh pr list`, and one `gh api` call for workflow files).
 - **Runs**: `git` and `gh` with an argument list, never a shell; and, only through `gate run`, the
   command you name (the repository's own quality gate).
 - **Writes**: description drafts you ask for with `--out`; **cache** files, one Markdown page per
   PR, under `~/.cache/pr-scribe/<host>/<owner>/<repo>/prs/` (safe to delete); **state** under
   `~/.local/state/pr-scribe/<host>/<owner>/<repo>/` (every version of each PR's description and the
   gate evidence, which is not safe to delete). With `open`: `git push -u origin <branch>` and a new
-  pull request. With `update`: the PR's title and body. With `merge`: a merge commit for a
-  `release/*`, `hotfix/*` or `sync/*` head and a squash for any other (`--method` overrides), and,
-  unless `--keep-branch`, the head branch's deletion. Nothing is written into the working tree.
+  pull request. With `update`: the PR's title and body. With `refresh`: the PR's body, and only when
+  its text changed. With `merge`: a merge commit for a `release/*`, `hotfix/*` or `sync/*` head and
+  a squash for any other (`--method` overrides), and, unless `--keep-branch`, the head branch's
+  deletion. Nothing is written into the working tree.
 - **Network**: the repository's own host through `gh`, and the push. Nothing else.
 
 The paths are the Linux layout on every OS; `$XDG_CACHE_HOME`, `$XDG_STATE_HOME` and
@@ -78,7 +79,12 @@ Two sections need judgement the code cannot supply:
    released trunk, a PR opened without it targets the wrong branch.
 6. **After a change to the branch**, run the gate again, `seal` (it refreshes the `Verified:` lines
    from the new evidence), re-read the new commits against the sections, then `update N FILE`. The
-   description records the commit it describes, and `merge` refuses one written for another.
+   description records the commit it describes, and `merge` refuses one written for another. When
+   nothing of yours has to change, `refresh N` does it in one step on the pull request itself: it
+   derives every computed part again for the commit the branch is at, keeps your words, and edits
+   the PR only if the text changed. It exits 1 and names each finding when your words no longer
+   cover the change (a new candidate, a higher impact), and 2 for a closed or merged PR or a
+   description this skill did not write.
 7. **Merge** only with the owner's say-so for the kind of PR (below). `merge <n> --wait 600` checks
    the description against the PR's current head, waits a bounded time for pending checks, refuses a
    failed one, and squash-merges with the commit-worthy subset of the description as the message
@@ -90,17 +96,20 @@ Two sections need judgement the code cannot supply:
 8. **A release** is a PR like any other, described with `describe --base main --rollup`. It lists
    the PRs squashed into the range, takes the highest impact among them, carries over every breaking
    change, required action and dismissed candidate they answered (each marked `from #N`), and leaves
-   open only a candidate none of them answered. `check` refuses a release that says less than its
-   PRs did: a lower impact, a missing breaking change, a missing required action. A PR already in an
-   earlier merged release is not listed again. Notes for users are then `release-herald`'s job; it
-   reads the sealed block, so the PR descriptions need not be re-read. A release description carries
-   only its authors' trailers (each member's `Rejected:` and `Plan:` stay in that member's commit)
-   and lists a new file once, without its keys; the one-line-per-PR index does not count toward the
-   length warning. **A back merge** (a `sync/*` head, or `--kind back-merge`) needs nothing from
-   you: `describe` writes all of it, and it passes `check` as written. It says whether the merge was
-   clean, what arrived, and the residue, which is what the branch changed that is in neither side,
-   with the side kept for each conflicted file. If you settled a conflict, add why in a sentence
-   outside the `prs:auto` markers. `seal` after another commit derives the rest again.
+   open only a candidate none of them answered. Those parts are computed: `seal` and `refresh` add a
+   pull request that arrived with a later candidate, with everything it declared, so write your own
+   break, dismissal or action outside the `prs:auto` markers. `check` refuses a release that says
+   less than its PRs did: a lower impact, a missing breaking change, a missing required action. A PR
+   already in an earlier merged release is not listed again. Notes for users are then
+   `release-herald`'s job; it reads the sealed block, so the PR descriptions need not be re-read. A
+   release description carries only its authors' trailers (each member's `Rejected:` and `Plan:`
+   stay in that member's commit) and lists a new file once, without its keys; the one-line-per-PR
+   index does not count toward the length warning. **A back merge** (a `sync/*` head, or
+   `--kind back-merge`) needs nothing from you: `describe` writes all of it, and it passes `check`
+   as written. It says whether the merge was clean, what arrived, and the residue, which is what the
+   branch changed that is in neither side, with the side kept for each conflicted file. If you
+   settled a conflict, add why in a sentence outside the `prs:auto` markers. `seal` after another
+   commit derives the rest again.
 9. **Look it up later** with `show <n>`: the cached Markdown page, refreshed with `--refresh`;
    `sync` refreshes only the PRs the host says changed. `history <n>` lists every version of the
    description and `history <n> --show <part of a name>` prints one.

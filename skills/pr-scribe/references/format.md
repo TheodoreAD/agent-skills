@@ -76,6 +76,17 @@ Text between `<!-- prs:auto NAME -->` and `<!-- /prs:auto NAME -->` is computed.
 for the current head and leaves everything around it alone, so an author's words go outside the
 markers. A block somebody deleted is not put back. The markers never reach a commit message.
 
+A release has three: `members` (the list in the summary), `breaking` and `actions`, taken from what
+its pull requests declared. A break, a dismissal or an action the release itself adds goes beside
+the block, under the same group header where there is one. Two `Semver impact:` lines may then stand
+in the section, and the higher one counts, so an author can raise what was computed and not lower
+it. Which pull requests are in it is settled when it is described; a later `seal` or `refresh` adds
+those merged since and removes none.
+
+`refresh` is `seal` for a description that is already on the host. It asks the host for the two
+branch tips instead of trusting this clone's, and takes the branch's own tip where the pull request
+still reports the commit before it, which happens for a moment after every push.
+
 ## The sections and their grammar
 
 Every bullet is `- text`. A group header is its own line.
@@ -129,7 +140,8 @@ its own comment or open a nested one.
   minor, a change to shipped code, configuration, infrastructure or dependencies patch, anything
   else none.
 - **`Co-Authored-By` names a model and a version**, because the history is how a later reader learns
-  who wrote what, and `Claude` alone says nothing.
+  who wrote what, and `Claude` alone says nothing. A release carries its commits' co-authors, people
+  included, so there one line that names a model is enough.
 - **One-line trailers.** A wrapped trailer ends the block for git, which then parses none of the
   trailers above or below it.
 - **A release says at least what its pull requests said** (when `rollup` is set): not a lower impact

@@ -519,7 +519,13 @@ class FakeGh:
             )
         if cmd[1] == "api":
             return "[]"
+        if cmd[1:3] == ["pr", "edit"]:
+            self.prs[int(cmd[3])]["body"] = Path(cmd[cmd.index("--body-file") + 1]).read_text(encoding="utf-8")
         return ""
+
+    @property
+    def edits(self) -> int:
+        return sum(c[1:3] == ["pr", "edit"] for c in self.calls)
 
 
 @pytest.fixture
@@ -1122,6 +1128,198 @@ def test_a_release_that_carries_what_its_pull_requests_declared_passes(toy: Path
 def test_the_highest_declared_impact_is_the_releases_floor():
     assert scribe.highest_impact([{"impact": "patch"}, {"impact": "minor"}, {"impact": "none"}]) == "minor"
     assert scribe.highest_impact([{"impact": "unknown"}]) == "none"
+
+
+# --------------------------------------------------------------------------------------------
+# refresh: an open pull request's description follows its branch, and the author's words stay.
+# --------------------------------------------------------------------------------------------
+
+
+class Origin:
+    """A bare repository standing in for the host, and the pull requests the fake `gh` reports for it."""
+
+    def __init__(self, repo: Path, bare: Path, gh: FakeGh):
+        self.repo, self.gh = repo, gh
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        git(repo, "remote", "set-url", "origin", str(bare))
+        self.push("main")
+
+    def push(self, branch: str, number: int | None = None) -> str:
+        git(self.repo, "push", "-q", "--force", "origin", f"{branch}:refs/heads/{branch}")
+        sha = git(self.repo, "rev-parse", branch).strip()
+        if number is not None:
+            git(self.repo, "push", "-q", "--force", "origin", f"{branch}:refs/pull/{number}/head")
+            self.gh.prs[number]["headRefOid"] = sha
+        return sha
+
+    def open(self, number: int, head: str, base: str, body: str) -> None:
+        self.gh.prs[number] = {**pr_json(number, body=body), "headRefName": head, "baseRefName": base}
+        self.push(head, number)
+
+
+@pytest.fixture
+def origin(toy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh) -> Origin:
+    monkeypatch.chdir(toy)
+    monkeypatch.setattr(scribe, "resolve_repo", lambda *_a, **_k: scribe.Repo("github.com", "acme", "toy"))
+    return Origin(toy, tmp_path / "origin.git", fake_gh)
+
+
+@pytest.fixture
+def opened(origin: Origin, monkeypatch: pytest.MonkeyPatch) -> Origin:
+    """Pull request 7, its description complete and written for the commit its branch is at."""
+    text = fill(resolve_all(describe(origin.repo), origin.repo)).replace("**minor**", "**major**")
+    origin.open(7, "feature/rename", "main", sealed(origin.repo, monkeypatch, text))
+    (origin.repo / "desc.md").unlink()
+    return origin
+
+
+def test_refresh_follows_the_branch_and_keeps_the_words(opened: Origin, capsys: pytest.CaptureFixture[str]):
+    before = opened.gh.prs[7]["body"]
+    write(opened.repo / "docs" / "guide.md", "one\ntwo\n")
+    commit(opened.repo, f"Add a guide\n\nBody.\n\n{MODEL}")
+    head = opened.push("feature/rename", 7)
+    assert scribe.main(["refresh", "7"]) == 0
+    assert "updated #7" in capsys.readouterr().out
+    after = opened.gh.prs[7]["body"]
+    assert scribe.parse_data(after)["changes"]["head"] == head
+    assert "| **Total** | | 4 |" in after
+    for section in ("summary", "breaking", "verification"):
+        assert scribe.parse_sections(after)[section] == scribe.parse_sections(before)[section]
+    assert opened.gh.edits == 1
+    assert scribe.main(["refresh", "7"]) == 0
+    assert "#7 is current" in capsys.readouterr().out
+    assert opened.gh.edits == 1, "nothing changed, so the host is left alone"
+
+
+def test_refresh_names_what_the_words_no_longer_cover(opened: Origin, capsys: pytest.CaptureFixture[str]):
+    write(opened.repo / "src" / "__init__.py", "def public_three():\n    return 3\n")
+    commit(opened.repo, f"Drop public_one\n\nBody.\n\n{MODEL}")
+    head = opened.push("feature/rename", 7)
+    for edits in (1, 1):
+        assert scribe.main(["refresh", "7"]) == 1
+        assert "is not answered" in capsys.readouterr().out
+        assert opened.gh.edits == edits, "the computed parts went out once, and the finding stays until answered"
+    assert scribe.parse_data(opened.gh.prs[7]["body"])["changes"]["head"] == head
+
+
+def test_refresh_describes_the_pushed_commit_while_the_host_still_reports_the_one_before(opened: Origin):
+    write(opened.repo / "later.py", "x = 1\n")
+    commit(opened.repo, f"Later\n\nBody.\n\n{MODEL}")
+    head = opened.push("feature/rename")
+    assert opened.gh.prs[7]["headRefOid"] != head
+    assert scribe.main(["refresh", "7"]) == 0
+    assert scribe.parse_data(opened.gh.prs[7]["body"])["changes"]["head"] == head
+
+
+def test_refresh_reads_a_description_that_was_edited_in_a_browser(opened: Origin):
+    opened.gh.prs[7]["body"] = opened.gh.prs[7]["body"].replace("\n", "\r\n")
+    assert scribe.main(["refresh", "7"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"state": "MERGED"}, "#7 is MERGED"),
+        ({"state": "CLOSED"}, "#7 is CLOSED"),
+        ({"body": "## Summary\n\nWritten by hand."}, "no description from pr-scribe"),
+        ({"body": "<!-- prs:v1 -->\nand no data block"}, "no description from pr-scribe"),
+    ],
+)
+def test_refresh_leaves_alone_what_is_not_its_to_change(
+    opened: Origin, capsys: pytest.CaptureFixture[str], change: dict[str, str], says: str
+):
+    opened.gh.prs[7].update(change)
+    assert scribe.main(["refresh", "7"]) == 2
+    out = capsys.readouterr()
+    assert says in out.err
+    assert len(out.err.strip().splitlines()) == 1
+    assert opened.gh.edits == 0
+
+
+def declared(**data: Any) -> str:
+    """The description of a member, as far as a release reads it."""
+    return f"<!-- prs:v1 -->\n<!-- prs:data\n{scribe.dump_data(data)}\n-->\n"
+
+
+@pytest.fixture
+def release(origin: Origin, tmp_path: Path) -> Origin:
+    """Pull request 9, release/0.2.0 into main at its first candidate, with #3 in it."""
+    git(origin.repo, "checkout", "-q", "-b", "release/0.2.0")
+    git(origin.repo, "commit", "-q", "--amend", "-m", f"Rename public_two (#3)\n\nWhy.\n\n{MODEL}\n{HUMAN}")
+    found = {c["name"]: c["id"] for c in scribe.gather_facts("main", "HEAD", origin.repo)["candidates"]}
+    origin.gh.prs[3] = pr_json(
+        3,
+        state="MERGED",
+        body=declared(
+            title="Rename public_two",
+            impact="major",
+            breaking=[{"candidate": found["public_two"], "what": "public_two is gone", "migration": "call the other"}],
+            dismissed=[
+                {"candidate": found["commands"], "reason": "nothing reads it"},
+                {"candidate": "abcdef", "reason": "a name a later pull request brought back"},
+            ],
+            actions={"required": ["Rename the calls"], "recommended": []},
+        ),
+    )
+    out = tmp_path / "release.md"
+    argv = ["describe", "--base", "main", "--head", "release/0.2.0", "--title", "Release 0.2.0", "--out", str(out)]
+    assert scribe.main(argv) == 0
+    text = fill(out.read_text(encoding="utf-8"))
+    text = re.sub(r"<TODO: what this release is for[^>]*>", "Makes the helper's name say what it returns.", text)
+    origin.open(9, "release/0.2.0", "main", text)
+    assert scribe.main(["refresh", "9"]) == 0, "a release says what its members declared without an author"
+    return origin
+
+
+def test_a_release_carries_what_its_members_declared(release: Origin):
+    data = scribe.parse_data(release.gh.prs[9]["body"])
+    assert data["impact"] == "major"
+    assert [b["what"] for b in data["breaking"]] == ["public_two is gone"]
+    assert [d["reason"] for d in data["dismissed"]] == ["nothing reads it (from #3)"], "only this range's candidates"
+    assert data["actions"]["required"] == ["Rename the calls (from #3)"]
+    assert HUMAN in data["trailers"]
+
+
+def test_a_member_that_arrives_with_a_later_candidate_reaches_the_release(
+    release: Origin, capsys: pytest.CaptureFixture[str]
+):
+    write(release.repo / "src" / "fix.py", "x = 1\n")
+    commit(release.repo, f"Fix the count (#4)\n\nBody.\n\n{MODEL}")
+    release.push("release/0.2.0", 9)
+    release.gh.prs[4] = pr_json(
+        4,
+        state="MERGED",
+        body=declared(
+            title="Fix the count",
+            impact="patch",
+            breaking=[{"candidate": None, "what": "a count of zero", "migration": "expect an empty list"}],
+            actions={"required": ["Run the count again"], "recommended": []},
+        ),
+    )
+    capsys.readouterr()
+    assert scribe.main(["refresh", "9"]) == 0, capsys.readouterr().out
+    body = release.gh.prs[9]["body"]
+    data = scribe.parse_data(body)
+    assert data["rollup"] == [3, 4]
+    assert "- #4 Fix the count (patch)" in body
+    assert "a count of zero" in [b["what"] for b in data["breaking"]]
+    assert "Run the count again (from #4)" in data["actions"]["required"]
+    assert "Makes the helper's name say what it returns." in body
+
+
+def test_a_candidate_no_member_answered_is_the_release_authors_to_answer(
+    release: Origin, capsys: pytest.CaptureFixture[str]
+):
+    write(release.repo / "src" / "__init__.py", "def public_three():\n    return 3\n")
+    commit(release.repo, f"Drop public_one\n\nBody.\n\n{MODEL}")
+    release.push("release/0.2.0", 9)
+    assert scribe.main(["refresh", "9"]) == 1
+    cid = re.search(r"candidate `(\w+)` is not answered", capsys.readouterr().out)
+    assert cid
+    own = f"- `{cid.group(1)}` **public_one is gone** — nothing replaces it\n\n<!-- prs:auto breaking -->"
+    release.gh.prs[9]["body"] = release.gh.prs[9]["body"].replace("<!-- prs:auto breaking -->", own)
+    assert scribe.main(["refresh", "9"]) == 0, "an answer outside the computed part stays and counts"
+    assert "public_one is gone" in release.gh.prs[9]["body"]
 
 
 # --------------------------------------------------------------------------------------------

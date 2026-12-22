@@ -86,9 +86,9 @@ for a layout, `layout.switch`. So:
 ## Running the repo around it
 
 Read from `hekate` (a private repo of the author's that moved to pull requests), 2026-12-21; none of
-this is Herdr's, and herdr-tsukimori is run this way except for one thing: a release, a hotfix and
-the sync back are merged with a merge commit, because a squash there makes the next release
-conflict:
+this is Herdr's. herdr-tsukimori is run this way with two differences: its default branch is `main`
+(2026-12-22), and a release, a hotfix and the sync back are merged with a merge commit, because a
+squash there makes the next release conflict.
 
 - **Branches:** `develop` is the default branch, `main` is the released trunk. Features land on
   `develop` by **squash-merging a pull request** (merge commits and rebase are switched off, the

@@ -787,6 +787,39 @@ def test_a_line_ending_only_change_does_not_make_a_candidate(toy: Path, monkeypa
     assert "removed `public_one`" not in describe(toy)
 
 
+def _rename_package(toy: Path, monkeypatch: pytest.MonkeyPatch, *, private: bool) -> str:
+    git(toy, "checkout", "-q", "main")
+    flag = "true" if private else "false"
+    write(toy / "package.json", f'{{\n  "name": "old-name",\n  "private": {flag}\n}}\n')
+    commit(toy, f"Add a manifest\n\nBody.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", f"feature/rename-{flag}")
+    write(toy / "package.json", f'{{\n  "name": "new-name",\n  "private": {flag}\n}}\n')
+    commit(toy, f"Rename the package\n\nBody.\n\n{MODEL}")
+    monkeypatch.chdir(toy)
+    return describe(toy)
+
+
+def test_renaming_a_private_package_is_not_a_breaking_candidate(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    assert "changed `name`" not in _rename_package(toy, monkeypatch, private=True)
+
+
+def test_renaming_a_published_package_is_a_breaking_candidate(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    assert "changed `name`" in _rename_package(toy, monkeypatch, private=False)
+
+
+def test_a_long_summary_and_a_long_description_each_get_a_warning(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    short = fill(resolve_all(describe(toy), toy))
+    _, warnings = findings(toy, monkeypatch, sealed(toy, monkeypatch, short))
+    assert not any("words" in w and "reads as a log" in w for w in warnings), warnings
+    padded = fill(
+        resolve_all(describe(toy), toy),
+        **{"costs callers of the old name one line.": "costs callers of the old name one line. " + "word " * 520},
+    )
+    _, warnings = findings(toy, monkeypatch, sealed(toy, monkeypatch, padded))
+    assert any(w.startswith("the summary is") and "reads as a log" in w for w in warnings), warnings
+    assert any(w.startswith("the description is") and "visible words" in w for w in warnings), warnings
+
+
 # --------------------------------------------------------------------------------------------
 # A release says at least what the pull requests in it said.
 # --------------------------------------------------------------------------------------------

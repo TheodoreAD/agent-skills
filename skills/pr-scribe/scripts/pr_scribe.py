@@ -362,6 +362,18 @@ def totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 # --------------------------------------------------------------------------------------------
 
 
+# What a reviewer reads before a description stops being read. Advisory: the author owns the text, and a check
+# that refuses teaches a wrapper that skips it. repo-tasks' `pullrequest.pr_text` warns at the same 500.
+REVIEW_SUMMARY_WORDS = 150
+REVIEW_TOTAL_WORDS = 500
+VISIBLE_WORD = re.compile(r"[A-Za-z0-9][\w'.-]*")
+
+
+def visible_words(text: str) -> int:
+    """Words a reader sees: hidden comments are not counted, and neither is table punctuation."""
+    return len(VISIBLE_WORD.findall(re.sub(r"(?s)<!--.*?-->", "", text)))
+
+
 IGNORED_KEYS = frozenset({"version"})
 """A key whose value changes on every release is release mechanics, not a changed contract."""
 
@@ -405,6 +417,17 @@ def _names_in_diff(path: str, diff: str) -> tuple[dict[str, tuple[int, str]], di
     return gone, came
 
 
+def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
+    """A `package.json` that says `"private": true` at the head."""
+    if not path.endswith("package.json"):
+        return False
+    try:
+        manifest = json.loads(git("show", f"{head}:{path}", cwd=cwd))
+    except (ToolError, ValueError):
+        return False
+    return isinstance(manifest, dict) and manifest.get("private") is True
+
+
 def find_candidates(
     base: str, head: str, changes: list[FileChange], settings: Settings, cwd: str | Path | None
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -426,6 +449,10 @@ def find_candidates(
             cwd=cwd,
         )
         gone, came = _names_in_diff(change.path, diff)
+        if _is_private_manifest(head, change.path, cwd):
+            # A private package has no consumer holding its name, so renaming it breaks no one.
+            gone.pop("name", None)
+            came.pop("name", None)
         for name, (lineno, text) in gone.items():
             kind = "changed" if name in came else "removed"
             cid = hashlib.sha1(f"{kind}:{change.path}:{name}".encode()).hexdigest()[:6]
@@ -1129,6 +1156,16 @@ def _check_shape(text: str, sections: dict[str, str], found: Findings) -> None:
         found.errors.append("a title cannot contain `--` (it would end the hidden comment)")
     if len(sections.get("summary", "").split()) < 25:
         found.warnings.append("the summary is under 25 words: say what changed, why, what it beat and what it cost")
+    summary_words, total_words = visible_words(sections.get("summary", "")), visible_words(text)
+    if summary_words > REVIEW_SUMMARY_WORDS:
+        found.warnings.append(
+            f"the summary is {summary_words} words; over {REVIEW_SUMMARY_WORDS} reads as a log: keep the reasoning "
+            "that outlives the change and leave each commit's detail to its commit"
+        )
+    if total_words > REVIEW_TOTAL_WORDS:
+        found.warnings.append(
+            f"the description is {total_words} visible words; a reviewer reads about {REVIEW_TOTAL_WORDS}"
+        )
 
 
 def _check_table(sections: dict[str, str], live: dict[str, Any], found: Findings) -> None:

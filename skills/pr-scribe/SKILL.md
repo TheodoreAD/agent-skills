@@ -30,8 +30,9 @@ description records.
   PR, under `~/.cache/pr-scribe/<host>/<owner>/<repo>/prs/` (safe to delete); **state** under
   `~/.local/state/pr-scribe/<host>/<owner>/<repo>/` (every version of each PR's description and the
   gate evidence, which is not safe to delete). With `open`: `git push -u origin <branch>` and a new
-  pull request. With `update`: the PR's title and body. With `merge`: a squash merge and, unless
-  `--keep-branch`, the head branch's deletion. Nothing is written into the working tree.
+  pull request. With `update`: the PR's title and body. With `merge`: a merge commit for a
+  `release/*`, `hotfix/*` or `sync/*` head and a squash for any other (`--method` overrides), and,
+  unless `--keep-branch`, the head branch's deletion. Nothing is written into the working tree.
 - **Network**: the repository's own host through `gh`, and the push. Nothing else.
 
 The paths are the Linux layout on every OS; `$XDG_CACHE_HOME`, `$XDG_STATE_HOME` and

@@ -586,6 +586,60 @@ def test_merge_squashes_with_the_kept_message_and_pins_the_head(
     )
 
 
+@pytest.mark.parametrize(
+    ("head_ref", "requested", "method"),
+    [
+        ("feature/rename", "auto", "squash"),
+        ("release/0.2.0", "auto", "merge"),
+        ("hotfix/0.2.1", "auto", "merge"),
+        ("sync/v0.2.0", "auto", "merge"),
+        ("release/0.2.0", "squash", "squash"),
+        ("feature/rename", "merge", "merge"),
+        ("support-notes", "auto", "squash"),
+    ],
+)
+def test_the_merge_method_follows_the_head_unless_it_is_told(head_ref: str, requested: str, method: str):
+    assert scribe.merge_method(head_ref, requested) == method
+
+
+def test_merge_of_a_release_head_is_a_merge_commit(toy: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh):
+    merge_ready(toy, monkeypatch, fake_gh, checks=[{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}])
+    fake_gh.prs[7]["headRefName"] = "release/0.2.0"
+    assert scribe.main(["merge", "7"]) == 0
+    call = next(c for c in fake_gh.calls if c[1:3] == ["pr", "merge"])
+    assert "--merge" in call
+    assert "--squash" not in call
+
+
+def test_the_pull_head_fetch_waits_for_a_ref_github_has_not_made_yet(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    attempts: list[int] = []
+    pauses: list[float] = []
+
+    def flaky_git(*a: str, cwd: Path | None = None, check: bool = True) -> str:
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise scribe.ToolError(
+                "`git fetch origin pull/7/head` failed (128): fatal: couldn't find remote ref pull/7/head"
+            )
+        return ""
+
+    monkeypatch.setattr(scribe, "git", flaky_git)
+    monkeypatch.setattr(scribe, "pause", pauses.append)
+    scribe.fetch_pull_head(tmp_path, 7)
+    assert len(attempts) == 3
+    assert pauses == [5.0, 5.0]
+
+
+def test_the_pull_head_fetch_does_not_retry_another_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    def broken_git(*a: str, cwd: Path | None = None, check: bool = True) -> str:
+        raise scribe.ToolError("`git fetch origin pull/7/head` failed (128): could not resolve host")
+
+    monkeypatch.setattr(scribe, "git", broken_git)
+    monkeypatch.setattr(scribe, "pause", lambda seconds: pytest.fail("a different failure must not wait"))
+    with pytest.raises(scribe.ToolError):
+        scribe.fetch_pull_head(tmp_path, 7)
+
+
 def test_merge_refuses_a_failing_check_and_names_it(
     toy: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: FakeGh, capsys: pytest.CaptureFixture[str]
 ):

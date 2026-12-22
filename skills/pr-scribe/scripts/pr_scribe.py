@@ -13,7 +13,7 @@
     pr_scribe.py history  N [--show FILE]                   # every version of a PR's description
     pr_scribe.py open     FILE --base BASE [--head H] [--draft]   # check, push, gh pr create
     pr_scribe.py update   FILE --pr N                       # check, gh pr edit
-    pr_scribe.py merge    N [--wait SECONDS] [--ci none]    # check, CI on the head SHA, squash merge
+    pr_scribe.py merge    N [--wait SECONDS] [--ci none] [--method auto|squash|merge]  # check, CI, merge
     pr_scribe.py gate     run -- COMMAND...                 # run the repo's gate, record evidence
     pr_scribe.py commit-check MESSAGE_FILE|-                # lint a commit message
     pr_scribe.py explain                                    # the format and every rule (offline)
@@ -1730,6 +1730,32 @@ def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait
         print("no checks reported and no workflows: merging on the description alone")
 
 
+# A head named like this carries a release or a correction to a long-lived branch, and its commits must
+# become ancestors of the branch it lands on: squashed, the next release finds a stale merge base and
+# conflicts on the version line. Everything else is one change and keeps one commit.
+MERGE_COMMIT_HEADS = ("release/", "hotfix/", "sync/")
+
+
+def merge_method(head_ref: str, requested: str) -> str:
+    """`squash` or `merge`: what was asked for, else by the head's name."""
+    if requested != "auto":
+        return requested
+    return "merge" if head_ref.startswith(MERGE_COMMIT_HEADS) else "squash"
+
+
+def fetch_pull_head(cwd: Path, number: int, *, attempts: int = 6, seconds: float = 5.0) -> None:
+    """Fetch `pull/N/head`, which GitHub may not have created yet for a pull request opened a moment ago."""
+    for attempt in range(1, attempts + 1):
+        try:
+            git("fetch", "origin", f"pull/{number}/head", cwd=cwd)
+        except ToolError as error:
+            if "couldn't find remote ref" not in str(error) or attempt == attempts:
+                raise
+            pause(seconds)
+        else:
+            return
+
+
 def cmd_merge(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     repo = resolve_repo(args.repo, cwd)
@@ -1741,9 +1767,10 @@ def cmd_merge(args: argparse.Namespace) -> int:
     if pr.get("mergeable") == "CONFLICTING":
         raise ToolError(f"#{args.number} conflicts with {pr['baseRefName']}")
     head = pr["headRefOid"]
-    git("fetch", "origin", f"pull/{args.number}/head", cwd=cwd)
+    fetch_pull_head(cwd, args.number)
     body = pr.get("body") or ""
     must_pass(body, cwd, expect_head=head)
+    method = merge_method(pr["headRefName"], args.method)
 
     wait_for_checks(repo, pr, args.number, head, args.wait, ci_none=args.ci == "none")
     message = squash_message(body, args.number)
@@ -1752,7 +1779,8 @@ def cmd_merge(args: argparse.Namespace) -> int:
         handle.write(rest.lstrip("\n"))
         body_file = handle.name
     try:
-        flags = ["--squash", "--subject", subject, "--body-file", body_file, "--match-head-commit", head]
+        # A merge commit keeps its branch's own commits, so what the sealed message holds is the title and body.
+        flags = [f"--{method}", "--subject", subject, "--body-file", body_file, "--match-head-commit", head]
         if not args.keep_branch:
             flags.append("--delete-branch")
         gh("pr", "merge", str(args.number), "-R", repo.slug, *flags)
@@ -1761,7 +1789,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
     pause(1.5)
     fetch_pr(repo, args.number)
     write_index(repo)
-    print(f"merged #{args.number} as a squash of {head[:8]}")
+    print(f"merged #{args.number} as a {method} of {head[:8]}")
     return 0
 
 
@@ -1958,6 +1986,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("number", type=int)
     p.add_argument("--wait", type=int, default=0, help="seconds to wait for pending checks (default: do not wait)")
     p.add_argument("--ci", choices=("auto", "none"), default="auto")
+    p.add_argument(
+        "--method",
+        choices=("auto", "squash", "merge"),
+        default="auto",
+        help="auto: a merge commit for release/*, hotfix/* and sync/* heads, a squash for the rest",
+    )
     p.add_argument("--keep-branch", action="store_true")
     p = add("gate", cmd_gate, "run the repo's gate and record the evidence")
     p.add_argument("action", choices=("run",))

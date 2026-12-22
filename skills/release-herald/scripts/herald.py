@@ -1523,7 +1523,11 @@ def check_notes(text: str, collected: dict[str, Any], dropped: Iterable[str] = (
 def load_collected(repo: Repo, tag: str, explicit: str | None) -> dict[str, Any]:
     path = Path(explicit) if explicit else repo_cache_dir(repo) / f"{_safe(tag)}.json"
     if not path.is_file():
-        raise HeraldError(f"nothing collected for {tag} at {path}; run `collect --tag {tag}` first")
+        raise HeraldError(
+            f"nothing collected for {tag} in the cache of {repo.slug} ({path}); run `collect --tag {tag}` first, "
+            "from inside that repository or with `--repo HOST/OWNER/REPO`: the repository is read from the working "
+            "directory, so another one's cache looks empty"
+        )
     return json.loads(path.read_text(encoding="utf-8"))
 
 

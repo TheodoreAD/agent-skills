@@ -93,6 +93,12 @@ read it. This skill is what changes in JavaScript, and why. Evidence and sources
   Node's are the same calls for what a mod uses, so the mod's own file actions take
   `{ mkdir, unlink, exists }` as an argument, and the test passes Node's over a `mkdtemp` folder: no
   fake, and the shipped code runs. Add only what Node lacks (`exists`).
+- **A module that itself imports what only the app has is swapped, not mocked.** Node refuses
+  `import { exists } from "fs/promises"` before any test code runs, so no mock can reach it. The
+  harness already copies the code into a temporary folder: put a stand-in file in that module's
+  place in the copy, whose exports throw if the test did not expect to reach them. The rest of the
+  code is the file on disk, unchanged. Keep such imports in one adapter module, so there is one to
+  swap.
 - **A test that passes on its first run is not yet a test.** Break the code on purpose, once per
   behaviour the test claims (ignore the kept state, forget a flag, never trim a buffer), and see the
   intended test fail; restore the file in a `finally`. One break in three was caught only by a
@@ -130,12 +136,12 @@ is the honest replacement: the reader can click through to it.
   a 5 s tier; do use the Python lesson of keeping the heavy files visible (`--test-reporter=spec`
   shows each file's time).
 - **A wrapper test is one slow test, and then it is a repeat.** A Python test that runs
-  `node --test` over everything reports as a single test, so the outer runner cannot spread it
-  (xdist turned 77 s into 17 s), and once the gate has a step that runs the JavaScript tests itself,
-  the wrapper runs them twice. Delete it. In the repo family that step is repo-tasks'
-  `inv javascript.test` (`[javascript] test-dirs` in `repo-tasks.toml`): it passes `--test-timeout`,
-  fails a run that matched files but ran no test (a glob that matches nothing exits 0 with 0 tests),
-  and prints the slowest files.
+  `node --test` over everything reports as a single test, so a failure does not say which JavaScript
+  test it was, the outer runner cannot spread it (xdist turned 77 s into 17 s), and once the gate
+  has a step that runs the JavaScript tests itself, the wrapper runs them twice. Delete it. In the
+  repo family that step is repo-tasks' `inv javascript.test` (`[javascript] test-dirs` in
+  `repo-tasks.toml`): it passes `--test-timeout`, fails a run that matched files but ran no test (a
+  glob that matches nothing exits 0 with 0 tests), and prints the slowest files.
 - **A tier is a folder, because the runner takes whole folders.** Put the slow files (real
   processes, real `hc`, a 65 MB fixture) in a sibling folder (`tests/<x>_integration/`, named in
   `integration-dirs`) and run it with `--tier integration`. Not a name suffix, not an environment

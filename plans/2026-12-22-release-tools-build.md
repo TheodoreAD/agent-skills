@@ -6,8 +6,8 @@ updated: 2026-12-22
 # Release tools build
 
 The working plan of one session's job: what pr-scribe and release-herald must offer so that
-repo-tasks' gitflow tasks can cut a release with them. The four designs it builds stay in their own
-plans; this one holds the order, the progress, and the choices made on the way.
+repo-tasks' gitflow tasks can cut a release with them. The four designs it built are retired, each
+into the reference files it names; this one holds what is left and the choices made on the way.
 
 ## Context
 
@@ -21,26 +21,31 @@ Work happens in the git worktree `.claude/worktrees/release-tools`, branch `work
 pushed to `origin/main` by fast-forward (`git push origin HEAD:main`). The installed skills on the
 machine are the driver's to update. `skills/parallel-agents-taudelta` belongs to another session.
 
-## Pieces, in order
+## Pieces
 
-1. **Back-merge guarantee** (`plans/2026-12-22-pr-scribe-formats-by-merge-intent.md`): a
-   `describe --kind back-merge` description passes `check` exactly as written, always. **Merged.**
-2. **Ranked changelog, Internal group, hidden data block, a stricter `check`**
-   (`plans/2026-12-22-release-herald-ranked-changelog-and-data-block.md`): built before the
-   proposal, whose computed part it is. **Merged.**
-3. **The proposal comment** (`plans/2026-12-22-release-pr-carries-the-release-note-proposal.md`):
-   `collect --proposed`, `propose`, `propose --refresh`, `publish --notes-from-pr`; and
-   `pr_scribe.py refresh`. First look at what Kubernetes, Rust, Home Assistant and GitHub's
-   generated notes do and record what was taken from each. **The proposal is merged; `refresh` is
-   next.**
-4. **The kinds** hotfix, revert, dependency bump and regeneration, same plan as piece 1.
-5. **Folded empty sections, the bundle shape**, and a release description under about 500 visible
-   words, its list of new files included
-   (`plans/2026-12-22-pr-scribe-short-descriptions-and-folded-empty-sections.md`).
-6. **Close-out**: retire the four plans and this one through `guide retire`, then tell the driver
-   everything but the last item of the brief is merged, and stop. The last item, naming
-   herdr-tsukimori as where mods are authored in
-   `skills/herdr-mods-taudelta/references/power-user-linux-setup.md`, waits for the driver.
+All but the last are on `origin/main`:
+
+1. The back merge that passes `check` as written (`de80f04`).
+2. The ranked changelog, the Internal group, the hidden data block and a stricter `check`
+   (`fac3368`).
+3. The proposal comment (`87a15ce`) and `pr_scribe.py refresh` (`4a59d06`).
+4. The kinds hotfix, revert, dependency bump and regeneration (`9ccbe6d`).
+5. Folded sections and the bundle shape (`4d65021`).
+6. **Waits for the driver**, after herdr-tsukimori has its first tag:
+   `skills/herdr-mods-taudelta/references/power-user-linux-setup.md` says that mods are authored in
+   herdr-tsukimori. Then retire this plan.
+
+## What the rehearsals have to prove
+
+Nothing here has written to a live host yet. Findings come back from the driver's rehearsals.
+
+- [UNVERIFIED: posting and editing the proposal comment, and publishing a draft from it.]
+- [UNVERIFIED: `pr_scribe.py refresh` editing a live pull request's description.]
+- [UNVERIFIED: a dependency bump opened by a real bot, and a hotfix that syncs into an open release
+  branch.]
+- [NEEDS CLARIFICATION: does the contract's limit of about 500 visible words count a release's
+  one-line-per-member list? `check` leaves it out. A real range of 39 pull requests came to 283
+  words without it and about 750 with it. Asked of the driver 2026-12-22.]
 
 ## The contract, as far as it binds this repo
 
@@ -91,12 +96,8 @@ machine are the driver's to update. `skills/parallel-agents-taudelta` belongs to
   and that the words do not mention. The range's options (`--previous`, `--source`, `--pulls-repo`)
   are kept in the hidden block, so a refresh needs nothing but the comment.]
 - [DECISION: neither skill's `description` changed, since a reworded one has to be measured first.]
-
-## Progress
-
-- 2026-12-22: piece 1 merged (`de80f04`), reported to the driver.
-- 2026-12-22: piece 2 and the proposal half of piece 3 built and merged, one commit each, both
-  titled `release-herald: …`. Not verified on a live host: posting and editing the comment, and
-  publishing from it. The driver's rehearsal does that.
-- Next: `pr_scribe.py refresh N`, then pieces 4 and 5, which share one design: every kind names its
-  computed blocks, and `describe`, `seal` and `refresh` write them through one function.
+- [DECISION: a release's `breaking` and `actions` are computed from its members, so a fix merged for
+  a later candidate reaches the description on `refresh`. Its members are only ever added to.]
+- [DECISION: a regeneration keeps its breaking candidates, because a generated schema that lost a
+  key breaks its readers whoever wrote the file.]
+- [DECISION: folding waits until no placeholder is left, and a folded section keeps its tag.]

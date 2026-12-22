@@ -225,6 +225,10 @@ its own comment or open a nested one.
   on the host's side), checks on that exact commit are green, and workflow files with no reported
   check is a refusal.
 
+Two lengths are only warnings, 150 words of summary and 500 in all, because a refusal over length
+teaches a wrapper to skip the check, and the author owns the text. The structure of a description
+alone is about 250 words before folding, so a lower limit would warn on every one.
+
 What it cannot do: prove that a `Ran:` bullet was run. The `Verified:` trailers come from recorded
 evidence for a clean tree, which is the strongest thing a script on one machine can offer; a bullet
 typed by hand is a claim.
@@ -243,7 +247,9 @@ pull request's title instead, with the same suffix, so the history reads
 the key: `Impact:` (none, patch, minor or major), `Shipped:` (the kinds of file that reach a
 consumer) and `Dev:` (the kinds that only reach the people building it), so
 `git log --format='%(trailers:key=Impact,valueonly)'` answers a question about semver level with no
-network. The full description stays on the PR, and every version of it in `history`.
+network. The full description stays on the PR, and every version of it in `history`. The summary is
+kept whole: cutting it to its first paragraph was tried and dropped, because in a bundle the list of
+members comes after that paragraph and is the part of the history worth keeping.
 
 ## The cache and the state
 

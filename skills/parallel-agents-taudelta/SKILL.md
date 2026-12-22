@@ -122,6 +122,9 @@ Pass `isolation: "worktree"` to the Agent tool.
   missing, and so is `develop` in a repo that uses gitflow. Commit first, then make the brief's
   first step `git merge <your branch>`. The setting `worktree.baseRef: "head"` starts from your
   current commit instead. Uncommitted changes never arrive either way.
+- **An agent started from another agent's unmerged branch counts that branch's files as its own
+  changes**, and tests them. Start it after the merge, or tell it to merge main the moment the
+  branch lands.
 - **Ignored files are missing**: the virtual environment, `.env`, downloaded tools. In Python, a
   project installed as editable in the main checkout's environment is imported from there, so
   without its own environment the worktree's tests check the wrong code. Name the setup command in
@@ -139,9 +142,14 @@ One merger, one branch at a time:
 1. **Read the diff**, not the report.
 2. **Look for conflicts without touching the checkout**:
    `git merge-tree --write-tree --name-only <base> <branch>` exits 1 and names the files.
-3. **Merge, then check the merged result.** Two branches can each pass and fail together.
-4. **If it is red, fix it before the next merge.**
+3. **Merge, then run the related tests on the merged result, once.** Two branches can each pass and
+   fail together.
+4. **If it is red, run the failed test alone and fix it** before the next merge. Not the whole suite
+   again.
 5. **Run the full gate once, after the last merge** and before the push.
+
+For Python, the `python-testing-conventions-taudelta` skill, where installed, says what each run
+holds.
 
 Regenerate generated files instead of merging them by hand. When the same thing breaks a merge
 twice, make it a check in that repo.

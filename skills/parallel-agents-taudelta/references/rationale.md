@@ -135,6 +135,11 @@ their own, and none was tried.
 
 - `git merge-tree --write-tree` was tried in the same scratch repo: exit 1 with the file named, and
   the checkout untouched.
+- **Related tests once, a red one alone, and no agent on an unmerged branch**: on 2026-12-22 two
+  agents had been started from a third's unmerged branch, so their diff against main held its
+  settings files and selected the whole fast tier for both; and after a merge whose test run
+  crashed, the driver started the whole tier again. The user's words are in the Python testing
+  skill's rationale.
 - **One open pull request**: in [33,596 agent pull requests](https://arxiv.org/abs/2607.04697), 79%
   were open at the same time as another. Of overlapping pairs, 20% conflicted when one agent wrote
   both and 42% when two did. GitHub's merge queue needs an organization, so a personal account can't

@@ -627,6 +627,27 @@ def derive_data(text: str, facts: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def render_surface(facts: dict[str, Any]) -> list[str]:
+    """What moved on surface files, one bullet per file with its names listed inline: the path is said once
+    instead of once per name, which is what made a pull request that adds a config file 200 lines long."""
+    new_files = [a["path"] for a in facts.get("additions", []) if a.get("kind") == "file"]
+    by_file: dict[str, dict[str, list[str]]] = {}
+    for a in facts.get("additions", []):
+        if a.get("kind") != "file":
+            by_file.setdefault(a["path"], {}).setdefault("added", []).append(a["name"])
+    for c in facts.get("candidates", []):
+        by_file.setdefault(c["path"], {}).setdefault(c["kind"], []).append(c["name"])
+    lines = [f"- new files: {', '.join(f'`{p}`' for p in new_files)}"] if new_files else []
+    for path in sorted(by_file):
+        parts = [
+            f"{kind}: {', '.join(f'`{n}`' for n in by_file[path][kind])}"
+            for kind in ("added", "removed", "changed")
+            if kind in by_file[path]
+        ]
+        lines.append(f"- `{path}` — {'; '.join(parts)}")
+    return lines
+
+
 def render_changes(facts: dict[str, Any]) -> str:
     ch = facts["changes"]
     lines = [
@@ -642,11 +663,7 @@ def render_changes(facts: dict[str, Any]) -> str:
         for row in ch["rows"]
     )
     lines.append(f"| **Total** | | {ch['files']} | {ch['added']} | {ch['removed']} |")
-    surface = [
-        f"- new file `{a['path']}`" if a.get("kind") == "file" else f"- added `{a['name']}` in `{a['path']}`"
-        for a in facts.get("additions", [])
-    ]
-    surface += [f"- {c['kind']} `{c['name']}` in `{c['path']}` (line {c['line']})" for c in facts.get("candidates", [])]
+    surface = render_surface(facts)
     if surface:
         lines += ["", "Public names and keys that moved on a surface file:", "", *surface]
     return "\n".join(lines)

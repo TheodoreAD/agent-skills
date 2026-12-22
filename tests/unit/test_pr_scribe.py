@@ -744,10 +744,30 @@ def test_a_new_configuration_file_is_a_new_public_name(toy: Path, monkeypatch: p
     commit(toy, f"Add a settings file\n\nBody.\n\n{MODEL}")
     monkeypatch.chdir(toy)
     text = describe(toy)
-    assert "new file `app.toml`" in text
+    assert "new files: `app.toml`" in text
     facts = scribe.gather_facts("main", "HEAD", toy)
     assert any(a.get("kind") == "file" and a["path"] == "app.toml" for a in facts["additions"])
     assert scribe.impact_floor(facts["changes"]["rows"], set(), facts["additions"]) in {"minor", "major"}
+
+
+def test_surface_names_are_listed_once_per_file_with_the_names_inline():
+    facts = {
+        "additions": [
+            {"kind": "file", "path": "new.toml"},
+            {"kind": "file", "path": "other.toml"},
+            {"path": "package.json", "name": "scripts.build"},
+            {"path": "package.json", "name": "scripts.test"},
+        ],
+        "candidates": [
+            {"id": "aaaaaa", "kind": "removed", "path": "package.json", "name": "main", "line": 4},
+            {"id": "bbbbbb", "kind": "changed", "path": "package.json", "name": "version", "line": 3},
+        ],
+    }
+    assert scribe.render_surface(facts) == [
+        "- new files: `new.toml`, `other.toml`",
+        "- `package.json` — added: `scripts.build`, `scripts.test`; removed: `main`; changed: `version`",
+    ]
+    assert scribe.render_surface({}) == []
 
 
 def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):

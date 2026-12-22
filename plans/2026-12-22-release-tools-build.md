@@ -24,14 +24,15 @@ machine are the driver's to update. `skills/parallel-agents-taudelta` belongs to
 ## Pieces, in order
 
 1. **Back-merge guarantee** (`plans/2026-12-22-pr-scribe-formats-by-merge-intent.md`): a
-   `describe --kind back-merge` description passes `check` exactly as written, always. In progress.
+   `describe --kind back-merge` description passes `check` exactly as written, always. **Merged.**
 2. **Ranked changelog, Internal group, hidden data block, a stricter `check`**
    (`plans/2026-12-22-release-herald-ranked-changelog-and-data-block.md`): built before the
-   proposal, whose computed part it is.
+   proposal, whose computed part it is. **Merged.**
 3. **The proposal comment** (`plans/2026-12-22-release-pr-carries-the-release-note-proposal.md`):
    `collect --proposed`, `propose`, `propose --refresh`, `publish --notes-from-pr`; and
    `pr_scribe.py refresh`. First look at what Kubernetes, Rust, Home Assistant and GitHub's
-   generated notes do and record what was taken from each.
+   generated notes do and record what was taken from each. **The proposal is merged; `refresh` is
+   next.**
 4. **The kinds** hotfix, revert, dependency bump and regeneration, same plan as piece 1.
 5. **Folded empty sections, the bundle shape**, and a release description under about 500 visible
    words, its list of new files included
@@ -78,7 +79,24 @@ machine are the driver's to update. `skills/parallel-agents-taudelta` belongs to
 - [DECISION: the residue is computed from the two sides (the target commit the branch last took, and
   the tag its name carries), not from the merge commit's parents, so a second merge on the branch
   cannot hide how the first was resolved.]
+- [DECISION: a changelog line uses the pull request's title as it stands. Its group comes from a
+  `Type:` trailer when the author wrote one, else from what the change declares and touches. The
+  Internal group lists what users never see, one line each, never described; a label such as
+  `skip-changelog` still leaves a change out.]
+- [DECISION: a proposal names authors without `@`, because a mention in a comment notifies that
+  person; the release page writes `@login`.]
+- [DECISION: a proposal counts only from an owner, member or collaborator, since `publish` turns the
+  comment into a release and anybody may comment on a public pull request.]
+- [DECISION: `propose --refresh` exits 1 once for a declared break, action or feature that arrived
+  and that the words do not mention. The range's options (`--previous`, `--source`, `--pulls-repo`)
+  are kept in the hidden block, so a refresh needs nothing but the comment.]
+- [DECISION: neither skill's `description` changed, since a reworded one has to be measured first.]
 
 ## Progress
 
-- 2026-12-22: plans absorbed; piece 1 started.
+- 2026-12-22: piece 1 merged (`de80f04`), reported to the driver.
+- 2026-12-22: piece 2 and the proposal half of piece 3 built and merged, one commit each, both
+  titled `release-herald: …`. Not verified on a live host: posting and editing the comment, and
+  publishing from it. The driver's rehearsal does that.
+- Next: `pr_scribe.py refresh N`, then pieces 4 and 5, which share one design: every kind names its
+  computed blocks, and `describe`, `seal` and `refresh` write them through one function.

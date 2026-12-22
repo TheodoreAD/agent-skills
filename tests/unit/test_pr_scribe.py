@@ -1325,6 +1325,37 @@ def test_a_member_that_arrives_with_a_later_candidate_reaches_the_release(
     assert "Makes the helper's name say what it returns." in body
 
 
+def test_a_commit_made_on_the_release_branch_counts_by_the_impact_it_declares(
+    release: Origin, capsys: pytest.CaptureFixture[str]
+):
+    release.gh.prs[3]["body"] = declared(
+        title="Rename public_two",
+        impact="patch",
+        dismissed=[
+            {"candidate": c["id"], "reason": "nobody calls it"}
+            for c in scribe.gather_facts("main", "HEAD", release.repo)["candidates"]
+        ],
+    )
+    scribe.load_cached_body(scribe.Repo("github.com", "acme", "toy"), 3, refresh=True)
+    write(release.repo / "src" / "fix.py", "x = 1\n")
+    commit(release.repo, f"Take a second name\n\nBody.\n\nImpact: minor\n{MODEL}")
+    minor = git(release.repo, "rev-parse", "HEAD").strip()
+    write(release.repo / "src" / "fix.py", "x = 2\n")
+    commit(release.repo, f"Change a test\n\nBody.\n\nImpact: none\n{MODEL}")
+    write(release.repo / "src" / "fix.py", "x = 3\n")
+    commit(
+        release.repo, f"Merge v0.1.0 into develop\n\nBody.\n\nBack-merge: v0.1.0 into develop\nImpact: major\n{MODEL}"
+    )
+    release.push("release/0.2.0", 9)
+    capsys.readouterr()
+    assert scribe.main(["refresh", "9"]) == 0, capsys.readouterr().out
+    body = release.gh.prs[9]["body"]
+    assert scribe.parse_data(body)["impact"] == "minor"
+    assert f"Committed without a pull request:\n\n- `{minor[:8]}` Take a second name (minor)\n" in body
+    assert "Upgrade impact: **minor**" in body
+    assert "Change a test" not in scribe.parse_sections(body)["summary"]
+
+
 def test_a_candidate_no_member_answered_is_the_release_authors_to_answer(
     release: Origin, capsys: pytest.CaptureFixture[str]
 ):

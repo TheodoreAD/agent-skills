@@ -60,7 +60,10 @@ import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 SKILL = "pr-scribe"
 FORMAT_VERSION = 1
@@ -384,7 +387,7 @@ def totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 REVIEW_SUMMARY_WORDS = 150
 REVIEW_TOTAL_WORDS = 500
 VISIBLE_WORD = re.compile(r"[A-Za-z0-9][\w'.-]*")
-MEMBER_LINE = re.compile(r"(?m)^- (?:#\d+|\d{4}-\d\d-\d\d) .*$")
+MEMBER_LINE = re.compile(r"(?m)^- (?:#\d+|\d{4}-\d\d-\d\d|`[0-9a-f]{8}`) .*$")
 # A release or a replay is read as an overview and a list. Its members' reasoning is in their own pull requests
 # and commits, and a bundle that repeats it is what made one description 2,650 words.
 BUNDLE_OVERVIEW_WORDS = 100
@@ -1099,7 +1102,35 @@ def release_members(facts: dict[str, Any], old: dict[str, Any], repo: Repo, cwd:
     return sorted({*recorded, *new})
 
 
-def highest_impact(items: list[dict[str, Any]]) -> str:
+def direct_commits(facts: dict[str, Any], repo: Repo, production: str, cwd: str | Path | None) -> list[dict[str, str]]:
+    """The commits made on the branch itself, by no pull request, whose `Impact:` trailer says users see them.
+    A squashed release leaves the ones before it in every later range, so what its head held is left out."""
+    ch = facts["changes"]
+    members, released = set(), []
+    for page in (repo.cache / "prs").glob("*.md"):
+        if page.name.endswith(".body.md") or page.name == "index.md":
+            continue
+        text = page.read_text(encoding="utf-8")
+        members.update(re.findall(r'(?m)^merge_commit: "([0-9a-f]{40})"', text))
+        body = page.with_name(f"{page.stem}.body.md")
+        if f'base: "{production}"' in text and 'state: "MERGED"' in text and body.is_file():
+            data = parse_data(body.read_text(encoding="utf-8")) or {}
+            released += [head] if (head := (data.get("changes") or {}).get("head")) else []
+    form = (
+        "--format=%H%x1f%s%x1f%(trailers:key=Impact,valueonly,separator=%x2c)%x1f%(trailers:key=Back-merge,valueonly)"
+    )
+    out = git(
+        "log", "-z", "--first-parent", "--ignore-missing", form, ch["head"], "--not", ch["base"], *released, cwd=cwd
+    )
+    found = []
+    for sha, subject, impact, back in (x.split("\x1f") for x in out.split("\0") if x):
+        said = [i for i in IMPACTS if i in impact.replace(",", " ").split()]
+        if said and said[-1] != "none" and not back.strip() and sha not in members and not SQUASH_PR_RE.search(subject):
+            found.append({"sha": sha, "title": subject, "impact": said[-1]})
+    return found[::-1]
+
+
+def highest_impact(items: Sequence[Mapping[str, Any]]) -> str:
     known = [i["impact"] for i in items if i["impact"] in IMPACTS]
     return max(known, key=IMPACTS.index) if known else "none"
 
@@ -1140,11 +1171,12 @@ def _unanswered(facts: dict[str, Any], items: list[dict[str, Any]]) -> list[dict
     return [c for c in facts["candidates"] if c["id"] not in answered]
 
 
-def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, str]:
+def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]], direct: list[dict[str, str]]) -> dict[str, str]:
     """The computed parts of a release description, by name."""
     live = {c["id"] for c in facts["candidates"]}
     floor = impact_floor(facts["changes"]["rows"], set(), facts["additions"])
-    breaking = [f"Semver impact: **{max([floor, highest_impact(items)], key=IMPACTS.index)}**", ""]
+    impact = max([floor, highest_impact(items), highest_impact(direct)], key=IMPACTS.index)
+    breaking = [f"Semver impact: **{impact}**", ""]
     dismissed: list[str] = []
     breaks = [(i["number"], b) for i in items for b in i["breaking"]]
     for number, b in breaks:
@@ -1157,19 +1189,21 @@ def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict[s
             for d in item["dismissed"]
             if d["candidate"] in live
         ]
-    if not breaks and not _unanswered(facts, items):
+    if not breaks and not _unanswered(facts, items) and highest_impact(direct) != "major":
         breaking.append("None. No pull request in this release declared a breaking change.")
     if dismissed:
         breaking += ["", "Dismissed candidates:", "", *dismissed]
     required = [f"- {a} (from #{i['number']})" for i in items for a in i["required"]]
     recommended = [f"- {a} (from #{i['number']})" for i in items for a in i["recommended"]]
     listing = [f"- #{i['number']} {i['title']} ({i['impact']})" for i in items]
+    alone = [f"- `{c['sha'][:8]}` {c['title']} ({c['impact']})" for c in direct]
     return {
         "members": "\n".join(
             ["Pull requests in this release:", "", *listing]
             if listing
             else ["No pull request was found in this range."]
-        ),
+        )
+        + ("\n".join(["", "", "Committed without a pull request:", "", *alone]) if alone else ""),
         "breaking": "\n".join(breaking).rstrip("\n"),
         "actions": "\n".join(
             ["Required:", *(required or ["- None"]), "", "Recommended:", *(recommended or ["- None"])]
@@ -1177,9 +1211,11 @@ def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict[s
     }
 
 
-def release_sections(facts: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, str]:
+def release_sections(
+    facts: dict[str, Any], items: list[dict[str, Any]], direct: list[dict[str, str]]
+) -> dict[str, str]:
     """The sections of a release that differ from another change's: an author's part, then the computed one."""
-    blocks = release_blocks(facts, items)
+    blocks = release_blocks(facts, items, direct)
     breaking = auto_block("breaking", blocks["breaking"])
     if unanswered := _unanswered(facts, items):
         breaking = "\n".join(
@@ -1994,7 +2030,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
         found -= released_numbers(repo, args.rollup_into)
         numbers = [n for n in sorted(found) if not is_back_merge(n, repo)]
         facts["rollup"] = numbers
-        own = release_sections(facts, rollup_items(numbers, repo))
+        own = release_sections(facts, rollup_items(numbers, repo), direct_commits(facts, repo, args.rollup_into, cwd))
     trailers = commit_trailers(ch["base"], ch["head"], cwd)
     trailers = description_trailers(trailers, rollup=kind == "release", people=kind in CODE_WRITTEN)
     trailers += gate_trailers(cwd, repo, ch["head"])
@@ -2057,7 +2093,8 @@ def computed_blocks(text: str, facts: dict[str, Any], old: dict[str, Any], cwd: 
     if facts["kind"] == "release":
         repo = resolve_repo(None, cwd)
         facts["rollup"] = release_members(facts, old, repo, cwd)
-        return release_blocks(facts, rollup_items(facts["rollup"], repo))
+        direct = direct_commits(facts, repo, bare_ref(facts["changes"]["base_ref"]), cwd)
+        return release_blocks(facts, rollup_items(facts["rollup"], repo), direct)
     return {"members": replay_block(facts)} if is_bundle(facts) else {}
 
 

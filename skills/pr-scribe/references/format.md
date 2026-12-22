@@ -106,11 +106,14 @@ for the current head and leaves everything around it alone, so an author's words
 markers. A block somebody deleted is not put back. The markers never reach a commit message.
 
 A release has four: `version` (the version, its tag and what upgrading costs), `members` (the list
-in the summary), `breaking` and `actions`, taken from what its pull requests declared. A break, a
-dismissal or an action the release itself adds goes beside the block, under the same group header
-where there is one. Two `Semver impact:` lines may then stand in the section, and the higher one
-counts, so an author can raise what was computed and not lower it. Which pull requests are in it is
-settled when it is described; a later `seal` or `refresh` adds those merged since and removes none.
+in the summary), `breaking` and `actions`, taken from what its pull requests declared. A commit made
+on the branch without a pull request counts by its `Impact:` trailer: above `none` it is listed
+after the pull requests and raises the release's impact, as release-herald ranks it in the notes. A
+break, a dismissal or an action the release itself adds goes beside the block, under the same group
+header where there is one. Two `Semver impact:` lines may then stand in the section, and the higher
+one counts, so an author can raise what was computed and not lower it. Which pull requests are in it
+is settled when it is described; a later `seal` or `refresh` adds those merged since and removes
+none.
 
 `refresh` is `seal` for a description that is already on the host. It asks the host for the two
 branch tips instead of trusting this clone's, and takes the branch's own tip where the pull request

@@ -182,9 +182,9 @@ the record. Read them alongside the description, not instead of it.
 
 Exclude, and list for the user what you excluded and why:
 
-- back-merge PRs (`sync/*`, a production-into-integration merge)
+- back-merge PRs (`sync/*`, a production-into-integration merge) and every commit in one
 - version-bump commits ("Bump version: …", "chore(release): …")
-- merge commits with no PR of their own
+- merge commits that are not a PR's own merge
 - PRs or commits that change only CI, tests, build plumbing, or planning documents (for example a
   `plans:` title prefix): no words, but each still gets its line under Internal
 - PRs labelled `internal`, `skip-changelog` or `no-release-note`

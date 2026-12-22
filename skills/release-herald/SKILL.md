@@ -157,9 +157,9 @@ with no PR are kept as **direct commits**.
   The one with fewer commits is used. When release PRs are squash-merged into `main`, the previous
   tag reaches back to the start of history and the previous release's tip does not. For a hotfix it
   is the other way round. For merge-committed releases the two agree.
-- Back-merges (`sync/*`), version bumps and merge commits are excluded, and the digest says so. A
-  change that touches only internal paths is excluded from the digest's items and still listed in
-  the notes, under Internal.
+- Back-merges (`sync/*`, with every commit that came through one), version bumps and merge commits
+  are excluded, in commits mode too, and the digest says so. A change that touches only internal
+  paths is excluded from the digest's items and still listed in the notes, under Internal.
 
 **Squash-merged PRs** contribute their description and their squash commit message.
 **Merge-committed PRs** contribute their description **and** their individual commit messages. Read

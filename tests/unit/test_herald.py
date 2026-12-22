@@ -363,6 +363,37 @@ def test_trunk_goes_through_commits_and_warns_on_thin_messages():
     assert out["items"][0]["signals"]["surface"] == ["src/app/cli.py"]
 
 
+def test_a_back_merge_is_no_change_of_the_next_release_when_commits_are_listed():
+    """Most commits have no pull request here, so each is its own entry, and the sync's are left out by its head."""
+    fake = trunk_world()
+    fake.rest["repos/acme/app/branches/develop"] = {"name": "develop"}
+    sync = pr(8, "Merge v0.1.0 into develop", head="sync/v0.1.0", merge=sha("7"))
+    feature = pr(9, "Say hello", merge=sha("9"))
+    for oid in ("6", "7", "8"):
+        fake.assoc[sha(oid)] = [sync]
+    fake.assoc[sha("9")] = fake.assoc[sha("0")] = [feature]
+    route = fake.rest[f"repos/acme/app/compare/{sha('e')}...{sha('d')}?per_page=100&page=1"]
+    route["commits"] += [
+        commit(sha("6"), "Merge v0.1.0 into develop", parents=2),
+        commit(sha("8"), "Settle the count both sides changed"),
+        commit(sha("7"), "Merge v0.1.0 into develop (#8)\n\nClean.\n\nShipped: deps", parents=2),
+        commit(sha("0"), "Merge branch 'develop' into feature/hello", parents=2),
+        commit(sha("9"), "Say hello (#9)", parents=2),
+        commit(sha("c"), "Merge v0.1.1 into develop\n\nBack-merge: v0.1.1 into develop"),
+        commit(sha("f"), "Speed up the start"),
+    ]
+    route["ahead_by"] = route["total_commits"] = len(route["commits"])
+    for oid in ("9", "f"):
+        fake.rest[f"repos/acme/app/commits/{sha(oid)}"] = {"files": [{"filename": "src/app/hello.py", "patch": "+x"}]}
+    out = herald.collect(make_gh(fake), repo(), "v0.2.0", None, None)
+    assert out["source"] == "commits"
+    assert [i["title"] for i in out["items"]] == ["cli: add --dry-run", "Say hello (#9)", "Speed up the start"]
+    reasons = {e["ref"]: e["reason"] for e in out["excluded"]}
+    assert {reasons[sha(oid)[:7]] for oid in ("6", "7", "8")} == {"back-merge branch 'sync/v0.1.0'"}
+    assert (reasons[sha("0")[:7]], reasons[sha("c")[:7]]) == ("merge commit", "back merge")
+    assert not any("into develop" in row["title"] for row in herald.changelog_rows(out))
+
+
 def test_a_first_release_runs_from_the_first_commit():
     fake = FakeGh()
     tags_route(fake, ["v0.1.0"])

@@ -884,6 +884,10 @@ def read_prs(body: str) -> dict[str, Any] | None:
 RANK_TRAILER_RE = re.compile(r"(?m)^(Impact|Shipped|Dev|Type): +(\S.*?) *$")
 
 
+BACK_MERGE_RE = re.compile(r"(?m)^Back-merge: \S")
+"""The trailer pr-scribe leaves on a back merge, read where no pull request says which branch it was."""
+
+
 def message_trailers(text: str) -> dict[str, str]:
     """The trailers that rank a change: `Impact:`, `Shipped:` and `Dev:` as pr-scribe computes them for a squash
     commit, and `Type:`, which an author may add to say what kind of change it is."""
@@ -940,8 +944,16 @@ class Rules:
             return f"label {', '.join(hit)}"
         return self._prefix(title)
 
-    def commit_exclusion(self, headline: str, parents: int, has_pr: bool) -> str | None:
-        if parents > 1 and not has_pr:
+    def commit_exclusion(self, message: str, parents: int, pr: dict[str, Any] | None, own: bool) -> str | None:
+        """`pr` is the pull request a commit came through and `own` says whether it is that one's merge commit.
+        A back merge brings home what a release already listed, so none of its commits is a change of the next."""
+        headline, body = _split_message(message)
+        head = str((pr or {}).get("headRefName") or "")
+        if head and _match_any(head, self.head_patterns):
+            return f"back-merge branch {head!r}"
+        if BACK_MERGE_RE.search(body):
+            return "back merge"
+        if parents > 1 and not own:
             return "merge commit"
         if BUMP_RE.match(headline):
             return "version bump"
@@ -1107,12 +1119,13 @@ def _add_pr_items(
 
 
 def _add_commit_items(
-    gh: Gh, repo: Repo, out: Collected, candidates: list[tuple[dict[str, Any], int | None]], rules: Rules
+    gh: Gh, repo: Repo, out: Collected, candidates: list[tuple[dict[str, Any], dict[str, Any] | None]], rules: Rules
 ) -> None:
     detailed = 0
-    for c, pr_number in candidates:
-        headline = _split_message(str(c["commit"]["message"]))[0]
-        reason = rules.commit_exclusion(headline, len(c.get("parents") or []), pr_number is not None)
+    for c, node in candidates:
+        pr_number = int(node["number"]) if node else None
+        own = node is not None and _merge_oid(node) == str(c["sha"])
+        reason = rules.commit_exclusion(str(c["commit"]["message"]), len(c.get("parents") or []), node, own)
         if reason:
             out.excluded.append(_excluded(make_commit_item(repo, c, pr_number, {}, rules), reason))
             continue
@@ -1161,13 +1174,14 @@ def build_items(
     mapped_share = (len(commits) - len(unmapped)) / len(commits) if commits else 0.0
     effective = source if source != "auto" else ("prs" if mapped_share >= 0.5 else "commits")
     out = Collected()
-    candidates: list[tuple[dict[str, Any], int | None]]
+    candidates: list[tuple[dict[str, Any], dict[str, Any] | None]]
     if effective == "prs":
         details = pr_details(gh, pulls, sorted(by_pr)) if by_pr else {}
         orphans = _add_pr_items(out, details, by_pr, rules)
         candidates = [(c, None) for c in unmapped + orphans]
     else:
-        pr_of = {str(c["sha"]): n for n, cs in by_pr.items() for c in cs}
+        nodes = {int(n["number"]): n for found in assoc.values() for n in found}
+        pr_of = {str(c["sha"]): nodes[n] for n, cs in by_pr.items() for c in cs}
         candidates = [(c, pr_of.get(str(c["sha"]))) for c in commits]
     _add_commit_items(gh, repo, out, candidates, rules)
     for item in [i for i in out.items if i["signals"]["surface"]][:MAX_SURFACE_ITEMS]:

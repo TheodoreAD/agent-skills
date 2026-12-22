@@ -770,6 +770,21 @@ def test_surface_names_are_listed_once_per_file_with_the_names_inline():
     assert scribe.render_surface({}) == []
 
 
+def test_a_new_file_is_listed_without_its_keys_and_a_release_keeps_only_its_authors_trailers():
+    facts = {
+        "additions": [
+            {"kind": "file", "path": "new.toml"},
+            {"path": "new.toml", "name": "section.key"},
+            {"path": "old.json", "name": "added_key"},
+        ],
+        "candidates": [],
+    }
+    assert scribe.render_surface(facts) == ["- new files: `new.toml`", "- `old.json` — added: `added_key`"]
+    lines = ["Co-Authored-By: M <noreply@x.example>", "Rejected: a thing (why)", "Plan: plans/x.md"]
+    assert scribe.description_trailers(lines, rollup=True) == lines[:1]
+    assert scribe.description_trailers(lines, rollup=False) == lines
+
+
 def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     changes = scribe.parse_sections(describe(toy))["changes"]

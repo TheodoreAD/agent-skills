@@ -660,7 +660,8 @@ def render_surface(facts: dict[str, Any]) -> list[str]:
     new_files = [a["path"] for a in facts.get("additions", []) if a.get("kind") == "file"]
     by_file: dict[str, dict[str, list[str]]] = {}
     for a in facts.get("additions", []):
-        if a.get("kind") != "file":
+        # A new file's keys all arrive with it: the file is the one fact, and its keys are one open away.
+        if a.get("kind") != "file" and a["path"] not in new_files:
             by_file.setdefault(a["path"], {}).setdefault("added", []).append(a["name"])
     for c in facts.get("candidates", []):
         by_file.setdefault(c["path"], {}).setdefault(c["kind"], []).append(c["name"])
@@ -979,6 +980,14 @@ def skeleton(
     return assemble(title, sections, {"schema": FORMAT_VERSION})
 
 
+def description_trailers(trailers: list[str], *, rollup: bool) -> list[str]:
+    """The trailers a description carries from its commits. A release's own are its authors: each member's
+    Rejected and Plan lines stay in that member's commit, where `git log` finds them, instead of a thousand
+    words of them in the release description."""
+    kept = ("Co-Authored-By:",) if rollup else ("Co-Authored-By:", "Plan:", "Rejected:")
+    return [t for t in trailers if t.startswith(kept)]
+
+
 def cmd_describe(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     facts = gather_facts(args.base, args.head, cwd, synthetic=args.synthetic)
@@ -997,7 +1006,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
         items = rollup_items(numbers, repo)
         facts["rollup"] = numbers
     trailers = commit_trailers(ch["base"], ch["head"], cwd)
-    trailers = [t for t in trailers if t.startswith(("Co-Authored-By:", "Plan:", "Rejected:"))]
+    trailers = description_trailers(trailers, rollup=args.rollup)
     trailers += gate_trailers(cwd, repo)
     seed = ""
     if args.from_commits and not args.rollup:

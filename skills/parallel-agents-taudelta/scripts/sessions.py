@@ -671,6 +671,33 @@ def full(folder: str | None) -> str | None:
     return str(Path(folder).expanduser().resolve()) if folder else None
 
 
+def unreachable(name: str | None) -> bool:
+    """SendMessage takes this name for the sender's own conversation, so nobody can write to that session first."""
+    return (name or "").casefold() == "main"
+
+
+def closing_words(answer_to: str) -> str:
+    """What every started session is told about the one that started it."""
+    wait = (
+        " SendMessage takes that name for your own conversation, so you cannot write to it first: it writes to you, and"
+        " you answer to the address that message came from. Until then, put a question in your last reply."
+        if unreachable(answer_to)
+        else ""
+    )
+    return (
+        f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
+        f" SendMessage: for a question, when a piece is merged, and when you are stuck or finished.{wait} Send it every"
+        " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
+        " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
+        " your last message with how to undo it. Ask about"
+        " files that another session left from that session, if it is still open. Start no sessions of your own."
+        "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
+        " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
+        " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
+        " it, or LEFT: nothing."
+    )
+
+
 def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
@@ -718,25 +745,16 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     answer_to = running.get(driver or "", {}).get("name")
     record["driver_name"] = answer_to
     if answer_to:
-        task += (
-            f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
-            " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Send it every"
-            " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
-            " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
-            " your last message with how to undo it. Ask about"
-            " files that another session left from that session, if it is still open. Start no sessions of your own."
-            "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
-            " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
-            " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
-            " it, or LEFT: nothing."
-        )
+        task += closing_words(answer_to)
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     if args.worktree:
         claude += ["--worktree", args.name]
     record["terminal"] = open_tab(runner, record, [*claude, "--", task])
     save(record)
     await_start(runner, record, sleep)
-    print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
+    first = f'\nwrite to it first: nobody can message a session called "{answer_to}" before it has written to them'
+    where = f"{record['worktree'] or folder}{first if unreachable(answer_to) else ''}"
+    print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {where}")
     return 0
 
 

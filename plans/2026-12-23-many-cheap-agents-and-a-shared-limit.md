@@ -38,7 +38,20 @@ It changes `skills/parallel-agents-taudelta/`: the rule in `SKILL.md`, its reaso
   ended, 5 were older than their session's process and 4 were at work. Silence says nothing: agents
   that went on afterwards had been silent for up to 53 minutes in one tool call, and four for hours.
 
+- 2026-12-23: `sessions.py room`, the rule and its reasons are on main, and the global rule in
+  power-user-linux-setup is deployed. Tried on a machine with ten subagents of another session at
+  work, and with one agent that finished, was woken and was stopped. The first numbers on Haiku as a
+  reviewer are in the rationale.
+- 2026-12-23: the other session confirmed the first count, and a second one fitted what it said was
+  running. An agent that had ended seconds before was not in it. `start` copes with a driver called
+  "Main", which nobody can message first.
+
 ## Open questions
 
-- How Haiku does on reviews with known answers. It is being measured elsewhere, and the rule says
-  nothing about reviews until the numbers are in.
+- Does Haiku do better as five separate personas with a stronger agent that merges? That test was
+  still running. Its result belongs beside the table in the rationale.
+- Is eight the right number for the machine, and is a first batch of eight cheap agents? Both are
+  guesses. `room` exiting 1 often, or rate-limit errors in a batch, would say otherwise.
+- [UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows,
+  but the count was compared with real agents on Windows only.]
+- The same config file is to get a table of the user's subscriptions, from another piece of work.

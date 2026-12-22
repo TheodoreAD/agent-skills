@@ -887,3 +887,12 @@ def test_an_expensive_session_is_not_started_past_the_limit_unless_the_user_want
 
     assert act(machine, "start", "look", *where, "--model", "haiku") == 0
     assert act(machine, "start", "work", *where, "--model", "sonnet", "--over-limit") == 0
+
+
+def test_a_driver_nobody_can_message_first_is_told_to_write_first(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    machine.running["driver"]["name"] = "Main"
+
+    begin(machine)
+
+    assert "it writes to you" in machine.started[0][-1]
+    assert "write to it first" in capsys.readouterr().out

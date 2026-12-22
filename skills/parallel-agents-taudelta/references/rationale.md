@@ -304,6 +304,9 @@ the planning session counted from the transcripts:
   agent?", and about files that another session had left: "ask that session, not me". Both sessions
   that had written them were closed by then, hence the rule for that case. The skill had said "send
   questions to you" in half a line, so `start` now says it to the session itself.
+- **A driver called "Main" writes first**: `SendMessage` takes that name for `main`, the sender's
+  own conversation, and refuses `Main [ref]` as not reachable. Seen on 2026-12-23 from two sessions.
+  An answer to the address of a message that came in does arrive.
 - **An ordinary session in a tab, not `claude --bg` with a tab attached.** The first version did the
   latter. When such a session was stopped, its tab stayed behind as an empty shell, and its row
   could not be told from the user's own. `hc run` with Herdr's space and tab labels starts the

@@ -273,7 +273,9 @@ left undone is written down where somebody will find it. **Cleaning up is your j
 
 1. **`start <name> --folder <repo> --model … --effort … --worktree --task-file <brief>`** opens it
    in a tab of its own, in that repo's space, without moving the user's view. It tells the session
-   who started it. It refuses an expensive one when `room` finds no place.
+   who started it. It refuses an expensive one when `room` finds no place. **If your own session is
+   called "Main", write to it first**: nobody can message a session of that name until it has
+   written to them.
 2. **`read <name>`** prints its last reply, and the mark that says you read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
    its result and no question left, with `--left "<what>: <file>"` for each thing it leaves undone,

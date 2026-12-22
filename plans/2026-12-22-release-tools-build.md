@@ -35,17 +35,25 @@ All but the last are on `origin/main`:
    `skills/herdr-mods-taudelta/references/power-user-linux-setup.md` says that mods are authored in
    herdr-tsukimori. Then retire this plan.
 
-## What the rehearsals have to prove
+## What the rehearsals proved
 
-Nothing here has written to a live host yet. Findings come back from the driver's rehearsals.
+The driver ran a full release and a candidate cycle on a live repository, 2026-12-22. Proven there:
+the proposal comment posted and edited, its refresh after every push and candidate, its freeze at
+the merge, a draft published from it, `pr_scribe.py refresh` on a live pull request, a back merge
+with a conflict settled by hand, and a hotfix that syncs into an open release branch.
 
-- [UNVERIFIED: posting and editing the proposal comment, and publishing a draft from it.]
-- [UNVERIFIED: `pr_scribe.py refresh` editing a live pull request's description.]
-- [UNVERIFIED: a dependency bump opened by a real bot, and a hotfix that syncs into an open release
-  branch.]
-- [NEEDS CLARIFICATION: does the contract's limit of about 500 visible words count a release's
-  one-line-per-member list? `check` leaves it out. A real range of 39 pull requests came to 283
-  words without it and about 750 with it. Asked of the driver 2026-12-22.]
+Two findings, both fixed: a back merge was listed as a change of the next release when commits are
+listed (`herald.py`), and a direct commit's declared impact was missing from the release description
+(`pr_scribe.py`).
+
+- [DECISION: the limit of about 500 visible words leaves out a release's one-line-per-member list,
+  as `check` counts it. The driver, 2026-12-22.]
+- [DEFERRED: a dependency bump opened by a real bot. No such pull request exists to try it on.]
+- [UNVERIFIED: a release whose branch holds a direct commit with an `Impact:` trailer, on a live
+  host.]
+
+The driver also sent what a review of the mods found; it is in `skills/herdr-mods-taudelta` and
+`skills/javascript-testing-conventions-taudelta`.
 
 ## The contract, as far as it binds this repo
 

@@ -19,11 +19,11 @@ runs the full gate, pushes and keeps the plan.
   terminals, and the transcripts of the sessions it started. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
   say so.
-- **Writes**: one small record per session it starts, in
-  `~/.local/state/parallel-agents-taudelta/sessions/`: who started it, on which model, how that did
-  and what it left undone. `start`, `reopen` and `show` open tabs in the Herdr window. `close` ends
-  a session it started, and removes its tab, worktree and branch once its checks pass. Sessions and
-  agents write in their own repos and worktrees.
+- **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
+  starts (who started it, on which model, how that did and what it left undone) and one per question
+  for the user (its choices, what it holds up, the answer). `start`, `reopen` and `show` open tabs
+  in the Herdr window. `close` ends a session it started, and removes its tab, worktree and branch
+  once its checks pass. Sessions and agents write in their own repos and worktrees.
 - **Network**: none of its own.
 
 ## Who does the work
@@ -187,8 +187,8 @@ From one job over four repos, finished and reviewed on 2026-12-22.
      entry before its first commit: a plan nobody asked about stayed empty.
    - **Its questions come to you, not to the user**, so no `AskUserQuestion` in its brief. Answer
      from the contract, the plans and what the user has said. Put what only the user can decide to
-     them yourself, once for all sessions, and pass on their words. Your answer is never their
-     approval.
+     them yourself (see "Questions for the user") and pass on their words. Your answer is never
+     their approval.
    - A question about files that another session left goes to that session. If it has closed, read
      its plan and `git log`; if they don't say, leave the files alone and report them.
    - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
@@ -253,6 +253,34 @@ Tell the user in one line what you started, on which model, and what you closed.
 
 A session started with `claude --bg` has no tab; `show` gives it one. Without Herdr, start sessions
 that way and tell the user that `claude agents` lists them.
+
+## Questions for the user
+
+**Ask less.** Sort each question first, your own and those your sessions send:
+
+- **Cheap to undo, and one choice is clearly better:** take it. List it in your report under
+  "Decided for you", with how to undo it.
+- **Nothing waits for it:** it goes in the plan, or in `close --left`. It is not a question yet.
+- **Work stands still, or the choice cannot be undone, costs money, publishes something, or is a
+  matter of taste:** ask.
+
+**One session asks: the driver.** While sessions work for you, don't use `AskUserQuestion`: an open
+dialog may keep their messages from you. Use the list instead, and go on working:
+
+1. **`ask "<question>" --choice … --choice … --recommend <n> --blocks "<work>" --otherwise "<what
+   happens without an answer>"`**,
+   with `--asked-by <session>` when you pass one on and `--file` for the details. Write it for
+   somebody who has read nothing else. Join questions that belong together.
+2. **End every reply with the ones still open** (`questions --mine`), the ones that hold up work
+   first. The user may answer any of them in any order, in their own words.
+3. **`settle <id> --answer "<their words>"`** as the first thing when the answer comes, then tell
+   the session that waits. `--filed <plan>` when it can wait after all, `--moot <why>` when nobody
+   has to answer it any more. `finish` refuses while one of yours is open.
+
+With no session at work, `AskUserQuestion` is the better way: it is loud, and nothing else waits.
+
+**`questions`** lists what waits for the user over every session, also from sessions that have
+ended. Any session can `settle` those.
 
 ## Keep this current
 

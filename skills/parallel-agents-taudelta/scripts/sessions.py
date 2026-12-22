@@ -7,6 +7,9 @@
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tree                      # who started whom, over every job that is not finished
     sessions.py reopen docs-fix           # the same conversation in a new tab
+    sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
+    sessions.py questions                 # what waits for the user, over every job, blocking ones first
+    sessions.py settle 3f9c --answer "8080, 80 is taken"     # or --filed <plan>, or --moot <why>
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -22,7 +25,7 @@ Another one, up to xhigh, only when the user named it: --user-choice. `close`
 records whether the choice was enough, so that the choices can be compared later.
 
 Runs `hc`, `herdr-app`, `claude agents` and `git`; reads session transcripts under ~/.claude/projects;
-writes one JSON record per session under ~/.local/state/parallel-agents-taudelta/sessions
+writes one JSON record per session and per question under ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
 
 Exit codes: 0 done, 1 refused or not possible, with the reasons printed, 2 argparse usage, 3 Claude Code,
@@ -120,9 +123,9 @@ def spaces(runner: Runner) -> list[dict[str, Any]]:
 # --- records -----------------------------------------------------------------------------------------
 
 
-def state_folder() -> Path:
+def state_folder(kind: str = "sessions") -> Path:
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "parallel-agents-taudelta" / "sessions"
+    return Path(base) / "parallel-agents-taudelta" / kind
 
 
 def now() -> str:
@@ -130,18 +133,20 @@ def now() -> str:
 
 
 def save(record: Record) -> None:
-    folder = state_folder()
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"{record['session']}.json"
+    write(state_folder() / f"{record['session']}.json", record)
+
+
+def write(target: Path, record: Record) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(".part")
     part.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     part.replace(target)
 
 
-def records() -> list[Record]:
+def records(kind: str = "sessions") -> list[Record]:
     """Every record that can be read, oldest first."""
     found: list[Record] = []
-    for path in state_folder().glob("*.json"):
+    for path in state_folder(kind).glob("*.json"):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -425,7 +430,9 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         task += (
             f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
             " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Send it every"
-            " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Ask about"
+            " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
+            " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
+            " your last message with how to undo it. Ask about"
             " files that another session left from that session, if it is still open. Start no sessions of your own."
             "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
             " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
@@ -585,6 +592,11 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
         f"{name} is still open: `close` it, or --leave {name}='<why the user keeps it>'"
         for name in sorted(still_open - set(leave))
     ]
+    problems += [
+        f"question {q['id']} is open: {q['question']} (`settle` it: --answer, --filed or --moot)"
+        for q in open_questions()
+        if q["session"] == driver
+    ]
     if problems:
         raise Refused(*problems)
     for record in job:
@@ -642,6 +654,76 @@ def tree(args: argparse.Namespace, runner: Runner = run) -> int:
             print("\n".join(lines))
     if not shown:
         print("no unfinished job")
+    return 0
+
+
+# --- questions for the user ----------------------------------------------------------------------------
+
+
+def open_questions() -> list[Record]:
+    """What waits for the user: a question that holds up work first, then the oldest."""
+    waiting = [q for q in records("questions") if q["state"] == "open"]
+    return sorted(waiting, key=lambda q: (not q["blocks"], q["started"]))
+
+
+def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Writes a question down where the user's list finds it. It outlives this session."""
+    session, running = this_session(), claude_sessions(runner)
+    mine = next((r for r in records() if r["session"] == session and r["state"] == "open"), None)
+    if mine and mine["driver"] in running:
+        raise Refused(f'"{running[mine["driver"]].get("name")}" started you: send it the question with SendMessage')
+    if args.recommend and not 1 <= args.recommend <= len(args.choice):
+        raise Refused(f"--recommend is the number of a choice, 1 to {len(args.choice)}")
+    if len(args.choice) == 1:
+        raise Refused("one choice is not a question: do it and say so, or name the other")
+    question: Record = {
+        "id": uuid.uuid4().hex[:4],
+        "state": "open",
+        "question": args.question.strip(),
+        "choices": args.choice,
+        "recommended": args.recommend,
+        "blocks": args.blocks,
+        "otherwise": args.otherwise,
+        "asked_by": args.asked_by,
+        "file": args.file,
+        "session": session,
+        "session_name": running.get(session or "", {}).get("name"),
+        "terminal": os.environ.get("HC_TERMINAL_ID"),
+        "started": now(),
+    }
+    write(state_folder("questions") / f"{question['id']}.json", question)
+    print(f"question {question['id']} is on the user's list")
+    return 0
+
+
+def list_questions(args: argparse.Namespace, runner: Runner = run) -> int:
+    running = claude_sessions(runner)
+    asked = open_questions()
+    if args.mine:
+        asked = [q for q in asked if q["session"] == this_session()]
+    for q in asked:
+        gone = "" if q["session"] in running else " (that session has ended)"
+        print(f"{q['id']}  {q['question']}")
+        for number, choice in enumerate(q["choices"], 1):
+            print(f"      {number}. {choice}{' (recommended)' if number == q['recommended'] else ''}")
+        print(f"      holds up: {q['blocks'] or 'nothing now'}; without an answer: {q['otherwise']}")
+        print(f"      from {q['asked_by'] or q['session_name'] or 'unknown'}{gone}, {q['started']}")
+        if q["file"]:
+            print(f"      more in {q['file']}")
+    if not asked:
+        print("no open questions")
+    return 0
+
+
+def settle(args: argparse.Namespace, runner: Runner = run) -> int:
+    del runner
+    question = next((q for q in open_questions() if q["id"] == args.id), None)
+    if question is None:
+        raise Refused(f"no open question {args.id}")
+    how = next(kind for kind in ("answer", "filed", "moot") if getattr(args, kind))
+    ending = {"state": how, "said": getattr(args, how), "settled": now()}
+    write(state_folder("questions") / f"{question['id']}.json", {**question, **ending})
+    print(f"settled {question['id']}; {len(open_questions())} still open")
     return 0
 
 
@@ -740,6 +822,30 @@ def build_parser() -> argparse.ArgumentParser:
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")
     graph.set_defaults(act=tree)
+
+    question = commands.add_parser("ask", help="put a question on the user's list and go on working")
+    question.add_argument("question", help="clear to somebody who has read nothing else")
+    question.add_argument(
+        "--choice", action="append", default=[], metavar="TEXT", help="a possible answer; two or more"
+    )
+    question.add_argument("--recommend", type=int, metavar="N", help="the number of the choice you would take")
+    question.add_argument("--blocks", metavar="WHAT", help="the work that stands still until it is answered")
+    question.add_argument("--otherwise", required=True, metavar="WHAT", help="what happens without an answer")
+    question.add_argument("--asked-by", metavar="NAME", help="the session you pass it on for")
+    question.add_argument("--file", help="the plan or file with the details")
+    question.set_defaults(act=ask_user)
+
+    waiting = commands.add_parser("questions", help="what waits for the user, over every session")
+    waiting.add_argument("--mine", action="store_true", help="only what this session asked")
+    waiting.set_defaults(act=list_questions)
+
+    settled = commands.add_parser("settle", help="take a question off the user's list")
+    settled.add_argument("id")
+    how = settled.add_mutually_exclusive_group(required=True)
+    how.add_argument("--answer", metavar="WORDS", help="what the user said, in their words")
+    how.add_argument("--filed", metavar="FILE", help="the plan that holds it now")
+    how.add_argument("--moot", metavar="WHY", help="why nobody has to answer it any more")
+    settled.set_defaults(act=settle)
 
     again = commands.add_parser("reopen", help="bring a closed session's conversation back in a new tab")
     again.add_argument("name")

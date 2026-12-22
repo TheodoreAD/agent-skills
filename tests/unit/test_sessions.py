@@ -521,3 +521,74 @@ def test_a_kept_worktree_is_named_at_the_end_only_while_it_exists(
     act(machine, "finish")
 
     assert ("worktree kept" in capsys.readouterr().out) is not removed_by_hand
+
+
+def ask(machine: Machine, text: str, *more: str) -> str:
+    assert act(machine, "ask", text, "--otherwise", "it waits", *more) == 0
+    [new] = [q["id"] for q in sessions.open_questions() if q["question"] == text]
+    return new
+
+
+def test_questions_that_hold_up_work_come_first_and_can_be_read_alone(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    ask(machine, "What colour?")
+    port = ask(
+        machine,
+        *("Which port should the server use?", "--choice", "80", "--choice", "8080", "--recommend", "2"),
+        *("--blocks", "the server", "--asked-by", "job", "--file", "plans/server.md"),
+    )
+    machine.running.pop("driver")
+    capsys.readouterr()
+
+    act(machine, "questions")
+
+    out = capsys.readouterr().out
+    assert out.startswith(f"{port}  Which port should the server use?")
+    assert "2. 8080 (recommended)" in out
+    assert "holds up: the server; without an answer: it waits" in out
+    assert "from job (that session has ended)" in out
+    assert "from the driver" in out
+    assert "holds up: nothing now" in out
+
+
+@pytest.mark.parametrize(
+    ("words", "reason"),
+    [
+        (("--choice", "80"), "one choice"),
+        (("--choice", "80", "--choice", "81", "--recommend", "3"), "1 to 2"),
+        (("--recommend", "1"), "1 to 0"),
+    ],
+)
+def test_a_question_without_a_real_choice_is_refused(machine: Machine, words: tuple[str, ...], reason: str):
+    with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "ask", "Which port?", "--otherwise", "it waits", *words)
+
+    assert sessions.open_questions() == []
+
+
+def test_a_started_session_asks_its_starter_while_that_one_runs(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    begin(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
+
+    with pytest.raises(sessions.Refused, match='"the driver" started you'):
+        act(machine, "ask", "Which port?", "--otherwise", "it waits")
+
+    machine.running.pop("driver")
+    ask(machine, "Which port?")
+
+
+@pytest.mark.parametrize("how", ["--answer", "--filed", "--moot"])
+def test_a_job_cannot_finish_over_an_open_question(machine: Machine, how: str):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    port = ask(machine, "Which port?")
+    with pytest.raises(sessions.Refused, match=f"question {port} is open: Which port"):
+        act(machine, "finish")
+
+    act(machine, "settle", port, how, "8080, 80 is taken")
+
+    assert sessions.records("questions")[0]["said"] == "8080, 80 is taken"
+    with pytest.raises(sessions.Refused, match="no open question"):
+        act(machine, "settle", port, how, "again")
+    assert act(machine, "finish") == 0

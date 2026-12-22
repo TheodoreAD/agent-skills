@@ -234,3 +234,24 @@ the planning session counted from the transcripts:
   accepted report unless told to keep it, and has its coordinator report per task. Agent
   Orchestrator does not close a finished worker. None of the four was found to give the user one
   list of what a whole job left, which is what `finish` prints.
+
+## Questions for the user
+
+The user, 2026-12-22: "the most important next question, to me, is how questions are surfaced", and
+to the proposal below: "yes, build it".
+
+- **What was measured** over the 7 days before, on the author's machine. Of 124 answered dialogs, 7
+  waited more than 30 minutes. Of 45 questions at the end of a reply, 10 did, and one had been open
+  for two days: Herdr shows such a session as finished, and as idle once it was looked at. Plans
+  held about 870 open questions, which nobody is shown.
+- **Not a dialog while others work.** Claude Code hands a session its messages between tool calls,
+  so a dialog should hold them back. This follows from the tool's description and was not tried.
+- **A record, not only a line in a reply.** The next message pushes the reply away, and a closed
+  session takes its question along. The record is what a sidebar can list.
+- **`--otherwise` is required** because it shows whether it is a question at all: if the answer is
+  "I would take the second one", take it.
+- **Plans' open questions stay out of the list.** Most are notes for work nobody has started.
+- **From others**: T3 Code lists every open question over all its runs under "Needs you". firstmate
+  treats a decision as "simply a task waiting on the captain" that outlives the session that found
+  it. Agent Orchestrator takes the easy-to-undo step itself and comes to the user for a decision or
+  a blocker.

@@ -506,3 +506,18 @@ def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys
     act(machine, "tree")
 
     assert "nobody said what it leaves" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("removed_by_hand", [False, True])
+def test_a_kept_worktree_is_named_at_the_end_only_while_it_exists(
+    machine: Machine, capsys: pytest.CaptureFixture[str], removed_by_hand: bool
+):
+    tree = begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left", "--keep-worktree")
+    if removed_by_hand:
+        git(machine.repo, "worktree", "remove", "--force", "--force", str(tree))
+    capsys.readouterr()
+
+    act(machine, "finish")
+
+    assert ("worktree kept" in capsys.readouterr().out) is not removed_by_hand

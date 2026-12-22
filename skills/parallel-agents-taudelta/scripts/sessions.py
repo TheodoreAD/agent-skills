@@ -595,7 +595,7 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
             print(f"  open: {record['name']}: {leave[record['name']]}")
         for item in record.get("open_items") or []:
             print(f"  left by {record['name']}: {item}")
-        if "kept" in (record.get("left") or ""):
+        if record.get("worktree") and Path(record["worktree"]).is_dir():  # kept then, and still there
             print(f"  left by {record['name']}: {record['left']}")
     return 0
 

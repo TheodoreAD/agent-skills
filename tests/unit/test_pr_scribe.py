@@ -785,6 +785,13 @@ def test_a_new_file_is_listed_without_its_keys_and_a_release_keeps_only_its_auth
     assert scribe.description_trailers(lines, rollup=False) == lines
 
 
+def test_a_members_index_does_not_count_toward_the_length_a_reviewer_reads():
+    prose = "A release that ships three things. " * 3
+    members = "\n".join(f"- #{n} A title that names the change {n} (minor)" for n in range(1, 40))
+    assert scribe.visible_words(f"{prose}\n\n{members}") == scribe.visible_words(prose)
+    assert scribe.visible_words("- #1x is prose, not a member line") > 0
+
+
 def test_the_changes_section_hides_its_own_instructions(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     changes = scribe.parse_sections(describe(toy))["changes"]

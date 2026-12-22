@@ -367,11 +367,13 @@ def totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 REVIEW_SUMMARY_WORDS = 150
 REVIEW_TOTAL_WORDS = 500
 VISIBLE_WORD = re.compile(r"[A-Za-z0-9][\w'.-]*")
+MEMBER_LINE = re.compile(r"(?m)^- #\d+ .*$")
 
 
 def visible_words(text: str) -> int:
-    """Words a reader sees: hidden comments are not counted, and neither is table punctuation."""
-    return len(VISIBLE_WORD.findall(re.sub(r"(?s)<!--.*?-->", "", text)))
+    """Words a reader sees: hidden comments are not counted, neither is table punctuation, and neither are the
+    one-line-per-member list of a bundle or a release, which is an index to read by title and not prose."""
+    return len(VISIBLE_WORD.findall(MEMBER_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", text))))
 
 
 IGNORED_KEYS = frozenset({"version"})

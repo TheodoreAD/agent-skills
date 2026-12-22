@@ -3,6 +3,23 @@
 Extracted from `python-conventions-taudelta`' rationale on 2026-08-31, where this was section 7. The
 surrounding sections it referred to now live in that skill's own rationale.
 
+## Which tests to run (added 2026-12-22)
+
+The user, 2026-12-22, with four agents testing at once on one machine: "why do we keep running the
+full tests? it's killing the cpu. what do we gain?", then "yes, switch to that and halve the test
+slots", then "make sure we save this learning somewhere so we don't go thorugh it again". The
+guidance on selection already existed and did not prevent it: "related tests" had grown to nearly
+the suite, and a driver answered a crashed merge run by starting the whole tier again. Hence three
+named sizes of run, and reading the reasons rather than trusting the word "related".
+
+The two test traps come from the same project:
+
+- Four tests of the limiter read the machine's real limit file and failed as soon as somebody wrote
+  one (2026-12-22).
+- A test file that takes 11 s alone to build an import graph can pass the 20 s timeout on a busy
+  machine. A merge run ended with no test named (exit 3, `cannot send (already closed?)`,
+  2026-12-22). That the timeout caused it is likely and was not proven.
+
 ## 7. Testing conventions
 
 **Fixture scope directly ties to the modules-as-singletons concern** in

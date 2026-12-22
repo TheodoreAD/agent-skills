@@ -30,6 +30,8 @@ Cursor, Copilot, Gemini CLI and others.
   directory, a local queue, your own program run as a subprocess. A stand-in is kept for things the
   suite can't own, like a third-party HTTP API.
 - The traps of a fake home directory, including the three extra ones Windows adds.
+- Which tests to run when: a branch runs its own files' tests, a merge the related ones, a push
+  everything, each once.
 - A note on each rule saying whether it overrides what a model would do on its own or just confirms
   it, so the agent knows which lines carry weight.
 

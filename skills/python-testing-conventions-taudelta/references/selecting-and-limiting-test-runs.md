@@ -16,9 +16,21 @@ running "the whole suite" to check a small change. The defaults are from one lar
 
 **Selection picks tests from the change, and one full gate runs before a push.** The selector reads
 the changed files and picks: the tests that import them (through the import graph), the tests that
-name them, and a few smoke tests. When a shared file changes (a config, a loader, a `conftest.py`)
-it falls back to the whole fast tier, because anything may depend on it. Everything else runs only
-what is related.
+name them, and a few smoke tests.
+
+**A changed shared file** (the config, a loader, a `conftest.py`) can be answered two ways:
+
+- **Run the whole fast tier**, because anything may depend on it. The safe default, and right where
+  such files change rarely, one session tests at a time, or the full run before a push is not
+  certain to happen.
+- **Leave it to the full run before a push, and say so in the output.** Right where that run is a
+  fixed step, several agents share the machine and the file changes often (a config that every new
+  setting edits). The cost: a break from it is found later and takes longer to trace.
+
+The game repo used the first until 2026-12-22 and then the second.
+
+[`repo-tasks`](https://github.com/TheodoreAD/repo-tasks) has a selector and a ledger of this kind to
+use instead of writing one; its `contributing/related-tests.md` says what they do.
 
 Measured on the game repo: a docs-only diff selected 3% of the fast tests, a dialogue file 8%, a
 rule module 26%, the flight module 40%. A real one-line change ran its branch gate in 79 seconds
@@ -29,6 +41,20 @@ The same trap in a small repo: a plain `pytest` of the whole serial suite (34 fi
 spawned per test) ran over six minutes at 5% CPU to check a two-markdown-file change whose four
 covering test files take one second. Running the whole suite for a small change is the default
 mistake, and it hides behind "to be safe".
+
+### The three sizes of run
+
+- **A branch** runs the changed tests, the tests named for a changed file, the declared couplings
+  and the smoke tests, follows only a unit test's direct import (and not for a module that very many
+  import), and runs no heavy file.
+- **A merge** runs every related test once, the heavy ones of its own area included. A red merge is
+  answered by the failed test run alone and then its fix, not by the tier again.
+- **A push** runs everything once. A full run between these repeats what the next step runs.
+
+The narrowing came from a failure. On 2026-12-22 four agents on one machine each ran nearly the
+whole suite believing they ran only the related tests: one 18-file change picked 163 of about 600
+test files, 22 after narrowing; two others went from 390 to 49 and from 437 to 61. Part of the cause
+was two agents started from a third's unmerged branch, whose files counted as their own.
 
 **The cost, stated:** a break that only a skipped heavy file shows is caught at the final gate, not
 at the change. Accept it; the gate is cheaper than running everything every time.
@@ -45,8 +71,9 @@ guessing, and put each in the list with a one-line reason.
 When several agents or sessions test at once, a fixed worker count either idles the machine or
 starves it. Nothing in the run should hard-code slots or workers.
 
-- **The budget comes from the OS:** a ceiling (here 80%) of logical cores, or of physical memory at
-  a measured cost per worker (here 1 GiB), whichever is fewer.
+- **The budget comes from the OS:** a ceiling of logical cores, or of physical memory at a measured
+  cost per worker (here 1 GiB), whichever is fewer. The core ceiling was 80% until 2026-12-22, when
+  four agents testing at once kept the machine stalling, and 40% from then.
 - **A ledger of grants:** each run writes the workers it was granted into a file in a shared folder;
   the next run reads what is left and takes up to half the budget, and waits when too little
   remains. A lone run takes the maximum.

@@ -101,10 +101,30 @@ thing.
 
 ## Which tests to run, and how many at once
 
-Run the tests the change reaches, not the whole suite, and the whole suite once before a push. Keep
-the slow files on a heavy list, and let parallel agents share the machine through a ledger rather
-than a fixed worker count. A plain `pytest` of a whole serial suite to check a two-file change is
-the default mistake. The measurements, the ledger and what selection cannot see are in
+Three sizes of run, and nothing bigger in between:
+
+| When         | What runs                                     |
+| ------------ | --------------------------------------------- |
+| **A branch** | The changed files' own tests, nothing slow    |
+| **A merge**  | The related tests, once; a red one, run alone |
+| **A push**   | Everything, once                              |
+
+- **Read the reason the selector gives for each file.** One reason behind dozens of files (a helper
+  everything imports, an asset named like a common word) is a net to narrow. "A shared file changed,
+  so run everything" belongs to the push.
+- A test imports from the module that defines what it tests, not through a re-export, which hides it
+  from a selector that follows imports only so far.
+- A test never reads the machine's shared state (a real limit file, a user cache): give it an empty
+  folder of its own.
+- On Windows, pytest-timeout can only end the whole process, so a slow setup looks like a crash,
+  with no test named or a worker lost. Give a test that takes over a quarter of the timeout alone
+  its own `@pytest.mark.timeout`.
+- Keep the slow files on a heavy list, and let parallel agents share the machine through a ledger
+  rather than a fixed worker count.
+- Model default: **overrides.** A model runs the whole suite "to be safe", or believes it ran only
+  the related tests without reading what was picked.
+
+The measurements, the ledger and what selection cannot see are in
 [`references/selecting-and-limiting-test-runs.md`](references/selecting-and-limiting-test-runs.md).
 
 ## Full rationale

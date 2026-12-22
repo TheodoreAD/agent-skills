@@ -45,8 +45,8 @@ There is no installer and no package. Herdr's catalogue is a **public GitHub rep
   The person and what they see come first; exact values over vague ones (`#ab7748`, 29 px,
   `agent.focus`).
 - **Each mod folder is self-contained**, because the install is a copy of that one folder. The
-  engine already forbids importing outside a mod's folder; in this family the code shared between
-  mods is synced into each folder (`config/herdr-app/shared/manifest.toml`,
+  engine already forbids importing outside a mod's folder; in herdr-tsukimori the code shared
+  between mods is synced into each folder (`config/herdr-app/shared/manifest.toml`,
   `inv herdr.sync-shared`), and a test fails on drift. A repo that publishes must run that sync
   before a release.
 - **Names are claimed globally in a person's home**, so namespace them (`tsukimori-sidebar`, not
@@ -86,7 +86,9 @@ for a layout, `layout.switch`. So:
 ## Running the repo around it
 
 Read from `hekate` (a private repo of the author's that moved to pull requests), 2026-12-21; none of
-this is Herdr's, and it is what the next public repo is meant to copy:
+this is Herdr's, and herdr-tsukimori is run this way except for one thing: a release, a hotfix and
+the sync back are merged with a merge commit, because a squash there makes the next release
+conflict:
 
 - **Branches:** `develop` is the default branch, `main` is the released trunk. Features land on
   `develop` by **squash-merging a pull request** (merge commits and rebase are switched off, the

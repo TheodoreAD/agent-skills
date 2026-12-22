@@ -39,7 +39,8 @@ terminal.
 - **On a machine set up by `power-user-linux-setup`**, it is declared there as
   `[packages.herdr-app]`, so `inv tools.install` installs it. The same package seeds
   `~/.config/herdr-app/settings.json` before the first start and exports `HERDR_TELEMETRY=0`. That
-  repo's `inv herdr.install-mods` adds the Estro layout and mods (its `docs/herdr.md`).
+  repo's `inv herdr.install-mods` adds the Estro layout and mods, from a pinned release of
+  [herdr-tsukimori](https://github.com/TheodoreAD/herdr-tsukimori).
 - **Anywhere else**, use the installer from [herdr.dev](https://herdr.dev/).
 
 **Herdr's usage telemetry is on by default** in release builds: a daily report with a random install

@@ -131,5 +131,6 @@ the QuickJS runner and the type-check wiring.
   (`RECIPE.md`, `preview.png`), what the installing agent will check and tell the person, what Herdr
   never does (update, sandbox), and how the repo around it is run (pull requests, squash, pinned
   security workflow).
-- [`references/power-user-linux-setup.md`](references/power-user-linux-setup.md): the layout and
-  tasks of the one repo this was built in. Skip it anywhere else.
+- [`references/herdr-tsukimori.md`](references/herdr-tsukimori.md): the layout and tasks of the
+  public repo that holds the mods this skill grew from, and how a release of it reaches a machine.
+  Skip it anywhere else.

@@ -345,10 +345,30 @@ def test_trunk_goes_through_commits_and_warns_on_thin_messages():
     assert out["items"][0]["signals"]["surface"] == ["src/app/cli.py"]
 
 
-def test_a_first_release_asks_for_a_previous_tag():
+def test_a_first_release_runs_from_the_first_commit():
     fake = FakeGh()
     tags_route(fake, ["v0.1.0"])
     tag_route(fake, "v0.1.0", sha("e"))
+    fake.rest[f"repos/acme/app/commits?sha={sha('e')}&per_page=100&page=1"] = [
+        {"sha": sha("e"), "parents": [{"sha": sha("d")}]},
+        {"sha": sha("d"), "parents": [{"sha": sha("r")}]},
+        {"sha": sha("r"), "parents": []},
+    ]
+    tag_route(fake, sha("r"), sha("r"))
+    compare_route(fake, sha("r"), sha("e"), [])
+    flow = herald.Flow("trunk", "main", "", "test")
+    rng, _commits = herald.resolve_range(make_gh(fake), repo(), flow, "v0.1.0", None)
+    assert rng.previous_sha == sha("r") or rng.previous == sha("r")
+
+
+def test_a_first_release_with_a_history_too_long_to_walk_asks_for_a_previous_commit():
+    fake = FakeGh()
+    tags_route(fake, ["v0.1.0"])
+    tag_route(fake, "v0.1.0", sha("e"))
+    fake.rest[f"repos/acme/app/commits?sha={sha('e')}&per_page=100&page=1"] = [
+        {"sha": sha("e"), "parents": [{"sha": sha("d")}]},
+        {"sha": sha("d"), "parents": [{"sha": sha("c")}]},
+    ]
     with pytest.raises(herald.HeraldError, match="--previous"):
         herald.collect(make_gh(fake), repo(), "v0.1.0", None, None)
 

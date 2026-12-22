@@ -534,6 +534,18 @@ def commit_sha(gh: Gh, repo: Repo, ref: str) -> str:
     return str(data["sha"])
 
 
+def root_commit(gh: Gh, repo: Repo, sha: str, limit_pages: int = 30) -> str | None:
+    """The first commit reachable from `sha`, found by paging the commit list to its end, or None when the
+    history is longer than `limit_pages` pages (3,000 commits) and a guess would be wrong."""
+    last: dict[str, Any] | None = None
+    for page in range(1, limit_pages + 1):
+        batch = gh.api(repo.host, f"repos/{repo.slug}/commits?sha={sha}&per_page=100&page={page}") or []
+        last = batch[-1] if batch else last
+        if len(batch) < 100:
+            return str(last["sha"]) if last and not last.get("parents") else None
+    return None
+
+
 def branch_exists(gh: Gh, repo: Repo, branch: str) -> bool:
     path = f"repos/{repo.slug}/branches/{urllib.parse.quote(branch, safe='')}"
     return gh.api(repo.host, path, missing_ok=True) is not None
@@ -679,8 +691,11 @@ def resolve_range(gh: Gh, repo: Repo, flow: Flow, tag: str, previous: str | None
         found = previous_version(current, list_tags(gh, repo))
         previous = found.tag if found else None
     if previous is None:
+        previous = root_commit(gh, repo, tag_sha)  # a first release is everything since the first commit
+    if previous is None:
         raise HeraldError(
-            f"no previous release found before {tag}; pass --previous <tag> (a first release has no range)"
+            f"no previous release found before {tag} and its history is too long to find the first commit; "
+            "pass --previous <tag or commit>"
         )
     prev_v = parse_version(previous)
     delta = version_delta(current, prev_v) if current else "unknown"
@@ -1265,7 +1280,11 @@ def render_summary(collected: dict[str, Any]) -> str:
         "           PR descriptions " + _counts(q["pr_descriptions"]),
         "           commit messages " + _counts(q["commit_messages"]),
     ]
-    flagged = [_item_ref(i) for i in collected["items"] if i["signals"]["breaking"] or i["signals"]["surface"]]
+    # In a first release every file is new, so "a surface file changed" is true of all of them and says nothing.
+    first = rng["delta"] == "initial"
+    flagged = [
+        _item_ref(i) for i in collected["items"] if i["signals"]["breaking"] or (i["signals"]["surface"] and not first)
+    ]
     if flagged:
         lines.append(f"review:    breaking or surface signals on {', '.join(flagged)}")
     lines += _quality_lines(q)

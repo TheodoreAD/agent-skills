@@ -91,8 +91,12 @@ macOS behaviour is from the manual only.
 - **On Windows `herdr-app check` now and then gives no answer**, and its process can take minutes to
   go after a kill (3 of about 60 runs on 2026-12-22; the cause was not found, and the same check
   passes when started again). It normally answers in about a second. A test that runs it waits 30 s
-  and starts it again, sends its output to a file (a pipe stays open until the dead process is
-  gone), and never asks twice for an answer it got, good or bad.
+  and starts it again, and sends its output to a file (a pipe stays open until the dead process is
+  gone). It asks again for one answer only, `interrupted`, which a busy machine gives any mod
+  (`engine-and-limits.md`); every other answer, good or bad, stands.
+- **From PowerShell, neither `$LASTEXITCODE` nor a timing of `herdr-app check` means anything.**
+  `herdr-app.exe` is a windowed program, so PowerShell does not wait for it. Run it through Python's
+  `subprocess`, with a timeout and the output in a file.
 - **`herdr-app status`** prints JSON: the active layout, the focused space, tab and pane,
   `overlays`, and `errors`. Read `errors` after every change to a mod; a syntax error in a reloaded
   file appears there with its line and column, and the old copy keeps running.

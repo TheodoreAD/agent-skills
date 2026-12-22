@@ -35,8 +35,9 @@ against them before writing it. The evidence is dated in the references.
    `busy` flag, a spinner, "Reading…") waits for good. Measured 2026-12-21: 300 ms went through, 600
    ms did not. Any parse of a few megabytes of text is such a stretch. Cut long work into pieces of
    a few tens of milliseconds and pause between them with a **timer or a host call**. An already
-   settled promise does not start a new slice. `references/engine-and-limits.md` has the recipe, the
-   numbers and the symptoms.
+   settled promise does not start a new slice. **A `render` gets a tenth of that, about 50 ms**, and
+   is ended with the error `interrupted`: work out what it draws once per input, not once per use.
+   `references/engine-and-limits.md` has the recipe, the numbers and the symptoms.
 2. **Counting characters one at a time is slower than it looks.** A `for…of` over a few million
    characters, a regex split with the `u` flag, `codePointAt` in a loop: each was most of the limit
    for two megabytes. Ask the engine: it has a Rust `Buffer` (`Buffer.byteLength` took 2 ms for two

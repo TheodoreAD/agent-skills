@@ -55,6 +55,23 @@ watchdog that notices the silence rejects `givenUp`. Drop with it whatever the l
 place, because it stopped half way: the next one starts from the last state that was written out.
 (Found by review 2026-12-22, in the session panel's `loadSession`.)
 
+### A render has a tenth of it
+
+**A `render` is ended after about 50 ms.** Measured 2026-12-22 on Windows (app 0.1.21), with
+`herdr-app check` on copies of a mod whose render busy-waits: 35 ms in total passed three times out
+of three, 54 ms and more was cut off every time. Unlike a task it says so: the error is
+`interrupted`, with a stack, and `check` exits 1.
+
+- **The limit is wall clock, not work done.** A busy machine cuts off a mod that is fast enough, so
+  a test that runs `check` asks again on `interrupted`. A mod that is slow by itself is cut off
+  every time, and that is the verdict.
+- **Compute what a render draws once per input, not once per use.** A picture that three parts of
+  one render each asked for was painted three times, 13 to 16 ms in all; kept with its width and
+  painted again only when that changes, the render takes 5 ms.
+- **To time a render**, let it throw an `Error` whose message holds the `Date.now()` differences, in
+  a copy of the mod: `check` prints the message. Node is no guide: one painting took 0.1 ms there
+  and 3 to 4 ms in Herdr.
+
 ### Symptoms, and how to tell it from a slow job
 
 - A "reading…" or spinner state that never ends, while the rest of the app is responsive.

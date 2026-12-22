@@ -1,7 +1,7 @@
 ---
 name: parallel-agents-taudelta
 description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, and how to run one job across several repos. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
-compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight.
+compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/show_sessions.py needs Python 3.11+ and the Herdr desktop app with herdr-core (hc); it is optional.
 ---
 
 # Working with several agents
@@ -12,6 +12,16 @@ its shared lists), those win. The evidence behind each rule is in
 
 "The driver" is the session that starts the agents. It decides what runs, writes the briefs, merges,
 runs the full gate, pushes and keeps the plan.
+
+## What this skill reads, runs and writes
+
+- **Reads**: with `scripts/show_sessions.py`, the lists of Claude Code sessions and of Herdr's
+  spaces and terminals. Otherwise only what the work itself needs.
+- **Runs**: `claude agents`, `herdr-app` and `hc` in that script; `git`, and `claude --bg` to start
+  a session, where the steps below say so.
+- **Writes**: no file. The script opens tabs in the Herdr window and never closes one. Sessions and
+  agents write in their own repos and worktrees.
+- **Network**: none of its own.
 
 ## Who does the work
 
@@ -145,6 +155,11 @@ On trial since 2026-12-22: the steps come from one job that is still running.
      file, to send questions to you, and to message you when a piece is merged or it is stuck.
    - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
      setup command first.
+   - **Show it**: the user wants to see every session as it starts, none hidden. A `claude --bg`
+     session has no window, so where Herdr is installed run
+     `python3 <skill>/scripts/show_sessions.py` right after starting it. It opens a tab in that
+     repo's space, without moving the user's view. Elsewhere, tell the user that `claude agents`
+     lists them.
    - Ask for a notice when it goes idle instead of checking on it.
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
    interface builds against a fake. The provider still merges first, starting with the piece the

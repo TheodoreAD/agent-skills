@@ -114,3 +114,10 @@ setting it up, and each was checked against its files:
 
 Starting and messaging sessions was tried the same day with a throwaway one: `claude --bg` started
 it from a script, it messaged the session that started it, and a message woke it again once idle.
+
+**Showing sessions**: the user, 2026-12-22: "i want to see things evolving as they happen if other
+sessions are popping up, i don't want hidden sessions". Two sessions had been started with
+`claude --bg` and appeared nowhere in Herdr, which lists terminals. A tab running
+`claude attach <id>` shows the session with its live status, and closing it leaves the session
+running. Starting the session inside a Herdr tab instead was not chosen: closing that tab would end
+it, and it would not move into its own worktree by itself.

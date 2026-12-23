@@ -8,7 +8,7 @@ dependencies = []
 package = false
 
 [tool.uv.sources]
-repo-tasks = { git = "https://github.com/TheodoreAD/repo-tasks", rev = "v0.10.0" }
+repo-tasks = { git = "https://github.com/TheodoreAD/repo-tasks", rev = "a0517fdb9ccc018348c8491937650ac2c3ce53a0" }
 
 [dependency-groups]
 dev = [

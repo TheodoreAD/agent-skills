@@ -1,6 +1,134 @@
 # This repo's declarations to repo-tasks. Everything here is read by `inv configs.*`; see repo-tasks'
 # contributing/file-discovery.md for the keys.
 
+[test]
+# Which tests `inv test.related` picks; the keys are in repo-tasks' contributing/related-tests.md.
+# Almost no test here imports what it tests: a skill's script is loaded by path, its pages are read
+# from disk, and several tests walk every skill. The couplings below say so, and they are the list to
+# extend when a test starts reading something new. `merge` rather than `safe`, because `safe` runs
+# every test that so much as says "SKILL.md", and every test for a reference no test names. The cost:
+# `pyproject.toml`, `uv.lock` or a `conftest.py` picks nothing by itself, and waits for the gate.
+scope = "merge"
+
+# Every skill's layout, frontmatter and README link; and the count of command lines its pages carry.
+[[test.couplings]]
+changed = ["skills/**", "README.md"]
+tests = ["tests/unit/test_skill_layout.py"]
+why = "walks every skill and reads the README's table"
+
+[[test.couplings]]
+changed = "skills/**"
+tests = ["tests/unit/test_derivable.py"]
+why = "measures every skill against the recorded baseline"
+
+# The skills whose SKILL.md routes a reader to references through the script's own `guide`.
+[[test.couplings]]
+changed = ["skills/plan-conveyor/**", "skills/research-library/**"]
+tests = ["tests/unit/test_skill_disclosure.py"]
+why = "a skill in that test's ROUTED table"
+
+[[test.couplings]]
+changed = "skills/plan-conveyor/**"
+tests = ["tests/unit/test_plan_conveyor_disclosure.py"]
+why = "plan-conveyor's body and references against its script"
+
+[[test.couplings]]
+changed = "skills/research-library/**"
+tests = ["tests/unit/test_research_library_disclosure.py"]
+why = "research-library's body and references against its script"
+
+# Tests that read every script.
+[[test.couplings]]
+changed = "skills/*/scripts/**"
+tests = [
+  "tests/unit/test_locations.py",
+  "tests/unit/test_script_encoding.py",
+  "tests/unit/test_script_floor.py",
+]
+why = "reads every skill's scripts"
+
+# Scripts a test loads by path under another name than its own, or that one script loads from beside it.
+[[test.couplings]]
+changed = "skills/research-library/scripts/**"
+tests = [
+  "tests/unit/test_backup.py",
+  "tests/unit/test_dossier.py",
+  "tests/unit/test_library*.py",
+  "tests/unit/test_browser_download.py",
+  "tests/unit/test_package_health.py",
+]
+why = "research-library's scripts load one another by path"
+
+[[test.couplings]]
+changed = "skills/session-bash-audit/scripts/**"
+tests = ["tests/unit/test_audit.py", "tests/unit/test_compartments.py", "tests/unit/test_prompts.py"]
+why = "loads audit.py, or prompts.py which imports it"
+
+[[test.couplings]]
+changed = "skills/session-harvest/scripts/**"
+tests = ["tests/unit/test_compartments.py", "tests/unit/test_harvest.py"]
+why = "loads harvest.py"
+
+[[test.couplings]]
+changed = "skills/skill-fitness/scripts/**"
+tests = [
+  "tests/unit/test_audience.py",
+  "tests/unit/test_compartments.py",
+  "tests/unit/test_derivable.py",
+  "tests/unit/test_listing_budget.py",
+  "tests/unit/test_portability.py",
+  "tests/unit/test_trigger.py",
+]
+why = "loads fitness.py or trigger.py"
+
+[[test.couplings]]
+changed = "skills/plan-conveyor/scripts/**"
+tests = ["tests/unit/test_plan_*.py"]
+why = "loads plans.py"
+
+[[test.couplings]]
+changed = "skills/release-herald/scripts/**"
+tests = ["tests/unit/test_herald.py", "tests/unit/test_pr_scribe.py"]
+why = "load herald.py"
+
+[[test.couplings]]
+changed = "skills/parallel-agents-taudelta/scripts/**"
+tests = ["tests/unit/test_sessions.py"]
+why = "loads sessions.py"
+
+[[test.couplings]]
+changed = "skills/repo-pitch/scripts/**"
+tests = ["tests/unit/test_pitch.py"]
+why = "loads pitch.py"
+
+[[test.couplings]]
+changed = "skills/skill-authoring-taudelta/scripts/**"
+tests = ["tests/unit/test_names.py"]
+why = "loads names.py"
+
+# References a test outside the two disclosure ones reads. Named file by file, since plan_store is
+# the slowest test file here.
+[[test.couplings]]
+changed = "skills/plan-conveyor/references/store-links.md"
+tests = ["tests/unit/test_plan_store.py"]
+why = "every anchor the script cites is checked against this page"
+
+[[test.couplings]]
+changed = "skills/release-herald/references/**"
+tests = ["tests/unit/test_herald.py"]
+why = "checks the shipped prompt"
+
+# Fixtures a test names only in pieces.
+[[test.couplings]]
+changed = "tests/fixtures/package_health/**"
+tests = ["tests/unit/test_library.py", "tests/unit/test_package_health.py"]
+why = "recorded registry answers"
+
+[[test.couplings]]
+changed = "tests/fixtures/research-library/**"
+tests = ["tests/unit/test_browser_download.py", "tests/unit/test_library.py"]
+why = "saved pages"
+
 [pyright]
 # Trees pyrefly does not check, on purpose, so `inv configs.check-include` reports them as declared
 # rather than failing: a plan's probe scripts, written to answer one question and never run again.

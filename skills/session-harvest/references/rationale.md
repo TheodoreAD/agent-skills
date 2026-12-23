@@ -879,3 +879,8 @@ corrected, and stays so.
 
 One repo and one day, and three plans in four were wrong, so a flag thrown at random was right 77%
 of the time. What it cannot see is work that moved to another plan: 3 of the 69.
+
+**What step 3 asks for by name** comes from eight automatic compactions read by hand the same day,
+162 details in all. The summary kept every one of the user's 22 statements, but 71% of the promises,
+64% of the failed attempts, 61% of the decisions and 55% of the findings. The harm seen afterwards
+was small: 7 cases, each a cheap mistake made again.

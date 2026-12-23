@@ -35,8 +35,9 @@ python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py   # --since <ref>
 2. **Think of what it cannot see**: work that moved to another plan, a question the user has
    answered, an idea now partly built.
 3. **Bring the active plan to where a fresh session could go on from it alone**: what is done, what
-   is next and in which order, decisions in the user's own words, what was tried and failed, what is
-   running and where, and what waits for the user.
+   is next and in which order, what is running and where, and what waits for the user. **Then what a
+   compaction loses most**: findings that cost effort, a trap with the command that works instead,
+   each rejected option with its reason, and the known limits of what was shipped.
 4. **Write down what the way of working cost**: a tool that misled, a check that came too late, a
    step done by hand twice. It goes where that method is improved (the repo's own list, or a plan
    filed for the repo that owns the tool), while the evidence is still at hand.

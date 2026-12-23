@@ -170,6 +170,15 @@ a proposed description against the real installed set before it is adopted. Publ
 while curated ones are well above it — so drafting wording is fine and shipping it unmeasured is
 not.
 
+**A change to what a plan file must look like ships with the step that updates old plans.** Plans
+written by every earlier version sit in many repos and in the store, and nobody rewrites them by
+hand. So a new or renamed key, status or section comes in the same commit with its conversion in
+`plans.py
+fix` (a dry run, then `--apply`), its finding in `doctor`, and a test that takes a plan in
+the old form through both. What cannot be converted mechanically is reported, never guessed, and the
+old form is still read meanwhile. One such change at a time, tried first with `fix --scope family`
+on real plans (the user, 2026-12-23).
+
 ## Skill scope, and what must not be here
 
 Every skill has to work for someone who has only this repo. A rule that depends on one machine's

@@ -1502,104 +1502,6 @@ def test_a_bootstrap_script_counts_as_a_manifest(tmp_path):
     assert found[0]["consumers"] == [str(consumer)]
 
 
-def test_an_open_plan_about_a_file_this_session_changed_is_offered_back(tmp_path):
-    """The case is a session that builds everything a plan designed and never touches the plan:
-    it keeps saying `idea`, `absorb` never raises it because nothing is terminal, and the next
-    session reading `list` sees live design work. Confirmed 2026-09-05, two plans in one repo.
-
-    A prompt rather than a gate, and the measurement is the reason. Family-wide 2026-09-08, 43% of
-    open plans name a source file that moved after them — noise. The three-mention subject proxy
-    puts it at 14%, and what is left is structural: a session that edits a file makes every plan
-    about that file look stale.
-    """
-    repo = tmp_path / "repo"
-    (repo / "plans").mkdir(parents=True)
-    subject = "---\nstatus: idea\nupdated: 2026-09-01\n---\n\nsteps.py, steps.py again, and steps.py once more\n"
-    (repo / "plans" / "2026-09-01-designs-steps.md").write_text(subject)
-    (repo / "plans" / "2026-09-01-mentions-once.md").write_text(
-        "---\nstatus: idea\nupdated: 2026-09-01\n---\n\nas context, steps.py exists\n"
-    )
-    (repo / "plans" / "2026-09-01-already-landed.md").write_text(
-        "---\nstatus: landed\nupdated: 2026-09-01\n---\n\nsteps.py steps.py steps.py\n"
-    )
-    (repo / "plans" / "2026-09-07-written-during.md").write_text(
-        "---\nstatus: idea\nupdated: 2026-09-07\n---\n\nsteps.py steps.py steps.py\n"
-    )
-    entries = [
-        blocks_entry(
-            "assistant",
-            [{"type": "tool_use", "id": "a", "name": "Edit", "input": {"file_path": str(repo / "steps.py")}}],
-        )
-    ]
-
-    found = harvest.plans_this_session_may_have_landed(entries, repo, "2026-09-05T09:00:00Z")
-
-    named = [row["plan"] for row in found["candidates"]]
-    assert named == ["2026-09-01-designs-steps.md"], (
-        "one mention is a citation, a terminal plan is already handled by the retirement prompt, and "
-        "a plan updated after the session began cannot have been left behind by it"
-    )
-
-
-def _open_plan(repo: Path, name: str, body: str) -> None:
-    (repo / "plans" / name).write_text(f"---\nstatus: idea\nupdated: 2026-09-01\n---\n\n{body}\n")
-
-
-def test_a_plan_naming_several_touched_files_once_each_is_offered_first(tmp_path):
-    """Confirmed 2026-09-28 on a scaffoldapy harvest: the CI-matrix plan the session had answered
-    outright named `ci.yml` twice and two other touched files once each, so the three-mention rule
-    missed it — while a plan naming an incidentally edited `conftest.py` three times was listed."""
-    repo = tmp_path / "repo"
-    (repo / "plans").mkdir(parents=True)
-    _open_plan(
-        repo,
-        "2026-08-30-application-tier-ci-matrix.md",
-        "edit ci.yml, then ci.yml again; `pyproject.toml.jinja` gains a floor; `copier.yml` asks",
-    )
-    _open_plan(repo, "2026-08-30-generated-test-layout.md", "conftest.py conftest.py conftest.py")
-    _open_plan(repo, "2026-08-30-two-files.md", "ci.yml and copier.yml, once each")
-    entries = [_edit(repo / name) for name in ("ci.yml", "copier.yml", "conftest.py", "pyproject.toml")]
-
-    found = harvest.plans_this_session_may_have_landed(entries, repo, "2026-09-05T09:00:00Z")
-
-    named = [row["plan"] for row in found["candidates"]]
-    assert named == ["2026-08-30-application-tier-ci-matrix.md", "2026-08-30-generated-test-layout.md"], (
-        "three distinct files at any count lists and ranks first; two files once each is still a citation"
-    )
-
-
-def test_rows_naming_only_the_repos_vocabulary_fold_into_a_count(tmp_path, capsys):
-    """Measured 2026-09-26 on a replayed setup-repo session: 15 rows, 11 matching only `setup.toml`,
-    which is the subject of 23% of that repo's open plans — its vocabulary, not a signal about one
-    plan. The rows that also named `netdoctor.py` or `wsl.py` were the informative ones."""
-    repo = tmp_path / "repo"
-    (repo / "plans").mkdir(parents=True)
-    for i in range(5):
-        _open_plan(repo, f"2026-09-01-config-{i}.md", "setup.toml " * 3)
-    _open_plan(repo, "2026-09-01-wsl.md", "setup.toml " * 3 + "wsl.py " * 3)
-    _open_plan(repo, "2026-09-01-util.md", "util.py " * 3)
-    for i in range(13):
-        _open_plan(repo, f"2026-09-01-unrelated-{i}.md", "nothing here")
-    entries = [_edit(repo / name) for name in ("setup.toml", "wsl.py", "util.py")]
-
-    found = harvest.plans_this_session_may_have_landed(entries, repo, "2026-09-05T09:00:00Z")
-    assert found["open_plans"] == 20
-    assert found["vocabulary"] == {"setup.toml": 6}
-    assert sum(row["vocabulary_only"] for row in found["candidates"]) == 5
-
-    harvest._print_may_have_landed(found)
-    out = capsys.readouterr().out
-    assert "2026-09-01-wsl.md" in out, "a row that also names a specific file stays listed"
-    assert "2026-09-01-util.md" in out
-    assert "2026-09-01-config-0.md" not in out
-    assert "+ 5 more name only setup.toml (setup.toml is the subject of 6 of 20 open plans here)" in out
-
-    harvest._print_may_have_landed(found, verbose=True)
-    out = capsys.readouterr().out
-    assert all(f"2026-09-01-config-{i}.md" in out for i in range(5))
-    assert "more name only" not in out
-
-
 def test_a_store_routed_repos_mirror_is_its_own_plans_and_not_somebody_elses(tmp_path, monkeypatch):
     """Confirmed 2026-11-27 on a repo whose plans all live in the store mirror: its own design plan,
     at `idea` while six of its pieces had merged, was listed under "plans elsewhere", and this repo's
@@ -1618,8 +1520,6 @@ def test_a_store_routed_repos_mirror_is_its_own_plans_and_not_somebody_elses(tmp
     entries = [_edit(repo / name) for name in ("codec.py", "messages.py", "settings.py")]
     own = [repo / "plans", mirror]
 
-    landed = harvest.plans_this_session_may_have_landed(entries, repo, "2026-11-27T09:00:00Z", own)
-    assert [Path(row["plan"]).name for row in landed["candidates"]] == ["2026-11-08-framework-design.md"]
     elsewhere = harvest.superseded_candidates(entries, repo, own)
     assert elsewhere["candidates"] == [], "this repo's own mirror is not a plan elsewhere"
 
@@ -1636,21 +1536,6 @@ def test_own_plan_dirs_reads_the_mirror_from_plans_py_where(tmp_path):
 
     assert harvest.own_plan_dirs(runner, tmp_path / "plans.py", repo) == [repo / "plans", mirror]
     assert harvest.own_plan_dirs(runner, None, repo) == [repo / "plans"]
-
-
-def test_an_own_plan_edited_this_session_but_never_restamped_is_listed(tmp_path, capsys):
-    """The same plan, 2026-11-27: edited three times that session and still `updated: 2026-11-08`,
-    because the frontmatter was changed by hand rather than by `set-status`. It names nothing the
-    session changed, and is listed for its date."""
-    repo = tmp_path / "repo"
-    (repo / "plans").mkdir(parents=True)
-    plan = repo / "plans" / "2026-11-08-design.md"
-    plan.write_text("---\nstatus: idea\nupdated: 2026-11-08\n---\n\nprose only\n", encoding="utf-8")
-    found = harvest.plans_this_session_may_have_landed([_edit(plan)], repo, "2026-11-27T09:00:00Z")
-
-    assert [(row["plan"], row["unstamped"]) for row in found["candidates"]] == [("2026-11-08-design.md", True)]
-    harvest._print_may_have_landed(found)
-    assert "edited this session, still updated 2026-11-08" in capsys.readouterr().out
 
 
 def _run(sha: str, branch: str, conclusion: str = "success", event: str = "pull_request") -> dict[str, str]:
@@ -1701,17 +1586,6 @@ def test_ci_without_session_commits_asks_only_about_the_current_branch(tmp_path,
     runner = FakeRunner({"gh run list --branch main": (0, "[]", "")})
     assert harvest.ci_runs(runner, tmp_path, "main", None)["elsewhere"] == []
     assert not any("--limit 50" in " ".join(call) for call in runner.calls)
-
-
-def test_a_small_repo_never_folds_on_share_alone(tmp_path):
-    """1 of 8 open plans is already 12%, so share needs a count floor or a small repo folds everything."""
-    repo = tmp_path / "repo"
-    (repo / "plans").mkdir(parents=True)
-    for i in range(4):
-        _open_plan(repo, f"2026-09-01-config-{i}.md", "setup.toml " * 3)
-    found = harvest.plans_this_session_may_have_landed([_edit(repo / "setup.toml")], repo, "2026-09-05T09:00:00Z")
-    assert found["vocabulary"] == {}
-    assert not any(row["vocabulary_only"] for row in found["candidates"])
 
 
 def test_a_session_that_changed_no_source_file_searches_nothing(tmp_path, monkeypatch):

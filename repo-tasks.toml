@@ -66,8 +66,8 @@ why = "loads audit.py, or prompts.py which imports it"
 
 [[test.couplings]]
 changed = "skills/session-harvest/scripts/**"
-tests = ["tests/unit/test_compartments.py", "tests/unit/test_harvest.py"]
-why = "loads harvest.py"
+tests = ["tests/unit/test_checkpoint.py", "tests/unit/test_compartments.py", "tests/unit/test_harvest.py"]
+why = "loads harvest.py or checkpoint.py"
 
 [[test.couplings]]
 changed = "skills/skill-fitness/scripts/**"

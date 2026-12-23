@@ -1,6 +1,7 @@
 # session-harvest
 
-End-of-session review that files what matters and finds what was left running.
+Keeps plans true while the work goes on, and at the end files what matters and finds what was left
+running.
 
 A long session with a coding agent ends with its work in three states. Some of it is written down:
 committed code, a plan, a doc. Some of it exists only in the conversation: a decision you made
@@ -17,7 +18,15 @@ session", "anything dangling before I stop?", or type `/session-harvest`.
 It works with any agent that reads [Agent Skills](https://agentskills.io). The part that reads the
 conversation history is specific to Claude Code; the rest works anywhere.
 
-## What it does
+## While the work goes on
+
+A plan that was right on Monday is wrong by Wednesday, and nobody notices until an agent builds on
+it. After each batch of work the agent runs a checkpoint: a two-second script lists the open plans
+that later commits contradict, and the agent corrects them and brings the active plan to where a
+fresh session could carry on from it alone. When the context is compacted without warning, nothing
+is lost.
+
+## At the end
 
 - Rereads the actual conversation, not the agent's own summary of it. That includes your answers to
   the agent's questions and messages you sent while it was busy, which are exactly what a summary
@@ -92,7 +101,7 @@ Needs Python 3.11 or newer and git. It uses `gh` and `docker` when they are pres
 
 ## What it touches
 
-Its script writes nothing. The agent following it writes in three places: the repo you are working
+Its scripts write nothing. The agent following it writes in three places: the repo you are working
 in, that repo's `plans/`, and the plans store. It never edits another repo's working tree or an
 installed copy of anything. Stopping a leftover process is proposed to you, not done. The network is
 used only for `git fetch` to each repo's own remote and `gh` for CI. The complete list is in

@@ -351,31 +351,11 @@ rather than leaving it unsaid: a stated small cost cannot be inflated, and an un
   the edit tools, which the section's closing line says. **And a repo under a temp or job directory
   is not swept at all** — named on one line instead, since a throwaway `git init` in a scratchpad
   degraded three sections and matched its basename, `clone`, as installed by two unrelated repos.
-- **Whether this session landed something one of _this_ repo's open plans designed.** The failure is
-  a session that builds everything a plan specified, documents it, and never touches the plan: it
-  goes on saying `idea` with open questions the code has answered, `absorb` never raises it because
-  nothing is terminal, and the next session reading `list` sees live design work. Confirmed
-  2026-09-05: two plans were answered by six commits in one evening, the landing session ended with
-  no status bump on either, and the next harvest nearly proposed building what already existed. The
-  sweep lists this repo's open plans that name a source file this session wrote three times or more,
-  **or three or more such files at any count**, and were last touched before the session began,
-  ranked by how many they name. The second form is a design plan's shape — it lists what it will
-  change, once each — and was added 2026-09-28 after a plan the session had answered outright was
-  missed while an incidental `conftest.py` edit was listed. **A prompt, never a gate** — measured
-  2026-09-08 across 8 repos and 167 open plans, 43% name a source file that moved after them, which
-  is noise, and the subject proxy only brings it to 14%. What is left is structural: a session that
-  edits a file makes every plan about that file look stale. `set-status` stays the only thing that
-  moves a status. **A file that is the subject of 5+ open plans and 15%+ of them is folded**: rows
-  matching only such a file become one counted line, and `--verbose` lists them. Confirmed
-  2026-09-26: a setup-repo session's 15 rows became 4 rows and one line, because 11 matched only the
-  repo's own config file. The same rule folds a genuinely central file (`plans.py` here, 20%) —
-  accepted, since the line still names it, and the session that landed a design knows which plan it
-  built. **"This repo's plans" includes its store mirror**, resolved by `plans.py where`. A
-  store-routed repo has no `plans/`, and its own design plan used to land under "plans elsewhere"
-  while this section printed `none`. Confirmed 2026-11-27, on a plan still at `idea` with six of its
-  pieces merged. **A plan this session edited whose `updated:` still predates the session is listed
-  whatever it names**: its frontmatter was changed by hand rather than by `set-status`, so both its
-  date and its status are suspect.
+- **Whether this session landed something one of _this_ repo's open plans designed.** Not in the
+  sweep any more: `checkpoint.py` answers it from the commits, for every plan (SKILL.md, "The
+  checkpoint"). The sweep's own check read this session's edit-tool calls, and on 2026-12-23 it said
+  "none" for a session whose commits had changed files that 55 plans name: it had written through
+  scripts and subagents.
 - **What this session made stale somewhere else** — the reactive bullet above turned around. Every
   other check here asks what is dangling _for_ this session; a plan in another repo describing a
   mechanism this session just replaced is the inverse, and nothing else surfaces it: not dangling,

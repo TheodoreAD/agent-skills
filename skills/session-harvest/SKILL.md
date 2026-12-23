@@ -1,20 +1,47 @@
 ---
 name: session-harvest
-description: "Use when invoked explicitly as /session-harvest, or when the user asks what's worth saving before compacting/ending a session, or says something like 'harvest this session', 'anything to remember here', 'anything dangling before I stop', or 'is it safe to compact'. Reviews the conversation for anything worth keeping and routes each item to a plain file every agent can read: plan-specific content to plans/*.md (per the plan-conveyor skill), repo-specific durable knowledge to that repo's AGENTS.md/docs/contributing, and cross-repo/personal preference to ~/.agents/AGENTS.md. Never a harness's own memory store, for any reason — that vendor-locks the work. Then sweeps live state the conversation can't show: processes the session left running, unpushed commits in every repo it touched, CI on what it pushed, and work it promised but never verified. Ends with a report ordered least- to most-urgent, a safe-to-compact verdict, and a next-session prompt. On-demand only — never installs hooks or runs automatically."
+description: "Use when invoked as /session-harvest; when the user asks what is worth saving before compacting or ending a session ('harvest this session', 'anything dangling before I stop', 'is it safe to compact'); and in long or unattended work, after each finished batch, as a checkpoint: which plans has the work since made untrue ('checkpoint', 'are the plans still true'), and could a fresh session go on from the active plan alone. The close-out reviews the conversation and routes what a later session needs to plain files every agent reads: plans/*.md (per the plan-conveyor skill), the repo's AGENTS.md or docs, ~/.agents/AGENTS.md; never a harness's own memory store. Then it sweeps live state the conversation can't show: processes left running, unpushed commits, CI on what was pushed, work promised and never verified. Ends with a report, a safe-to-compact verdict and a next-session prompt. Installs no hooks."
 compatibility: Python 3.11+ (stdlib only) and git. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
 ---
 
 # Session harvest
 
-The close-out of a session: nothing worth keeping is only in the conversation, and nothing is left
-dangling. Work that kept its plan and notes current as it went leaves little to capture, so most of
-a run is checking live state.
+Two jobs. **The checkpoint** is small and frequent: the plans say what is true now, so a compaction
+or a dead session costs nothing. **The close-out** runs once, at the end: nothing worth keeping is
+only in the conversation, and nothing is left dangling. Checkpoints kept up leave the close-out
+little to capture.
 
-On-demand only. Installing hooks, wiring `settings.json`, or running on any schedule is out of scope
-([`references/rationale.md`](references/rationale.md)).
+Installing hooks, wiring `settings.json`, or running on any schedule is out of scope
+([`references/rationale.md`](references/rationale.md)). The agent runs a checkpoint itself, as part
+of the work.
 
 **This file holds what every run needs. Each step's detail is a reference file: read it when you
 reach that step and something in it applies, not before.**
+
+## The checkpoint
+
+After each finished batch of work, before a long wait, and before asking the user anything. In
+unattended work nobody warns you of a compaction, so this is what survives it.
+
+```shell
+python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py   # --since <ref> for one batch
+```
+
+1. **Correct the plans it lists.** It names each open plan contradicted by something later than the
+   plan's own last edit: a file it names changed or went, a commit named it, a branch it waits for
+   was merged, its status is no word `plan-conveyor` knows. Open the plan and what it names, and
+   correct what is no longer true. A plan that still holds gets today's `updated:`, which silences
+   it. Your own batch's plans now; a long list from before is a job of its own.
+2. **Think of what it cannot see**: work that moved to another plan, a question the user has
+   answered, an idea now partly built.
+3. **Bring the active plan to where a fresh session could go on from it alone**: what is done, what
+   is next and in which order, decisions in the user's own words, what was tried and failed, what is
+   running and where, and what waits for the user.
+4. **Write down what the way of working cost**: a tool that misled, a check that came too late, a
+   step done by hand twice. It goes where that method is improved (the repo's own list, or a plan
+   filed for the repo that owns the tool), while the evidence is still at hand.
+
+Commit the plans. No sweep and no report: a line to the user where one is due anyway.
 
 ## What this skill reads, runs and writes
 
@@ -35,7 +62,7 @@ reach that step and something in it applies, not before.**
   repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
   `skills-state` compares the installed copy with its source and reports the difference, and
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
-- **Writes**: **the script writes nothing.** The procedure writes, through the agent, only inside
+- **Writes**: **the scripts write nothing.** The procedure writes, through the agent, only inside
   the set stated under "What a harvest may write" — the session repo, its `plans/`, and the plans
   store through `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed for a
   different repo**; evidence for one is filed as a new plan that names it. Never a deployed
@@ -54,10 +81,10 @@ deployed instructions file, an installed skill copy, any other repo's working tr
 of a generated `~/.agents/AGENTS.md` when they live in a repo the session is not in. A candidate for
 any of those is filed as a plan for the repo that owns it.
 
-## The script
+## The close-out's script
 
-`scripts/harvest.py` carries every mechanical step. **Run it rather than composing the commands by
-hand.** Every subcommand is read-only and takes `--json`.
+`scripts/harvest.py` carries every mechanical step of it. **Run it rather than composing the
+commands by hand.** Every subcommand is read-only and takes `--json`.
 
 ```shell
 H=~/.agents/skills/session-harvest/scripts/harvest.py   # or <checkout>/skills/session-harvest/scripts/harvest.py
@@ -85,7 +112,8 @@ only one is a stale install. A harvest reports install state and never deploys.
 future session go wrong?_ If not, drop it. Check a convention is true before recording it. Then
 route it:
 
-- **Work and its decisions** — the plan (`plan-conveyor`), and bring a stale `status` up to date.
+- **Work and its decisions** — the plan (`plan-conveyor`). Run the checkpoint above for the rest of
+  the plans.
 - **What changes how an agent works in this repo** — its `AGENTS.md`; reference and rationale go in
   `docs/` or `contributing/`.
 - **A preference that holds across repos** — `~/.agents/AGENTS.md`, from a session in the repo that

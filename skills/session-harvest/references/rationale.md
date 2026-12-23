@@ -853,3 +853,29 @@ learned, checking live state, auditing the session's rule adherence, and improvi
 
 Not measured: whether an agent opens a reference when it needs one in this skill. `plan-conveyor`
 has a behaviour tier that showed it does there; this skill has none. The first runs are the test.
+
+## The checkpoint, and why it reads events (2026-12-23)
+
+The user, on a day of unattended work: "we should loop session harvest into what we do here [...]
+keep improving it to keep the plan conveyor well updated"; "it's important that we keep conveyor
+plans constantly updated to survive auto compaction while i'm away, and to not fall behind on
+related plans".
+
+That day eight agents had checked every plan of one repo against its code: 148 of 193 needed a
+correction and 69 had a wrong status, an answer key for any cheap check. Run on the plans as they
+were that morning, and again on the corrected ones:
+
+| **Check**                                    | **Of the wrong statuses it finds** | **Still fires once corrected** |
+| -------------------------------------------- | ---------------------------------- | ------------------------------ |
+| **`checkpoint.py`, all five reasons**        | 96% (113 plans listed, 103 right)  | 10                             |
+| **`plans.py drift`** (`Plan:` trailers only) | 1% (18 listed, 11 right)           | 17                             |
+
+**The rejected version looked at the text alone**: a named file that does not exist, a merged
+branch, the words "nothing is built". It found nearly as much and went on firing on 63, 26 and 30
+corrected plans, because a plan rightly mentions its own history. So every reason but the status is
+an event later than the plan's last commit. That is also the difference from the earlier finding
+that 43% of open plans name a file that moved: here the list is short once the plans have been
+corrected, and stays so.
+
+One repo and one day, and three plans in four were wrong, so a flag thrown at random was right 77%
+of the time. What it cannot see is work that moved to another plan: 3 of the 69.

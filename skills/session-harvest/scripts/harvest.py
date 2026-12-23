@@ -2870,121 +2870,6 @@ def own_plan_dirs(runner: Runner, plans_py: Path | None, repo: Path | None) -> l
     return list(unique.values())
 
 
-def plans_this_session_may_have_landed(
-    entries: Sequence[dict[str, Any]],
-    session_repo: Path | None,
-    since: str | None,
-    own_dirs: Sequence[Path] | None = None,
-) -> dict[str, Any]:
-    """This repo's own open plans naming a source file this session wrote.
-
-    "Own" is every directory `own_plan_dirs` returns, the store mirror included, so a store-routed
-    repo's plans are read here rather than as somebody else's. A plan this session *edited* whose
-    `updated:` still predates the session is listed too, whatever it names: the frontmatter was
-    changed by hand rather than by `set-status`, so its date, and probably its status, are stale.
-    Confirmed 2026-11-27, the same plan: edited three times that session, still `updated:
-    2026-11-08`.
-
-    **The case is a session that builds everything a plan designed, documents it, and never touches
-    the plan.** The plan keeps saying `idea` with open questions the code has answered, `absorb`
-    never raises it because nothing is terminal, and the next session reading `list` sees live design
-    work. Confirmed 2026-09-05: two plans in one repo were answered by six commits the same evening
-    and the landing session ended without a status bump on either, so the next harvest nearly
-    proposed building what already existed.
-
-    **A prompt, never a gate, and the measurement is why.** Across 8 repos and 167 open plans,
-    2026-09-08: 43% name a source file that moved after the plan was last touched, which is noise —
-    a plan citing `plans.py` as context is not stale when `plans.py` changes. Requiring the name to
-    look like the plan's *subject* (three or more mentions) puts it at 14%, and the residue is
-    structural rather than fixable: a session that edits a file makes every plan about that file
-    look stale, and no cheap signal separates a design that landed from a subject that merely moved.
-    So this lists candidates and asks; `set-status` remains the only thing that changes a status.
-
-    The sibling check for *other* repos' plans deliberately excludes this repo. This one is its
-    complement and only reads this repo, because the failure is the opposite: there, a session
-    cannot see plans it never opens; here, it does not think to open its own.
-    """
-    names = changed_source_names(entries)
-    if session_repo is None:
-        return {"names": names, "candidates": []}
-    dirs = list(own_dirs) if own_dirs is not None else [session_repo / "plans"]
-    edited = {path.resolve() for path in written_paths(entries) if path.suffix == ".md"}
-    found: list[dict[str, Any]] = []
-    open_plans = 0
-    subject_of: Counter[str] = Counter()
-    for directory in dirs:
-        in_repo = directory.resolve() == (session_repo / "plans").resolve()
-        for plan in sorted(directory.glob("*.md")):
-            try:
-                text = plan.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            status, updated = _plan_frontmatter(text)
-            if not any(status.startswith(open_status) for open_status in OPEN_PLAN_STATUSES):
-                continue
-            open_plans += 1
-            subjects = sorted({name for name in names if text.count(name) >= 3})
-            subject_of.update(subjects)
-            unstamped = bool(since and updated and updated < since[:10] and plan.resolve() in edited)
-            # Only a plan that predates this session can have been landed *by* it and left behind.
-            if since and updated and updated > since[:10]:
-                continue
-            # A design plan lists what it will change, once each, so several touched files named at
-            # all is the other shape of "this is the plan's subject". Confirmed 2026-09-28: a CI-matrix
-            # plan this session answered outright named three of its files, none three times, and was
-            # missed while a plan naming one incidental `conftest.py` three times was listed.
-            spread = sorted({name for name in names if name in text})
-            if len(spread) >= SPREAD_MIN_FILES and len(spread) > len(subjects):
-                subjects = spread
-            if subjects or unstamped:
-                found.append(
-                    {
-                        "plan": plan.name if in_repo else str(plan),
-                        "status": status,
-                        "updated": updated,
-                        "names": subjects,
-                        "unstamped": unstamped,
-                    }
-                )
-    # The plan naming the most of what this session touched is the likeliest to be the one it built.
-    found.sort(key=lambda row: (-len(row["names"]), row["plan"]))
-    vocabulary = {
-        name: count
-        for name, count in subject_of.items()
-        if count >= VOCABULARY_MIN_PLANS and count >= VOCABULARY_MIN_SHARE * open_plans
-    }
-    for row in found:
-        # An unstamped plan is listed for its date, not for a name, so it is never folded away.
-        row["vocabulary_only"] = (
-            bool(row["names"]) and not row["unstamped"] and all(name in vocabulary for name in row["names"])
-        )
-    return {"names": names, "candidates": found, "open_plans": open_plans, "vocabulary": vocabulary}
-
-
-# A changed file that is the subject of this many of the repo's open plans reads as the repo's
-# vocabulary, and a row matching nothing else is folded into a count. Both floors, because share
-# alone inflates in a small repo: 1 of 8 open plans is already 12%. Measured 2026-09-26: the setup
-# repo's `setup.toml` at 15 of 65 (23%), real subjects there at 1 or 2 plans; no other repo in the family
-# above 12%, each on a single plan. The same count also folds `plans.py` here (10 of 51), which is
-# a real subject — accepted, since the counted line still names it and the session that landed a
-# design is the one that knows which plan it built. Decided by the user the same day.
-VOCABULARY_MIN_PLANS = 5
-VOCABULARY_MIN_SHARE = 0.15
-# Distinct touched files a plan must name, at any count, to be listed without a three-mention subject.
-SPREAD_MIN_FILES = 3
-
-
-def _plan_frontmatter(text: str) -> tuple[str, str]:
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        return "", ""
-    fields = {}
-    for line in parts[1].splitlines():
-        key, _, value = line.partition(":")
-        fields[key.strip()] = value.strip()
-    return fields.get("status", ""), fields.get("updated", "")
-
-
 def _installs(candidate: Path, name: str) -> bool:
     """Whether this checkout's manifests declare `name` — reading declarations, not commentary.
 
@@ -3327,7 +3212,6 @@ def _sweep_plans(
         "depends_on": {str(path): depends_on(path) for path in repos},
         "superseded": superseded_candidates(entries, session_repo, own),
         "consumers": consumer_candidates(projects_root(), repos, entries=entries if has_transcript else None),
-        "may_have_landed": plans_this_session_may_have_landed(entries, session_repo, since, own),
     }
 
 
@@ -3639,7 +3523,6 @@ def _print_sweep(payload: dict[str, Any], verbose: bool = False) -> None:
         _print_depends_on(repo, tagged)
     _print_superseded(payload.get("superseded"))
     _print_consumers(payload.get("consumers"))
-    _print_may_have_landed(payload.get("may_have_landed"), verbose)
     _print_loose_files(payload)
     _print_scans(payload.get("scans"))
 
@@ -3666,35 +3549,6 @@ def _print_scans(scans: dict[str, Any] | None) -> None:
             print("        if any of them is pushed, report the commits and let the user decide on a purge")
         elif not row["scans_named"]:
             print("      ^ clean, but only because this row checked: no scan ran before these commits went out")
-
-
-def _print_may_have_landed(state: dict[str, Any] | None, verbose: bool = False) -> None:
-    if state is None:
-        return
-    print("\n== this repo's open plans naming a file this session changed ==")
-    rows = state.get("candidates") or []
-    if not rows:
-        print("  none")
-        return
-    folded = [] if verbose else [row for row in rows if row.get("vocabulary_only")]
-    for row in rows:
-        if row in folded:
-            continue
-        print(f"    {row['plan']}  [{row['status']}, updated {row['updated']}]")
-        if row["names"]:
-            print(f"      names: {', '.join(row['names'])}")
-        if row.get("unstamped"):
-            print(f"      edited this session, still updated {row['updated']} — set-status, not a hand edit, stamps it")
-    if folded:
-        vocabulary = state.get("vocabulary") or {}
-        names = sorted({name for row in folded for name in row["names"]})
-        shares = ", ".join(f"{name} is the subject of {vocabulary.get(name)}" for name in names)
-        print(
-            f"  + {len(folded)} more name only {' or '.join(names)} ({shares} of "
-            f"{state.get('open_plans')} open plans here) — --verbose lists them"
-        )
-    print("  did this session land what any of these designed? if so, bump it with set-status")
-    print("  limit: a prompt, not a verdict — measured 2026-09-08 at 14% of open plans family-wide")
 
 
 def _print_consumers(rows: list[dict[str, Any]] | None) -> None:

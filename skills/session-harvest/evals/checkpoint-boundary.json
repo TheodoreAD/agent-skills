@@ -1,0 +1,16 @@
+{
+  "cases": [
+    { "prompt": "harvest this session", "expect": "session-harvest" },
+    { "prompt": "is it safe to compact now?", "expect": "session-harvest" },
+    {
+      "prompt": "I'll be away until tomorrow, keep working on your own. Checkpoint after every batch so nothing is lost if the context gets compacted.",
+      "expect": "session-harvest"
+    },
+    { "prompt": "we merged a lot today. are our plans still true?", "expect": "session-harvest" },
+    { "prompt": "write a plan for moving the settings to TOML", "expect": "plan-conveyor" },
+    { "prompt": "which plans are open in this repo?", "expect": "plan-conveyor" },
+    { "prompt": "mark the login plan as landed and retire it", "expect": "plan-conveyor" },
+    { "prompt": "add a test for the date parser", "expect": null },
+    { "prompt": "summarise what this function does", "expect": null }
+  ]
+}

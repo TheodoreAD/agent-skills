@@ -105,7 +105,8 @@ script. Every subcommand takes `--json`.
    `<TODO: …>`, following the template below, and leave what is between the `herald:auto` markers
    alone.
 6. **Check.** `check <draft> --tag <tag>`. Fix every error; read every warning. When it says the
-   computed part is not what the change set says, run `seal`.
+   computed part is not what the change set says, run `seal`. **Then read them as their readers**,
+   in a repository that uses repo-tasks: "Read them before they go out" below.
 7. **Show the user the notes** together with:
    - the range and flow used
    - what was excluded, and why
@@ -116,6 +117,28 @@ script. Every subcommand takes `--json`.
    **draft**. `--live` publishes, and needs the user's words saying so. `--update` replaces the
    notes of an existing release. `publish` refuses when the tag is not on the remote — it never
    creates a tag — and when a release already exists without `--update`. It re-runs `check` first.
+
+## Read them before they go out
+
+**In a repository that uses repo-tasks** (`pyproject.toml` names it), for every release. `check`
+passing says that nothing is missing, not that the notes serve anybody. Read them from the top
+twice.
+
+As a user with a lot of work of their own:
+
+- Does this break me, and what exactly do I type?
+- Is there something here I want? I give it ten seconds.
+- Can I stop after the first screen without missing something I must do?
+
+As somebody who installs it for the first time: does the first command work as written, and do I
+know what it may read, write and send?
+
+**Make each part quick to use or to skip, not the whole thing short.** Fix what fails and `check`
+again. **Then ask of each fix whether a tool caused it**, or a pull request description that never
+said it. Those go into a plan with `plan-conveyor`, filed for the repository that owns the tool
+(repo-tasks for its tasks, the skill's own for this one and `pr-scribe`), with the release and the
+words quoted. Search the open plans first and add to the one that is there. A reading that found
+nothing files nothing.
 
 ## The proposal: notes that are reviewed with the release
 

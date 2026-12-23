@@ -78,7 +78,8 @@ Two sections need judgement the code cannot supply:
 4. **Seal, then check.** `seal <file>` recomputes the table and the data block; `check <file>` must
    exit 0. Read every warning. A finding names the line or the id it is about. `seal` folds the
    sections that declare nothing into one closed line each; to declare something in one later, write
-   its full form in its place and `seal` again.
+   its full form in its place and `seal` again. **Then read it as its reader**, in a repository that
+   uses repo-tasks: "Read it before it goes out" below.
 5. **Open.** `open <file> --base <branch>` checks again, pushes the branch and creates the PR with
    the file as its body. Pass `--base` explicitly: in a repository whose default branch is the
    released trunk, a PR opened without it targets the wrong branch.
@@ -124,6 +125,29 @@ Two sections need judgement the code cannot supply:
 A **commit message** gets `commit-check <file|->`: a subject, a blank line, a body, then a trailer
 block of one-line `Key: value` pairs with `Co-Authored-By:` naming the model and its version. A
 wrapped trailer line makes git read none of the block, which is the failure it exists to catch.
+
+## Read it before it goes out
+
+**In a repository that uses repo-tasks** (`pyproject.toml` names it), for every pull request, a
+release included. Nobody else may ever read the description, and this reading is what improves the
+tools that make it. `check` passing says that nothing is missing, not that it reads well.
+
+Read the finished text once from the top, as a senior reviewer who doesn't like to waste time:
+
+- After two sentences, do I know what changes, and for whom?
+- Where can this hurt, and which file do I open first?
+- What do I have to do, and is all of it in one place?
+- What was not tested?
+- What did I read twice, or could I have skipped?
+
+**Make each part quick to use or to skip, not the whole thing short.** A section stays when some
+reader needs it. Fix what fails, then `seal` and `check` again.
+
+**Then ask of each fix whether a tool caused it**: a computed line that says nothing, the same
+answer asked for four times, a rule that forced a worse sentence. Those go into a plan with
+`plan-conveyor`, filed for the repository that owns the tool (repo-tasks for its tasks, the skill's
+own for this one), with the pull request and the words quoted. Search the open plans first and add
+to the one that is there. A reading that found nothing files nothing.
 
 ## Who may merge
 

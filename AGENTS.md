@@ -36,8 +36,14 @@ harness-specific rules directory — does not belong in this repo even as a conv
   `userSettings:plan-conveyor` next to `projectSettings:session-harvest`. The 2026-11-28 probe that
   concluded the opposite marked `repo-pitch`, which had no user-wide copy on that machine. Other
   repos' sessions get an edit only after a push and `skills update -g`.
-- `inv quality.precommit` before considering a change done. Markdown is not exempt: `dprint` reflows
-  prose, and a `SKILL.md` reflow is the most common CI failure in this repo family.
+- **While working, `inv quality.related`** (tests alone: `inv test.related`, with `--explain` to say
+  why each was picked). It runs every static check and only the tests the branch's change reaches,
+  as `[test]` in `repo-tasks.toml` declares. **Before a push, `inv quality.precommit`**, the whole
+  suite: the narrowed run picks nothing for a change to `pyproject.toml`, `uv.lock` or a
+  `conftest.py` on its own account. A test that starts reading a file under `skills/` or
+  `tests/fixtures/` that it neither imports nor is named for gets a coupling there in the same
+  commit. Markdown is not exempt: `dprint` reflows prose, and a `SKILL.md` reflow is the most common
+  CI failure in this repo family.
 - `pytest` — `tests/unit/test_skill_layout.py` validates every skill's frontmatter and layout. It is
   the gate a new skill has to pass, so add the skill and run the suite rather than eyeballing the
   frontmatter.

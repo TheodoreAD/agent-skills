@@ -3623,11 +3623,11 @@ def _print_sweep(payload: dict[str, Any], verbose: bool = False) -> None:
         print(f"# repos swept: {payload['repo_scope']}")
     if payload.get("scratch_repos"):
         print(f"# not swept, under a temp or job directory: {', '.join(payload['scratch_repos'])} (--repo sweeps one)")
-    _print_processes(payload.get("processes"))
-    _print_sockets(payload.get("sockets"))
+    _print_processes(payload.get("processes"), verbose)
+    _print_sockets(payload.get("sockets"), verbose)
     _print_disk(payload.get("disk"))
     for state in payload.get("repos", []):
-        _print_repo(state)
+        _print_repo(state, verbose)
     for repo, result in (payload.get("ci") or {}).items():
         _print_ci(repo, result)
     swept_as_repos = {_resolved(state.get("path")) for state in payload.get("repos", [])}
@@ -3750,7 +3750,9 @@ def _print_superseded(state: dict[str, Any] | None) -> None:
     print("  limit: a plan elsewhere counts only if a paragraph also names the file's repo; oblique ones are missed")
 
 
-def _print_processes(procs: dict[str, Any] | None) -> None:
+def _print_processes(procs: dict[str, Any] | None, verbose: bool = False) -> None:
+    """A child held by another listed child is counted, not listed: one language server or one
+    running command is a chain of launchers. Confirmed 2026-12-23: 23 rows for three trees."""
     if procs is None:
         return
     print("\n== processes ==")
@@ -3765,7 +3767,11 @@ def _print_processes(procs: dict[str, Any] | None) -> None:
         print("  this session's surviving children: unknown — no harness process in this call's ancestry")
     else:
         print(f"  this session's surviving children: {len(children)}")
-    for row in children[:15]:
+    listed = {row["pid"] for row in children}
+    tops = children if verbose else [row for row in children if row["ppid"] not in listed]
+    if len(tops) < len(children):
+        print(f"    {len(tops)} listed, {len(children) - len(tops)} started by one of them — --verbose lists all")
+    for row in tops[:15]:
         print(f"    pid {row['pid']:>7} {row['stat']:<4} {row['etimes']:>7}s  {row['args']}")
         print(f"      {_holder(row)}")
     others = procs["watchers_and_servers"]
@@ -3794,14 +3800,25 @@ def _holder(row: dict[str, Any]) -> str:
     return held
 
 
-def _print_sockets(socks: dict[str, Any] | None) -> None:
+def _is_unreadable(row: dict[str, Any]) -> bool:
+    """Held only by processes whose command line this user cannot read: the operating system's or
+    another user's, so never something this session started."""
+    return bool(row["processes"]) and all(str(p["name"]).startswith("pid ") for p in row["processes"])
+
+
+def _print_sockets(socks: dict[str, Any] | None, verbose: bool = False) -> None:
     if socks is None:
         return
     print("\n== listening sockets ==")
     if not socks.get("available"):
         print(f"  unavailable: {socks.get('why')}")
         return
+    others = [] if verbose else [row for row in socks["listeners"] if _is_unreadable(row)]
+    if others:
+        print(f"    {len(others)} held by the system or another user — --verbose lists them")
     for row in socks["listeners"]:
+        if row in others:
+            continue
         flag = "EXPOSED beyond loopback" if row["exposed"] else "loopback"
         who = ", ".join(f"{p['name']}/{p['pid']}" for p in row["processes"])
         print(f"    {row['local']:<28} {flag:<24} {who}")
@@ -3832,15 +3849,23 @@ def _print_disk(disks: dict[str, Any] | None) -> None:
             print(f"    {line}")
 
 
-def _print_repo(state: dict[str, Any]) -> None:
+UNPUSHED_SHOWN = 10
+
+
+def _print_repo(state: dict[str, Any], verbose: bool = False) -> None:
+    """Unpushed commits are capped: a branch held back for days carries hundreds, all of them known.
+    Confirmed 2026-12-23: 611 rows, 80 KB of a 95 KB sweep, none of them read."""
     print(f"\n== repo {state['path']} ==")
     print(f"  branch {state['branch']} -> upstream {state['upstream']}  (fetch: {state['fetch']})")
     print(f"  dirty: {len(state['dirty'])} path(s)")
     for line in state["dirty"][:10]:
         print(f"    {line}")
     print(f"  unpushed: {len(state['ahead'])} commit(s)")
-    for commit in state["ahead"]:
+    shown = state["ahead"] if verbose else state["ahead"][:UNPUSHED_SHOWN]
+    for commit in shown:
         print(f"    {commit['sha']} {commit['when']} {commit['author']}: {commit['subject']}")
+    if len(shown) < len(state["ahead"]):
+        print(f"    + {len(state['ahead']) - len(shown)} older — --verbose lists them")
     if state["ahead"]:
         print("    ^ check who authored these before recommending a push: on a machine running")
         print("      parallel sessions the ahead-count is not necessarily this session's work")

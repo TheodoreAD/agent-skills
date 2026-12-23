@@ -2976,6 +2976,65 @@ def test_unattributed_store_commits_fold_past_a_handful(capsys):
     assert "older" not in out
 
 
+def _repo_row(count: int) -> dict[str, object]:
+    ahead = [{"sha": f"{n:07x}", "when": "2026-12-23", "author": "T", "subject": "s"} for n in range(count)]
+    return {
+        "path": "/r",
+        "branch": "main",
+        "upstream": "origin/main",
+        "fetch": "ok",
+        "dirty": [],
+        "ahead": ahead,
+        "overlap": [],
+        "notes": [],
+    }
+
+
+def test_a_long_unpushed_list_is_counted_past_the_newest_rows(capsys):
+    """Confirmed 2026-12-23: 611 unpushed commits were 80 KB of a 95 KB sweep."""
+    harvest._print_repo(_repo_row(611))
+    out = capsys.readouterr().out
+    assert "unpushed: 611 commit(s)" in out
+    assert out.count("T: s") == harvest.UNPUSHED_SHOWN
+    assert "+ 601 older — --verbose lists them" in out
+    harvest._print_repo(_repo_row(611), verbose=True)
+    assert capsys.readouterr().out.count("T: s") == 611
+
+
+def _child(pid: int, ppid: int, args: str) -> dict[str, object]:
+    return {"pid": pid, "ppid": ppid, "stat": "", "etimes": 5, "args": args, "parent": "x", "orphaned": False}
+
+
+def test_a_child_started_by_a_listed_child_is_counted(capsys):
+    """Confirmed 2026-12-23: one language server and one running gate were 23 rows of launchers."""
+    children = [_child(10, 1, "uv run server"), _child(11, 10, "python server"), _child(12, 11, "node server")]
+    procs = {"available": True, "harness_pid": 1, "session_children": children, "watchers_and_servers": []}
+    harvest._print_processes(procs)
+    out = capsys.readouterr().out
+    assert "surviving children: 3" in out
+    assert "1 listed, 2 started by one of them" in out
+    assert "uv run server" in out
+    assert "node server" not in out
+    harvest._print_processes(procs, verbose=True)
+    assert "node server" in capsys.readouterr().out
+
+
+def test_sockets_of_the_system_are_counted_and_a_readable_one_never_is(capsys):
+    """A process whose command line cannot be read is the system's or another user's; the exposed
+    development server this check exists for is this user's own, so it always stays a row."""
+    rows = [
+        {"local": "0.0.0.0:445", "exposed": True, "processes": [{"name": "pid 4", "pid": 4}]},
+        {"local": "0.0.0.0:8000", "exposed": True, "processes": [{"name": "python.exe", "pid": 9}]},
+    ]
+    harvest._print_sockets({"available": True, "listeners": rows})
+    out = capsys.readouterr().out
+    assert "1 held by the system or another user" in out
+    assert "0.0.0.0:8000" in out
+    assert "0.0.0.0:445" not in out
+    harvest._print_sockets({"available": True, "listeners": rows}, verbose=True)
+    assert "0.0.0.0:445" in capsys.readouterr().out
+
+
 def test_a_store_swept_as_a_repo_prints_its_unpushed_commits_once(capsys):
     """The store is a git repository, so a session that touched it gets both sections: `== repo ==`
     for the git state and `== store ==` for what plan-conveyor means by it. Confirmed 2026-09-18: 32
@@ -3012,7 +3071,7 @@ def test_a_store_swept_as_a_repo_prints_its_unpushed_commits_once(capsys):
         ],
     }
 
-    harvest._print_sweep(payload)
+    harvest._print_sweep(payload, verbose=True)
     out = capsys.readouterr().out
 
     for sha in shas:

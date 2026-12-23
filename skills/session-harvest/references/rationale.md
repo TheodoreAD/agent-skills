@@ -884,3 +884,9 @@ of the time. What it cannot see is work that moved to another plan: 3 of the 69.
 162 details in all. The summary kept every one of the user's 22 statements, but 71% of the promises,
 64% of the failed attempts, 61% of the decisions and 55% of the findings. The harm seen afterwards
 was small: 7 cases, each a cheap mistake made again.
+
+**Passing mentions are shown, not hidden** (2026-12-23, evening). The first 11 plans listed in real
+use only mentioned the changed file. Rules that would have hidden them (named twice, a tenth or a
+quarter of the file changed, two files) were scored on the answer key: each dropped 10 to 33 plans,
+and seven in ten or more of those did need a correction. So the list keeps them, apart, with the
+plan's line, the commit and the number of lines changed, which is what decided each of the 11.

@@ -24,14 +24,15 @@ After each finished batch of work, before a long wait, and before asking the use
 unattended work nobody warns you of a compaction, so this is what survives it.
 
 ```shell
-python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py   # --since <ref> for one batch
+python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the commit the batch began at>
 ```
 
 1. **Correct the plans it lists.** It names each open plan contradicted by something later than the
    plan's own last edit: a file it names changed or went, a commit named it, a branch it waits for
    was merged, its status is no word `plan-conveyor` knows. Open the plan and what it names, and
-   correct what is no longer true. A plan that still holds gets today's `updated:`, which silences
-   it. Your own batch's plans now; a long list from before is a job of its own.
+   correct what is no longer true. A passing mention comes with the plan's line and the size of the
+   change: judge by those. **A plan that still holds needs no edit.** Without `--since` it covers
+   everything since each plan's last edit: once a day, and a long list is a job of its own.
 2. **Think of what it cannot see**: work that moved to another plan, a question the user has
    answered, an idea now partly built.
 3. **Bring the active plan to where a fresh session could go on from it alone**: what is done, what

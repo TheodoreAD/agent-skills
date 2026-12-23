@@ -37,8 +37,9 @@ def plan(text: str = "", status: str = "in-progress", edited: int | None = EDITE
     return checkpoint.Plan(path, f"---\nstatus: {status}\n---\n\n# A design\n\n{text}\n", edited)
 
 
-def commit(message: str = "work", *files: str, when: int = EDITED + 1, letter: str = "M"):
-    return checkpoint.Commit("abc1234", when, message, tuple((letter, path) for path in files))
+def commit(message: str = "work", *files: str, when: int = EDITED + 1, letter: str = "M", lines: int = 40):
+    rows = tuple((letter, path) for path in files)
+    return checkpoint.Commit("abc1234", when, message, rows, dict.fromkeys(files, lines))
 
 
 def reasons(a_plan, *commits) -> list[str]:
@@ -139,6 +140,42 @@ def save(top: Path, message: str, when: int) -> None:
     subprocess.run(["git", "-C", str(top), *who, "commit", "-q", "-m", message], check=True, env=env)
 
 
+@pytest.mark.parametrize(
+    ("text", "lines", "passing"),
+    [
+        ("see src/a.py", 40, True),
+        ("src/a.py does it, and src/a.py is left", 40, False),
+        ("src/a.py does it, and src/a.py is left", 2, True),
+        ("src/a.py and src/b.py", 40, False),
+    ],
+    ids=["named-once", "named-twice", "named-twice-hardly-changed", "two-files"],
+)
+def test_a_passing_mention_is_listed_with_its_line_and_never_hidden(text, lines, passing, capsys):
+    """Of 22 plans that named one changed file once, 16 needed a correction (2026-12-23), so the
+    mention is made cheap to judge and stays on the list."""
+    findings = checkpoint.find([plan(text)], [commit("a rename", "src/a.py", "src/b.py", lines=lines)])
+    checkpoint.report({"plans": 1, "commits": 1, "since": None}, findings, [])
+    everything = capsys.readouterr().out
+    assert "2026-12-01-a-design.md" in everything
+    assert "a rename" not in everything
+    checkpoint.report({"plans": 1, "commits": 1, "since": "abc1234"}, findings, [])
+    printed = capsys.readouterr().out
+    assert "2026-12-01-a-design.md" in printed
+    assert (f"line 7: {text}" in printed) is passing
+    assert ("a rename" in printed) is passing
+
+
+def test_a_change_says_how_much_of_it_there_was_since_the_plans_last_edit():
+    """The commit before the plan's edit is no part of the count."""
+    commits = [
+        commit("new", "src/a.py", when=EDITED + 2, lines=5),
+        commit("newer", "src/a.py", when=EDITED + 3, lines=6),
+        commit("old", "src/a.py", when=EDITED - 1, lines=900),
+    ]
+    [found] = checkpoint.find([plan("src/a.py")], commits)
+    assert found.reasons == {"a file it names changed since": ["src/a.py (abc1234, 11 lines in 2 commits)"]}
+
+
 def run_json(top: Path, capsys, *args: str):
     assert checkpoint.main(["--repo", str(top), "--json", *args]) == 0
     return json.loads(capsys.readouterr().out)
@@ -152,6 +189,7 @@ def test_from_real_git_a_change_lists_the_plan_and_its_correction_clears_it(repo
     [found] = run_json(repo, capsys)["findings"]
     assert found["plan"] == "2026-12-01-a-design.md"
     assert list(found["reasons"]) == ["a file it names changed since"]
+    assert "2 lines" in found["passing"], "one line deleted, one added"
     assert run_json(repo, capsys, "--since", "HEAD")["findings"] == []
 
     design = repo / "plans" / "2026-12-01-a-design.md"

@@ -1,28 +1,22 @@
 name: CI
 
+# What runs is repo-tasks' shared workflow, the same for the whole family, and what this repository
+# wants beside the gate is `[ci]` in its repo-tasks.toml. `ci-v1` is a branch that moves only to a
+# commit whose own checks are green: repo-tasks' contributing/shared-ci.md.
 on:
   push:
     branches: [main]
   pull_request:
 
-# Least privilege: nothing here writes anything back to the repo, and the default token grant is
-# broader than that. persist-credentials: false for the same reason — this job does not push, and
-# the default leaves the job's token in .git/config for every later step to read. Both are what
-# zizmor's excessive-permissions and artipacked audits ask for, and both run in `inv quality.check`.
+# Nothing here writes anything back to the repo, and the default token grant is broader than that.
 permissions:
   contents: read
 
+# A newer push supersedes an in-flight run for the same ref instead of racing it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  quality:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.2.0
-      - run: ./bootstrap-repo-tasks.sh
-      - run: inv dev-env.setup
-      - run: inv quality.check
-      # No-ops cleanly ("nothing to do") in a repo with no tests/integration directory, which is
-      # every freshly generated one — so this file stays byte-identical to the template's copy.
-      - run: inv test.integration
+  check:
+    uses: TheodoreAD/repo-tasks/.github/workflows/check-reusable.yml@ci-v1

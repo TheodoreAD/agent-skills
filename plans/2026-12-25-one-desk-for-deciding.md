@@ -1,0 +1,148 @@
+---
+status: idea
+updated: 2026-12-25
+---
+
+# One desk for deciding
+
+The desk is the pages on which a person answers a project's open questions, corrects what was
+understood and sees what became of an answer. This plan makes it generic, on top of the decision
+ledger (`skills/plan-conveyor/scripts/decisions.py`). "Desk" is a working name.
+
+## Context
+
+A game project built such pages for itself and tried them on eight real questions, all answered.
+They are about 90 KB: a listener on this computer only, a check on each question's length and parts,
+one question a screen, and a page that stays alive after the answers are sent. They read that
+project's own question files and draw its pictures, so no other project can use them.
+
+Questions there live in five places: the project's question files, the ledger, the records of
+`sessions.py ask`, the open-question tags in plans, and chat. The aim is one record a question, with
+the ledger's number, however it is shown.
+
+Rules given with the task: one session a project, the driver, puts questions on the desk; the person
+never waits for the agents, and the agents seldom for the person; a desk shows its own project only;
+a change in a tool belongs to the tool's repo.
+
+## What was compared
+
+### Where the code lives
+
+| **Place**                        | **Who can use it**                                                       | **Cost**                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| **plan-conveyor** (taken)        | Anybody with the ledger, also a single session that starts no others     | The skill grows, and its description has to be measured for the new requests                 |
+| **A skill of its own**           | Nobody without plan-conveyor too: it needs the records and their routing | Skills cannot import each other, so a second reader and writer of the record format          |
+| **parallel-agents-taudelta**     | Only who drives several sessions                                         | The same second reader, and one session alone has no desk                                    |
+| **Ledger and desk, a new skill** | Whoever decides, with or without plans                                   | `decisions.py` stands on `plans.py` for routing, the stores and the tags: all of that copied |
+
+### What a project adds
+
+| **Way**                      | **For**                                                      | **Against**                                                               |
+| ---------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **A file it writes** (taken) | No code crosses; any language; the desk starts nothing of it | The project draws first, then calls the desk                              |
+| **A Python hook**            | Draws only what is shown                                     | The desk would run in the project's environment, with its dependencies    |
+| **Everything in the record** | One file a question                                          | Crops, screen sizes and captions are about drawing and not about deciding |
+
+### Who writes the answer into the ledger
+
+| **Who**                         | **For**                                                         | **Against**                                                              |
+| ------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **The waiting command** (taken) | Exact, since the page sends the option's key; nothing to retype | It writes in the working tree, so only the driver may run it             |
+| **The listener**                | Written the moment it is clicked                                | A process nobody watches would edit a repo, and clicks are still changed |
+| **The agent, with `reply`**     | As today                                                        | One more step to forget. It stays as the way for a pasted message        |
+
+### `sessions.py ask`, `questions` and `settle`
+
+| **Way**                                 | **For**                                             | **Against**                                                              |
+| --------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------ |
+| **A pointer to a record** (taken)       | One text, one answer; the sidebar and `finish` stay | Works only where there is a ledger, so the old form stays for the others |
+| **`ask` writes into the ledger itself** | One command                                         | One skill calling another by its installed path, which this repo forbids |
+| **Remove them**                         | Least code                                          | Breaks who has no ledger, the sidebar, and the check in `finish`         |
+
+## Recommended direction
+
+### The parts
+
+- `skills/plan-conveyor/scripts/desk.py`: the command line. Beside it the listener, the page, one
+  style file and the scripts. Standard library only, Python 3.11.
+- The desk reads and writes records through `decisions.py`. It has no question format of its own.
+- What it keeps itself, under `~/.local/state/plan-conveyor/desk/<repo>/`: answers clicked and not
+  yet sent, the inbox of what was sent, how far the agent has read, and "read, doing, done". None of
+  it is needed once an answer is in the ledger.
+
+### What goes where in a record
+
+- **An option or own words**: an answer, with the words exact.
+- **A correction after sending**: a further answer on the same record.
+- **An answer taken back**: that answer is removed, if nothing was recorded after it; otherwise the
+  agent is told.
+- **Not now**: `put-off`. **Show me more**: nothing is written; the agent is told.
+- **What the agent understood**: the answer's `effect`, so the page and the ledger show the same
+  sentence.
+- **Done, with a page or a commit**: `carried-out`.
+- **A question of the agent's about an answer**: stays with that answer, and the reply is a further
+  answer. It gets no number.
+
+### The commands
+
+- `desk.py ask`: checks, builds, starts the listener if none runs, opens the page once and waits. It
+  ends when something was sent: it writes the answers down, prints them, and so wakes the agent. The
+  next `ask` goes on. The driver commits the records.
+- `desk.py check`: why an open question is not shown. The limits are those of the first pages
+  (question 15 words, what sets an option apart 12, and so on).
+- `desk.py say <number>`: understood, doing, done, or a question back.
+- `desk.py build`, `answers`, `stop`.
+
+An open question that passes the check is on the desk as soon as it is in the ledger, so there is
+always a next set, and what holds up work comes first.
+
+### What a project adds
+
+One JSON file, `desk.py ask --extras <file>`: by record number, picture files with captions and alt
+texts, which of them stand beside an option, "now" beside "new", tables, and links. Also a title and
+colours. The desk copies the files it names and refuses any outside the project. With no such file
+the desk works with words alone, and pictures already in a record's rows show.
+
+### The listener
+
+As built and tried: `127.0.0.1` only, `Host` and `Origin` checked, nothing served outside the built
+folder, ends by itself. New: one listener and one port for each project, chosen once and kept, so
+that no project's page can reach another's questions and a browser keeps its drafts apart.
+
+### The pointer in `sessions.py`
+
+- `ask --decision <number> --title … [--blocks …]` keeps only the title, what it holds up, the
+  session and the path of the record. The sidebar shows it as today.
+- It counts as open until the record holds an answer, is put off or is withdrawn. Every run of
+  `sessions.py` looks and closes it, so `finish` still refuses while one is open and nobody has to
+  `settle` it.
+- `settle` on a pointer refuses and names the ledger's command. `--filed` is the ledger's `put-off`,
+  `--moot` its `withdrawn`.
+- Without a ledger all three work as before.
+
+## Open questions
+
+- The sidebar shows a pointer as open until the next run of `sessions.py`. If that is noticed, its
+  mod can read the record's path itself: a change for that repo.
+- Whether plan-conveyor's description should name deciding: to be measured against its neighbours
+  before it changes.
+- The name, the colours and the look are the person's choice. Until then: "Desk", and the first
+  pages' style.
+
+## Order of work
+
+1. `desk.py check` and `build`, tried on a copy of the game project's records and on this repo,
+   which has no pictures.
+2. The listener, `ask` and `say`, tried in a headless browser on a port and a state folder of their
+   own.
+3. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
+4. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
+   the description.
+5. Close-out: what lasts moves to `references/`, and this plan retires.
+
+The first pages are still changing. Steps 2 and 4 take over their second round once it is merged.
+
+## Progress
+
+- 2026-12-25: the design, from reading the first pages' code, their findings, the ledger,
+  `sessions.py` and the sidebar's reader. Nothing built.

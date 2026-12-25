@@ -6567,7 +6567,9 @@ def _report_absorbable(routing: Routing, pending: list[PlanFile], pairs: dict[st
         print("    reads it back out of its own retirement commit.")
     if pairs:
         _print_consolidation_note()
-    print("\nabsorb them with --apply; each moves into this repo's plans/ and leaves the store.")
+    print("\nThe session that merges and pushes takes them in at the end of its batch, without asking;")
+    print("one in a worktree takes only the plan it was started for (--only).")
+    print("absorb them with --apply; each moves into this repo's plans/ and leaves the store.")
     print("Commit both: this repo (the additions) and the store (the removals). The removals are")
     print("one commit — `plans.py commit <path> <path> ... -m '<message>'` takes the whole set.")
     return 0
@@ -12564,7 +12566,7 @@ COMMAND_EXAMPLES = {
     "scan": ("scan --mode outgoing     # before every push", "scan --path draft.md      # before filing it"),
     "absorb": (
         "absorb            # what is owed; silent when nothing is",
-        "absorb --apply    # after the user agreed",
+        "absorb --apply    # at a batch's end, in the main checkout",
     ),
     "tags": ("tags", "tags --tag DEFERRED --scope family"),
     "resolve": (

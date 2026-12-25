@@ -124,7 +124,8 @@ last looked at) and `update --pages --stale <days>` asks only those. **A Wayback
 saved by hand with `--from-file`, a browser-rendered page, an `api` answer and a transcript are
 never refreshed from the live site**: `update` skips each and says why. A sweep obeys robots.txt,
 and Wikipedia's disallows its own API (`/w/`) for automated clients (seen 2026-12-09), so a
-Wikipedia page fails a sweep; `update --pages <that one entry>` is a page you named, and refreshes.
+Wikipedia page saved through that API fails a sweep, and `update --pages <that one entry>` needs
+`--despite-robots` (`guide fetch`).
 
 **Many pages at once are one list, never a loop of `page` calls**:
 `library.py page --from-list <urls.txt>`. One URL per line (`#` comments), each its own entry so

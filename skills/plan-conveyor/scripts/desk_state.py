@@ -1,0 +1,243 @@
+"""What passes between the person's pages and the sessions: files in one desk's state folder.
+
+- `given/<when>-<number>.json`: an answer, from the moment it is given. Written once, never changed.
+- `done/`: the same file, once its record is written and reads back. There is no mark in between that
+  could be lost: an answer is either still in `given/`, where any session may take it, or in its record.
+- `waits/<process>.json`: which session waits for which questions; old after a few seconds of silence.
+- `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
+- `receipts/<number>.json`: what an agent says about an answer.
+- `sights/<id>.json`: a finished thing to look at, with nothing asked.
+
+Each file has one writer at a time and is replaced whole. Nothing here knows the ledger.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from collections.abc import Generator, Iterable, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
+OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
+FINE, WRONG = "fine", "wrong"  # of a thing to see
+KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG)
+STATES = ("read", "doing", "done")
+SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
+ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6})$")
+SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
+
+
+class StateError(Exception):
+    """A file of the desk that cannot be written."""
+
+
+def write_json(path: Path, data: object, *, indent: int | None = 1) -> None:
+    """Whole or not at all: a reader never sees half a file."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]}.part")
+    part.write_text(json.dumps(data, ensure_ascii=False, indent=indent) + "\n", encoding="utf-8", newline="\n")
+    _move(part, path)
+
+
+def _move(source: Path, target: Path) -> None:
+    for _ in range(50):  # Windows refuses while somebody reads the one that is replaced
+        try:
+            source.replace(target)
+        except PermissionError:
+            time.sleep(0.02)
+        else:
+            return
+    if source.suffix == ".part":
+        source.unlink(missing_ok=True)
+    raise StateError(f"{target} is held by another program")
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    """Its contents, or nothing when it is not there or no object."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+
+
+@dataclass(frozen=True)
+class Given:
+    """One answer as the person gave it. `to` marks the text they saw, `front` where they gave it."""
+
+    id: str
+    kind: str
+    option: str = ""
+    words: str = ""
+    why: str = ""  # with "none of these": what is wrong with them
+    to: str = ""
+    front: str = ""
+    at: str = ""
+    key: str = ""  # its file's name, and what its record calls it
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """What an agent says about an answer."""
+
+    state: str = "read"
+    understood: str = ""
+    doing: str = ""
+    ask: str = ""
+    explain: str = ""
+    choices: tuple[str, ...] = ()
+    show: str = ""  # a file of the desk's own
+    of: str = ""  # the answer it is about
+    at: str = ""
+
+
+@dataclass(frozen=True)
+class Sight:
+    id: str
+    title: str
+    note: str = ""
+    topic: str = ""
+    by: str = ""
+    files: tuple[str, ...] = ()
+    at: str = ""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+
+    # ---- answers
+
+    def give(self, given: Given) -> Given:
+        """Keeps an answer. When this returns, nothing can lose it any more."""
+        if not ID_RE.match(given.id) or given.kind not in KINDS:
+            raise StateError(f"no such answer: {given.id} {given.kind}")
+        # The time leads, so names sort by it; two in one tick of the clock stay apart by the second try.
+        key = f"{time.time_ns()}-{given.id}"
+        while (self.home / "given" / f"{key}.json").exists():
+            key = f"{time.time_ns()}-{given.id}"
+        kept = replace(given, key=key, at=_now())
+        write_json(self.home / "given" / f"{key}.json", asdict(kept))
+        self.draft(given.id, None)
+        return kept
+
+    def _in(self, folder: str, number: str = "") -> list[Given]:
+        paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
+        return [Given(**data) for path in paths if (data := read_json(path))]
+
+    def untaken(self) -> dict[str, Given]:
+        """The newest answer to each question whose record does not have it yet."""
+        return {given.id: given for given in self._in("given")}
+
+    def taken(self, number: str) -> Given | None:
+        return next(reversed(self._in("done", number)), None)
+
+    def finish(self, given: Given) -> None:
+        """Its record is written: it leaves, with what the person had said before on the same question."""
+        (self.home / "done").mkdir(mode=0o700, parents=True, exist_ok=True)
+        for older in self._in("given", given.id):
+            if older.key <= given.key:
+                name = f"{older.key}.json"
+                _move(self.home / "given" / name, self.home / "done" / name)
+
+    # ---- what is typed and not given
+
+    def draft(self, number: str, data: dict[str, str] | None) -> None:
+        path = self.home / "drafts" / f"{number}.json"
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_json(path, data)
+
+    def read_draft(self, number: str) -> dict[str, Any]:
+        return read_json(self.home / "drafts" / f"{number}.json")
+
+    # ---- who waits
+
+    @contextmanager
+    def waiting(self, numbers: Sequence[str], who: str) -> Generator[Path, None, None]:
+        """Says that this process waits for `numbers`, or with none for all that nobody else waits for."""
+        path = self.home / "waits" / f"{os.getpid()}.json"
+        write_json(path, {"numbers": list(numbers), "who": who, "since": _now()})
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
+    def waiters(self) -> list[dict[str, Any]]:
+        """Everybody who waits now; a file whose process is gone is only old."""
+        out: list[dict[str, Any]] = []
+        for path in (self.home / "waits").glob("*.json"):
+            try:
+                fresh = time.time() - path.stat().st_mtime < SILENT
+            except OSError:  # it ended this moment
+                continue
+            if fresh and (data := read_json(path)):
+                out.append({**data, "process": path.stem})
+        return out
+
+    def waited_for(self) -> set[str]:
+        """The questions that some session waits for by number."""
+        return {str(number) for waiter in self.waiters() for number in waiter.get("numbers", ())}
+
+    # ---- receipts
+
+    def receipt(self, number: str) -> Receipt | None:
+        data = read_json(self.home / "receipts" / f"{number}.json")
+        if not data:
+            return None
+        data["choices"] = tuple(data.get("choices", ()))
+        return Receipt(**data)
+
+    def say(self, number: str, of: str, changes: dict[str, Any]) -> Receipt:
+        """Adds to what is said about an answer. A new answer begins a new receipt, and a question back
+        stands until another one or a new state ends it."""
+        old = self.receipt(number)
+        fields: dict[str, Any] = asdict(old) if old and old.of == of else asdict(Receipt(of=of))
+        if changes.get("ask") or changes.get("state"):
+            fields |= {"ask": "", "explain": "", "choices": ()}
+        fields |= {name: value for name, value in changes.items() if value}
+        fields |= {"choices": tuple(fields["choices"]), "at": _now()}
+        made = Receipt(**fields)
+        write_json(self.home / "receipts" / f"{number}.json", asdict(made))
+        return made
+
+    # ---- things to see
+
+    def keep_file(self, name: str, file: Path) -> str:
+        """A copy of `file` in the desk's own folder, since a worktree may be gone by the time it is looked at."""
+        target = self.home / "files" / f"{name}{file.suffix.lower()}"
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.write_bytes(file.read_bytes())
+        return str(target)
+
+    def add_sight(self, title: str, files: Iterable[Path], note: str = "", topic: str = "", by: str = "") -> Sight:
+        number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
+        kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
+        sight = Sight(number, title, note, topic, by, kept, _now())
+        write_json(self.home / "sights" / f"{number}.json", asdict(sight))
+        return sight
+
+    def sights(self) -> list[Sight]:
+        made: list[Sight] = []
+        for path in (self.home / "sights").glob("*.json"):
+            if data := read_json(path):
+                data["files"] = tuple(data["files"])
+                made.append(Sight(**data))
+        return sorted(made, key=lambda sight: (sight.at, sight.id))
+
+    def drop_sight(self, number: str) -> None:
+        for path in (self.home / "files").glob(f"{number}-*"):
+            path.unlink(missing_ok=True)
+        (self.home / "sights" / f"{number}.json").unlink(missing_ok=True)

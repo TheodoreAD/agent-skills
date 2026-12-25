@@ -12,11 +12,19 @@ what stands beside an option. The desk starts nothing of the project's.
     desk.py subjects                       # what waits, by subject; --json for other programs
     desk.py subjects --all --json          # over every project that has a desk
 
-`subjects` also writes `desk.json` and `waiting.json` in the project's folder under
-`~/.local/state/plan-conveyor/desk/`, for a sidebar that cannot start a program every few seconds.
+    desk.py wait 427 428                   # a session waits for its own questions; ends with the answer
+    desk.py take 427                       # the answer goes into the record, in this checkout
+    desk.py say 427 --doing "..."          # what the person reads about their answer
+    desk.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
+    desk.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
 
-Exit codes: 0 every open question can be shown, 1 an error or one that cannot, 3 a routing decision
-is needed.
+`subjects`, and every command that changes something, writes `desk.json`, `screens.json` and
+`waiting.json` in the project's folder under `~/.local/state/plan-conveyor/desk/`. `screens.json` holds
+each question ready to be drawn, so that a page or a sidebar only draws, and the rules stand here alone.
+What a page gives and what sessions say lies beside them: `desk_state.py`.
+
+Exit codes: 0 done, 1 an error, or for `check` a question that cannot be shown, 3 a routing decision is
+needed, 4 look again: nobody answered in the time given, or the question reads differently now.
 """
 
 from __future__ import annotations
@@ -27,16 +35,34 @@ import io
 import json
 import math
 import re
+import struct
+import subprocess
 import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 import decisions
+from desk_state import (
+    FINE,
+    LATER,
+    MORE,
+    NONE,
+    OPTION,
+    SIGHT,
+    STATES,
+    WORDS,
+    WRONG,
+    Given,
+    StateError,
+    Store,
+    read_json,
+    write_json,
+)
 
 import plans
 
@@ -64,6 +90,11 @@ FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
 WAITING_SCHEMA = "desk-waiting/1"
+SCREENS_SCHEMA = "desk-screens/1"
+LOOK_AGAIN = 4
+# Words of an agent's receipt, which the person has to read too.
+MOST_SAID = {"understood": 30, "doing": 25, "ask": 25, "explain": 90, "choice": 6}
+MOST_CHOICES = 4
 TITLE_LETTERS = 24  # of a subject, for a list beside other things
 # How long a question takes, until the page has measured it: reading speed, a look, making up one's mind.
 WORDS_A_MINUTE, PICTURE_SECONDS, CHOICE_SECONDS = 200, 8, 15
@@ -79,6 +110,8 @@ class Picture:
     alt: str
     caption: str = ""
     views: dict[str, Path] = field(default_factory=dict)
+    heading: str = ""  # over it beside a question's options, where it is not today's
+    crop: tuple[float, ...] = ()  # the share of it to see: left, top, right, bottom, each 0 to 1
 
 
 class Table(NamedTuple):
@@ -113,6 +146,7 @@ class Extra:
     compare: tuple[Pair, ...] = ()
     figures: tuple[str, ...] = ()
     tables: tuple[Table, ...] = ()
+    switch: tuple[str, ...] = ()  # views to change between, the first one shown
 
 
 NO_EXTRA = Extra()
@@ -141,7 +175,7 @@ def read_extras(path: Path, root: Path) -> Extras:
             questions={str(n): _extra(q) for n, q in data.get("questions", {}).items()},
             pictures={str(n): _picture(p, root.resolve()) for n, p in data.get("pictures", {}).items()},
         )
-    except (AttributeError, KeyError, TypeError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
 
 
@@ -159,6 +193,7 @@ def _extra(data: dict[str, Any]) -> Extra:
             Table(t["title"], _texts(t["head"]), tuple(_texts(row) for row in t["rows"]), t.get("note", ""))
             for t in data.get("tables", [])
         ),
+        switch=_texts(data.get("switch", [])),
     )
 
 
@@ -175,7 +210,11 @@ def _picture(data: dict[str, Any], root: Path) -> Picture:
     for file in views.values():
         if not file.is_relative_to(root):
             raise decisions.DecisionError(f"{file} is outside {root}")
-    return Picture(str(data.get("alt", "")), str(data.get("caption", "")), views)
+    crop = tuple(float(share) for share in data.get("crop", ()))
+    if crop and not (len(crop) == 4 and 0 <= crop[0] < crop[2] <= 1 and 0 <= crop[1] < crop[3] <= 1):
+        raise TypeError(f"{list(crop)} is no part of a picture")
+    alt, caption, heading = (str(data.get(name, "")) for name in ("alt", "caption", "heading"))
+    return Picture(alt, caption, views, heading, crop)
 
 
 # ---------------------------------------------------------------- a question
@@ -211,7 +250,7 @@ class Question:
         rows = [[PICTURE_RE.fullmatch(cell) for cell in row.cells] for row in self.record.rows]
         return [tuple(m[2] if m else "" for m in row) for row in rows if any(row)]
 
-    def _pictures_in_words(self) -> list[str]:
+    def pictures_in_words(self) -> list[str]:
         """Those that stand in what is asked, `![A loaf](docs/loaf.png)`: the way for a question without options."""
         return [m[2] for text in (self.record.ask, self.record.context) for m in PICTURE_RE.finditer(text)]
 
@@ -224,7 +263,7 @@ class Question:
     def picture_ids(self) -> list[str]:
         """Every picture named for it, in the record or in the project's file, each once."""
         named = [
-            *self._pictures_in_words(),
+            *self.pictures_in_words(),
             *(beside.picture for beside in self.extra.options.values()),
             *(name for row in self._picture_rows() for name in row),
             *self.extra.show,
@@ -240,7 +279,7 @@ class Question:
     def in_sight(self) -> list[str]:
         """The pictures on its screen before anything is unfolded."""
         compared = [name for pair in self.extra.compare for name in (pair.now, pair.new)]
-        named = [*self._pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
+        named = [*self.pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
         return list(dict.fromkeys(name for name in named if name))
 
     @property
@@ -371,6 +410,10 @@ def _picture_faults(question: Question, pictures: dict[str, Picture]) -> Iterato
         if not pictures[name].alt:
             yield f"picture {name!r} has no alt text"
         yield from (f"{file} is not there" for file in pictures[name].views.values() if not file.is_file())
+    if question.extra.switch and not any(
+        set(question.extra.switch) <= set(pictures[n].views) for n in named if n in pictures
+    ):
+        yield f"no picture has the views {', '.join(question.extra.switch)}"
 
 
 # ---------------------------------------------------------------- the whole desk
@@ -467,6 +510,14 @@ def _notes(ledger: decisions.Ledger, still_open: Sequence[Question], today: str)
                 yield f"{question.id} holds up {link.ref}, which is {ended}"
 
 
+def _loose_wishes(ledger: decisions.Ledger, today: str) -> Iterator[str]:
+    """What the person asked for beyond their choice, and nobody has said where it goes."""
+    for record in ledger.records:
+        loose = [p for a in record.answers for p in points(a.effect) if not p.closed and not p.goes_somewhere]
+        if loose and _days(record.answers[-1].on, today) > 0:
+            yield f"{record.id} has {len(loose)} wish(es) that name no plan and no commit: {loose[0].text}"
+
+
 def _days(since: str, today: str) -> int:
     try:
         return (date.fromisoformat(today) - date.fromisoformat(since)).days
@@ -518,8 +569,49 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
         tuple(_subjects(ledger.folder, shown, later)),
         tuple(refused),
         tuple(unknown),
-        tuple(_notes(ledger, still_open, today)),
+        (*_notes(ledger, still_open, today), *_loose_wishes(ledger, today)),
     )
+
+
+# ---------------------------------------------------------------- the wishes in an answer
+
+
+class Point(NamedTuple):
+    text: str
+    closed: bool
+
+    @property
+    def goes_somewhere(self) -> bool:
+        return bool(re.search(r"\bplans/\S|\b[0-9a-f]{7,40}\b", self.text))
+
+
+POINT_RE = re.compile(r"^- \[([ x])\] (.*)$", re.DOTALL)
+
+
+def _pieces(effect: str) -> list[str]:
+    """The lines of an effect, with those that a formatter wrapped under a list item joined to it."""
+    out: list[str] = []
+    for line in effect.splitlines():
+        if out and POINT_RE.match(out[-1]) and line.startswith("  "):
+            out[-1] += f" {line.strip()}"
+        else:
+            out.append(line)
+    return out
+
+
+def points(effect: str) -> list[Point]:
+    return [Point(m[2], m[1] == "x") for piece in _pieces(effect) if (m := POINT_RE.match(piece))]
+
+
+def with_point_ended(effect: str, number: int, how: str) -> str:
+    """The effect with its `number`-th wish closed by a plan, a commit or a no with its reason."""
+    pieces = _pieces(effect)
+    places = [i for i, piece in enumerate(pieces) if POINT_RE.match(piece)]
+    if not 1 <= number <= len(places):
+        raise decisions.DecisionError(f"there are {len(places)} wishes, and no number {number}")
+    match = POINT_RE.match(pieces[places[number - 1]])
+    pieces[places[number - 1]] = f"- [x] {match[2] if match else ''}: {how}"
+    return "\n".join(pieces)
 
 
 # ---------------------------------------------------------------- every checkout of the project
@@ -611,73 +703,205 @@ def _shorter(title: str) -> str:
     return f"{kept[: TITLE_LETTERS - 1].rstrip(' ,;:')}…"
 
 
-def waiting(desk: Desk, project: Project, title: str) -> dict[str, object]:
-    """What waits for the person, as `waiting.json` and `subjects --json` say it."""
+def _picture_json(picture: Picture) -> dict[str, object]:
+    views = {name: {"file": str(file), **_size(file)} for name, file in picture.views.items()}
     return {
-        "schema": WAITING_SCHEMA,
+        "alt": picture.alt,
+        "caption": picture.caption,
+        "heading": picture.heading,
+        "crop": list(picture.crop),
+        "views": views,
+    }
+
+
+def _size(file: Path) -> dict[str, int]:
+    """Width and height of a PNG or GIF, so that a page can leave room for it; nothing for other kinds."""
+    try:
+        with file.open("rb") as opened:
+            head = opened.read(24)
+    except OSError:
+        return {}
+    if head.startswith(b"\x89PNG\r\n\x1a\n") and len(head) == 24:
+        width, height = struct.unpack(">II", head[16:24])
+    elif head[:6] in (b"GIF87a", b"GIF89a"):
+        width, height = struct.unpack("<HH", head[6:10])
+    else:
+        return {}
+    return {"width": width, "height": height}
+
+
+def _screen(question: Question) -> dict[str, object]:
+    """All that a page draws of one question. What it may answer stands in `may`."""
+    record, extra = question.record, question.extra
+    how, why = question.undo()
+    pictures = question.beside_options()
+    return {
+        "id": record.id,
+        "to": decisions.text_mark(record),
+        "title": record.title,
+        "short": record.front.get("short", ""),
+        "about": record.ask,
+        "context": record.context,
+        "heap": question.heap,
+        "holds_up": question.holds_up(),
+        "options": [
+            {
+                "key": option.key,
+                "label": question.label(option),
+                "name": option.name,
+                "differs": option.differs,
+                "picture": picture,
+                "say": question.beside(option).say,
+                "opens": question.beside(option).opens,
+            }
+            for option, picture in zip(record.options, pictures, strict=True)
+        ],
+        "advice": {"option": record.recommended.ref, "sure": record.sure, "why": record.recommended.note},
+        "otherwise": record.otherwise,
+        "undo": {"how": how, "why": why},
+        "will": record.front.get("will", ""),
+        "may": [*([OPTION, NONE] if record.options else []), WORDS, LATER, MORE],
+        "show": [*question.pictures_in_words(), *extra.show],
+        "compare": [pair._asdict() for pair in extra.compare],
+        "rows": [decisions.row_json(row) for row in record.rows],
+        "figures": list(extra.figures),
+        "tables": [table._asdict() for table in extra.tables],
+        "switch": list(extra.switch),
+        "evidence": [{"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")],
+        "asked_by": record.front.get("asked-by", ""),
+        "seconds": question.seconds(),
+    }
+
+
+def _last_said(ledger: decisions.Ledger, topic: str) -> dict[str, object]:
+    """The way back into a subject: what was decided there last, and what came of it."""
+    answered = [r for r in ledger.records if topic and r.front.get("topic") == topic and r.answers]
+    if not answered:
+        return {}
+    record = max(
+        answered, key=lambda r: (r.answers[-1].on if r.answers[-1].on != "undated" else "", decisions.sort_key(r))
+    )
+    answer = record.answers[-1]
+    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
+    first = re.split(r"(?<=[.!?])\s", decisions.one_line(answer.effect) or option or decisions.one_line(answer.words))[
+        0
+    ]
+    came = [link.note or link.ref for link in record.links("carried-out")]
+    return {"id": record.id, "on": answer.on, "said": decisions.shorten(first, 90), "came_of_it": came[:3]}
+
+
+def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
+    """Everything the fronts draw, as `screens.json` holds it, but for what was given meanwhile."""
+    later = [q for q in desk.later if not refusals(q, _own_pictures(q.record, ledger.root) | extras.pictures)]
+    drawn = [*desk.shown, *later]
+    own = [_own_pictures(question.record, ledger.root) for question in drawn]
+    known = {name: picture for found in (*own, extras.pictures) for name, picture in found.items()}
+    named = dict.fromkeys(name for question in drawn for name in question.picture_ids())
+    return {
+        "schema": SCREENS_SCHEMA,
         "written": datetime.now(UTC).isoformat(timespec="seconds"),
         "repo": str(project.repo),
         "title": title,
         "private": project.private,
-        "subjects": [_subject_json(subject) for subject in desk.subjects],
+        "subjects": [
+            {
+                "topic": subject.topic,
+                "title": subject.title,
+                "intro": subject.intro,
+                "last": _last_said(ledger, subject.topic),
+                "questions": [q.id for q in subject.questions],
+                "later": [q.id for q in subject.later],
+            }
+            for subject in desk.subjects
+        ],
+        "questions": {question.id: _screen(question) for question in drawn},
+        "pictures": {name: _picture_json(known[name]) for name in named if name in known},
         "not_shown": len(desk.refused),
     }
 
 
-def _subject_json(subject: Subject) -> dict[str, object]:
-    asked = (question.record.front.get("asked-by") for question in subject.questions)
+def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
+    """The screens with the answers that no record has yet, the receipts and the things to see."""
+    untaken = store.untaken()
+    for number, question in drawn["questions"].items():
+        given, receipt = untaken.get(number), store.receipt(number)
+        question["given"] = asdict(given) if given else None
+        question["receipt"] = asdict(receipt) if receipt else None
+    sights = [sight for sight in store.sights() if sight.id not in untaken]
+    drawn["sights"] = [asdict(sight) for sight in sights]
+    # Also those of questions that have left the screens, with their record answered.
+    receipts = [(path.stem, store.receipt(path.stem)) for path in sorted((store.home / "receipts").glob("*.json"))]
+    drawn["receipts"] = {number: asdict(receipt) for number, receipt in receipts if receipt}
+    drawn["not_picked_up"] = [asdict(given) for given in untaken.values()]
+    return drawn
+
+
+def waiting_of(drawn: dict[str, Any]) -> dict[str, object]:
+    """The counts for a sidebar, `waiting.json`, all from the screens: what was given does not wait."""
+    subjects: list[dict[str, object]] = []
+    for subject in drawn["subjects"]:
+        asked = [drawn["questions"][number] for number in subject["questions"]]
+        still = [question for question in asked if not question["given"]]
+        put_off = [q for q in asked if q["given"] and q["given"]["kind"] == LATER]
+        if not still and not put_off and not subject["later"]:
+            continue
+        held = [question for question in still if question["heap"] == BLOCKS]
+        subjects.append(
+            {
+                "topic": subject["topic"],
+                "title": _shorter(subject["title"]),
+                "questions": len(still),
+                "blocking": len(held),
+                "holds_up": [text for question in held for text in question["holds_up"]],
+                "minutes": math.ceil(sum(question["seconds"] for question in still) / 60),
+                "put_off": len(subject["later"]) + len(put_off),
+                "sessions": list(dict.fromkeys(q["asked_by"] for q in still if q["asked_by"])),
+                "last": subject["last"],
+            }
+        )
+    kept = {name: drawn[name] for name in ("written", "repo", "title", "private")}
     return {
-        "topic": subject.topic,
-        "title": _shorter(subject.title),
-        "questions": len(subject.questions),
-        "blocking": len(subject.blocking()),
-        "holds_up": [held for question in subject.blocking() for held in question.holds_up()],
-        "minutes": subject.minutes(),
-        "put_off": len(subject.later),
-        "sessions": list(dict.fromkeys(name for name in asked if name)),
+        "schema": WAITING_SCHEMA,
+        **kept,
+        "subjects": subjects,
+        "not_shown": drawn["not_shown"],
+        "to_see": len(drawn["sights"]),
+        "not_picked_up": len(drawn["not_picked_up"]),
     }
 
 
-def _write(path: Path, data: dict[str, object]) -> None:
-    """Whole or not at all: a reader never sees half a file."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]}.part")
-    part.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-    for _ in range(50):  # Windows refuses while somebody reads the old one
-        try:
-            part.replace(path)
-        except PermissionError:
-            time.sleep(0.02)
-        else:
-            return
-    part.unlink(missing_ok=True)
-    raise decisions.DecisionError(f"{path} is held by another program")
+def publish(home: Path, drawn: dict[str, Any]) -> dict[str, object]:
+    """Writes both files. An answer given while they were being written is put in before this returns."""
+    store = Store(home)
+    for _ in range(5):
+        counted = waiting_of(_with_what_was_given(drawn, store))
+        write_json(home / "screens.json", drawn, indent=None)
+        write_json(home / "waiting.json", counted)
+        if set(store.untaken()) == {given["id"] for given in drawn["not_picked_up"]}:
+            break
+    return counted
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return cast("dict[str, Any]", data) if isinstance(data, dict) else {}
-
-
-def refresh(path: Path, extras: str | None = None) -> dict[str, object]:
-    """Works out what waits in the project at `path` and writes both files."""
+def _look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
+    """Reads the project at `path` anew and writes its three files."""
     project = project_of(path)
     at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
-    before = _read_json(project.home / "desk.json")
+    before = read_json(project.home / "desk.json")
     # Remembered, so that whoever refreshes later counts the questions whose pictures it names.
     file = str(Path(extras).resolve()) if extras else before.get("extras")
     given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
     title = given.title or project.repo.name
-    now = waiting(lay_out(gather(at), given, plans.today()), project, title)
+    ledger = gather(at)
+    desk = lay_out(ledger, given, plans.today())
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
-    _write(
-        project.home / "desk.json", {**about, "extras": file, "run": [sys.executable, str(Path(__file__).resolve())]}
-    )
-    _write(project.home / "waiting.json", now)
-    return now
+    run = [sys.executable, str(Path(__file__).resolve())]
+    write_json(project.home / "desk.json", {**about, "extras": file, "run": run})
+    return project, ledger, desk, publish(project.home, screens(desk, ledger, given, project, title))
+
+
+def refresh(path: Path, extras: str | None = None) -> dict[str, object]:
+    """Brings the desk of the project at `path` up to date, and gives what waits there."""
+    return _look(path, extras)[3]
 
 
 def refresh_if_any(path: Path) -> None:
@@ -685,7 +909,7 @@ def refresh_if_any(path: Path) -> None:
     try:
         if (project_of(path).home / "desk.json").is_file():
             refresh(path)
-    except (plans.PlanError, OSError) as exc:
+    except (plans.PlanError, StateError, OSError) as exc:
         print(f"the desk's list was not brought up to date: {exc}", file=sys.stderr)
 
 
@@ -694,7 +918,7 @@ def refresh_if_any(path: Path) -> None:
 
 def cmd_subjects(args: argparse.Namespace) -> int:
     if args.all:
-        found = [Path(str(_read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
+        found = [Path(str(read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
         listed = sorted(
             (refresh(repo) for repo in found if repo.is_dir()), key=lambda desk: str(desk["title"]).casefold()
         )
@@ -711,6 +935,290 @@ def cmd_subjects(args: argparse.Namespace) -> int:
             print(f"  {subject['title']}: {subject['questions']}, about {subject['minutes']} min{stands}{later}")
         if desk["not_shown"]:
             print(f"  {desk['not_shown']} open ones cannot be shown yet: desk.py check says why")
+    return 0
+
+
+def _home(args: argparse.Namespace) -> Path:
+    """The desk's folder: by its name, which a page knows and which costs no look at git, or by the repo."""
+    if not args.desk:
+        return project_of(args.path).home
+    home = desks_home() / args.desk
+    if home.parent != desks_home() or not (home / "desk.json").is_file():
+        raise decisions.DecisionError(f"no desk called {args.desk}")
+    return home
+
+
+def cmd_give(args: argparse.Namespace) -> int:
+    """Keeps an answer from a page. What a page may send is checked here, so that no front has rules of its own."""
+    home = _home(args)
+    drawn = read_json(home / "screens.json")
+    try:
+        data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        texts = {name: str(data.get(name) or "") for name in ("kind", "option", "words", "why", "to", "front")}
+    except (OSError, ValueError, AttributeError) as exc:
+        raise decisions.DecisionError(f"{args.file} holds no answer: {exc}") from exc
+    given = Given(args.id, **texts)
+    if args.draft:
+        Store(home).draft(args.id, {name: texts[name] for name in ("option", "words")} if given.words else None)
+        return 0
+    if args.id.startswith(SIGHT):
+        _check_sight(given, drawn)
+    elif changed := _check_answer(given, drawn):
+        print(json.dumps({"changed": True, "to": changed}))
+        return LOOK_AGAIN
+    kept = Store(home).give(given)
+    publish(home, drawn)
+    print(json.dumps({"kept": kept.key}))
+    return 0
+
+
+def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
+    if given.id not in {sight["id"] for sight in drawn.get("sights", ())}:
+        raise decisions.DecisionError(f"there is nothing to see called {given.id}")
+    if given.kind not in (FINE, WRONG) or (given.kind == WRONG and not given.words):
+        raise decisions.DecisionError("a thing to see is fine, or wrong with words that say what")
+
+
+def _check_answer(given: Given, drawn: dict[str, Any]) -> str:
+    """The mark of the text as it reads now when it is another one than was answered, else ""."""
+    question = drawn.get("questions", {}).get(given.id)
+    if question is None:
+        raise decisions.DecisionError(f"question {given.id} is not on the desk")
+    if given.to != question["to"]:
+        return str(question["to"])
+    if given.kind not in question["may"]:
+        raise decisions.DecisionError(f"{given.kind!r} is no answer to {given.id}, only {', '.join(question['may'])}")
+    if given.kind == OPTION and given.option not in {option["key"] for option in question["options"]}:
+        raise decisions.DecisionError(f"{given.id} has no option {given.option!r}")
+    if given.kind == WORDS and not given.words.strip():
+        raise decisions.DecisionError(f"an answer to {given.id} in words, without any")
+    return ""
+
+
+def cmd_wait(args: argparse.Namespace) -> int:
+    """Until the person answers. Without numbers: anything that no other session waits for by number."""
+    project, _, desk, _ = _look(args.path)
+    store = Store(project.home)
+    began = f"{time.time_ns()}"
+    reasons = {refused.question.id: refused.why for refused in desk.refused}
+    on_desk = {question.id for question in (*desk.shown, *desk.later)} | {sight.id for sight in store.sights()}
+    for number in args.ids:
+        if number in reasons:
+            raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
+        if number not in on_desk and number not in store.untaken():
+            raise decisions.DecisionError(f"{number} is no open question here")
+    until = time.monotonic() + args.seconds if args.seconds else math.inf
+    with store.waiting(args.ids, args.who or "") as sign:
+        while time.monotonic() < until:
+            if news := _news(store, args.ids):
+                time.sleep(args.gather)  # what the person sends with it comes along
+                _tell(_news(store, args.ids) or news, args.json)
+                return 0
+            if gone := [n for n in args.ids if (t := store.taken(n)) and t.key > began]:
+                print(f"{', '.join(gone)}: answered, and another session has taken it: read the record")
+                return 0
+            time.sleep(args.every)
+            sign.touch()
+    print("nobody answered in that time", file=sys.stderr)
+    return LOOK_AGAIN
+
+
+def _news(store: Store, numbers: Sequence[str]) -> list[Given]:
+    untaken = store.untaken()
+    if numbers:
+        return [untaken[number] for number in numbers if number in untaken]
+    if not untaken:
+        return []
+    claimed = store.waited_for()
+    return [given for number, given in untaken.items() if number not in claimed]
+
+
+SAID = {
+    NONE: "none of these",
+    LATER: "not now",
+    MORE: "show me more",
+    WORDS: "in their own words",
+    FINE: "looked at it: fine",
+    WRONG: "looked at it: something is wrong",
+}
+
+
+def _tell(news: Sequence[Given], as_data: bool) -> None:
+    if as_data:
+        print(json.dumps({"by": "user", "answers": [asdict(given) for given in news]}, ensure_ascii=False, indent=1))
+        return
+    for given in news:
+        said = f"option {given.option}" if given.kind == OPTION else SAID[given.kind]
+        print(f"THE USER on {given.id}: {said}{f', because: {given.why}' if given.why else ''}")
+        print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
+    print(
+        "Now, for each: desk.py take <number>."
+        " With words, read them first: --understood says what you took them to mean."
+    )
+
+
+def published(folder: Path) -> bool:
+    """Whether anybody can read what is written in `folder`. What cannot be found out counts as yes."""
+    root = plans.repo_root_of(folder)
+    remotes = plans.remote_urls(root) if root else {}
+    for url in remotes.values():
+        command = ["gh", "repo", "view", url, "--json", "visibility", "--jq", ".visibility"]
+        try:
+            asked = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+        if asked.returncode or asked.stdout.strip() != "PRIVATE":
+            return True
+    return False
+
+
+def cmd_take(args: argparse.Namespace) -> int:
+    """Writes an answer into its record, in the checkout this session works in."""
+    store = Store(project_of(args.path).home)
+    given = store.untaken().get(args.id)
+    if given is None:
+        if done := store.taken(args.id):
+            print(f"{args.id}: already taken, given {done.at}")
+            return 0
+        raise decisions.DecisionError(f"nobody has answered {args.id} yet")
+    if args.id.startswith(SIGHT):
+        return _take_sight(store, given, args)
+    at = decisions.place(args)
+    ledger = decisions.load(at.folder, at.root)
+    if args.id not in ledger.by_id:
+        raise decisions.DecisionError(f"{args.id} is not in this checkout: take it where it was asked, or merge first")
+    record = ledger.by_id[args.id]
+    if not any(answer.given == given.key for answer in record.answers):
+        changed = _with_answer(ledger, record, given, args, keep_words=not given.words or not published(at.folder))
+        if changed != record:
+            decisions.save(changed)
+            written = decisions.load(at.folder, at.root).by_id[args.id]
+            if written != changed:
+                raise decisions.DecisionError(f"{written.path} does not hold the answer; it still waits to be taken")
+            print(f"written: {written.path}\ncommit it with your work")
+    # Only now: until here the answer waits for whoever comes next.
+    store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+    store.finish(given)
+    refresh_if_any(args.path)
+    return 0
+
+
+def _first_line(text: str | None) -> str:
+    return (text or "").strip().split("\n")[0]
+
+
+def _with_answer(
+    ledger: decisions.Ledger, record: decisions.Record, given: Given, args: argparse.Namespace, *, keep_words: bool
+) -> decisions.Record:
+    """The record with the answer in it. Words may take an option back, so an agent reads them first."""
+    words = decisions.spoken(given.words)
+    front = {key: value for key, value in record.front.items() if key not in decisions.ANSWER_ENDS}
+    if given.kind == LATER:
+        why = f": {decisions.one_line(words)}" if words and keep_words else ""
+        mark = f"{decisions.UNCHANGED} {decisions.fingerprint(ledger, record)}{why}"
+        return replace(record, front={**record.front, "put-off": mark})
+    reads_as_then = given.to == decisions.text_mark(record)
+    if not args.understood and (words or given.kind != OPTION or not reads_as_then):
+        _tell([given], as_data=False)
+        moved = "" if reads_as_then else " The question reads differently now than when it was answered."
+        raise decisions.DecisionError(
+            f"read it, then give --understood, or --still-open when it settles nothing.{moved} Nothing is written yet"
+        )
+    said = f'The user, {given.at[:10]}: "{decisions.one_line(words)}"' if words and keep_words else ""
+    if args.still_open:
+        added = " ".join(part for part in (said, args.understood.strip()) if part)
+        return replace(record, context=f"{record.context}\n\n{added}".strip())
+    if not keep_words:
+        print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
+    wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
+    effect = "\n\n".join(part for part in ((args.understood or "").strip(), wishes) if part)
+    answer = decisions.Answer(
+        given.at[:10],
+        "user",
+        args.option or given.option,
+        exact=not args.changed,
+        words=words if keep_words else "",
+        effect=effect,
+        to=decisions.text_mark(record) if not reads_as_then else given.to,
+        given=given.key,
+    )
+    return replace(record, answers=(*record.answers, answer), front=front)
+
+
+def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
+    if given.kind == WRONG and not args.understood:
+        _tell([given], as_data=False)
+        raise decisions.DecisionError("read it, then give --understood: what is wrong, and what you do about it")
+    store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+    store.finish(given)
+    store.drop_sight(args.id)
+    refresh_if_any(args.path)
+    return 0
+
+
+def cmd_say(args: argparse.Namespace) -> int:
+    """What became of an answer. The person reads it, so it is held short."""
+    store = Store(project_of(args.path).home)
+    given = store.untaken().get(args.id) or store.taken(args.id)
+    if given is None:
+        raise decisions.DecisionError(f"nobody has answered {args.id} yet")
+    texts = [(name, getattr(args, name) or "") for name in ("understood", "doing", "ask", "explain")]
+    texts += [("choice", choice) for choice in args.choice or ()]
+    faults = [
+        f"--{name} has {count} words, at most {MOST_SAID[name]}"
+        for name, text in texts
+        if (count := words(text)) > MOST_SAID[name]
+    ]
+    if (args.choice or args.explain) and not args.ask:
+        faults.append("--choice and --explain belong to a question: give --ask")
+    if len(args.choice or ()) > MOST_CHOICES:
+        faults.append(f"{len(args.choice)} choices, at most {MOST_CHOICES}")
+    if bool(args.point) != bool(args.went_to or args.no):
+        faults.append("--point goes with --went-to <plan or commit> or --no <why>")
+    if faults:
+        raise decisions.DecisionError("; ".join(faults))
+    if args.point:
+        _end_point(args)
+    changes: dict[str, Any] = {**dict(texts[:4]), "state": args.state, "choices": tuple(args.choice or ())}
+    if args.show:
+        changes["show"] = store.keep_file(f"{args.id}-shown", _file(args.show))
+    if any(changes.values()):
+        store.say(args.id, given.key, changes)
+    refresh_if_any(args.path)
+    return 0
+
+
+def _end_point(args: argparse.Namespace) -> None:
+    at = decisions.place(args)
+    record = decisions.load(at.folder, at.root).get(args.id)
+    if not record.answers:
+        raise decisions.DecisionError(f"{args.id} has no answer in this checkout")
+    *before, last = record.answers
+    how = args.went_to or f"no, {args.no}"
+    ended = replace(last, effect=with_point_ended(last.effect, args.point, decisions.one_line(how)))
+    decisions.save(replace(record, answers=(*before, ended)))
+
+
+def _file(name: str) -> Path:
+    file = Path(name)
+    if not file.is_file():
+        raise decisions.DecisionError(f"no file {name}")
+    return file
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    """Puts a finished thing on the desk. It asks nothing and holds nothing up."""
+    if words(args.title) > MOST["short"]:
+        raise decisions.DecisionError(f"the title has {words(args.title)} words, at most {MOST['short']}")
+    if words(args.note or "") > MOST_SAID["explain"]:
+        raise decisions.DecisionError(f"the note has {words(args.note)} words, at most {MOST_SAID['explain']}")
+    store = Store(project_of(args.path).home)
+    files = [_file(name) for name in args.file]
+    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "")
+    refresh(args.path)
+    print(f"{sight.id}: on the desk; desk.py wait {sight.id} tells you what they say")
     return 0
 
 
@@ -780,7 +1288,62 @@ def build_parser() -> argparse.ArgumentParser:
     subjects.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
     subjects.add_argument("--json", action="store_true")
     subjects.set_defaults(func=cmd_subjects)
+    _add_session_commands(commands)
     return parser
+
+
+def _add_session_commands(commands: Any) -> None:
+    def add(name: str, summary: str, run: Callable[[argparse.Namespace], int]) -> argparse.ArgumentParser:
+        parser = cast("argparse.ArgumentParser", commands.add_parser(name, help=summary, description=summary))
+        parser.add_argument("--path", type=Path, default=Path.cwd(), help="the checkout (default: here)")
+        parser.set_defaults(func=run)
+        return parser
+
+    wait = add("wait", "wait for the person's answer; run it in the background", cmd_wait)
+    wait.add_argument("ids", nargs="*", metavar="number", help="your questions (default: all that nobody waits for)")
+    wait.add_argument("--who", help="the name of this session, which the person sees")
+    wait.add_argument("--seconds", type=float, help="give up after so long, with exit code 4 (default: never)")
+    wait.add_argument("--json", action="store_true")
+    wait.add_argument("--every", type=float, default=0.5, help=argparse.SUPPRESS)
+    wait.add_argument("--gather", type=float, default=1.5, help=argparse.SUPPRESS)
+
+    take = add("take", "write an answer into its record, in this checkout", cmd_take)
+    take.add_argument("id", metavar="number")
+    take.add_argument("--understood", help="what the answer means for the work, in your words")
+    take.add_argument("--option", help="the option their words come down to, where they chose none")
+    take.add_argument("--changed", action="store_true", help="the words change that option (B, but smaller)")
+    take.add_argument("--point", action="append", metavar="WISH", help="one thing they asked for beyond the choice")
+    take.add_argument("--still-open", action="store_true", help="it settles nothing: the question stays, with this")
+    take.set_defaults(dir=None)
+
+    say = add("say", "what the person reads about their answer", cmd_say)
+    say.add_argument("id", metavar="number")
+    say.add_argument("--understood")
+    say.add_argument("--doing")
+    say.add_argument("--state", choices=STATES)
+    say.add_argument("--ask", help="a question back; it needs no number")
+    say.add_argument("--explain", help="what they have to know to answer it")
+    say.add_argument("--choice", action="append", help="an answer they can click; several times")
+    say.add_argument("--show", metavar="FILE", help="a picture or page of the result")
+    say.add_argument("--point", type=int, metavar="N", help="the N-th wish of the answer has come to an end:")
+    say.add_argument("--went-to", metavar="REF", help="in this plan or commit")
+    say.add_argument("--no", metavar="WHY", help="it is not done, and why")
+    say.set_defaults(dir=None)
+
+    show = add("show", "put a finished thing on the desk to look at; nothing is asked", cmd_show)
+    show.add_argument("title")
+    show.add_argument("--file", action="append", required=True, help="a picture; several times")
+    show.add_argument("--note", help="what to know about it")
+    show.add_argument("--topic")
+    show.add_argument("--who", help="the name of this session")
+
+    give = add("give", "for a page: keep an answer of the person's", cmd_give)
+    give.add_argument("id", metavar="number")
+    give.add_argument(
+        "--from", dest="file", required=True, metavar="FILE", help="JSON: kind, option, words, why, to, front"
+    )
+    give.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
+    give.add_argument("--draft", action="store_true", help="only keep what is typed so far")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -791,7 +1354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except plans.NeedsDecision as exc:
         print(f"verdict: needs-decision\n{exc}", file=sys.stderr)
         return plans.NEEDS_DECISION
-    except plans.PlanError as exc:
+    except (plans.PlanError, StateError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

@@ -63,6 +63,36 @@ gather while nobody looks.
 | **`ask` writes into the ledger itself** | One command                                         | One skill calling another by its installed path, which this repo forbids |
 | **Remove them**                         | Least code                                          | Breaks who has no ledger, the sidebar, and the check in `finish`         |
 
+### The page: build it, or take one that exists
+
+Read in their source on 2026-12-25 (clones in the research library). Nothing was run: starting a
+stranger's server was refused by the harness, and Plannotator's start also writes itself into every
+agent's configuration.
+
+| **Tool**                 | **Licence**             | **Needs**                    | **Sends out**                                                            | **Pictures as options**   | **Putting off**         | **Answers back**                       | **Windows**                                                      |
+| ------------------------ | ----------------------- | ---------------------------- | ------------------------------------------------------------------------ | ------------------------- | ----------------------- | -------------------------------------- | ---------------------------------------------------------------- |
+| **Plannotator Inbox**    | MIT or Apache 2.0       | One program file, no runtime | A daily ping, usage totals and an update check, each can be switched off | Yes, one in each choice   | Until a time            | JSON, by command (`inbox call`) or MCP | Yes, a build of its own                                          |
+| **shariqh/agent-inbox**  | MIT                     | An Electron app              | Nothing of its own                                                       | Not seen                  | Yes                     | Over MCP                               | No download offered                                              |
+| **ilias-t/agent-inbox**  | FSL 1.1, MIT only later | A Cloudflare account         | Every question, to Cloudflare                                            | Not looked at             | Yes, hidden from agents | `wait`                                 | In a browser                                                     |
+| **whitel1ght/decisions** | MIT                     | Rust, a terminal             | Nothing, unless Telegram is set up                                       | No                        | To the end of the pile  | Markdown files, MCP                    | Not supported                                                    |
+| **hanafusay's board**    | MIT                     | Python alone                 | Nothing                                                                  | On the card, not a choice | No                      | A file                                 | Untested by its author; uses a Unix signal at start. In Japanese |
+
+**Only Plannotator can carry the page.** It also has what we would still have to build: a
+recommendation with its reason, "Holds up", "Stakes", "Decided" lines, a ranked list, text size,
+drafts, messages the person starts.
+
+**What it lacks for us**, from its source: a subject with a way back in, putting off until the
+question changes, "if you say nothing" as a field, a receipt point by point, and a client's project
+kept out of sight (a second data folder may do that). Its risks: it is before 1.0 and had three
+release candidates on one day; its store is large and its own; a change of theirs can break an
+adapter.
+
+**Advice**: do not build a page yet. Keep the records, `check`, the subjects and `take`, and try
+Plannotator as the page: a thread for a subject, a card for a question, `desk.py` sending and
+fetching through its command. Three things decide it, on real questions: the words come back exactly
+and to the right number; a subject can be picked and put off as a whole; the person likes reading
+and writing there. One no, and we build.
+
 ## Recommended direction
 
 ### The parts
@@ -143,6 +173,21 @@ to that replaces the others. A bookmark still works while the desk is awake.
 "Let me think about this subject" stands on every question and every subject: free text, as long as
 they like. It is kept as a wish with the subject and the question it came from, and never counts as
 an answer. The driver answers with what it understood, point by point, and puts it into a plan.
+
+### What the two studies add
+
+- **A question makes sense alone, in ten seconds.** Visits are short, and nothing says that a
+  subject has to be finished.
+- **A subject opens with a way back in**: what it is about, what the person last said on it, what
+  has happened since. The last two are worked out from its records: the newest answer, and the
+  `carried-out` and new questions after it.
+- **Silence is "later" and never a yes.** An agent says so before the cheap moment passes:
+  `dear-from` on the record, a day or an event, puts the question first in its subject.
+- **"Wrong question" and a question back** are answers of their own. Neither settles the record.
+- **"Decided for you"** is a list of records answered `by agent`, each with one click to reverse.
+  The click makes a further answer by the person.
+- **The first page says** what runs, what is finished and what is safe to close. `sessions.py tree`
+  knows that, and the desk only shows it.
 
 ### It must not rot
 
@@ -262,11 +307,15 @@ the page from the ledger whenever that has changed, and it writes in the state f
 1. `check` with subjects, putting off, questions without options, and what is old. `asked-by` and
    the fingerprint in `decisions.py`.
 2. `subjects`, and `desk.json`: what the sidebar needs first.
-3. The page and the listener (`open`), tried in a headless browser on a port and a state folder of
+3. The page. First the trial of Plannotator, if the person agrees to install it. Only if that fails:
+   our own page and listener (`open`), tried in a headless browser on a port and a state folder of
    their own, on a copy of the game project's records and on this repo's own questions, which have
    no pictures.
 4. `ask`, `take` and `say`, with the tests named under "Rules for an answer".
 5. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
+   With it the names of sessions: 24 characters for a tab instead of 48, 32 for a question as now.
+   Two or three words, some 16 letters; the thing first, then what is special about it; no project,
+   article or verb. In the help of `start` and `handover`, and in the skill.
 6. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
    the description.
 7. Close-out: what lasts moves to `references/`, and this plan retires.
@@ -291,6 +340,9 @@ change the page and not the ledger.
 - 2026-12-25: the person said what limits them, and the desk turned round: subjects first, putting
   off for free, filling without a session. The new sections are "Subjects" to "It must not rot".
   Nothing of `check` as built has to go; its order by heap becomes the order inside a subject.
+
+- 2026-12-25: five existing tools compared before building a page. Plannotator could carry it, so
+  the page waits for a trial and the person's yes to installing it.
 
 ## Next
 

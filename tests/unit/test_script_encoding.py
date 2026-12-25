@@ -119,6 +119,17 @@ def _main_guard_reconfigures(path: Path) -> set[str]:
     return set()
 
 
+def _only_imported(path: Path) -> bool:
+    """A module that other scripts import: it has no `__main__` guard and prints nothing itself."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    guarded = any(isinstance(node, ast.If) and "__main__" in ast.unparse(node.test) for node in tree.body)
+    prints = any(
+        isinstance(node, ast.Call) and ast.unparse(node.func) in ("print", "sys.stdout.write", "sys.stderr.write")
+        for node in ast.walk(tree)
+    )
+    return not guarded and not prints
+
+
 def test_there_are_scripts_to_check():
     assert len(SCRIPTS) >= 10, "the glob found almost nothing, so every test below would pass vacuously"
 
@@ -134,6 +145,8 @@ def test_a_shipped_script_prints_utf8_whatever_the_console(script: Path):
     """The output half. A pipe's encoding is also the locale's on Windows, so the first `→`, `┐` or
     `Ț` a script printed raised UnicodeEncodeError outside a harness that exports
     PYTHONIOENCODING (measured 2026-11-29). UTF-8 is what PowerShell 7 and every agent read."""
+    if _only_imported(script):
+        pytest.skip("only imported, and prints nothing")
     assert _main_guard_reconfigures(script) == {"stdout", "stderr"}, (
         f"{script.relative_to(ROOT)}'s `if __name__ == '__main__':` must reconfigure sys.stdout and "
         "sys.stderr to encoding='utf-8' — copy the block from any sibling script"

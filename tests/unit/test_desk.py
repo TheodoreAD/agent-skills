@@ -7,8 +7,10 @@ import importlib.util
 import json
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -29,6 +31,7 @@ def _load(name: str):
 
 _load("plans")
 decisions = _load("decisions")
+state = _load("desk_state")
 desk = _load("desk")
 
 GOOD = """\
@@ -306,6 +309,7 @@ def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         encoding="utf-8",
     )
     monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return _new_repo(projects / "mine" / "bakery")
 
@@ -343,6 +347,7 @@ def test_subjects_says_what_waits_and_writes_it_down(bakery: Path, capsys: pytes
             "minutes": 1,
             "put_off": 0,
             "sessions": ["ovens-job"],
+            "last": {},
         }
     ]
 
@@ -375,10 +380,10 @@ def test_the_list_that_cannot_be_written_stops_no_decision(
 ):
     desk.refresh(bakery)
 
-    def full(*_args: object) -> None:
+    def full(*_args: object, **_kwargs: object) -> None:
         raise OSError("no space left")
 
-    monkeypatch.setattr(desk, "_write", full)
+    monkeypatch.setattr(desk, "write_json", full)
     assert decisions.main(["set", "1", "--topic", "bread", "--path", str(bakery)]) == 0
     assert "was not brought up to date: no space left" in capsys.readouterr().err
 
@@ -417,3 +422,391 @@ def test_the_projects_file_is_remembered(bakery: Path):
     assert desk.refresh(bakery, str(file))["not_shown"] == 1
     again = desk.refresh(bakery)
     assert (again["title"], again["not_shown"]) == ("The bakery", 1)
+
+
+# ---------------------------------------------------------------- giving, waiting, taking
+
+
+def subjects_of(repo: Path) -> list[dict[str, object]]:
+    return cast("list[dict[str, object]]", files_of(repo)[1]["subjects"])
+
+
+LONG = "Not the stone one alone.\n\nBread there, and cake in the steel one.\n" + "And a third for pies. " * 90
+
+
+def on_desk(repo: Path):
+    """What the pages draw, and the store behind it."""
+    desk.refresh(repo)
+    home = desk.project_of(repo).home
+    return json.loads((home / "screens.json").read_text(encoding="utf-8")), state.Store(home)
+
+
+def give(repo: Path, number: str, capsys: pytest.CaptureFixture[str], **answer: str) -> tuple[int, dict[str, object]]:
+    """An answer as a page sends it: to the text on the desk, unless it says otherwise."""
+    drawn, _ = on_desk(repo)
+    seen = drawn["questions"].get(number, {}).get("to", "")
+    file = repo.parent / "answer.json"
+    file.write_text(json.dumps({"to": seen, "front": "page", **answer}), encoding="utf-8")
+    capsys.readouterr()
+    code = desk.main(["give", number, "--from", str(file), "--desk", desk.project_of(repo).home.name])
+    said = capsys.readouterr().out
+    return code, json.loads(said) if said.startswith("{") else {}
+
+
+def answers_in(repo: Path, number: str = "1"):
+    return decisions.load(repo / "docs/decisions", repo).by_id[number].answers
+
+
+def take(repo: Path, *flags: str, number: str = "1") -> int:
+    return desk.main(["take", number, "--path", str(repo), *flags])
+
+
+def test_an_answer_is_kept_while_no_session_is_there(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    code, said = give(bakery, "1", capsys, kind="option", option="A")
+    assert code == 0
+    drawn, store = on_desk(bakery)
+    assert store.untaken()["1"].key == said["kept"]
+    assert drawn["questions"]["1"]["given"]["option"] == "A"
+    assert files_of(bakery)[1]["subjects"] == []
+    assert files_of(bakery)[1]["not_picked_up"] == 1
+
+    assert take(bakery) == 0
+    [answer] = answers_in(bakery)
+    assert (answer.option, answer.by, answer.given) == ("A", "user", said["kept"])
+    assert store.untaken() == {}
+    assert decisions.load(bakery / "docs/decisions", bakery).faults == []
+
+
+def test_words_are_read_by_an_agent_before_they_settle_anything(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="A", words=LONG)
+    assert take(bakery) == 1
+    told = capsys.readouterr()
+    assert "  | Bread there, and cake in the steel one." in told.out
+    assert "Nothing is written yet" in told.err
+    assert answers_in(bakery) == ()
+
+    wishes = ["--point", "A third oven for pies", "--point", "Look at the crust"]
+    assert take(bakery, "--understood", "Bread in the stone oven, cake in the steel one.", "--changed", *wishes) == 0
+    [answer] = answers_in(bakery)
+    assert answer.words == decisions.spoken(LONG)
+    assert not answer.exact
+    assert [point.text for point in desk.points(answer.effect)] == ["A third oven for pies", "Look at the crust"]
+
+
+def test_a_wish_ends_in_a_plan_or_in_a_no(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="words", words="stone, and two more things")
+    assert take(bakery, "--understood", "Stone.", "--option", "A", "--point", "Pies", "--point", "Flags") == 0
+    path = str(bakery)
+    assert desk.main(["say", "1", "--path", path, "--point", "1", "--went-to", "plans/pies.md"]) == 0
+    assert desk.main(["say", "1", "--path", path, "--point", "2", "--no", "the wind takes them"]) == 0
+    assert desk.points(answers_in(bakery)[0].effect) == [
+        desk.Point("Pies: plans/pies.md", closed=True),
+        desk.Point("Flags: no, the wind takes them", closed=True),
+    ]
+
+
+def test_a_wish_that_goes_nowhere_is_noted_the_next_day(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    text = (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+    answered = "\n## Answered 2026-12-20 by the user: A\n\nStone.\n\n- [ ] A long wish that goes on\n  over two lines\n"
+    (bakery / "docs/decisions/1.md").write_text(text + answered, encoding="utf-8")
+    monkeypatch.setattr(desk.plans, "today", lambda: TODAY)
+    [note] = desk._look(bakery)[2].notes
+    assert note == "1 has 1 wish(es) that name no plan and no commit: A long wish that goes on over two lines"
+
+
+def test_an_answer_to_a_text_that_has_changed_is_not_kept(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    code, said = give(bakery, "1", capsys, kind="option", option="A", to="0000000000")
+    drawn, store = on_desk(bakery)
+    assert (code, said) == (4, {"changed": True, "to": drawn["questions"]["1"]["to"]})
+    assert store.untaken() == {}
+
+
+def test_a_click_on_a_text_that_changes_before_it_is_taken_is_read_first(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert decisions.main(["set", "1", "--short", "Which oven for cake?", "--path", str(bakery)]) == 0
+    assert take(bakery) == 1
+    assert "reads differently now" in capsys.readouterr().err
+    assert answers_in(bakery) == ()
+
+
+def test_a_stop_after_writing_and_before_the_mark_writes_nothing_twice(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="option", option="A")
+    with monkeypatch.context() as patched:
+
+        def stopped(*_args: object) -> None:
+            raise KeyboardInterrupt
+
+        patched.setattr(state.Store, "finish", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            take(bakery)
+    assert len(answers_in(bakery)) == 1
+    assert "1" in on_desk(bakery)[1].untaken()
+
+    assert take(bakery) == 0
+    assert len(answers_in(bakery)) == 1
+    assert on_desk(bakery)[1].untaken() == {}
+
+
+def test_a_change_of_mind_replaces_an_answer_until_it_is_taken_and_follows_it_after(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="option", option="A")
+    give(bakery, "1", capsys, kind="option", option="B")
+    assert take(bakery) == 0
+    assert [answer.option for answer in answers_in(bakery)] == ["B"]
+    assert take(bakery) == 0  # nothing new: said, and no fault
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ({"kind": "option", "option": "Z"}, "has no option 'Z'"),
+        ({"kind": "fine"}, "is no answer to 1"),
+        ({"kind": "words", "words": "  "}, "in words, without any"),
+    ],
+)
+def test_a_page_cannot_send_what_is_no_answer(bakery: Path, capsys: pytest.CaptureFixture[str], answer, why):
+    file = bakery.parent / "answer.json"
+    drawn, store = on_desk(bakery)
+    file.write_text(json.dumps({"to": drawn["questions"]["1"]["to"], **answer}), encoding="utf-8")
+    assert desk.main(["give", "1", "--from", str(file), "--path", str(bakery)]) == 1
+    assert why in capsys.readouterr().err
+    assert store.untaken() == {}
+
+
+def test_not_now_counts_at_once_and_goes_into_the_record(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="later")
+    [subject] = subjects_of(bakery)
+    assert (subject["questions"], subject["put_off"]) == (0, 1)
+    assert take(bakery) == 0
+    record = decisions.load(bakery / "docs/decisions", bakery).by_id["1"]
+    assert record.front["put-off"].startswith("unchanged ")
+    assert record.answers == ()
+
+
+def test_what_settles_nothing_leaves_the_question_open_with_what_was_said(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="more", words="What does stone cost?")
+    assert files_of(bakery)[1]["subjects"] == []
+    assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
+    record = decisions.load(bakery / "docs/decisions", bakery).by_id["1"]
+    assert "What does stone cost?" in record.context
+    assert subjects_of(bakery)[0]["questions"] == 1
+
+
+def test_in_a_public_repo_the_words_stay_out_of_the_record(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr(desk, "published", lambda _folder: True)
+    give(bakery, "1", capsys, kind="words", words="my own private words")
+    assert take(bakery, "--understood", "The stone oven.", "--option", "A") == 0
+    text = (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+    assert "private words" not in text
+    assert "The stone oven." in text
+    assert on_desk(bakery)[1].taken("1").words == "my own private words"
+
+
+def test_a_repo_whose_host_says_nothing_counts_as_public(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    assert not desk.published(bakery)
+    git(bakery, "remote", "add", "origin", "https://example.invalid/a/b.git")
+
+    def no_answer(*_args: object, **_kwargs: object) -> None:
+        raise OSError("no gh")
+
+    root = bakery
+    monkeypatch.setattr(desk.plans, "repo_root_of", lambda _folder: root)
+    monkeypatch.setattr(desk.plans, "remote_urls", lambda _root: {"origin": "https://example.invalid/a/b.git"})
+    monkeypatch.setattr(desk.subprocess, "run", no_answer)
+    assert desk.published(bakery)
+
+
+def waits(repo: Path, *numbers: str, seconds: str = "20") -> tuple[threading.Thread, list[int]]:
+    """A session that waits, in a thread; its exit code comes into the list."""
+    codes: list[int] = []
+    flags = ["--seconds", seconds, "--every", "0.05", "--gather", "0"]
+    call = ["wait", *numbers, "--path", str(repo), *flags]
+    thread = threading.Thread(target=lambda: codes.append(desk.main(call)))
+    thread.start()
+    return thread, codes
+
+
+def test_a_session_is_woken_by_its_own_question_alone(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    (bakery / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+    _, store = on_desk(bakery)
+    thread, codes = waits(bakery, "2")
+    while store.waited_for() != {"2"}:
+        assert thread.is_alive()
+    store.give(state.Given("1", "option", "A"))
+    thread.join(0.3)
+    assert thread.is_alive()
+    assert [given.id for given in desk._news(store, [])] == ["1"]  # the one who waits for all gets this one
+
+    store.give(state.Given("2", "words", words="rye"))
+    thread.join(10)
+    assert codes == [0]
+    said = capsys.readouterr().out
+    assert "THE USER on 2: in their own words\n  | rye" in said
+    assert "on 1" not in said
+    assert store.waited_for() == set()
+
+
+def test_waiting_ends_when_its_time_is_over(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    thread, codes = waits(bakery, "1", seconds="0.2")
+    thread.join(20)
+    assert codes == [4]
+    assert "nobody answered" in capsys.readouterr().err
+
+
+def test_nobody_waits_for_a_question_that_nobody_can_see(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    text = about("ovens").replace("short: ", "other-words: ")
+    (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+    assert desk.main(["wait", "1", "--path", str(bakery)]) == 1
+    assert "cannot be shown to anybody: no short question" in capsys.readouterr().err
+
+
+def test_a_draft_is_shared_and_gone_once_the_answer_is_given(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    _, store = on_desk(bakery)
+    file = bakery.parent / "answer.json"
+    file.write_text(json.dumps({"words": "half a sen"}), encoding="utf-8")
+    assert desk.main(["give", "1", "--from", str(file), "--path", str(bakery), "--draft"]) == 0
+    assert store.read_draft("1") == {"option": "", "words": "half a sen"}
+    give(bakery, "1", capsys, kind="words", words="half a sentence")
+    assert store.read_draft("1") == {}
+
+
+def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    picture = bakery / "shelf.png"
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x10")
+    assert desk.main(["show", "The new shelf", "--file", str(picture), "--path", str(bakery)]) == 0
+    picture.unlink()
+    drawn, store = on_desk(bakery)
+    [sight] = drawn["sights"]
+    assert Path(sight["files"][0]).is_file()
+    assert files_of(bakery)[1]["to_see"] == 1
+
+    assert give(bakery, sight["id"], capsys, kind="wrong")[0] == 1
+    assert give(bakery, sight["id"], capsys, kind="wrong", words="it leans")[0] == 0
+    assert take(bakery, number=sight["id"]) == 1
+    assert take(bakery, "--understood", "The shelf is straightened.", number=sight["id"]) == 0
+    assert on_desk(bakery)[0]["sights"] == []
+    assert store.receipt(sight["id"]).understood == "The shelf is straightened."
+
+
+def test_a_receipt_is_held_short(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="A")
+    path = str(bakery)
+    assert desk.main(["say", "1", "--path", path, "--doing", "word " * 26]) == 1
+    assert "--doing has 26 words, at most 25" in capsys.readouterr().err
+    assert desk.main(["say", "1", "--path", path, "--choice", "Yes"]) == 1
+    assert desk.main(["say", "1", "--path", path, "--doing", "The oven is ordered.", "--state", "doing"]) == 0
+    assert on_desk(bakery)[0]["receipts"]["1"]["doing"] == "The oven is ordered."
+
+
+def test_a_subject_opens_with_what_was_said_there_last(bakery: Path):
+    old = about("ovens") + "\n## Answered 2026-12-01 by the user: A\n\nStone stays. More on that later.\n"
+    old = old.replace("undo:", "carried-out: plans/ovens.md (The oven was mended)\nundo:")
+    (bakery / "docs/decisions/2.md").write_text(old, encoding="utf-8")
+    [subject] = on_desk(bakery)[0]["subjects"]
+    assert subject["last"] == {
+        "id": "2",
+        "on": "2026-12-01",
+        "said": "Stone stays.",
+        "came_of_it": ["The oven was mended"],
+    }
+
+
+def test_pictures_come_with_all_that_is_needed_to_draw_them(bakery: Path):
+    picture = bakery / "stone.png"
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x10")
+    stone = {"alt": "An oven", "heading": "As built", "crop": [0, 0, 0.5, 1], "views": {"day": "stone.png"}}
+    question = {"options": {"A": {"picture": "stone"}}, "switch": ["day"]}
+    file = bakery / "extras.json"
+    file.write_text(
+        json.dumps({"schema": "desk/1", "questions": {"1": question}, "pictures": {"stone": stone}}), encoding="utf-8"
+    )
+    desk.refresh(bakery, str(file))
+    drawn = on_desk(bakery)[0]
+    assert drawn["questions"]["1"]["options"][0]["picture"] == "stone"
+    assert drawn["pictures"]["stone"] == {
+        "alt": "An oven",
+        "caption": "",
+        "heading": "As built",
+        "crop": [0.0, 0.0, 0.5, 1.0],
+        "views": {"day": {"file": str(picture.resolve()), "width": 32, "height": 16}},
+    }
+
+
+def with_pictures(repo: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, str]:
+    """The question with a picture for each option, kept outside the repo; gives the line for each."""
+    lines: dict[str, str] = {}
+    for key in "AB":
+        file = repo.parent / f"{key}.png"
+        file.write_bytes(key.encode())
+        capsys.readouterr()
+        flags = ["--shows", f"Oven {key}", "--made-by", "inv draw.ovens"]
+        assert desk.main(["keep", str(file), "--path", str(repo), *flags]) == 0
+        lines[key] = capsys.readouterr().out.strip()
+        file.unlink()
+    path = repo / "docs/decisions/1.md"
+    table = f"\n|  | A | B |\n| --- | --- | --- |\n| Look | {lines['A']} | {lines['B']} |\n\nRecommended:"
+    path.write_text(path.read_text(encoding="utf-8").replace("\nRecommended:", table), encoding="utf-8")
+    return lines
+
+
+def test_a_kept_picture_is_shown_from_outside_the_repo(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    lines = with_pictures(bakery, capsys)
+    assert lines["A"].startswith("![Oven A](pic:")
+    assert lines["A"].endswith('.png "inv draw.ovens")')
+    drawn, _ = on_desk(bakery)
+    name = drawn["questions"]["1"]["options"][0]["picture"]
+    file = Path(drawn["pictures"][name]["views"][""]["file"])
+    assert file.read_bytes() == b"A"
+    assert not file.is_relative_to(bakery)
+
+    file.unlink()
+    assert desk.main(["check", "--path", str(bakery)]) == 1
+    assert "is not there" in capsys.readouterr().out
+
+
+def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with_pictures(bakery, capsys)
+    folder = desk.pictures_of(bakery)
+    clean = ["clean", "--path", str(bakery), "--apply"]
+    path = bakery / "docs/decisions/1.md"
+    open_text = path.read_text(encoding="utf-8")
+
+    def left(today: str) -> list[bytes]:
+        monkeypatch.setattr(desk.plans, "today", lambda: today)
+        assert desk.main(clean) == 0
+        return sorted(file.read_bytes() for file in folder.iterdir())
+
+    assert left("2027-12-25") == [b"A", b"B"]  # nobody has answered yet
+    path.write_text(open_text + "\n## Answered 2026-12-01 by the user: A\n", encoding="utf-8")
+    assert left("2026-12-15") == [b"A", b"B"]
+    (bakery / "docs/decisions/2.md").write_text(open_text, encoding="utf-8")
+    assert left("2026-12-16") == [b"A", b"B"]  # another question shows the same
+    (bakery / "docs/decisions/2.md").unlink()
+    assert left("2026-12-16") == [b"A"]
+
+
+def test_words_already_sent_come_back_as_said_and_not_as_a_draft(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="words", words="what does stone cost?")
+    assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
+    assert decisions.main(["set", "1", "--short", "Which oven, at these prices?", "--path", str(bakery)]) == 0
+    drawn, store = on_desk(bakery)
+    assert drawn["questions"]["1"]["said_before"]["words"] == "what does stone cost?"
+    assert store.read_draft("1") == {}
+
+
+def test_a_half_typed_answer_outlives_other_words_for_the_question(bakery: Path):
+    _, store = on_desk(bakery)
+    store.draft("1", {"option": "", "words": "half a sen"})
+    assert decisions.main(["set", "1", "--short", "Which oven, really?", "--path", str(bakery)]) == 0
+    assert on_desk(bakery)[1].read_draft("1")["words"] == "half a sen"

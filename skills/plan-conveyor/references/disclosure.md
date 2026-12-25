@@ -72,10 +72,24 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
 - **`scripts/desk.py check`** reads the same records, the JSON file named with `--extras`, and
   whether the pictures both name exist inside the repo. It writes nothing and uses no network.
 - **`scripts/desk.py subjects`** reads the same, in every worktree of the repo, and with `--all` in
-  every project that has a desk on this computer. It writes `desk.json` and `waiting.json` in
-  `~/.local/state/plan-conveyor/desk/<project>/`: the repo's path, what waits by subject, and how to
-  call the script. They hold the subjects' titles and what the questions hold up, in words. Once
-  they are there, each `decisions.py` command that changes a record brings them up to date.
+  every project that has a desk on this computer. It writes `desk.json`, `screens.json` and
+  `waiting.json` in `~/.local/state/plan-conveyor/desk/<project>/`: the repo's path, each question
+  that can be shown with its text and the places of its pictures, what waits by subject, and how to
+  call the script. Once they are there, each `decisions.py` command that changes a record brings
+  them up to date.
+- **`scripts/desk.py wait`, `take`, `say`, `show` and `give`** read and write in that same folder:
+  answers as the person gave them, **in their own words** (`given/`, then `done/`, which nothing
+  empties), unfinished ones (`drafts/`), what agents say about them (`receipts/`), who waits
+  (`waits/`), and copies of the files put on the desk to look at (`files/`). `take` writes the
+  answer into its record in the checkout it is called in, and `say --point` changes that record;
+  neither commits. Before it writes the person's words into a record, `take` asks GitHub through
+  `gh repo view` whether the repo is private: only then do the words go in. That sends the address
+  of the repo's remote and nothing else. The other commands use no network, and no server is
+  started.
+- **`scripts/desk.py keep` and `clean`**: `keep` copies the picture you name into
+  `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
+  `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and
+  deletes them only with `--apply`.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).

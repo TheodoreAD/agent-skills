@@ -1,0 +1,143 @@
+# The decision ledger
+
+Read when a question is put to the user, when they have answered one, or before work that an earlier
+decision may bind.
+
+A plan is temporary and a decision is not. The ledger is one small Markdown file for each question
+and its answers, `<number>.md`, with a permanent number that a person can say in chat. It sits
+beside the plans: `docs/decisions/` in a repo that keeps its own plans, `_decisions/<repo>/` in the
+store for one that does not. `scripts/decisions.py` reads and writes it.
+
+## Contents
+
+- [Before work: what binds it](#before-work-what-binds-it)
+- [What gets a record, and what does not](#what-gets-a-record-and-what-does-not)
+- [Recording one](#recording-one)
+- [A question, and its answer](#a-question-and-its-answer)
+- [One decision replaces another](#one-decision-replaces-another)
+- [Numbers](#numbers)
+- [What is checked](#what-is-checked)
+- [Bringing an old log in](#bringing-an-old-log-in)
+- [Why it is shaped like this](#why-it-is-shaped-like-this)
+
+## Before work: what binds it
+
+```shell
+python3 <path>/decisions.py find comment review feedback rating reader reply
+```
+
+Give it several plain names for the thing at once: it ranks by words, and it says which of yours
+nobody used. It reads the records and the `[DECISION:]` tags of this repo's plans. A hit that was
+replaced is followed by what replaced it. When nothing fits, search again by the things the work
+touches, or read every title with `list --all`. `show <number>` prints a whole record, what replaced
+it, what rests on it, and the commits that name it.
+
+**Work that goes against a decision is a question for the user, not a judgement.** Quote the words
+and the number, say what would change, and ask whether the change of direction is deliberate.
+
+## What gets a record, and what does not
+
+One test: **would somebody who does not know it do other work, or ask the user again?**
+
+- **Yes**: what the user decided or ruled out. A question that holds work up. A default that work
+  goes on by while the question stays open.
+- **No**: a choice of your own that is cheap to undo (a `Rejected:` line in the commit, or a
+  `[DECISION:]` tag in the plan). A report of finished work. A bug. A fact. An idea.
+
+Several answers in one message are several records. A record for everything is a pile nobody reads.
+
+## Recording one
+
+A decision the user has just made is one command:
+
+```shell
+python3 <path>/decisions.py new "Recipes have ratings, never comments" \
+  --words "no comments please, stars are enough" --effect "The contact form stays." \
+  --other-words "review, feedback, reply, discussion, moderation, stars, score, reader"
+```
+
+- **The title states the outcome** and names the thing. "Comments" says nothing.
+- **`--words` is what the user typed, verbatim**, typos too, and never anybody else's. Your reading
+  of it goes in `--effect`. In a repo you publish the words are published with it: quote only what
+  they would say in public, else give the effect alone with `--by user`.
+- **`--other-words` is worth the ten seconds.** In a trial on real decisions it is what made the
+  difference between finding and missing one, because the next person calls the thing something
+  else.
+- It prints the nearest records. If one of them is changed by this, link it (below).
+
+Commit the record with the work it belongs to, and name it in the message: `Decision: 414` as a
+trailer is enough. `show` finds those commits by itself, so nobody lists them.
+
+## A question, and its answer
+
+```shell
+python3 <path>/decisions.py new "Are baking times rounded?" --ask "Round them, or keep short ones exact?" \
+  --choice "A: Round up | one rule" --choice "B: Keep them | no time lost" --row "Time lost: 3 percent | none" \
+  --recommend "A: one rule for every recipe" --sure leaning --undo "some work: the cards are printed again" \
+  --otherwise "they are rounded up" --blocks plans/2026-12-21-times.md
+```
+
+`list` shows what waits for an answer. The answer goes on the same record:
+
+- `answer 414 --option B --words "do B, but try eggs in half minutes" --changed`: `--changed` says
+  that the words depart from the option. With none of the options near, leave `--option` out.
+- `reply "414: yes. 390: on the front page. 392: not now."` reads a whole pasted message. It matches
+  each answer to an option's letter or name, takes "yes" for the recommended one, and names what it
+  did not understand instead of guessing. A dry run until `--apply`.
+- A correction is a second `answer`. The last one holds and the first stays readable.
+- `set 414 --acting-on "A since 2026-12-22 by agent"` while work goes on by a default and the
+  question is still open. `--put-off "the photos are in"` when the answer was "not now".
+  `--waiting-for` when it cannot be asked yet. `--withdrawn "<why>"` when nobody has to answer it.
+
+## One decision replaces another
+
+`--replaces 60` on the new one, or `--replaces "93 (only the soups)"` for a part of it. That is the
+only place it is written. The old record then shows as replaced, by whom, and which part, because
+that is worked out on reading. `--depends-on 102` says that one rests on another.
+
+## Numbers
+
+**Never pick a number by hand and never hand out blocks of them.** `new` claims the next one as a
+git ref (`refs/decisions/`), which every worktree of the clone sees at once, committed or not.
+
+Two clones that have not met can still take the same one. The file is named by the number alone, so
+git then reports a conflict. Keep theirs in place, save yours elsewhere, and run
+`renumber 417 --file <yours>`: it gets the next free number, and the places that cite the old one
+are listed for you to look at.
+
+## What is checked
+
+`check` reports a link to a record that is not there, a decision that rests on a replaced one, a
+circle, a page or plan that is gone, an answer that is no option, and words that are not the user's.
+`check --citations` also reads the repo's files for "decision 60" and names each place that cites a
+number nobody has, or a decision that was replaced without saying so.
+
+## Bringing an old log in
+
+`import <file>` takes records in the `--json` form. It is a dry run until `--apply`, keeps every
+number as it is, leaves the records that exist alone and numbers only those that have none. How an
+old log becomes that JSON is the project's own script, since every log is different. Rules for one:
+
+- Keep the whole old text in `effect`, so nothing is lost by a wrong cut.
+- A replacement found in a sentence is a link with a part, never a whole one: a person says that.
+- What cannot be told (who, when, whether it was answered) is listed, not filled in.
+- Ask the user before the old files change.
+
+## Why it is shaped like this
+
+Measured 2026-12-25 on a game project with about 420 decisions, in a log of 115 KB, thirty YAML
+files and the tags of its plans.
+
+- **One file for each decision, named by its number.** Two branches that both add to one log file
+  conflict every time. With a slug in the name, git merges two files with one number without a word.
+- **Numbers, not hashes or dates**, because the user answers "414: yes". A double number happened
+  three times in 416. A number that leads nowhere was the larger fault: 65 of 264 cited ones,
+  because an answered question was deleted with its text. So the question stays with its answer.
+- **Finding.** 48 work requests were written in other words than the decision they touch, 28 of them
+  held back until the end. On those 28 a small model named the right decision 10 and 13 times (two
+  runs) with the old files, 16 and 18 times with `find`, for 60 percent of the tokens. Plain search
+  over the new files did as well (19) and read twice as much. Changes to the ranking moved nothing.
+  With titles that state the outcome, the other words and a fuller list of hits, an earlier round of
+  20 rose from 7 to 13.
+- **One end of a link is written.** Of 30 decisions said to replace an older one, 13 were not marked
+  at the old place.

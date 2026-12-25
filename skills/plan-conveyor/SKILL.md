@@ -19,18 +19,19 @@ python3 ~/.agents/skills/plan-conveyor/scripts/plans.py <command>
 when you reach that moment, not before.** `plans.py guide <moment>` prints it, and the CLI's own
 output and errors name the next command or the guide to read; follow what they print.
 
-| when you reach                                                  | `guide`       | the file                                                                               |
-| --------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------- |
-| **setting a machine up, routing a repo, `doctor`, an upgrade**  | `setup`       | [`references/setup-and-machine.md`](references/setup-and-machine.md)                   |
-| **scanning for private names, pushing or syncing a store**      | `stores`      | [`references/confidentiality-and-stores.md`](references/confidentiality-and-stores.md) |
-| **something belongs to another repo; absorbing what was filed** | `cross-repo`  | [`references/cross-repo-and-absorb.md`](references/cross-repo-and-absorb.md)           |
-| **listing, searching, creating, attaching evidence**            | `plans`       | [`references/working-with-plans.md`](references/working-with-plans.md)                 |
-| **committing, renaming, what is uncommitted**                   | `commit`      | [`references/committing.md`](references/committing.md)                                 |
-| **tags, promoting to `planned`**                                | `tags`        | [`references/tags-and-status.md`](references/tags-and-status.md)                       |
-| **asking the user a plan's open questions, one at a time**      | `clarify`     | [`references/clarifying.md`](references/clarifying.md)                                 |
-| **retiring a landed or abandoned plan, getting one back**       | `retire`      | [`references/retiring.md`](references/retiring.md)                                     |
-| **consolidating a session into one plan, a legacy doc**         | `consolidate` | [`references/consolidating.md`](references/consolidating.md)                           |
-| **exactly what each command reads, runs and writes**            | `disclosure`  | [`references/disclosure.md`](references/disclosure.md)                                 |
+| when you reach                                                   | `guide`       | the file                                                                               |
+| ---------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------- |
+| **setting a machine up, routing a repo, `doctor`, an upgrade**   | `setup`       | [`references/setup-and-machine.md`](references/setup-and-machine.md)                   |
+| **scanning for private names, pushing or syncing a store**       | `stores`      | [`references/confidentiality-and-stores.md`](references/confidentiality-and-stores.md) |
+| **something belongs to another repo; absorbing what was filed**  | `cross-repo`  | [`references/cross-repo-and-absorb.md`](references/cross-repo-and-absorb.md)           |
+| **listing, searching, creating, attaching evidence**             | `plans`       | [`references/working-with-plans.md`](references/working-with-plans.md)                 |
+| **committing, renaming, what is uncommitted**                    | `commit`      | [`references/committing.md`](references/committing.md)                                 |
+| **tags, promoting to `planned`**                                 | `tags`        | [`references/tags-and-status.md`](references/tags-and-status.md)                       |
+| **asking the user a plan's open questions, one at a time**       | `clarify`     | [`references/clarifying.md`](references/clarifying.md)                                 |
+| **recording what the user decided, asking them, looking one up** | `decisions`   | [`references/decisions.md`](references/decisions.md)                                   |
+| **retiring a landed or abandoned plan, getting one back**        | `retire`      | [`references/retiring.md`](references/retiring.md)                                     |
+| **consolidating a session into one plan, a legacy doc**          | `consolidate` | [`references/consolidating.md`](references/consolidating.md)                           |
+| **exactly what each command reads, runs and writes**             | `disclosure`  | [`references/disclosure.md`](references/disclosure.md)                                 |
 
 Why the convention is shaped this way is
 [`references/design-rationale.md`](references/design-rationale.md); whether an existing tracker
@@ -46,10 +47,11 @@ to follow it.
   the session's transcript path.
 - **Runs**: `git`. It commits only through its own commands, in the repository the named paths are
   in, and pushes only a plans store, only after scanning what the push publishes.
-- **Writes**: its config, plan files in the session repo's `plans/` and the stores, a per-session
-  ledger under the state directory, and nothing in any other repo's working tree. It deletes files
-  only through `migrate finish --delete-sources` and the retirement you perform. The full inventory,
-  command by command, is [`references/disclosure.md`](references/disclosure.md).
+- **Writes**: its config, plan files in the session repo's `plans/` and the stores, decision records
+  beside them (`docs/decisions/`, or `_decisions/` in a store) with a git ref for each number taken,
+  a per-session ledger under the state directory, and nothing in any other repo's working tree. It
+  deletes files only through `migrate finish --delete-sources` and the retirement you perform. The
+  full inventory, command by command, is [`references/disclosure.md`](references/disclosure.md).
 - **Network**: none unless the store's `sync` is `manual` or `auto`.
 
 ## Start here
@@ -67,6 +69,7 @@ to follow it.
 | open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                  |
 | the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given          |
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries   |
+| the user decided something, or what did they decide? | `scripts/decisions.py find`, `new`, `list` — `guide decisions`      |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first  |
 | a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`, `--to <page>` to redirect |
 | is this machine set up?                              | `doctor`                                                            |

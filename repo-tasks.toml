@@ -68,11 +68,12 @@ why = "loads audit.py, or prompts.py which imports it"
 changed = "skills/session-harvest/scripts/**"
 tests = [
   "tests/unit/test_checkpoint.py",
+  "tests/unit/test_closing.py",
   "tests/unit/test_compartments.py",
   "tests/unit/test_harvest.py",
   "tests/unit/test_leftovers.py",
 ]
-why = "loads harvest.py, checkpoint.py or leftovers.py"
+why = "loads harvest.py, checkpoint.py, leftovers.py or closing.py"
 
 [[test.couplings]]
 changed = "skills/skill-fitness/scripts/**"

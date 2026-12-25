@@ -65,7 +65,9 @@ plan, never in an ignored folder.**
   `public` root, the same client's root, anything on a corporate machine — so a client's or a
   private repo's words are never lifted into another repo's plans. Harvest from that project's own
   repo instead. An exported transcript named by path, outside `~/.claude/projects`, is the caller's
-  explicit choice and is not filtered.
+  explicit choice and is not filtered. `closing.py old` reads the names, sizes and dates in every
+  session's scratch folder, and from each transcript whose folder it was; folders of sessions under
+  a client's root it only counts.
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
   `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
   and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py`
@@ -73,17 +75,18 @@ plan, never in an ignored folder.**
   repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
   `skills-state` compares the installed copy with its source and reports the difference, and
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
-- **Writes**: **`harvest.py` writes nothing.** `checkpoint.py`, unless given `--keep`, and
-  `leftovers.py --apply` delete this repo's finished agents' worktrees with their branches, by the
-  proofs above, and add a line for each to `~/.local/state/session-harvest/leftovers.jsonl`. They
-  read the working directory of every process they may, and from its environment the id of the
-  session that started it, nothing else; on Windows both come out of the process's memory, since
-  Windows offers no other way. They stop no process. The procedure writes, through the agent, only
-  inside the set stated under "What a harvest may write" — the session repo, its `plans/`, and the
-  plans store through `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed
-  for a different repo**; evidence for one is filed as a new plan that names it. Never a deployed
-  instructions file, never an installed skill copy, never another repo's tree. Killing an orphaned
-  process the sweep found is the one non-file side effect, and it is proposed, not done.
+- **Writes**: **`harvest.py` and `closing.py` write nothing.** `checkpoint.py`, unless given
+  `--keep`, and `leftovers.py --apply` delete this repo's finished agents' worktrees with their
+  branches, by the proofs above, and add a line for each to
+  `~/.local/state/session-harvest/leftovers.jsonl`. They read the working directory of every process
+  they may, and from its environment the id of the session that started it, nothing else; on Windows
+  both come out of the process's memory, since Windows offers no other way. They stop no process.
+  The procedure writes, through the agent, only inside the set stated under "What a harvest may
+  write" — the session repo, its `plans/`, and the plans store through `plan-conveyor`. **It never
+  edits, moves or deletes a plan somebody else filed for a different repo**; evidence for one is
+  filed as a new plan that names it. Never a deployed instructions file, never an installed skill
+  copy, never another repo's tree. Killing an orphaned process the sweep found is the one non-file
+  side effect, and it is proposed, not done.
 - **Network**: `git fetch` and `gh` only, to the repos' own remotes. Nothing is sent anywhere; every
   report goes to stdout.
 

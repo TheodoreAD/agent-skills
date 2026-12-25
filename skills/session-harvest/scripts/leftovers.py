@@ -2,6 +2,7 @@
 
     python3 leftovers.py                   # this repo: what would be removed, and what is kept and why
     python3 leftovers.py --apply           # remove it, and say so
+    python3 leftovers.py --clean-up        # the same in one line, for another program to call
     python3 leftovers.py --repo <path>     # another one; may be given more than once
     python3 leftovers.py --all             # every repo under plan-conveyor's projects root
     python3 leftovers.py --json
@@ -40,6 +41,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -82,6 +84,7 @@ USELESS, WAITS, NAMED, REMOVED = "useless", "waits", "named", "removed"
 WORKERS = 6
 MANY = 12  # from here on, starting processes to walk the folders costs less than it saves
 SHOWN = 3
+PATIENCE = 60  # seconds after which a flow starts no further removal and leaves the rest to the next run
 FRESH = 10  # seconds a look at what runs is good for while things are being removed
 # What agents start and leave: runtimes, and browsers without a window. A program of the user's is neither.
 RUNTIME = re.compile(r"(python[\d.]*w?|node|bun|uvx?)(\.exe)?", re.IGNORECASE)
@@ -865,22 +868,30 @@ def drop_branch(repo: Repo, found: Finding) -> str:
     return f"its branch stays: {ran.stderr.decode('utf-8', 'replace').strip()}" if ran.returncode else ""
 
 
+def what_was_written(folder: Path, repo: Repo) -> tuple[object, ...]:
+    """What shows that a folder was written to. Not where its links lead: a junction holds a whole path,
+    so one to the inside points at the folder's old name once that has moved."""
+    told = contents(folder, repo.patterns)
+    return told.size, told.newest, sorted(told.files), sorted(told.again), sorted(told.unread)
+
+
 def remove(repo: Repo, found: Finding) -> Finding:
     """Takes away what was judged useless a moment ago."""
     folder = Path(found.path)
     going = folder.with_name(f"{GOING}{folder.name.removeprefix(GOING)}-{os.getpid()}")
-    before = contents(folder, repo.patterns)
+    before = what_was_written(folder, repo)
     try:
         folder.rename(going)
     except OSError as error:
         return replace(found, verdict=WAITS, why=[Why(f"it cannot be moved, so something uses it: {error.strerror}")])
     # From here on nobody finds it under its name. Whoever wrote to it until then gets it back.
-    if contents(going, repo.patterns) != before:
+    if what_was_written(going, repo) != before:
         going.rename(folder)
         return replace(found, verdict=WAITS, why=[Why("it was written to this moment")])
     write_down(found, "removing")
     kept = delete(long(going))
-    said = [Why(f"{len(kept)} files could not be deleted and are in {going}: {shown(kept)}")] if kept else []
+    whole = not os.path.lexists(long(going))  # looked at, whatever the deleting said
+    said = [] if whole else [Why(f"{len(kept)} files could not be deleted and are in {going}: {shown(kept)}")]
     if found.kind == "worktree":
         try:
             git(repo.main, "worktree", "remove", str(folder))  # its record alone: the folder is gone
@@ -888,8 +899,8 @@ def remove(repo: Repo, found: Finding) -> Finding:
                 said.append(Why(stays))
         except LeftoversError as error:
             said.append(Why(f"its record in git stays: {error}", f"git -C {repo.main} worktree prune"))
-    write_down(found, "removed")
-    return replace(found, verdict=REMOVED, why=said)
+    write_down(found, "removed" if whole else "removed in part")
+    return replace(found, verdict=REMOVED if whole else NAMED, why=said)
 
 
 def judge_and_remove(repo: Repo, found: Finding, world: World) -> Finding | None:
@@ -909,12 +920,15 @@ def judge_and_remove(repo: Repo, found: Finding, world: World) -> Finding | None
         return replace(again, verdict=NAMED, why=[Why(f"could not be removed: {error}")])
 
 
-def clean(repo: Repo, findings: Sequence[Finding], world: World, look_again: Callable[[], World]) -> list[Finding]:
-    """The findings after the useless ones were removed. Each is judged again right before."""
-    seen = time.monotonic()
+def clean(
+    repo: Repo, findings: Sequence[Finding], world: World, look_again: Callable[[], World], patience: float = math.inf
+) -> list[Finding]:
+    """The findings after the useless ones were removed. Each is judged again right before. After `patience`
+    seconds the rest stays useless, for another run."""
+    began = seen = time.monotonic()
     done: list[Finding] = []
     for found in findings:
-        if found.verdict != USELESS:
+        if found.verdict != USELESS or time.monotonic() - began > patience:
             done.append(found)
             continue
         if time.monotonic() - seen > FRESH:
@@ -926,19 +940,21 @@ def clean(repo: Repo, findings: Sequence[Finding], world: World, look_again: Cal
 
 def clean_up(folder: Path) -> str:
     """Removes what is useless in one repo, and says it in one line. For the flows; "" when there is nothing."""
+    began = time.monotonic()
     try:
         repo, world = open_repo(folder), look()
-        findings = clean(repo, judge(repo, world, brief=True)[0], world, look) + orphans(world)[0]
+        findings = clean(repo, judge(repo, world, brief=True)[0], world, look, PATIENCE) + orphans(world)[0]
     except (LeftoversError, OSError) as error:
         return f"cleaned: nothing, {error}"
     if not findings:
         return ""
     counted = tally(findings)
     many, size = counted[REMOVED]
-    gone = f"{many} worktree{'s' * (many != 1)}, {readable_size(size)}" if many else "nothing"
+    took = f"{time.monotonic() - began:.0f} s"
+    gone = f"{many} worktree{'s' * (many != 1)}, {readable_size(size)}, in {took}" if many else "nothing"
     rest = [
         f"{counted[verdict][0]} {word}"
-        for verdict, word in ((NAMED, "named"), (WAITS, "in use or not a day old"))
+        for verdict, word in ((USELESS, "left for the next run"), (NAMED, "named"), (WAITS, "in use or not a day old"))
         if counted[verdict][0]
     ]
     return (
@@ -991,14 +1007,20 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
         help=f"judge as if {REBUILDABLE_FILE} had this line too",
     )
     parser.add_argument("--apply", action="store_true", help="remove what is useless")
+    parser.add_argument("--clean-up", action="store_true", help="like --apply, and say it in one line")
     parser.add_argument("--json", action="store_true", help="machine-readable, every row")
     args = parser.parse_args(argv)
-    if args.apply and args.rebuildable:
+    if (args.apply or args.clean_up) and args.rebuildable:
         parser.error(f"--rebuildable is for trying a line out: to remove by it, add it to {REBUILDABLE_FILE}")
     skipped = 0
     folders: list[Path] = args.repo or [Path()]
     if args.all:
         folders, skipped = repos_on_this_machine()
+    if args.clean_up:
+        for line in filter(None, map(clean_up, folders)):
+            print(line)
+        return 0
+    began = time.monotonic()
     look_again = (lambda: world) if world else look
     world = world or look()
     findings, strangers = orphans(world)
@@ -1035,7 +1057,8 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
     useless, waits, named = (counted[verdict] for verdict in (REMOVED if args.apply else USELESS, WAITS, NAMED))
     print(
         f"{useless[0]} {'removed' if args.apply else 'to remove'} ({readable_size(useless[1])}), {waits[0]} wait,"
-        f" {named[0]} named; not ours: {others} worktrees elsewhere, {strangers} processes"
+        f" {named[0]} named, in {time.monotonic() - began:.0f} s;"
+        f" not ours: {others} worktrees elsewhere, {strangers} processes"
         + (f"; {skipped} repos under a client's root not looked at" if skipped else "")
     )
     return 1 if failed else 0

@@ -516,6 +516,28 @@ def test_a_link_goes_and_what_it_leads_to_stays(place: Place, make: Callable[[Pa
 
 
 @pytest.mark.usefixtures("log")
+def test_links_to_the_inside_go_with_it_also_when_they_lead_nowhere(place: Place):
+    """What `git worktree remove` left standing of a real one: no files, and junctions to a folder that
+    was deleted before them (2026-12-25)."""
+    folder = place.forgotten()
+    skill = folder / ".agents" / "skills" / "one"
+    write(skill / "SKILL.md", "print(1)\nprint(2)\n")
+    link_folder(folder / ".claude" / "skills" / "one", skill)
+    link_folder(folder / ".claude" / "skills" / "gone", folder / ".agents" / "skills" / "gone")
+    assert place.judge(folder).verdict == "useless"
+    assert apply(place) == 0
+    assert list((place.main / ".claude" / "worktrees").iterdir()) == []
+
+
+@pytest.mark.usefixtures("log")
+def test_a_flow_leaves_the_rest_to_the_next_run(place: Place, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(leftovers, "look", lambda: place.world)
+    monkeypatch.setattr(leftovers, "PATIENCE", -1)
+    assert leftovers.clean_up(place.main) == "cleaned: nothing; 1 left for the next run"
+    assert place.tree.is_dir()
+
+
+@pytest.mark.usefixtures("log")
 def test_long_paths_and_read_only_files_go_too(place: Place):
     deep = place.tree / ".venv" / "/".join(["a-folder-with-quite-a-long-name"] * 9) / "module.py"
     write(deep).chmod(0o444)
@@ -588,7 +610,7 @@ def test_a_folder_that_windows_holds_stays_whole(place: Place):
 def test_a_removal_that_was_cut_short_is_finished_by_the_next(place: Place, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(leftovers, "delete", lambda _: ["code.py: busy"])
     after = leftovers.remove(leftovers.open_repo(place.main), place.judge())
-    assert after.verdict == "removed"
+    assert after.verdict == "named"
     assert "1 files could not be deleted" in after.why[0].text
     (left,) = (place.main / ".claude" / "worktrees").iterdir()
     assert left.name.startswith(".going-agent-a1-")
@@ -602,6 +624,17 @@ def test_a_line_that_is_only_tried_removes_nothing(place: Place):
     with pytest.raises(SystemExit):
         leftovers.main(["--repo", str(place.main), "--apply", "--rebuildable", "scratch"], place.world)
     assert place.tree.is_dir()
+
+
+@pytest.mark.usefixtures("log")
+def test_another_program_gets_one_line(
+    place: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr(leftovers, "look", lambda: place.world)
+    assert leftovers.main(["--repo", str(place.main), "--clean-up"]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("cleaned: 1 worktree, ")
+    assert not place.tree.exists()
 
 
 @pytest.mark.usefixtures("log")

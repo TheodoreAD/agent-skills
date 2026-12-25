@@ -56,7 +56,7 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   never without that flag. The only other removals are of directories left holding no file: the ones
   a move or merge empties, and those `links fix --yes --prune-empty` lists. Never a file in any
   other repo's working tree: `new` refuses and names `--for`, and `migrate` refuses a source outside
-  this repository. `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`,
+  this repository. `about`, `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`,
   `doctor`, `scan`, `where`, bare `link`, `links`, `links fix` without `--yes` and `fix` without
   `--apply` write nothing.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is

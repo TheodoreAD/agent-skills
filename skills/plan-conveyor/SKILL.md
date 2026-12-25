@@ -59,6 +59,7 @@ to follow it.
 | **first call of a session, in any repo**             | `absorb` — silent unless something is owed                         |
 | what is open? what should I work on?                 | `list` (`--scope family` for every repo, `--ready` for unblocked)  |
 | which plans mention X?                               | `search <words>` (`--scope family`)                                |
+| about to edit a file: which plans concern it?        | `about <file>`                                                     |
 | write a new plan                                     | `new <topic>`                                                      |
 | something belongs to a repo you are not in           | `new <topic> --for <repo>` — never edit that repo                  |
 | change a plan's status                               | `set-status <file> <status>`                                       |

@@ -57,7 +57,7 @@ def test_every_read_command_takes_json():
     `config` did not."""
     parser = plans.build_parser()
     subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    reads = ("absorb", "archive", "config", "doctor", "drift", "link", "links", "list", "orgs", "pending")
+    reads = ("about", "absorb", "archive", "config", "doctor", "drift", "link", "links", "list", "orgs", "pending")
     reads += ("refs", "repos", "scan", "search", "tags", "where")
     missing = [
         name

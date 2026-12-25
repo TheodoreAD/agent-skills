@@ -611,6 +611,85 @@ def test_listing_filters_by_tag(ws, capsys):
     assert "2026-01-02-clean.md" not in out
 
 
+def _commit_file(repo: Path, name: str, message: str) -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    with (repo / name).open("a", encoding="utf-8") as handle:
+        handle.write("x\n")
+    subprocess.run(["git", "add", name], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo, check=True)
+
+
+@pytest.fixture
+def about_repo(ws) -> Path:
+    """A repo with one file two folders deep, cited by commits, by text, by both and by neither."""
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    folder = ws.personal / "plans"
+    live = "status: in-progress\nupdated: 2026-01-01"
+    plan(folder, "2026-01-01-by-commit.md", live, "\nRetries are wrong. A second sentence.\n")
+    plan(folder, "2026-01-02-by-text.md", live, "\nSee `game/flight.py`.\n")
+    plan(folder, "2026-01-03-neither.md", live, "\nSee src/x/game/flight.pyi and other/game/flight.py2.\n")
+    plan(folder, "2026-01-04-closed.md", "status: landed\nupdated: 2026-01-01", "\nsrc/x/game/flight.py\n")
+    _commit_file(ws.personal, "src/x/game/flight.py", "one\n\nPlan: plans/2026-01-01-by-commit.md")
+    _commit_file(ws.personal, "src/x/game/flight.py", "two\n\nPlan: plans/2025-12-31-retired.md")
+    _commit_file(ws.personal, "src/x/game/other.py", "three\n\nPlan: plans/2026-01-03-neither.md")
+    return ws.personal
+
+
+@pytest.mark.parametrize("asked", ["src/x/game/flight.py", "game/flight.py", "flight.py"])
+def test_about_finds_a_files_plans_by_text_and_by_commits(about_repo, capsys, asked):
+    assert plans.main(["about", asked, "--json", "--path", str(about_repo)]) == 0
+    (answer,) = json.loads(capsys.readouterr().out)
+    assert answer["file"] == "src/x/game/flight.py"
+    by_commit, by_text = answer["plans"]
+    assert Path(by_commit["path"]).name == "2026-01-01-by-commit.md"
+    assert (len(by_commit["commits"]), by_commit["lines"], by_commit["gist"]) == (1, [], "Retries are wrong.")
+    assert Path(by_text["path"]).name == "2026-01-02-by-text.md"
+    assert (by_text["commits"], len(by_text["lines"])) == ([], 1)
+    assert answer["closed"] == ["2025-12-31-retired.md"]
+
+
+def test_about_says_what_attests_each_plan_and_how_much_it_misses(about_repo, capsys):
+    assert plans.main(["about", "flight.py", "--path", str(about_repo)]) == 0
+    out = capsys.readouterr().out
+    assert "2 open plan(s)" in out
+    assert "1 commit(s) to it name the plan" in out
+    assert "named on line" in out
+    assert "2025-12-31-retired.md" in out
+    assert "about half" in out
+
+
+def test_about_ignores_a_short_path_two_files_share(about_repo, capsys):
+    _commit_file(about_repo, "src/y/game/flight.py", "a second flight.py")
+    assert plans.main(["about", "src/x/game/flight.py", "--json", "--path", str(about_repo)]) == 0
+    (answer,) = json.loads(capsys.readouterr().out)
+    assert [Path(hit["path"]).name for hit in answer["plans"]] == ["2026-01-01-by-commit.md"]
+    assert plans.main(["about", "flight.py", "--path", str(about_repo)]) == 1
+    assert "could be any of" in capsys.readouterr().err
+
+
+def test_about_answers_for_a_deleted_file_and_refuses_a_mistyped_one(about_repo, capsys):
+    subprocess.run(["git", "rm", "-q", "src/x/game/flight.py"], cwd=about_repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "gone"], cwd=about_repo, check=True)
+    assert plans.main(["about", "src/x/game/flight.py", "--path", str(about_repo)]) == 0
+    assert "2026-01-01-by-commit.md" in capsys.readouterr().out
+    assert plans.main(["about", "src/x/game/fligth.py", "--path", str(about_repo)]) == 1
+    assert "is no file in" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("body", "gist"),
+    [
+        ("# T\n\n## Context\n\nOne thing. Another.\n", "One thing."),
+        ("# T\n\nSplit over\ntwo lines, v1.2 of `it`.\n", "Split over two lines, v1.2 of it."),
+        ("# T\n\n```shell\nrun this\n\nand this\n```\n\n| a | b |\n\n[NEEDS CLARIFICATION: x?]\n\nProse.\n", "Prose."),
+        ("# T\n\n> **See** [the page](docs/a.md) first.\n", "See the page first."),
+        ("# T\n", ""),
+    ],
+)
+def test_the_gist_is_the_first_sentence_of_prose(body: str, gist: str):
+    assert plans.gist_of(f"---\nstatus: idea\n---\n\n{body}") == gist
+
+
 def test_refs_sees_a_citation_in_an_uncommitted_file(ws, capsys):
     """The successor plan written during a retirement is untracked when `refs` runs on the plan it
     replaces — which is the normal shape of a retirement, not an edge case.

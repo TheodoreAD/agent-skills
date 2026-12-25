@@ -3569,6 +3569,31 @@ def heading_of(text: str) -> str:
     return ""
 
 
+GIST_WIDTH = 140
+
+
+def gist_of(text: str) -> str:
+    """The plan's first sentence of prose after its heading, on one line, or empty.
+
+    Agents picking a plan for a piece of work chose right from this as often as from a summary written
+    for the purpose (59% of 80 picks each, 2026-12-23), so no `summary:` field is asked of anyone.
+    """
+    lines = text.splitlines()
+    end = _frontmatter_end(lines)
+    for block in re.split(r"\n\s*\n", _without_fences("\n".join(lines[(end + 1) if end is not None else 0 :]))):
+        prose = [line.strip() for line in block.splitlines() if not line.lstrip().startswith("#")]
+        said = " ".join(filter(None, prose))
+        if said and not said.startswith(("|", "<", "[NEEDS", "---")):
+            said = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", said.lstrip(">-* "))
+            said = re.sub(r"\*\*|`", "", said)
+            return re.split(r"(?<=[.!?])\s+(?=[A-Z\"'(])", said, maxsplit=1)[0]
+    return ""
+
+
+def _without_fences(text: str) -> str:
+    return re.sub(r"^```.*?^```[^\n]*$", "", text, flags=re.MULTILINE | re.DOTALL)
+
+
 def holds_plans(directory: Path) -> bool:
     """Whether a directory has a plan file in it, without reading any: `plans_in` parses every file,
     and asking this through it was 0.16 s of `doctor`'s 0.83 s on this machine (2026-12-10)."""
@@ -5537,6 +5562,124 @@ def cmd_search(args: argparse.Namespace, ws: Workspace) -> int:
     print(f"\n{len(hits)} plan(s) match {query!r} at {scope} scope{'' if args.all else ', open plans only'}", end="")
     print(f"; showing {shown} — --limit 0 for all" if shown < len(hits) else "")
     return 0
+
+
+class AboutPlan(NamedTuple):
+    """An open plan that concerns a file, and what says so."""
+
+    entry: ScopedPlan
+    lines: list[int]
+    commits: list[str]
+
+
+def repo_file(repo: Path, asked: str) -> str:
+    """`asked` as a path in `repo`: one that exists, the tail of one tracked file, or one git remembers.
+
+    Raises rather than guesses, because "no plan is about it" is the wrong answer to a mistyped path.
+    """
+    for base in (Path.cwd(), repo):
+        path = (base / asked).resolve()
+        if path.is_file() and _inside(repo, path):
+            return path.relative_to(repo.resolve()).as_posix()
+    plain = Path(asked).as_posix().removeprefix("./")
+    tracked = (git(["ls-files", "-z"], repo) or "").split("\0")
+    ends = [name for name in tracked if name == plain or name.endswith(f"/{plain}")]
+    if len(ends) == 1:
+        return ends[0]
+    if ends:
+        raise PlanError(f"{asked} could be any of {', '.join(ends[:8])}; give more of the path")
+    if git(["log", "-1", "--format=%h", "--", plain], repo):
+        return plain
+    raise PlanError(f"{asked} is no file in {repo}, and no commit there ever touched it")
+
+
+def names_for(repo: Path, file: str) -> re.Pattern[str]:
+    """Matches the ways a plan's text writes `file`: its path, or a tail of it, with at least one
+    folder, that no other tracked file shares (`game/flight.py` for `src/x/game/flight.py`)."""
+    parts = file.split("/")
+    others = [name for name in (git(["ls-files", "-z"], repo) or "").split("\0") if name != file]
+    tails = [file]
+    for start in range(1, len(parts) - 1):
+        tail = "/".join(parts[start:])
+        if any(name.endswith(f"/{tail}") or name == tail for name in others):
+            break
+        tails.append(tail)
+    spelled = "|".join(re.escape(tail) for tail in tails)
+    return re.compile(rf"(?<![\w./-])(?:\./)?(?:{spelled})(?![\w/-]|\.\w)")
+
+
+def plans_about(repo: Path, entries: list[ScopedPlan], file: str) -> tuple[list[AboutPlan], list[str]]:
+    """The plans among `entries` that concern `file`, the best attested first, and the names of the
+    plans cited by its commits that are not among them: closed, or retired."""
+    named = names_for(repo, file)
+    cited: dict[str, list[str]] = {}
+    log = git(["log", "--follow", "--no-merges", "--format=%x1d%cs%x1f%B", "--", file], repo, timeout=60)
+    for record in (log or "").split("\x1d"):
+        date, _, message = record.partition("\x1f")
+        for name in dict.fromkeys(PLAN_NAME_RE.findall(message)):
+            cited.setdefault(name, []).append(date)
+    found = []
+    for entry in entries:
+        lines = [number for number, line in enumerate(entry.plan.text.splitlines(), start=1) if named.search(line)]
+        commits = cited.pop(entry.plan.path.name, [])
+        if lines or commits:
+            found.append(AboutPlan(entry, lines, commits))
+    found.sort(key=lambda hit: (-len(hit.commits), -len(hit.lines), hit.entry.plan.path.name))
+    return found, sorted(cited, reverse=True)
+
+
+def cmd_about(args: argparse.Namespace, ws: Workspace) -> int:
+    """The open plans that concern a file, from their text and from the commits to it that name them.
+
+    For before an edit, and to see that two agents are about to meet in one file. Measured 2026-12-23
+    on 193 plans and 1,077 files: text and history together find 49% of the plans a file's commits
+    name, and a `touches:` field filled in for the purpose found 20%, so there is no such field.
+    """
+    routing = ws.require_routable()
+    if routing.repo_root is None:
+        raise PlanError("about needs a repo: run it inside one, or pass --path")
+    entries = [pair for pair in repo_scope_plans(ws.config, routing) if pair.plan.group not in TERMINAL_STATUSES]
+    root = routing.repo_root
+    files = dict.fromkeys(repo_file(root, asked) for asked in args.files)
+    answers = [(file, *plans_about(root, entries, file)) for file in files]
+    if args.json:
+        payload = [
+            {
+                "file": file,
+                "plans": [
+                    _plan_payload(hit.entry)
+                    | {"gist": gist_of(hit.entry.plan.text), "lines": hit.lines, "commits": hit.commits}
+                    for hit in found
+                ],
+                "closed": closed,
+            }
+            for file, found, closed in answers
+        ]
+        print(json.dumps(payload, indent=2))
+        return 0
+    for file, found, closed in answers:
+        print(f"{file}: {len(found)} open plan(s)")
+        for hit in found:
+            _print_about(hit)
+        if closed:
+            more = f" and {len(closed) - 3} more" if len(closed) > 3 else ""
+            print(f"  closed or retired, cited by its commits: {', '.join(closed[:3])}{more} — archive --show <file>")
+    print("\nFrom the plans' text and the commits naming them: about half of what concerns a file shows here.")
+    return 0
+
+
+def _print_about(hit: AboutPlan) -> None:
+    plan = hit.entry.plan
+    print(f"  {plan.path.name}  [{plan.status}]")
+    if gist := gist_of(plan.text) or plan.title:
+        print(f"    {_clip(gist, GIST_WIDTH)}")
+    why = []
+    if hit.commits:
+        why.append(f"{len(hit.commits)} commit(s) to it name the plan, the latest {hit.commits[0]}")
+    if hit.lines:
+        more = f" and {len(hit.lines) - 5} more" if len(hit.lines) > 5 else ""
+        why.append(f"named on line {', '.join(map(str, hit.lines[:5]))}{more}")
+    print(f"    {'; '.join(why)}")
 
 
 def plan_trailer_work(repo: Path) -> dict[str, list[str]]:
@@ -12209,6 +12352,7 @@ COMMAND_GUIDES = {
     "new": "plans",
     "list": "plans",
     "search": "plans",
+    "about": "plans",
     "tags": "tags",
     "set-status": "tags",
     "resolve": "tags",
@@ -12249,6 +12393,7 @@ COMMAND_EXAMPLES = {
         "new an-idea --unscoped                # no repo yet",
     ),
     "list": ("list", "list --scope family --status in-progress", "list --tag NEEDS-CLARIFICATION --json"),
+    "about": ("about src/tools/retry.py     # before editing it", "about tools/retry.py tools/http.py --json"),
     "search": ("search rate limit", "search oauth --scope family --all"),
     "set-status": (
         "set-status scan-merges planned",
@@ -12367,6 +12512,11 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--lines", type=int, default=3, help="matching lines per plan (default: 3)")
     search.add_argument("--json", action="store_true")
     search.set_defaults(func=cmd_search)
+
+    about = add("about", "the open plans that concern a file, from their text and the commits naming them")
+    about.add_argument("files", nargs="+", metavar="file", help="a file's path, or a unique tail of it")
+    about.add_argument("--json", action="store_true")
+    about.set_defaults(func=cmd_about)
 
     drift = add("drift", "plans whose status disagrees with the commits citing them in Plan: trailers")
     drift.add_argument(

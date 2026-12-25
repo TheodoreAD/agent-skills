@@ -79,6 +79,7 @@ python3 <path> set-status <file> planned    # refuses if the gate for that statu
 python3 <path> tags --tag DEFERRED          # anchored, across every plan this repo can see
 python3 <path> tags --scope family --status in-progress   # …or every repo's, narrowed by status
 python3 <path> search <words>...            # open plans containing every word, with the lines
+python3 <path> about <file>...              # open plans that concern a file, before editing it
 python3 <path> move <file> --to store       # a repo switching where it keeps plans
 python3 <path> rename <file> <new-topic>    # takes its attachments and citations with it
 python3 <path> attach <plan> <file>...      # copy evidence somewhere stable, and record it
@@ -108,6 +109,11 @@ python3 <path> rehearse -- <command>        # run any command against a throwawa
 Every command that lists plans or tags takes `--json` — `list`, `search`, `tags`, `refs`, `absorb`,
 `pending`, `fix`, `doctor`, `install --explain` among them — so nothing there has to be parsed out
 of its text output.
+
+**`about <file>` finds about half of the plans that concern a file** (49% of those its commits name,
+2026-12-23), from what the plans' text names and which plans the file's commits cite. So a plan it
+lists is worth a look before the edit, and an empty answer proves nothing. The commits do most of
+the work: a `Plan: plans/<file>.md` trailer is what makes the next session's answer better.
 
 **A plan argument may be a unique part of its filename**, four characters or more:
 `set-status

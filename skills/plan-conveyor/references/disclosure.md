@@ -69,6 +69,8 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `git hash-object -w` and `git update-ref refs/decisions/…` in that repository. No plain push
   carries those refs. It commits nothing, deletes nothing else and uses no network. `find`, `show`,
   `list` and `check`, and `reply` and `import` without `--apply`, write nothing.
+- **`scripts/desk.py check`** reads the same records, the JSON file named with `--extras`, and
+  whether the pictures both name exist inside the repo. It writes nothing and uses no network.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).

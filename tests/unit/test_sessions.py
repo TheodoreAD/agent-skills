@@ -11,6 +11,7 @@ git is real, in repositories under tmp_path.
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -123,9 +124,11 @@ class Machine:
             lines.write(json.dumps(record) + "\n")
 
 
-@pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
-    remote, repo = tmp_path / "remote.git", tmp_path / "app"
+@pytest.fixture(scope="session")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A pushed repository and its remote, made once and copied: git is slow to start on Windows."""
+    made = tmp_path_factory.mktemp("template")
+    remote, repo = made / "remote.git", made / "app"
     remote.mkdir()
     repo.mkdir()
     git(remote, "init", "-q", "--bare", "-b", "main")
@@ -133,8 +136,22 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     (repo / ".gitignore").write_text(".claude/\n.venv/\n.env\n", encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "first")
-    git(repo, "remote", "add", "origin", str(remote))
-    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "remote", "add", "origin", "REMOTE")
+    git(repo, "push", "-q", str(remote), "main")
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(repo, "config", "branch.main.remote", "origin")
+    git(repo, "config", "branch.main.merge", "refs/heads/main")
+    return made
+
+
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> Machine:
+    repo = tmp_path / "app"
+    shutil.copytree(template / "remote.git", tmp_path / "remote.git")
+    shutil.copytree(template / "app", repo)
+    config = repo / ".git" / "config"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("REMOTE", (tmp_path / "remote.git").as_posix()), encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
@@ -1222,3 +1239,286 @@ def test_a_session_starts_inside_its_worktree_with_the_ignored_files_the_reposit
     assert (tree / ".env").read_text(encoding="utf-8") == "A=1\n"
     assert not (tree / "notes.txt").exists()
     assert "locked sessions.py: job" in git(machine.repo, "worktree", "list", "--porcelain")
+
+
+# --- closing what nobody closes any more -----------------------------------------------------------------
+
+DONE = "Built it.\n\n**LEFT:**\n- macOS is untested: plans/ci.md\n- a name to pick: plans/name.md (the user decides)"
+HOUR = 60 * 60
+
+
+def rests(machine: Machine, seconds: float, *, seen: bool) -> None:
+    """Its newest turn ended that long ago, and the person has looked at it or not."""
+    terminal = machine.terminals["t1"]
+    labels = {"worker": str(terminal["session"]), "herdr.seen": "3" if seen else "2"}
+    terminal |= {"status_ms": (sessions.time.time() - seconds) * 1000, "turn": 3, "labels": labels}
+
+
+def ends_with(machine: Machine, reply: str) -> None:
+    machine.say(str(machine.terminals["t1"]["session"]), "assistant", "eeeeeeee", text=reply)
+
+
+@pytest.fixture
+def another(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """From here on another session runs the script, and the one that started things has ended."""
+
+    def switch() -> None:
+        machine.running.pop("driver", None)
+        machine.running["other"] = {"sessionId": "other", "pid": 3, "name": "another session"}
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "other")
+
+    return switch
+
+
+@pytest.mark.parametrize(
+    ("reply", "items"),
+    [
+        (DONE, ["macOS is untested: plans/ci.md", "a name to pick: plans/name.md (the user decides)"]),
+        ("Done.\n\nLEFT: nothing", []),
+        ("Done.\n\n**LEFT:** nothing.", []),
+        ("## LEFT\n\n1. one: a.md", ["one: a.md"]),
+        ("What is left: a lot", None),
+        ("He LEFT it there", None),
+    ],
+)
+def test_the_list_of_what_is_left_is_read_from_the_last_reply(reply: str, items: list[str] | None):
+    assert sessions.left_items(reply) == items
+
+
+@pytest.mark.parametrize(
+    ("seen", "seconds", "reason"),
+    [
+        pytest.param(False, HOUR, "not seen", id="unseen"),
+        pytest.param(True, 60, "less than half an hour", id="just-answered"),
+        pytest.param(True, HOUR, None, id="seen-and-rested"),
+    ],
+)
+def test_a_session_the_person_typed_into_is_closed_by_its_starter_after_the_answer(
+    machine: Machine, seen: bool, seconds: float, reason: str | None
+):
+    tree = begin(machine)
+    person_typed(machine, tree)
+    rests(machine, seconds, seen=seen)
+    words = (*CLOSE, "--answered", "install the mods: done")
+
+    if reason:
+        with pytest.raises(sessions.Refused, match=reason):
+            act(machine, *words)
+        assert "t1" in machine.terminals
+    else:
+        assert act(machine, *words) == 0
+        assert machine.terminals == {}
+        assert sessions.records()[0]["answered"] == "install the mods: done"
+
+
+def test_what_an_ended_session_left_open_is_closed_and_its_open_points_are_kept(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    tree = begin(machine)
+    ends_with(machine, DONE)
+    rests(machine, 2 * HOUR, seen=False)
+    another()
+
+    assert act(machine, "tidy") == 0
+
+    out = capsys.readouterr().out
+    assert "tidied: job (the session that started it is gone): worktree and branch removed" in out
+    assert "left by job: macOS is untested: plans/ci.md" in out
+    assert machine.terminals == {}
+    assert not tree.exists()
+    act(machine, "tree")
+    assert "left: macOS is untested: plans/ci.md" in capsys.readouterr().out
+
+
+def no_list(machine: Machine) -> None:
+    ends_with(machine, "I stopped halfway.")
+
+
+def has_unsaved_work(machine: Machine) -> None:
+    uncommitted(machine, machine.repo / ".claude" / "worktrees" / "job")
+
+
+def is_pinned(machine: Machine) -> None:
+    machine.terminals["t1"]["labels"] |= {"herdr.pinned": "1"}  # type: ignore[operator]
+
+
+def typed_and_unseen(machine: Machine) -> None:
+    person_typed(machine, machine.repo)
+    ends_with(machine, DONE)
+
+
+def drives_another(machine: Machine) -> None:
+    [record] = sessions.records()
+    below = {"session": "below", "name": "below", "driver": record["session"], "started": "2099", "prompts": 1}
+    sessions.save({**record, **below, "terminal": "t8"})
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (no_list, "no list headed LEFT"),
+        (has_unsaved_work, "uncommitted"),
+        (is_pinned, "pinned"),
+        (typed_and_unseen, "not seen its last reply"),
+        (drives_another, "close what it started first: below"),
+    ],
+)
+def test_what_is_still_needed_stays_open_and_is_named(
+    machine: Machine,
+    another: Callable[[], None],
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[Machine], None],
+    reason: str,
+):
+    begin(machine)
+    ends_with(machine, DONE)
+    rests(machine, 2 * HOUR, seen=False)
+    change(machine)
+    another()
+
+    act(machine, "tidy")
+
+    out = capsys.readouterr().out
+    assert "still open: job (the session that started it is gone)" in out
+    assert reason in out
+    assert "t1" in machine.terminals
+
+
+@pytest.mark.parametrize(("hours", "closed"), [(2, False), (25, True)])
+def test_one_whose_starter_still_runs_is_left_to_it_for_a_day(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, hours: int, closed: bool
+):
+    begin(machine)
+    ends_with(machine, DONE)
+    rests(machine, hours * HOUR, seen=False)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "other")
+
+    act(machine, "tidy")
+
+    assert (machine.terminals == {}) is closed
+
+
+def test_the_starter_itself_never_loses_a_result_it_has_not_read(machine: Machine):
+    begin(machine)
+    ends_with(machine, DONE)
+    rests(machine, 48 * HOUR, seen=True)
+
+    act(machine, "tidy")
+
+    assert "t1" in machine.terminals
+
+
+@pytest.mark.parametrize(
+    ("reply", "seen", "closed"),
+    [
+        pytest.param(DONE, True, True, id="done-and-read"),
+        pytest.param(DONE, False, False, id="not-read-yet"),
+        pytest.param("Which port do you want?", True, False, id="still-at-its-job"),
+    ],
+)
+def test_a_session_that_was_handed_its_job_goes_once_the_person_has_read_the_end(
+    machine: Machine, plan: Path, another: Callable[[], None], reply: str, seen: bool, closed: bool
+):
+    hand_over(machine, plan)
+    person_typed(machine, machine.repo)  # they talk to it: it is the one that asks them
+    ends_with(machine, reply)
+    rests(machine, 2 * HOUR, seen=seen)
+    another()
+
+    act(machine, "tidy")
+
+    assert (machine.terminals == {}) is closed
+
+
+def open_their_own(machine: Machine) -> dict[str, object]:
+    """A session the person started: years old, read, and with the very list that marks a started one as done."""
+    machine.terminals["t5"] = {
+        "address": "t5",
+        "state": "live",
+        "status": {"state": "idle"},
+        "status_ms": 0,
+        "turn": 3,
+        "labels": {"herdr.seen": "3"},
+        "session": "theirs",
+    }
+    machine.running["theirs"] = {"sessionId": "theirs", "pid": 5, "status": "idle", "name": "theirs"}
+    machine.say("theirs", "user", "aaaaaaaa", origin={"kind": "human"})
+    machine.say("theirs", "assistant", "bbbbbbbb", text="Done.\n\nLEFT: nothing")
+    sessions.os.utime(machine.transcripts / "theirs.jsonl", (0, 0))
+    return machine.terminals["t5"]
+
+
+def test_a_session_the_person_opened_is_never_touched_by_any_command_that_tidies(
+    machine: Machine, plan: Path, another: Callable[[], None]
+):
+    theirs = open_their_own(machine)
+
+    begin(machine)
+    assert act(machine, *CLOSE) == 0
+    assert act(machine, "finish") == 0
+    assert hand_over(machine, plan) == 0
+    another()
+    assert act(machine, "tidy") == 0
+
+    assert machine.terminals["t5"] is theirs
+    assert "theirs" in machine.running
+    with pytest.raises(sessions.Refused, match="no open session named theirs"):
+        act(machine, "close", "theirs", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left", "--user-asked")
+
+
+def test_what_the_person_started_themselves_may_drive_others_and_stays_when_those_are_tidied(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, another: Callable[[], None]
+):
+    open_their_own(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "theirs")
+    begin(machine)
+    ends_with(machine, DONE)
+    rests(machine, 25 * HOUR, seen=True)
+    another()
+
+    act(machine, "tidy")
+
+    assert list(machine.terminals) == ["t5"]
+
+
+def test_a_started_session_the_person_resumed_in_a_tab_of_their_own_stays(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    ends_with(machine, DONE)
+    machine.terminals.clear()  # its own tab is gone, and the same conversation runs in theirs
+    [record] = sessions.records()
+    sessions.os.utime(machine.transcripts / f"{record['session']}.jsonl", (0, 0))
+    another()
+
+    act(machine, "tidy")
+
+    assert "a terminal this script did not start" in capsys.readouterr().out
+    assert record["session"] in machine.running
+
+
+def test_a_job_ends_while_the_person_has_yet_to_read_an_answer_and_the_session_goes_later(
+    machine: Machine, another: Callable[[], None]
+):
+    tree = begin(machine)
+    with pytest.raises(sessions.Refused, match="typed nothing into job"):
+        act(machine, "finish", "--later", "job")
+    person_typed(machine, tree)
+    ends_with(machine, DONE)
+    rests(machine, 2 * HOUR, seen=False)
+
+    assert act(machine, "finish", "--later", "job") == 0
+    assert "t1" in machine.terminals
+
+    rests(machine, 2 * HOUR, seen=True)
+    another()
+    act(machine, "tidy")
+    assert machine.terminals == {}
+
+
+def test_a_tidy_that_cannot_ask_does_not_fail_the_command_it_is_part_of(capsys: pytest.CaptureFixture[str]):
+    def silent(_command: Sequence[str]) -> str:
+        raise sessions.Unavailable("Claude Code does not answer")
+
+    assert sessions.tidy_up(silent) == 0
+    assert "Claude Code does not answer" in capsys.readouterr().err

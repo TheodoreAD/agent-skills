@@ -20,9 +20,13 @@ Questions there live in five places: the project's question files, the ledger, t
 `sessions.py ask`, the open-question tags in plans, and chat. The aim is one record a question, with
 the ledger's number, however it is shown.
 
-Rules given with the task: one session a project, the driver, puts questions on the desk; the person
-never waits for the agents, and the agents seldom for the person; a desk shows its own project only;
-a change in a tool belongs to the tool's repo.
+Given with the task: the person never waits for the agents, and the agents seldom for the person; a
+desk shows its own project only; a change in a tool belongs to the tool's repo. That one session a
+project puts the questions is tried, and is no rule.
+
+**What limits the person is loading a subject into their mind, not answering.** So the unit is the
+subject: they pick one, get all of it at once, and can put any of it off for nothing. Questions
+gather while nobody looks.
 
 ## What was compared
 
@@ -70,6 +74,85 @@ a change in a tool belongs to the tool's repo.
   yet sent, the inbox of what was sent, how far the agent has read, and "read, doing, done". None of
   it is needed once an answer is in the ledger.
 
+### Subjects
+
+- **The first screen lists the subjects**: how many questions each holds, what they hold up, and
+  about how long they take. The person picks. What holds work up is marked and stands first; nothing
+  is chosen for them.
+- **The record's `topic` is the subject.** It exists already: 79 of 106 open questions tried have
+  one, in 22 subjects of one to five questions. A question without one stands under "No subject",
+  and `check` names it.
+- **What one needs to know is said once**, in an optional page `docs/decisions/<topic>.md`: a title
+  and a few sentences. The ledger reads only files named by a number, so nothing there changes.
+  Without the page the subject's name has to do.
+- **The order inside builds up**: a question comes after those it `depends-on`, then what holds work
+  up, then by number. No new field.
+- **The heaps become marks**: stands still, for the eye, probably yes.
+- **The time is worked out** from the words and pictures in sight and says "about". The page
+  measures how long an answer really took, and the estimate is corrected from that.
+
+### Putting off
+
+- **One key, for a question or a whole subject.** No reason and no date.
+- **It comes back when it has changed**: `put-off: unchanged <fingerprint>`, over the short
+  question, the labels and what sets the options apart, the advice, what it holds up, and the state
+  of what it depends on. Other fields may be mended without waking it. It stands in the record, so a
+  lost state folder loses nothing.
+- **A subject put off comes back with its new questions only**, and says so.
+- **The person can open what is put off at any time.** Agents go on by `otherwise`.
+- A day, or an event in words, stays possible for an agent.
+
+### It fills while nobody looks
+
+- **Asking needs no server.** `decisions.py new` writes the record, and that is all: the desk reads
+  the ledger when it is opened, and again while it is open.
+- **`desk.py open` starts the listener on demand** and opens the page. The listener lives while a
+  page asks it for news and ends some hours after the last one. No session has to wait, and nothing
+  runs when nobody looks.
+- **The way in is something to click**: a shortcut file, and a button in a sidebar. A bookmark
+  cannot be it, since a page cannot start its own server. A tab that wakes after the listener ended
+  keeps what was typed and says how to go on.
+- Rejected: a listener that starts with the computer (a server left running); a page opened as a
+  file (it can save nothing).
+
+#### What the click costs
+
+| **Way**                        | **To install**                                                          | **To trust**                                                               | **Breaks when**                                   |
+| ------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------- |
+| **A shortcut file** (proposed) | One file a project: `.lnk` on Windows, `.desktop` on Linux. No registry | Nothing new: only the person can click it. It runs `desk.py open` and ends | The repo, the skill or Python moves               |
+| **A protocol handler**         | Registry keys on Windows, a `.desktop` file and `xdg-mime` on Linux     | Any website may call it, and the browser asks each time or is told not to  | The same, and when another program takes the name |
+| **A start with the computer**  | A task or a service                                                     | A server that always runs                                                  | It crashes, and nobody sees it                    |
+
+So `desk.py shortcut` writes one file, only when asked, and prints where. It can be pinned to the
+taskbar or the start menu. It opens without a console window. Where a start page comes, one shortcut
+to that replaces the others. A bookmark still works while the desk is awake.
+
+### Questions from several sessions
+
+- **`asked-by`** is a new optional field of a record: the session that asked.
+- **A question asked in a worktree is on the desk before it is merged.** Every number taken is a git
+  ref that all worktrees see, so the desk looks in the other worktrees only for numbers the main
+  checkout lacks (about 0.2 s with twelve worktrees). Where both have it, the main checkout's holds.
+- **Each session writes only in its own checkout.** The answer waits in the state folder. The
+  driver's `ask` writes the records its checkout holds, and names the others with who asked; that
+  session takes its answer with `desk.py take <number>`. So the words reach the worker unchanged,
+  not retold.
+
+### A door out of every question
+
+"Let me think about this subject" stands on every question and every subject: free text, as long as
+they like. It is kept as a wish with the subject and the question it came from, and never counts as
+an answer. The driver answers with what it understood, point by point, and puts it into a plan.
+
+### It must not rot
+
+- An agent withdraws what its work has overtaken: `decisions.py set <number> --withdrawn "<why>"`.
+- `check` names a subject with more than seven open questions, a question older than two weeks, and
+  one that holds up a plan which is gone or has landed.
+- **A full subject is a warning and never a refusal**: a refused question would go to the chat,
+  which is where they got lost before.
+- The page never shows how long the person has let something wait.
+
 ### What goes where in a record
 
 - **An option**: an answer. **Own words**: an answer once the agent has read them, exact where rule
@@ -77,7 +160,7 @@ a change in a tool belongs to the tool's repo.
 - **A correction after sending**: a further answer on the same record.
 - **An answer taken back**: that answer is removed, if nothing was recorded after it; otherwise the
   agent is told.
-- **Not now**: `put-off`. **Show me more**: nothing is written; the agent is told.
+- **Not now**: `put-off`, as above. **Show me more**: nothing is written; the agent is told.
 - **What the agent understood**: the answer's `effect`, so the page and the ledger show the same
   sentence.
 - **Done, with a page or a commit**: `carried-out`.
@@ -112,7 +195,7 @@ Tests for 1: two quick Dones, a correction during the write, `ask` killed halfwa
   about seven lines, growing. Enter is a new line, Ctrl+Enter saves.
 - **"Look at this and say what you see" is a question too.** It has no options, no advice and
   nothing to undo, so those rules do not apply to it. It needs the short question, at least one
-  picture in sight, and what happens without an answer. Its heap is "for the eye", and its answer is
+  picture in sight, and what happens without an answer. Its mark is "for the eye", and its answer is
   own words, so rule 2 holds. No options and no picture stays refused: that is a question for the
   chat, or one not thought through.
 - **Everything to look at is on the page**: no image viewer, no loose files. A result shown with
@@ -121,21 +204,24 @@ Tests for 1: two quick Dones, a correction during the write, `ask` killed halfwa
 ### Finding every desk
 
 Each desk's state folder holds a `desk.json`: the repo, the title and the port. The folders together
-are the register, so no two desks write one file, and a start page or a sidebar can list them. A
-repo under a client's root is marked so and never listed beside others: its name alone would tell.
+are the register, so no two desks write one file. A repo under a client's root is marked so and
+never listed beside others: its name alone would tell.
+
+It holds no counts, since they would be old the moment a question is asked.
+`desk.py subjects --json` works them out: a sidebar or a start page calls that, and
+`desk.py open --subject <topic>` for a click.
 
 ### The commands
 
-- `desk.py ask`: checks, builds, starts the listener if none runs, opens the page once and waits. It
-  ends when something was sent: it writes down what rule 2 lets it, prints everything, and so wakes
-  the agent. The next `ask` goes on. The driver commits the records.
-- `desk.py check`: why an open question is not shown. The limits are those of the first pages
-  (question 15 words, what sets an option apart 12, and so on).
+- `desk.py open`: the page, with the listener started if none runs.
+- `desk.py subjects`: what waits, by subject; `--json` for other programs.
+- `desk.py ask`: for the driver. Waits until something was sent, writes down what rule 2 lets it,
+  prints everything, and so wakes the agent. The next `ask` goes on. The driver commits the records.
+- `desk.py take <number>`: a session's own answer, written into its own checkout.
+- `desk.py check`: why an open question is not shown, and what is old.
 - `desk.py say <number>`: understood, doing, done, or a question back.
-- `desk.py build`, `answers`, `stop`.
-
-An open question that passes the check is on the desk as soon as it is in the ledger, so there is
-always a next set, and what holds up work comes first.
+- `desk.py shortcut`: the file to click.
+- `desk.py answers`, `stop`.
 
 ### What a project adds
 
@@ -148,7 +234,8 @@ the desk works with words alone, and pictures already in a record's rows show.
 
 As built and tried: `127.0.0.1` only, `Host` and `Origin` checked, nothing served outside the built
 folder, ends by itself. New: one listener and one port for each project, chosen once and kept, so
-that no project's page can reach another's questions and a browser keeps its drafts apart.
+that no project's page can reach another's questions and a browser keeps its drafts apart. It draws
+the page from the ledger whenever that has changed, and it writes in the state folder only.
 
 ### The pointer in `sessions.py`
 
@@ -172,16 +259,21 @@ that no project's page can reach another's questions and a browser keeps its dra
 
 ## Order of work
 
-1. `desk.py check` and `build`, tried on a copy of the game project's records and on this repo,
-   which has no pictures.
-2. The listener, `ask` and `say`, tried in a headless browser on a port and a state folder of their
-   own.
-3. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
-4. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
+1. `check` with subjects, putting off, questions without options, and what is old. `asked-by` and
+   the fingerprint in `decisions.py`.
+2. `subjects`, and `desk.json`: what the sidebar needs first.
+3. The page and the listener (`open`), tried in a headless browser on a port and a state folder of
+   their own, on a copy of the game project's records and on this repo's own questions, which have
+   no pictures.
+4. `ask`, `take` and `say`, with the tests named under "Rules for an answer".
+5. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
+6. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
    the description.
-5. Close-out: what lasts moves to `references/`, and this plan retires.
+7. Close-out: what lasts moves to `references/`, and this plan retires.
 
-The first pages are still changing. Steps 2 and 4 take over their second round once it is merged.
+The first pages are still changing. Step 3 takes over their second round once it is merged. Two
+studies are under way, on how others do this and on how the person really works: what they find may
+change the page and not the ledger.
 
 ## Progress
 
@@ -194,17 +286,16 @@ The first pages are still changing. Steps 2 and 4 take over their second round o
   for its own pages pass every rule about words. Four of them lack only pictures, which its file has
   to bring; 89 have no short question yet. This repo has no records, so it still needs a trial with
   questions of its own.
-
 - 2026-12-25: `check` is accepted and waits for its merge. From the first pages' use came the text
   size, long answers, and questions without options.
+- 2026-12-25: the person said what limits them, and the desk turned round: subjects first, putting
+  off for free, filling without a session. The new sections are "Subjects" to "It must not rot".
+  Nothing of `check` as built has to go; its order by heap becomes the order inside a subject.
 
 ## Next
 
-0. `check` accepts a question without options that has a picture to look at.
+Step 1 of the order of work, once `check` as it stands is merged.
 
-1. `desk.py build`: the page as files, from `check`'s desk. Take the style and scripts from the
-   first pages once their second round is merged.
-2. Then the listener, `ask` and `say`, by "Rules for an answer". `plans.py` cannot say whether a
-   repo is published: it classifies whole roots, and one root holds public and private repos. So a
-   repo with no remote is not published, for any other the host is asked (`gh`), and no answer
-   counts as published.
+`plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
+public and private repos. So a repo with no remote is not published, for any other the host is asked
+(`gh`), and no answer counts as published.

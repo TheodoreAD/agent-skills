@@ -146,6 +146,40 @@ a pid, and the job records have none either (counted 2026-12-25). What does exis
 that nobody uses it, and an agent's server that waits for the user looks just the same. Step 5
 therefore stops at naming, as it says it should.
 
+## Rulings (the driver, 2026-12-25)
+
+The driver session ruled on three readings of the table. They are design rulings, not the user's yes
+to a real run.
+
+1. **Names every repo has as rebuildable**: exactly the list `sessions.py close` uses, kept equal by
+   a test, and only where git ignores the folder. A repo adds to it in `.worktree-rebuildable`, read
+   from the default branch.
+2. **Links inside a rebuildable folder** don't count against a worktree, if the removal provably
+   never follows one. A link anywhere else does.
+3. **A finished agent is no owner**, if its record says finished and it does not wait for a
+   background command of its own. The day of grace runs from the latest of its last message, the
+   last write in the worktree and the merge.
+
+## The dry run (step 3, 2026-12-25)
+
+`leftovers.py --all` on the Windows machine: 97 things in the five repos that have agents'
+worktrees, in 40 seconds, nearly all of it for walking 90 old ones.
+
+| **Answer**    | **Count** | **What**                                                                                                                                           |
+| ------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **To remove** | 1         | an empty folder git had forgotten                                                                                                                  |
+| **Waits**     | 6         | five with a running session in them; one whose agent had been sent back to work an hour after its merge, which the driver knew of                  |
+| **Named**     | 90        | 84 merged and clean worktrees with ignored files nobody has named as rebuildable; 1 locked; 5 forgotten folders with files that exist nowhere else |
+| **Not ours**  | 1         | a worktree elsewhere, counted                                                                                                                      |
+
+- **Checked by hand another way** (`git branch --merged`, `git status --ignored`): merged, clean and
+  holding ignored files came out the same for all 91 worktrees.
+- **So nothing goes in the largest repo until it says what it can make again.** With seven lines
+  named (its catalogue and the cache of it, `.cache`, fonts, goldens, one settings file, a state
+  file) 24 worktrees and 17.8 GB would go, and 62 stay, most of them for one ignored config file of
+  12 KB. Naming that one too is the owner's to decide.
+- The 60 pictures are found: they are named in two of the five forgotten folders.
+
 ## Open
 
 - [NEEDS CLARIFICATION: the 85 worktrees and five folders of the repo above wait for the user's one
@@ -160,3 +194,5 @@ therefore stops at naming, as it says it should.
 - 2026-12-25: filed by the driver session of the repo where it was found.
 - 2026-12-25: absorbed here, on the branch `worktree-leftovers`. Step 1 done: "Prior art" above.
   Next: step 2, `skills/session-harvest/scripts/leftovers.py`, dry.
+- 2026-12-25: steps 2 and 3 done, dry only. Tests pass on Windows and in WSL. Next: step 4,
+  `--apply`, the log and the checkpoint's line.

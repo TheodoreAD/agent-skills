@@ -2123,7 +2123,8 @@ def kind_title(facts: dict[str, Any], cwd: str | Path | None) -> str:
 
 def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
     """The summary a change's own commits make: their bodies, without their trailers."""
-    records = git("log", "--reverse", "--no-merges", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
+    span = f"{ch['base']}..{ch['head']}"
+    records = git("log", "--reverse", "--no-merges", "--format=%s%x1f%b%x00", span, cwd=cwd).split("\0")
     kept = []
     for record in (r for r in records if r.strip()):
         subject, _, body = record.strip().partition("\x1f")
@@ -2140,6 +2141,22 @@ def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
     return "\n\n".join(
         f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
     )
+
+
+def fill_checks(text: str, ch: dict[str, Any], cwd: str | Path | None) -> str:
+    """The verification section's placeholders, where the commits answer them."""
+    for asked, said in said_of_checks(ch["base"], ch["head"], cwd).items():
+        text = text.replace(asked, said or asked)
+    return text
+
+
+def warn_of_title(title: str | None, kind: str) -> None:
+    """What `check` will refuse about a title somebody gave, said before the text is written."""
+    refused = Findings()
+    if title:
+        _check_title(title, kind, refused)
+    for problem in refused.errors:
+        print(f"`check` will refuse this: {problem}", file=sys.stderr)
 
 
 def cmd_describe(args: argparse.Namespace) -> int:
@@ -2175,8 +2192,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
     seed = commit_seed(ch, cwd) if args.from_commits and kind in ("feature", "hotfix") else ""
     text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
     if seed:
-        for asked, said in said_of_checks(ch["base"], ch["head"], cwd).items():
-            text = text.replace(asked, said or asked)
+        text = fill_checks(text, ch, cwd)
     if kind == "release":
         text = replace_auto(text, "version", release_verdict(text, facts, cwd))
     text = fold(unwrap(text))
@@ -2188,11 +2204,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
         print(f"wrote {args.out}: {todo}")
     else:
         print(text)
-    refused = Findings()
-    if args.title:
-        _check_title(title, kind, refused)
-    for problem in refused.errors:
-        print(f"`check` will refuse this: {problem}", file=sys.stderr)
+    warn_of_title(args.title, kind)
     floor = impact_floor(ch["rows"], set(), facts["additions"])
     print(
         f"\ncandidates: {len(facts['candidates'])}; impact floor: {floor}; "

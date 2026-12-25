@@ -1355,7 +1355,8 @@ def changelog_line(row: dict[str, Any], at: str = "@") -> str:
     if row["type"] == "internal":
         return line  # listed, never described
     reach = row["reach"]
-    facts = [row["impact"].replace("none", ""), ", ".join(reach) if reach else "development only" if reach == [] else ""]
+    impact = "" if row["impact"] == "none" else row["impact"]
+    facts = [impact, ", ".join(reach) if reach else "development only" if reach == [] else ""]
     said = "; ".join(f for f in facts if f)
     return f"{line}: {said}" if said else line
 

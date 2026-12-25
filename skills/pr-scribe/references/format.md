@@ -145,6 +145,8 @@ just before the change table and after the ones that say something:
 - To declare something in a folded section, write its full form in place of the line and run `seal`,
   which opens it. `check` refuses one that is folded and declares something.
 - A dismissed candidate, a second paragraph of reasons or a major impact keeps `breaking` open.
+- A section with one empty half shows the other half alone. `<!-- prs:none Safe to skip -->` stands
+  for the bullet that said nothing, and `sections get` prints it in full.
 - A description that was never folded stays valid.
 
 ## A bundle: a release or a replay
@@ -162,7 +164,8 @@ count of the rest.
 
 ## The sections and their grammar
 
-Every bullet is `- text`. A group header is its own line.
+Every bullet is `- text`. A group header is its own line. `seal` puts a wrapped paragraph or bullet
+on one line, because the host shows every line end as a break.
 
 - **summary**: prose. What changed, named the way a reader would search for it; then what it is for,
   what it beat and what it cost. At least 25 words (a warning below that). A replayed description
@@ -212,7 +215,8 @@ its own comment or open a nested one.
 - **Every candidate answered.** A name or key removed or changed on a _surface_ file (`mod.json`, an
   `__init__`, a CLI module, a settings file, and what a repository adds) is not necessarily a break,
   so the code does not decide; it refuses to let the question go unanswered. A key named `version`
-  is ignored: it changes on every release.
+  is ignored: it changes on every release. An object in a JSON list is one name, its `command`,
+  `id`, `name` or `key`. A file of the tests is never surface.
 - **The declared impact is not below the floor.** A confirmed break is major, a new public name
   minor, a change to shipped code, configuration, infrastructure or dependencies patch, anything
   else none.
@@ -249,11 +253,12 @@ pull request's title instead, with the same suffix, so the history reads
 `Merge v1.2.0 into develop
 (#41)`. Three trailers are computed and appended unless the author wrote
 the key: `Impact:` (none, patch, minor or major), `Shipped:` (the kinds of file that reach a
-consumer) and `Dev:` (the kinds that only reach the people building it), so
-`git log --format='%(trailers:key=Impact,valueonly)'` answers a question about semver level with no
-network. The full description stays on the PR, and every version of it in `history`. The summary is
-kept whole: cutting it to its first paragraph was tried and dropped, because in a bundle the list of
-members comes after that paragraph and is the part of the history worth keeping.
+consumer) and `Dev:` (the kinds that only reach the people building it), and each bullet under
+`Not run:` becomes a `Not-verified:` line, so `git log --format='%(trailers:key=Impact,valueonly)'`
+answers a question about semver level with no network. The full description stays on the PR, and
+every version of it in `history`. The summary is kept whole: cutting it to its first paragraph was
+tried and dropped, because in a bundle the list of members comes after that paragraph and is the
+part of the history worth keeping.
 
 ## Which pull requests are not squashed
 

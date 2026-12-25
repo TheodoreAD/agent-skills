@@ -274,6 +274,25 @@ def test_gitflow_takes_the_smaller_comparison_and_expands_the_release_pr():
     assert out["release_context"] == "Retries and a settings rework."
 
 
+def test_what_a_hotfix_shipped_in_the_previous_release_is_not_listed_again():
+    fake = gitflow_world()
+    fake.rest[f"repos/acme/app/commits?sha={sha('a')}&per_page=100&page=1"] = [
+        commit(sha("9"), "Add max_retries to submit (#7)"),
+        commit(sha("8"), "Mention #9 and nothing more"),
+    ]
+    out = herald.collect(make_gh(fake), repo(), "v1.1.0", None, None)
+    assert "#7" not in [herald._item_ref(i) for i in out["items"]]
+    assert "#9" in [herald._item_ref(i) for i in out["items"]]
+    assert {e["ref"]: e["reason"] for e in out["excluded"]}["#7"] == "already in v1.0.0"
+    assert "max_retries" not in Path(out["paths"]["draft"]).read_text(encoding="utf-8")
+
+
+def test_a_change_without_impact_does_not_say_none():
+    row = {"ref": "#1", "url": URL, "title": "T", "type": "documentation", "login": "", "reach": ["docs"]}
+    assert herald.changelog_line({**row, "impact": "none"}).endswith("): docs")
+    assert herald.changelog_line({**row, "impact": "patch"}).endswith("): patch; docs")
+
+
 def test_a_mis_named_release_branch_is_still_the_release_pr():
     """`rel-1.0` is not `release/*`, and it is still found — by its base, the production branch."""
     fake = gitflow_world()

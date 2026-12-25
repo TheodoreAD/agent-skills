@@ -443,6 +443,53 @@ def _names_in_diff(path: str, diff: str) -> tuple[dict[str, tuple[int, str]], di
     return gone, came
 
 
+ENTRY_ID = ("command", "id", "name", "key")
+"""What tells one object of a JSON list from the next, first match first."""
+
+
+def _json_parts(text: str) -> tuple[dict[str, Any], dict[str, list[Any]]]:
+    """The objects that stand in lists, by what identifies each, and every key outside them with its values."""
+    entries: dict[str, Any] = {}
+    keys: dict[str, list[Any]] = {}
+
+    def walk(node: Any, listed: bool) -> None:
+        if isinstance(node, list):
+            for one in node:
+                walk(one, True)
+        elif isinstance(node, dict):
+            ident = next((node[k] for k in ENTRY_ID if isinstance(node.get(k), str)), None) if listed else None
+            if ident:
+                entries.setdefault(ident, node)
+                return
+            for key, value in node.items():
+                keys.setdefault(key, []).append(value)
+                walk(value, False)
+
+    walk(json.loads(text) if text.strip() else {}, False)
+    return entries, keys
+
+
+def _by_entry(
+    gone: dict[str, tuple[int, str]], came: dict[str, str], before: str, after: str
+) -> tuple[dict[str, tuple[int, str]], dict[str, str]]:
+    """A changed object in a list is one name, its own, and not one for each of its fields: `title`, `command` and
+    `words` of a palette entry say nothing to a reviewer and asked an author the same question three times."""
+    try:
+        (old, old_keys), (new, new_keys) = _json_parts(before), _json_parts(after)
+    except ValueError:
+        return gone, came  # JSON with comments, or broken: its lines are all there is to go by
+    own = {k for k in {*gone, *came} if old_keys.get(k) != new_keys.get(k)}
+    gone = {k: v for k, v in gone.items() if k in own}
+    came = {k: v for k, v in came.items() if k in own}
+    lines = before.splitlines()
+    for ident in (i for i in old if old[i] != new.get(i)):
+        at = next((n for n, line in enumerate(lines, 1) if json.dumps(ident, ensure_ascii=False) in line), 0)
+        gone.setdefault(ident, (at, lines[at - 1].strip() if at else ident))
+    for ident in (i for i in new if new[i] != old.get(i)):
+        came.setdefault(ident, ident)
+    return gone, came
+
+
 def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
     """A `package.json` that says `"private": true` at the head."""
     if not path.endswith("package.json"):
@@ -454,6 +501,11 @@ def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
     return isinstance(manifest, dict) and manifest.get("private") is True
 
 
+def is_surface(path: str, settings: Settings) -> bool:
+    """A test's stub may be called `index.js` too, and nobody outside depends on it."""
+    return any(glob_match(path, g) for g in settings.surface) and classify(path, settings)[0] != "tests"
+
+
 def find_candidates(
     base: str, head: str, changes: list[FileChange], settings: Settings, cwd: str | Path | None
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -461,7 +513,7 @@ def find_candidates(
     candidates: list[dict[str, Any]] = []
     additions: list[dict[str, str]] = []
     for change in changes:
-        if not any(glob_match(change.path, g) for g in settings.surface):
+        if not is_surface(change.path, settings):
             continue
         diff = git(
             "diff",
@@ -475,6 +527,8 @@ def find_candidates(
             cwd=cwd,
         )
         gone, came = _names_in_diff(change.path, diff)
+        if change.path.endswith(".json") and (gone or came):
+            gone, came = _by_entry(gone, came, *(file_at(ref, change.path, cwd) for ref in (base, head)))
         if _is_private_manifest(head, change.path, cwd):
             # A private package has no consumer holding its name, so renaming it breaks no one.
             gone.pop("name", None)
@@ -580,6 +634,24 @@ ONE_LINE_RE = re.compile(r"\*\*[^*\n]+\*\*: none\.(?: Semver impact: \*\*(\w+)\*
 AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1 -->", re.DOTALL)
 
 
+EMPTY_HALF_RE = re.compile(
+    r"(?m)\n*^(Required|Recommended|Look at first|Safe to skip):\n+- (?:None|nothing to skip)\.?$(?!\n+- )"
+)
+HIDDEN_HALF_RE = re.compile(r"<!-- prs:none ([\w ]+) -->")
+
+
+def hide_empty_halves(text: str) -> str:
+    """One half of a section says something and the other nothing: the empty one becomes a hidden mark, since
+    "Safe to skip: nothing to skip" is a line to read that skips nothing."""
+    return EMPTY_HALF_RE.sub(lambda m: f"\n<!-- prs:none {m.group(1)} -->", text)
+
+
+def show_empty_halves(text: str) -> str:
+    return HIDDEN_HALF_RE.sub(
+        lambda m: f"\n{m.group(1)}:\n- {'nothing to skip' if m.group(1) == 'Safe to skip' else 'None'}", text
+    )
+
+
 def _unmarked(body: str) -> tuple[str, str]:
     """A section's text and the name of the computed part, when that part is all of it."""
     whole = AUTO_WHOLE_RE.fullmatch(body.strip())
@@ -603,7 +675,8 @@ def _one_line(sid: str, body: str) -> str | None:
 
 
 def _open_body(sid: str, body: str) -> str:
-    """The full form of a section written as one line; any other text as it is."""
+    """The full form of a section written as one line or with a hidden half; any other text as it is."""
+    body = show_empty_halves(body)
     text, auto = _unmarked(body)
     line = ONE_LINE_RE.fullmatch(text) if sid in FOLDABLE else None
     if not line:
@@ -630,6 +703,7 @@ def _take_sections(text: str, sids: tuple[str, ...]) -> tuple[str, dict[str, str
 
 def unfold(text: str) -> str:
     """Every section open and in the format's own order."""
+    text = show_empty_halves(text)
     if not FOLD_RE.search(text) or OPEN_RE.findall(text).count("changes") != 1:
         return text
     text, bodies = _take_sections(text, FOLDABLE)
@@ -650,7 +724,7 @@ def fold(text: str) -> str:
     lines = {sid: _one_line(sid, body) for sid, body in parse_sections(text).items() if sid in FOLDABLE}
     empty = {sid: lines[sid] for sid in FOLDABLE if lines.get(sid)}
     if not empty:
-        return text
+        return hide_empty_halves(text)
     impact = parse_breaking(parse_sections(text)["breaking"])["impact"] if "breaking" in empty else ""
     says = {
         "breaking": f"no breaking change (semver impact {impact})",
@@ -670,7 +744,44 @@ def fold(text: str) -> str:
         "",
         "",
     ]
+    text = hide_empty_halves(text)
     return text.replace("<!-- prs:section changes -->", "\n".join(block) + "<!-- prs:section changes -->", 1)
+
+
+OWN_LINE_RE = re.compile(
+    r"\s*(?:[-*+] |\d+[.)] |#{1,6} |>|\||<|```|Semver impact: |None\.|Dismissed candidates:|"
+    r"(?:Required|Recommended|Look at first|Safe to skip|Ran|Not run):\s*$)|\s{4}"
+)
+"""A line that starts something, so that it is never the rest of the one before."""
+STANDS_ALONE_RE = re.compile(r"\s*(?:#{1,6} |>|\||<|```|Semver impact: )|.*(?:  |\\|:)$")
+"""A line nothing is joined to: a heading, a quote, a table, a marker, a header, or one that ends in a hard break."""
+
+
+def join_wrapped(body: str) -> str:
+    """Each paragraph and each bullet on one line. The host shows every line end of a description as a break, and
+    a bullet's second line was no part of the action or the reason that a program read from it."""
+    out: list[str] = []
+    fenced = computed = False
+    for line in body.splitlines():
+        fence = line.lstrip().startswith("```")
+        rest = line.strip() and not OWN_LINE_RE.match(line)
+        if rest and out and out[-1].strip() and not (fenced or computed or STANDS_ALONE_RE.match(out[-1])):
+            out[-1] += f" {line.strip()}"
+        else:
+            out.append(line)
+        fenced ^= fence
+        if line.startswith(("<!-- prs:auto", "<!-- /prs:auto")):
+            computed = line.startswith("<!-- prs:auto")
+    return "\n".join(out)
+
+
+def unwrap(text: str) -> str:
+    """The sections an author writes, without the line ends of the editor or the commit they came from."""
+    for sid in ("summary", "breaking", "actions", "review", "verification"):
+        found = re.search(rf"(?s)(?<=<!-- prs:section {sid} -->\n).*?(?=\n<!-- /prs:section {sid} -->)", text)
+        if found:
+            text = text[: found.start()] + join_wrapped(found.group(0)) + text[found.end() :]
+    return text
 
 
 def parse_data(text: str) -> dict[str, Any] | None:
@@ -839,7 +950,7 @@ def render_changes(facts: dict[str, Any]) -> str:
     ch = facts["changes"]
     lines = [
         f"Compared `{ch['base'][:8]}..{ch['head'][:8]}` ({ch['base_ref']} to {ch['head_ref']}): "
-        f"**{ch['files']} files, +{ch['added']} -{ch['removed']}**.",
+        f"**{_count(ch['files'], 'file')}, +{ch['added']} -{ch['removed']}**.",
         "<!-- computed from the diff; `seal` regenerates this section -->",
         "",
         "| Kind | Reaches | Files | Added | Removed |",
@@ -964,7 +1075,7 @@ def gather_facts(
         },
         "candidates": candidates,
         "additions": additions,
-        "surface_files": [c.path for c in changes if any(glob_match(c.path, g) for g in settings.surface)],
+        "surface_files": [c.path for c in changes if is_surface(c.path, settings)],
         "hotspots": hotspots(changes, rows, settings),
     }
 
@@ -1006,6 +1117,20 @@ def refresh_verified(text: str, cwd: str | Path | None, head: str = "HEAD") -> s
     return replace_section(text, "trailers", "```text\n" + "\n".join([*kept, *fresh]) + "\n```")
 
 
+def said_of_checks(base: str, head: str, cwd: str | Path | None) -> dict[str, str]:
+    """What the commits' own `Verified:` and `Not-verified:` lines say, as the bullets of the verification section.
+    They are the author's words to go on from; the `Verified:` trailer still comes from the gate's record alone."""
+    raw = git("log", "--reverse", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd).splitlines()
+    ran = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Verified: "))
+    missed = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Not-verified: "))
+    return {
+        "- <TODO: command — result>": "\n".join(f"- {x}" for x in ran),
+        "- <TODO: what was not run — why, or None>": "\n".join(
+            "- " + re.sub(r"^(.*\S) \((.*)\)$", r"\1 — \2", x) for x in missed
+        ),
+    }
+
+
 def commit_trailers(base: str, head: str, cwd: str | Path | None) -> list[str]:
     raw = git("log", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd)
     seen: list[str] = []
@@ -1039,20 +1164,24 @@ def released_numbers(repo: Repo, production: str) -> set[int]:
 def numbers_in_range(repo: Repo, base: str, head: str, cwd: str | Path | None) -> set[int]:
     """The PRs whose squash commit lies in `base..head`: by the merge commit each cached PR page records, and
     by the `(#N)` in a subject, because either alone misses a PR (a commit made before the suffix existed, or
-    a PR that has not been fetched yet)."""
+    a PR that has not been fetched yet). One whose number a commit of `base` also carries was brought there by
+    a hotfix and has shipped, though its first commit lies in the range."""
     in_range = set(git("rev-list", f"{base}..{head}", cwd=cwd).split())
-    found = {
-        int(m.group(1))
-        for s in git("log", "--format=%s", f"{base}..{head}", cwd=cwd).splitlines()
-        if (m := SQUASH_PR_RE.search(s))
-    }
+    found, shipped = (
+        {
+            int(m.group(1))
+            for s in git("log", "--format=%s", span, cwd=cwd).splitlines()
+            if (m := SQUASH_PR_RE.search(s))
+        }
+        for span in (f"{base}..{head}", base)
+    )
     for page in (repo.cache / "prs").glob("*.md"):
         if page.name.endswith(".body.md") or page.name == "index.md":
             continue
         match = re.search(r'^merge_commit: "([0-9a-f]{40})"', page.read_text(encoding="utf-8"), re.MULTILINE)
         if match and match.group(1) in in_range:
             found.add(int(page.stem))
-    return found
+    return found - shipped
 
 
 def host_title(number: int, repo: Repo) -> str:
@@ -1195,7 +1324,8 @@ def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]], direct: l
         breaking += ["", "Dismissed candidates:", "", *dismissed]
     required = [f"- {a} (from #{i['number']})" for i in items for a in i["required"]]
     recommended = [f"- {a} (from #{i['number']})" for i in items for a in i["recommended"]]
-    listing = [f"- #{i['number']} {i['title']} ({i['impact']})" for i in items]
+    says = {"none": "nothing for users", "unknown": "impact not declared"}
+    listing = [f"- #{i['number']} {i['title']} ({says.get(i['impact'], i['impact'])})" for i in items]
     alone = [f"- `{c['sha'][:8]}` {c['title']} ({c['impact']})" for c in direct]
     return {
         "members": "\n".join(
@@ -1960,7 +2090,9 @@ def description_trailers(trailers: list[str], *, rollup: bool, people: bool = Fa
     Rejected and Plan lines stay in that member's commit, where `git log` finds them, instead of a thousand
     words of them in the release description. `people` keeps the same, for a kind code writes whole."""
     kept = ("Co-Authored-By:",) if rollup or people else ("Co-Authored-By:", "Plan:", "Rejected:")
-    return [t for t in trailers if t.startswith(kept)]
+    # `Sonnet 5.5` and `Claude Sonnet 5.5` at one address are one author, written two ways.
+    longer = {f"Co-Authored-By: {t.split(' ', 2)[2]}" for t in trailers if t.startswith("Co-Authored-By: Claude ")}
+    return [t for t in trailers if t.startswith(kept) and t not in longer]
 
 
 def _move_title(move: dict[str, Any]) -> str:
@@ -1991,7 +2123,8 @@ def kind_title(facts: dict[str, Any], cwd: str | Path | None) -> str:
 
 def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
     """The summary a change's own commits make: their bodies, without their trailers."""
-    records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
+    span = f"{ch['base']}..{ch['head']}"
+    records = git("log", "--reverse", "--no-merges", "--format=%s%x1f%b%x00", span, cwd=cwd).split("\0")
     kept = []
     for record in (r for r in records if r.strip()):
         subject, _, body = record.strip().partition("\x1f")
@@ -2008,6 +2141,22 @@ def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
     return "\n\n".join(
         f"**{subject}.** " + "\n\n".join(parts) if parts else f"**{subject}.**" for subject, parts in kept
     )
+
+
+def fill_checks(text: str, ch: dict[str, Any], cwd: str | Path | None) -> str:
+    """The verification section's placeholders, where the commits answer them."""
+    for asked, said in said_of_checks(ch["base"], ch["head"], cwd).items():
+        text = text.replace(asked, said or asked)
+    return text
+
+
+def warn_of_title(title: str | None, kind: str) -> None:
+    """What `check` will refuse about a title somebody gave, said before the text is written."""
+    refused = Findings()
+    if title:
+        _check_title(title, kind, refused)
+    for problem in refused.errors:
+        print(f"`check` will refuse this: {problem}", file=sys.stderr)
 
 
 def cmd_describe(args: argparse.Namespace) -> int:
@@ -2042,9 +2191,11 @@ def cmd_describe(args: argparse.Namespace) -> int:
         trailers = trailers or [f"Dependency: {bare_ref(ch['head_ref'])}"]
     seed = commit_seed(ch, cwd) if args.from_commits and kind in ("feature", "hotfix") else ""
     text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
+    if seed:
+        text = fill_checks(text, ch, cwd)
     if kind == "release":
         text = replace_auto(text, "version", release_verdict(text, facts, cwd))
-    text = fold(text)
+    text = fold(unwrap(text))
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -2053,6 +2204,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
         print(f"wrote {args.out}: {todo}")
     else:
         print(text)
+    warn_of_title(args.title, kind)
     floor = impact_floor(ch["rows"], set(), facts["additions"])
     print(
         f"\ncandidates: {len(facts['candidates'])}; impact floor: {floor}; "
@@ -2110,7 +2262,7 @@ def seal_text(
     """The description with every computed part derived again. Without `base` and `head` it is for the same two
     branches as they are now: new commits are the usual reason to seal again. The two ids pin the comparison for
     a caller that knows better than this clone's branches."""
-    text = unfold(text)
+    text = unwrap(unfold(text))
     old = parse_data(text) or {}
     recorded = old.get("changes") or {}
     base, head = base or recorded.get("base_ref"), head or recorded.get("head_ref")
@@ -2329,6 +2481,11 @@ def _check_breaking(sections: dict[str, str], facts: dict[str, Any], found: Find
         found.errors.append(
             f"the declared impact `{declared}` is below what the diff implies (`{floor}`): {_impact_reason(floor)}"
         )
+    if declared == "patch" and bare_ref(facts["changes"]["head_ref"]).startswith(("feature/", "feat/")):
+        found.warnings.append(
+            "a feature branch declares `patch`: something new a user can do is `minor`, also without a new name, "
+            "and the release notes list a patch under Other changes"
+        )
     if declared == "major" and not breaking["items"]:
         found.warnings.append("impact is major with no breaking change listed: is that deliberate?")
 
@@ -2383,8 +2540,9 @@ def _check_groups(sections: dict[str, str], found: Findings, *, claims_nothing: 
 
 
 def _check_trailers(
-    sections: dict[str, str], cwd: str | Path | None, ran: list[str], found: Findings, kind: str | None
+    sections: dict[str, str], cwd: str | Path | None, head: str, ran: list[str], found: Findings, kind: str | None
 ) -> None:
+    """`head` is the commit described: a plan is looked for there, whatever branch the folder stands on."""
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
     if kind in CODE_WRITTEN:
@@ -2398,8 +2556,8 @@ def _check_trailers(
     for line in trailers:
         if line.startswith("Plan: ") and cwd is not None:
             plan = line.split(": ", 1)[1].strip()
-            if git("ls-files", "--error-unmatch", plan, cwd=cwd, check=False).strip() == "":
-                found.errors.append(f"`Plan:` names {plan!r}, which this repository does not track")
+            if git("cat-file", "-t", f"{head}:{plan}", cwd=cwd, check=False).strip() != "blob":
+                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head[:8]}, the commit described")
     if ran and not any(t.startswith("Verified: ") for t in trailers):
         found.warnings.append("commands are listed under `Ran:` but no `Verified:` trailer carries them")
 
@@ -2457,7 +2615,7 @@ def check_text(
         _check_rollup(sections, list(data["rollup"]), cwd, found)
     _check_said(sections, kind, found)
     ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind in CODE_WRITTEN)
-    _check_trailers(sections, cwd, ran, found, kind)
+    _check_trailers(sections, cwd, recorded["head"], ran, found, kind)
 
     derived = derive_data(text, facts)
     stored = {k: data.get(k) for k in derived}
@@ -2506,7 +2664,15 @@ def derived_trailers(data: dict[str, Any]) -> list[str]:
         lines.append(f"Shipped: {', '.join(shipped)}")
     if dev:
         lines.append(f"Dev: {', '.join(dev)}")
+    if data.get("kind") not in CODE_WRITTEN:
+        lines += [f"Not-verified: {_with_reason(x)}" for x in data["verification"]["not_ran"]]
     return lines
+
+
+def _with_reason(item: str) -> str:
+    """`what — why` as a commit writes it: `what (why)`."""
+    what, _, why = item.partition(" — ")
+    return f"{what} ({why})" if why else what
 
 
 def squash_message(text: str, number: int | None = None) -> str:
@@ -2825,6 +2991,9 @@ def cmd_open(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     text = Path(args.file).read_text(encoding="utf-8")
     head = args.head or current_branch(cwd)
+    described = bare_ref(((parse_data(text) or {}).get("changes") or {}).get("head_ref") or head)
+    if described != head:
+        raise ToolError(f"this describes `{described}` and would open `{head}`: run `seal {args.file} --head {head}`")
     must_pass(text, cwd)
     repo = resolve_repo(args.repo, cwd)
     if not args.no_push:
@@ -2958,6 +3127,15 @@ def workflows_exist(repo: Repo, ref: str) -> bool:
     return isinstance(listing, list) and bool(listing)
 
 
+def all_disabled(repo: Repo) -> int:
+    """How many workflows the host knows when every one of them is switched off there, else 0."""
+    try:
+        found = json.loads(gh("workflow", "list", "-R", repo.slug, "--all", "--json", "name,state", check=False))
+    except json.JSONDecodeError:
+        return 0
+    return len(found) if all(str(w["state"]).startswith("disabled") for w in found) else 0
+
+
 def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait: int, *, ci_none: bool) -> None:
     """Return when every check on `head` has passed; raise on a failure, on a deadline, or on a branch that moved.
 
@@ -2975,6 +3153,11 @@ def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait
         if not pending and not unreported:
             break
         waiting_on = ", ".join(pending) if pending else "workflows that have not reported yet"
+        if unreported and (off := all_disabled(repo)):
+            raise ToolError(
+                f"no check will report on {head[:8]}: {_count(off, 'workflow')}, all disabled on {repo.host}; "
+                "pass --ci none to merge without"
+            )
         if time.monotonic() >= deadline:
             raise ToolError(
                 f"checks still pending on {head[:8]} after {wait}s: {waiting_on}"

@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""The listener behind the desk's pages: this computer only, and it ends by itself.
+
+`desk.py open` starts it when somebody wants to decide. It draws the pages from each desk's
+`screens.json`, keeps what is answered through `desk.keep_answer`, and says what became of it. A project
+under a client's root gets a listener of its own on a port of its own, and is on no list.
+
+    desk_listen.py [--only <desk folder>] [--port N]
+
+It gives out its pages, its script and style, and pictures that `screens.json`, a receipt or a thing to
+see names. Nothing else: no address leads to a path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import http.client
+import http.server
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import decisions
+import desk
+import desk_page
+from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, StateError, Store, read_json, write_json
+
+import plans
+
+HERE = Path(__file__).resolve().parent
+PORT = 8790
+PORTS_OF_ITS_OWN = 8800  # and the 900 after it, for a project that stands alone
+MOST = 1_000_000  # bytes in one request; real ones are a few thousand
+IDLE = 4 * 3600.0  # seconds without a page or a waiting session, after which it ends
+FRESH = 30.0  # seconds between two looks at the records while a page is open
+DAY = 24 * 3600.0
+# Of `subprocess`, which has them on Windows alone.
+NEW_GROUP, NO_WINDOW, OUT_OF_JOB = 0x00000200, 0x08000000, 0x01000000
+KEPT = "page.json"  # what was clicked and not sent
+POLICY = (
+    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+PICTURES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+OWN_FILES = {"/desk.js": "text/javascript", "/desk.css": "text/css"}
+
+
+def port_for(only: str) -> int:
+    """`PLAN_CONVEYOR_DESK_PORT` moves a trial or a test off the person's own listener."""
+    if given := os.environ.get("PLAN_CONVEYOR_DESK_PORT"):
+        return int(given)
+    return PORTS_OF_ITS_OWN + int(only.rsplit("-", 1)[1], 16) % 900 if only else PORT
+
+
+def who(only: str) -> str:
+    """This code for these desks: a listener of older code is replaced."""
+    code = hashlib.sha256()
+    for name in ("desk_listen.py", "desk_page.py", "desk_state.py", "desk.py", "decisions.py", "desk.js", "desk.css"):
+        code.update((HERE / name).read_bytes())
+    code.update(f"{only}|{desk.desks_home()}".encode())
+    return code.hexdigest()[:12]
+
+
+def _stop_file(at: int) -> Path:
+    return desk.desks_home() / f"stop-{at}"
+
+
+# ---------------------------------------------------------------- what became of the answers
+
+
+def after(store: Store, now: float) -> list[dict[str, object]]:
+    """One entry for each question answered: still on its way, or done in the last day."""
+    untaken = store.untaken()
+    said: dict[str, list[Given]] = {}
+    for given in store.since(now - 7 * DAY):
+        said.setdefault(given.id, []).append(given)
+    out: list[dict[str, object]] = []
+    for number, answers in said.items():
+        last, receipt = answers[-1], store.receipt(number)
+        if last.kind == LATER:
+            continue
+        heard = receipt is not None and receipt.of == last.key and number not in untaken
+        state = receipt.state if receipt and heard else "sent"
+        if state == DONE_WITH and int(last.key.split("-")[0]) / 1e9 < now - DAY:
+            continue
+        if receipt and heard and receipt.ask:
+            state = "question"
+        words = [given.words for given in answers if given.words]
+        out.append(
+            {
+                "id": number,
+                "short": next((given.short for given in reversed(answers) if given.short), ""),
+                "chose": next((given.said for given in reversed(answers) if given.kind not in AFTER), ""),
+                "words": "\n\n".join(words),
+                "state": state,
+                "heard": heard,
+                "reply": {**asdict(receipt), "show": bool(receipt.show)} if receipt else None,
+            }
+        )
+    return out
+
+
+class Listener(http.server.ThreadingHTTPServer):
+    # On Windows this would let a second listener take the same port without an error.
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def __init__(self, only: str = "", at: int = PORT, idle: float = IDLE) -> None:
+        self.only, self.idle = only, idle
+        self.who = who(only)
+        self.asked = time.time()
+        self.looked: dict[str, float] = {}
+        self.waited: dict[str, float] = {}  # when a session last waited, by desk
+        self.looking: list[threading.Thread] = []
+        self.writing = threading.Lock()
+        super().__init__(("127.0.0.1", at), Handler)
+
+    @property
+    def address(self) -> str:
+        return f"127.0.0.1:{self.server_address[1]}"
+
+    def desks(self) -> dict[str, Path]:
+        """The desks this one serves, by folder. A project of a client's is served alone or not at all."""
+        found = {file.parent.name: file.parent for file in desk.desks_home().glob("*/desk.json")}
+        if self.only:
+            return {self.only: found[self.only]} if self.only in found else {}
+        return {name: home for name, home in found.items() if read_json(home / "desk.json").get("private") is False}
+
+    def look_again(self, name: str, home: Path) -> None:
+        """Reads the records anew, beside the page, when that was not done just now."""
+        with self.writing:
+            if time.time() - self.looked.get(name, 0.0) < FRESH:
+                return
+            self.looked[name] = time.time()
+        repo = Path(str(read_json(home / "desk.json").get("repo")))
+
+        def look() -> None:
+            # A record half written by somebody is no reason to end: the next look finds it whole.
+            with contextlib.suppress(plans.PlanError, StateError, OSError, ValueError):
+                desk.refresh(repo)
+
+        thread = threading.Thread(target=look, daemon=True)
+        thread.start()
+        self.looking = [*(one for one in self.looking if one.is_alive()), thread]
+
+    def over(self, now: float) -> bool:
+        waits = any(Store(home).waiters() for home in self.desks().values())
+        return now - self.asked > self.idle and not waits
+
+    def run(self, every: float = 0.5) -> None:
+        stop = _stop_file(self.server_address[1])
+        stop.unlink(missing_ok=True)
+
+        def watch() -> None:
+            while not (stop.exists() or self.over(time.time())):
+                time.sleep(every)
+            stop.unlink(missing_ok=True)
+            self.shutdown()
+
+        with self:
+            threading.Thread(target=watch, daemon=True).start()
+            self.serve_forever(poll_interval=min(every, 0.2))
+        for thread in self.looking:  # each writes the desk's files, and is not cut off in the middle
+            thread.join(30)
+
+    def status(self, name: str, home: Path) -> dict[str, object]:
+        drawn, store = read_json(home / "screens.json"), Store(home)
+        waiters = [str(waiter.get("who") or "a session") for waiter in store.waiters()]
+        untaken = store.untaken()
+        now = time.time()
+        if waiters or name not in self.waited:
+            self.waited[name] = now
+        self.look_again(name, home)
+        return {
+            "who": self.who,
+            "questions": {number: q["to"] for number, q in drawn.get("questions", {}).items()},
+            "later": [n for subject in drawn.get("subjects", ()) for n in subject["later"]],
+            "given": {n: {"said": given.said, "words": given.words} for n, given in untaken.items()},
+            "sights": [sight.id for sight in store.sights() if sight.id not in untaken],
+            "waiting": waiters,
+            "away": round(now - self.waited[name]),
+            "after": after(store, time.time()),
+        }
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    @property
+    def ours(self) -> Listener:
+        return cast("Listener", self.server)
+
+    def _ours(self) -> bool:
+        """Another website open in the same browser can send requests here too. It cannot fake the address
+        it came from, nor the name it called us by."""
+        if self.headers.get("Host") != self.ours.address:
+            return False
+        return self.command != "POST" or (
+            self.headers.get("Origin") == f"http://{self.ours.address}"
+            and self.headers.get_content_type() == "application/json"
+        )
+
+    def _send(self, status: HTTPStatus, body: bytes = b"", kind: str = "application/json") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8" if kind.startswith("text/") else kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data: object, status: HTTPStatus = HTTPStatus.OK) -> None:
+        self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+
+    def _where(self) -> tuple[str, Path | None, str, dict[str, str]]:
+        """The desk's name, its folder, what is asked of it, and the parameters."""
+        parts = urlsplit(self.path)
+        name, _, what = unquote(parts.path).removeprefix("/").partition("/")
+        asked = {key: values[0] for key, values in parse_qs(parts.query, keep_blank_values=True).items()}
+        return name, self.ours.desks().get(name), what, asked
+
+    def do_GET(self) -> None:
+        if not self._ours():
+            self._send(HTTPStatus.FORBIDDEN)
+            return
+        path = urlsplit(self.path).path
+        if path == "/who":  # does not count as somebody being there
+            self._json(self.ours.who)
+            return
+        self.ours.asked = time.time()
+        if path == "/favicon.ico":  # a browser asks for it by itself
+            self._send(HTTPStatus.NO_CONTENT)
+        elif path in OWN_FILES:
+            self._send(HTTPStatus.OK, (HERE / path[1:]).read_bytes(), OWN_FILES[path])
+        elif path == "/" and not self.ours.only:
+            desks = [(name, read_json(home / "waiting.json")) for name, home in self.ours.desks().items()]
+            page = desk_page.start_page([(name, waiting) for name, waiting in desks if waiting])
+            self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html")
+        else:
+            self._desk()
+
+    def _desk(self) -> None:
+        name, home, what, asked = self._where()
+        if home is None:
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        if what == "status":
+            self._json(self.ours.status(name, home))
+        elif what == "kept":
+            self._json(read_json(home / KEPT))
+        elif what == "drafts":
+            found = {path.stem: read_json(path) for path in (home / "drafts").glob("*.json")}
+            self._json({number: draft for number, draft in found.items() if draft})
+        elif what in ("picture", "sight", "result"):
+            self._picture(home, what, asked)
+        elif not what and self.path.split("?")[0].endswith("/"):
+            drawn = read_json(home / "screens.json")
+            if drawn.get("schema") != desk.SCREENS_SCHEMA:
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"not drawn yet: desk.py subjects", "text/plain")
+                return
+            self._send(HTTPStatus.OK, desk_page.project_page(drawn).encode("utf-8"), "text/html")
+            self.ours.look_again(name, home)
+        else:
+            self._send(HTTPStatus.NOT_FOUND)
+
+    def _picture(self, home: Path, what: str, asked: dict[str, str]) -> None:
+        """A file that the desk itself names. What was asked for is only ever looked up."""
+        store, number = Store(home), asked.get("id", "")
+        file = ""
+        if what == "picture":
+            views = read_json(home / "screens.json").get("pictures", {}).get(asked.get("name", ""), {}).get("views", {})
+            file = views.get(asked.get("view", ""), {}).get("file", "")
+        elif what == "sight" and asked.get("n", "").isdigit():
+            files = next((sight.files for sight in store.sights() if sight.id == number), ())
+            file = dict(enumerate(files)).get(int(asked["n"]), "")
+        elif what == "result" and ID_RE.match(number):
+            receipt = store.receipt(number)
+            file = receipt.show if receipt else ""
+        path = Path(file)
+        if not file or not path.is_file():
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        self._send(HTTPStatus.OK, path.read_bytes(), PICTURES.get(path.suffix.lower(), "text/plain"))
+
+    def do_POST(self) -> None:
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MOST:
+            self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE if size else HTTPStatus.BAD_REQUEST)
+            return
+        body = self.rfile.read(size)  # before any answer: Windows cuts a connection left unread
+        if not self._ours():
+            self._send(HTTPStatus.FORBIDDEN)
+            return
+        self.ours.asked = time.time()
+        _, home, what, _ = self._where()
+        try:
+            sent = json.loads(body)
+        except ValueError:
+            sent = None
+        if home is None or not isinstance(sent, dict):
+            self._send(HTTPStatus.NOT_FOUND if home is None else HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            self._keep(home, what, cast("dict[str, Any]", sent))
+        except (plans.PlanError, StateError) as exc:
+            self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+    def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
+        if what == "kept":
+            with self.ours.writing:
+                write_json(home / KEPT, sent)
+            self._send(HTTPStatus.NO_CONTENT)
+            return
+        if what not in ("give", "draft", "withdraw"):
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        number, drawn = str(sent.get("id", "")), read_json(home / "screens.json")
+        texts = {name: str(sent.get(name) or "") for name in ("kind", "option", "words", "why", "to", "about")}
+        if what != "give" and not ID_RE.match(number):
+            raise decisions.DecisionError(f"no question {number!r}")
+        if what == "withdraw":
+            with self.ours.writing:
+                if not Store(home).withdraw(number):
+                    raise decisions.DecisionError(f"{number} has been read already: say there what you meant")
+                desk.publish(home, drawn)
+            self._send(HTTPStatus.NO_CONTENT)
+            return
+        if what == "draft":
+            Store(home).draft(number, {n: texts[n] for n in ("option", "words")} if texts["words"] else None)
+            self._send(HTTPStatus.NO_CONTENT)
+            return
+        with self.ours.writing:
+            kept, changed = desk.keep_answer(home, Given(number, front="page", **texts), drawn)
+        self._json({"to": changed} if changed else {"kept": kept}, HTTPStatus.CONFLICT if changed else HTTPStatus.OK)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - so named where it comes from
+        """Nothing: there is nobody to read it."""
+
+
+# ---------------------------------------------------------------- starting and ending it
+
+
+def ask_who(at: int) -> str | None:
+    """Who holds the port: what `who()` said, "" for something else, None for nobody."""
+    connection = http.client.HTTPConnection("127.0.0.1", at, timeout=2)
+    try:
+        connection.request("GET", "/who", headers={"Host": f"127.0.0.1:{at}"})
+        answer = connection.getresponse()
+        said = json.loads(answer.read())
+    except (ConnectionError, TimeoutError):
+        return None
+    except (OSError, ValueError, http.client.HTTPException):
+        return ""
+    else:
+        return said if answer.status == HTTPStatus.OK and isinstance(said, str) else ""
+    finally:
+        connection.close()
+
+
+def _until(true: Callable[[], bool], or_else: str) -> None:
+    for _ in range(100):
+        if true():
+            return
+        time.sleep(0.1)
+    raise decisions.DecisionError(or_else)
+
+
+def stop(at: int) -> bool:
+    """Ends our listener on that port; False when there is none."""
+    if not ask_who(at):
+        return False
+    _stop_file(at).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _stop_file(at).touch()
+    _until(lambda: ask_who(at) is None, f"the listener on port {at} did not end")
+    return True
+
+
+def ensure(only: str, at: int) -> None:
+    """A listener of this code on `at`: left as it is, put in the place of an older one, or started."""
+    wanted, holder = who(only), ask_who(at)
+    if holder == wanted:
+        return
+    if holder == "":
+        raise decisions.DecisionError(f"port {at} is held by another program: set PLAN_CONVEYOR_DESK_PORT")
+    if holder is not None:
+        stop(at)
+    _start(only, at)
+    _until(lambda: ask_who(at) == wanted, f"no listener came up on port {at}")
+
+
+def _start(only: str, at: int) -> None:
+    """So that it outlives the command that started it."""
+    command = [sys.executable, str(HERE / "desk_listen.py"), "--port", str(at), *(["--only", only] if only else [])]
+    quiet: dict[str, Any] = {"cwd": HERE, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
+    quiet["stderr"] = subprocess.DEVNULL
+    if sys.platform != "win32":
+        _let_go(subprocess.Popen(command, start_new_session=True, **quiet))
+        return
+    flags = NEW_GROUP | NO_WINDOW
+    try:  # out of the caller's job, where its owner allows that
+        _let_go(subprocess.Popen(command, creationflags=flags | OUT_OF_JOB, **quiet))
+    except PermissionError:
+        _let_go(subprocess.Popen(command, creationflags=flags, **quiet))
+
+
+def _let_go(process: subprocess.Popen[bytes]) -> None:
+    """It is meant to go on without us, so Python shall not warn that nobody waited for it."""
+    process.returncode = 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="desk_listen.py", description="The listener behind the desk's pages.")
+    parser.add_argument("--only", default="", metavar="DESK", help="serve this desk alone (its folder's name)")
+    parser.add_argument("--port", type=int)
+    args = parser.parse_args()
+    Listener(args.only, args.port or port_for(args.only)).run()
+    return 0
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    raise SystemExit(main())

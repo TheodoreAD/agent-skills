@@ -1,0 +1,791 @@
+:root {
+  --paper: #faf9f6;
+  --card: #ffffff;
+  --ink: #16181d;
+  --quiet: #555a66;
+  --line: #c9c6bd;
+  --accent: #0a5ea8;
+  --on-accent: #ffffff;
+  --hold: #8a4b00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #101116;
+    --card: #191b22;
+    --ink: #eceae2;
+    --quiet: #adb0bb;
+    --line: #3a3d49;
+    --accent: #7cc4ff;
+    --on-accent: #08131d;
+    --hold: #f0b35c;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  font-size: 14px;
+  /* what is focused or scrolled to never ends up under the answer bar */
+  scroll-padding-bottom: 8rem;
+}
+@media (min-width: 1800px) {
+  html {
+    font-size: 15px;
+  }
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: system-ui, "Segoe UI", sans-serif;
+  line-height: 1.45;
+}
+main {
+  flex: 1;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0.8rem 1rem;
+  max-width: min(96vw, 100rem);
+  overflow-wrap: break-word;
+}
+#home,
+#check {
+  max-width: 52rem;
+  margin: 0 auto;
+}
+h1 {
+  font-size: 1.35rem;
+  line-height: 1.25;
+  margin: 0.4rem 0 0.6rem;
+}
+h1:focus {
+  outline: none;
+}
+h2 {
+  font-size: 1.15rem;
+  margin: 1.2rem 0 0.5rem;
+}
+small {
+  color: var(--quiet);
+  font-weight: 400;
+  font-size: max(0.75em, 12px);
+  margin-right: 0.3em;
+}
+p {
+  margin: 0.5rem 0;
+  max-width: 46em;
+}
+a {
+  color: var(--accent);
+}
+code {
+  font-size: 0.9em;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+button,
+input,
+textarea,
+.tonow,
+.tocheck {
+  font: inherit;
+  color: var(--ink);
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+button,
+.tonow,
+.tocheck {
+  min-height: 2.6rem;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+}
+button:hover,
+.tonow:hover,
+.tocheck:hover {
+  border-color: var(--accent);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+button.chosen::after {
+  content: "\2713";
+}
+.start,
+#onward .first,
+#check .copy,
+.done:enabled {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  min-width: 10rem;
+}
+kbd {
+  font: max(0.75em, 12px) ui-monospace, Consolas, monospace;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 0.35em;
+  opacity: 0.75;
+}
+@media (hover: none) {
+  kbd {
+    display: none;
+  }
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* the first screen */
+ul {
+  padding-left: 1.2rem;
+}
+.heap ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.6rem;
+}
+.heap li {
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  margin: 0 0 0.5rem;
+}
+.heap li a {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  padding: 0.6rem 0.8rem;
+  color: var(--ink);
+  text-decoration: none;
+  flex: 1;
+}
+.heap li a:hover {
+  color: var(--accent);
+}
+.thumb {
+  width: 7rem;
+  height: 4.5rem;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+}
+.holds {
+  display: block;
+  color: var(--hold);
+  font-size: 0.9rem;
+}
+li.yes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+li.yes a {
+  display: block;
+  flex: 1 1 16rem;
+}
+.acts {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.4rem 0.6rem;
+}
+li.left a {
+  text-decoration: line-through;
+}
+.sure {
+  font-weight: 600;
+  white-space: nowrap;
+}
+details {
+  margin: 1rem 0;
+}
+summary {
+  cursor: pointer;
+  min-height: 2rem;
+}
+.other {
+  color: var(--quiet);
+  font-size: 0.9rem;
+  margin-top: 2rem;
+}
+
+/* a question */
+.where {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  color: var(--quiet);
+  font-size: 0.86rem;
+  min-height: 2.6rem;
+}
+.where a {
+  padding: 0.5rem 0;
+}
+.question > .holds {
+  margin-top: -0.3rem;
+}
+.about {
+  max-width: 60em;
+  margin: 0.3rem 0 0.8rem;
+}
+.now:empty {
+  display: none;
+}
+.now {
+  font-weight: 600;
+  color: var(--accent);
+}
+/* what has to be understood before choosing: read down, then choose */
+.explains .part {
+  border-top: 2px solid var(--line);
+  margin: 1.2rem 0;
+}
+.explains p {
+  max-width: 60em;
+}
+.explains .drawn {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 40rem), 1fr));
+  gap: 0.8rem;
+  align-items: start;
+}
+.explains .pic:only-child {
+  max-width: 64rem;
+}
+.explains .pic img {
+  max-height: none;
+}
+.pick {
+  border-top: 2px solid var(--line);
+  padding-top: 0.8rem;
+}
+.switch {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.today {
+  margin: 0.5rem 0;
+}
+.today .pic img {
+  max-width: none;
+  max-height: none;
+  image-rendering: pixelated;
+}
+.today .cap {
+  margin-inline: auto;
+  text-align: center;
+}
+.compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.compare > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  gap: 0 0.5rem;
+  align-content: start;
+}
+.compare h2 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.compare h3 {
+  font-size: 0.86rem;
+  color: var(--quiet);
+  margin: 0.2rem 0;
+}
+.compare .pic img {
+  max-height: 30vh;
+}
+@media (max-width: 60rem) {
+  .compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 0 0.8rem;
+  margin: 0.6rem 0;
+}
+.options article {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 4;
+  gap: 0.4rem;
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem;
+  align-content: start;
+}
+.options article.ref {
+  border-style: dashed;
+}
+.options h2,
+.options p {
+  margin: 0;
+}
+@media (max-width: 75rem) {
+  .options[style*="--n:4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+}
+@media (max-width: 44rem) {
+  .options,
+  .options[style*="--n:4"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+  }
+}
+.pic figure {
+  margin: 0;
+}
+.pic img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+  object-fit: contain;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+.options .pic img {
+  max-height: 38vh;
+}
+.zoom {
+  padding: 0;
+  border: 0;
+  background: none;
+  width: 100%;
+  cursor: zoom-in;
+}
+.play {
+  margin-top: 0.3rem;
+}
+.pic pre {
+  font-size: 9px;
+  overflow: auto;
+  max-height: 20em;
+}
+.cap,
+.none {
+  color: var(--quiet);
+  font-size: 0.86rem;
+}
+.pending {
+  border-color: var(--accent);
+  border-width: 4px;
+}
+.prompt {
+  font-weight: 600;
+  color: var(--accent);
+}
+.hint {
+  flex-basis: 100%;
+  color: var(--quiet);
+  font-size: 0.86rem;
+}
+.read li {
+  margin: 0 0 0.4rem;
+  max-width: 46em;
+}
+.advice {
+  font-size: 1.05rem;
+}
+.stakes {
+  color: var(--quiet);
+}
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.8rem 0;
+  align-items: flex-start;
+}
+.why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.own {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.full {
+  border-top: 2px solid var(--line);
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+}
+.wide {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+th,
+td {
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  min-width: 8rem;
+}
+.figure {
+  max-width: 60rem;
+  margin: 1rem 0;
+}
+
+/* the check */
+#answers li {
+  margin: 0 0 0.6rem;
+}
+#answers strong,
+#putoff strong,
+#answered strong {
+  display: block;
+}
+.change {
+  margin-right: 0.8rem;
+}
+/* Where the user writes: as wide as the page's text, eight lines at first and as tall as what is in
+   it, set like reading text. */
+textarea {
+  display: block;
+  width: 100%;
+  max-width: 46em;
+  min-height: calc(8lh + 1.5rem);
+  padding: 0.6rem 0.8rem;
+  line-height: 1.6;
+  field-sizing: content;
+  resize: vertical;
+}
+
+/* What the user wrote, with its paragraphs. */
+.now,
+#answers strong,
+.after .said .words,
+.after .corrected,
+.after .explain,
+.after .ask {
+  white-space: pre-wrap;
+  max-width: 46em;
+}
+#answers strong {
+  font-weight: 400;
+}
+
+/* what happens now */
+#now {
+  max-width: 52rem;
+  margin: 0 auto;
+}
+#now h1 {
+  margin-bottom: 0.2rem;
+}
+.counts {
+  color: var(--quiet);
+  margin: 0;
+}
+.counts:empty {
+  display: none;
+}
+.away {
+  border-left: 4px solid var(--hold);
+  padding-left: 0.6rem;
+  color: var(--hold);
+}
+#after {
+  list-style: none;
+  padding: 0;
+}
+.after {
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+  margin: 0 0 0.6rem;
+}
+.after[data-state="question"] {
+  border-color: var(--accent);
+  border-width: 4px;
+}
+.after p {
+  margin: 0.25rem 0;
+}
+.after .q {
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+.state {
+  font-weight: 600;
+}
+.mark {
+  display: inline-block;
+  width: 1.4em;
+}
+.understood {
+  font-size: 1.05rem;
+}
+.stale {
+  color: var(--quiet);
+}
+.after .doing,
+.after .explain {
+  color: var(--quiet);
+}
+.ask {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+.result img {
+  display: block;
+  max-width: 100%;
+  max-height: 40vh;
+  image-rendering: pixelated;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.tell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: flex-end;
+  margin: 0.5rem 0;
+}
+.tell label {
+  flex-basis: 100%;
+}
+.said {
+  margin: 0.5rem 0;
+}
+.said p {
+  margin: 0.2rem 0;
+}
+.said .chose {
+  color: var(--quiet);
+  font-size: 0.9rem;
+}
+.wrong {
+  font-size: 0.86rem;
+}
+.tonow {
+  font: inherit;
+}
+.asks {
+  font-weight: 700;
+}
+
+/* the answer bar */
+#bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.8rem;
+  background: var(--card);
+  border-top: 2px solid var(--line);
+}
+#count {
+  font-weight: 600;
+  white-space: nowrap;
+}
+#bar .said {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--quiet);
+  font-size: 0.86rem;
+}
+@media (max-width: 30rem) {
+  #bar {
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  #bar .said {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #bar .said:empty {
+    display: none;
+  }
+  #count {
+    flex: 1;
+  }
+  #bar button,
+  #bar .tonow,
+  #bar .tocheck {
+    padding: 0.3rem 0.6rem;
+  }
+  #bar kbd {
+    display: none;
+  }
+}
+
+dialog {
+  max-width: 98vw;
+  max-height: 96vh;
+  padding: 0.5rem;
+  background: var(--card);
+  color: var(--ink);
+  border: 2px solid var(--line);
+  overflow: auto;
+}
+dialog img {
+  display: block;
+  height: auto;
+  image-rendering: pixelated;
+  cursor: zoom-out;
+}
+dialog .close {
+  position: sticky;
+  top: 0;
+  left: 0;
+}
+
+/* The way on, first after Done. */
+#onward {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 1rem 0 2rem;
+}
+
+#onward .first {
+  flex-basis: 100%;
+  min-height: 3.5rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+#onward p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.heap h2 .count {
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+/* a part of a picture: the frame has the shape of the part, the picture is moved inside it */
+.crop {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+.pic .crop img {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+.options .pic .crop {
+  max-height: 38vh;
+}
+
+/* what was sent stands above the field and never in it */
+.before {
+  border-left: 4px solid var(--line);
+  padding-left: 0.8rem;
+  color: var(--quiet);
+}
+.words {
+  white-space: pre-wrap;
+}
+.last {
+  color: var(--quiet);
+  font-size: 0.9rem;
+  margin: 0.2rem 0;
+  max-width: none;
+}
+.heap h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.putoff {
+  margin-left: auto;
+  min-height: 0;
+  padding: 0.1rem 0.6rem;
+  border-width: 1px;
+  color: var(--quiet);
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+.away.quiet {
+  border: 0;
+  padding: 0;
+  color: var(--quiet);
+  font-size: 0.9rem;
+}
+
+/* things to look at, with nothing asked */
+.sights ul {
+  list-style: none;
+  padding: 0;
+}
+.sight {
+  background: var(--card);
+  border: 2px dashed var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+  margin: 0 0 0.6rem;
+}
+.sight h3 {
+  margin: 0;
+}
+.sight .pic {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.5rem;
+}

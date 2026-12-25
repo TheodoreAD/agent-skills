@@ -380,13 +380,16 @@ not do is under "Progress". How to build it:
    files; `sessions.py ask --decision`.
 2. Done: the core, `give`, `wait`, `take`, `say`, `show`, `screens.json`, and the store for
    pictures.
-3. The page and its listener, taken over from the game project's. Tried beside the present page on a
-   copy, on a port and a state folder of its own. The present page stays in use until then.
-4. The start page, and the window in the terminal app where the person wants one.
-5. The guide: how to put a decision to somebody with the least to read, and how a session waits.
-   Only with the page, since before it nobody could answer. Then README and the measured
-   description.
+3. Done: the page and its listener, taken over from the game project's and compared with it on a
+   copy: six question screens equal to the pixel, but for the subject in the top line and the bar.
+   The start page. The guide for agents, `references/decisions.md`, "On the page".
+4. First use in a project without pages of its own. Then the game project changes over: a step there
+   writes the desk's file, and its own pages go. Until then its page is the one place to answer.
+5. README, and the description measured against its neighbours.
 6. Close-out: what lasts moves to `references/`, and this plan retires.
+
+A window inside the terminal app was tried and dropped: it could do everything and is better at
+nothing. The page stays in the browser, opened from there with a key.
 
 ## Progress
 
@@ -430,7 +433,7 @@ not do is under "Progress". How to build it:
 
 ## Next
 
-The page: step 3.
+Step 4. Not tried yet: Linux, a browser other than Chromium, and sessions that wait in earnest.
 
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked

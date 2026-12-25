@@ -12,6 +12,7 @@ what stands beside an option. The desk starts nothing of the project's.
     desk.py subjects                       # what waits, by subject; --json for other programs
     desk.py subjects --all --json          # over every project that has a desk
 
+    desk.py open                           # the page, in the browser; its listener ends by itself
     desk.py wait 427 428                   # a session waits for its own questions; ends with the answer
     desk.py take 427                       # the answer goes into the record, in this checkout
     desk.py say 427 --doing "..."          # what the person reads about their answer
@@ -41,6 +42,7 @@ import struct
 import subprocess
 import sys
 import time
+import webbrowser
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -50,11 +52,14 @@ from typing import Any, NamedTuple, cast
 
 import decisions
 from desk_state import (
+    AFTER,
+    CORRECTION,
     FINE,
     LATER,
     MORE,
     NONE,
     OPTION,
+    REPLY,
     SIGHT,
     STATES,
     WORDS,
@@ -83,6 +88,7 @@ MOST = {
     "undo_why": 10,
     "blocks": 15,
     "will": 12,
+    "explains": 90,
 }
 FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
 # What an answer says that is no option: an option named so could not be told from it.
@@ -90,10 +96,13 @@ RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
 # A picture in a record: what it shows, an id or a file, and how to make it again.
 PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\"]+?)(?: \"([^\"]*)\")?\)")
 KEPT = "pic:"  # one that is kept outside every repo: `![Stone oven](pic:3f9c21ab07de4410.png)`
+PART_RE = re.compile(r"^### +(.+?) *$", re.MULTILINE)
 PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
+SINGLES, FEWEST_SINGLES = "singles", 3  # subjects of one question that then stand under one heading
+MOST_OF_THE_LAST, FEW_WORDS = 12, 3  # words of the person's last answer; too few to say anything
 WAITING_SCHEMA = "desk-waiting/1"
 SCREENS_SCHEMA = "desk-screens/1"
 LOOK_AGAIN = 4
@@ -134,6 +143,14 @@ class Pair(NamedTuple):
     new: str
 
 
+class Part(NamedTuple):
+    """One thing to understand before choosing: a line, a few sentences and its pictures."""
+
+    title: str
+    words: str
+    pictures: tuple[str, ...] = ()
+
+
 class Beside(NamedTuple):
     """What stands with one option: its picture, what to write when choosing it needs words, and the
     title of a table to read before writing."""
@@ -152,6 +169,8 @@ class Extra:
     figures: tuple[str, ...] = ()
     tables: tuple[Table, ...] = ()
     switch: tuple[str, ...] = ()  # views to change between, the first one shown
+    explains: tuple[Part, ...] = ()  # after those of the record itself
+    group: str = ""  # the title of the subject it stands under, where that is not its topic's
 
 
 NO_EXTRA = Extra()
@@ -163,6 +182,7 @@ class Extras:
     questions: dict[str, Extra] = field(default_factory=dict)
     pictures: dict[str, Picture] = field(default_factory=dict)
     kept: Path | None = None  # where the pictures lie that records name with `pic:`
+    subjects: dict[str, tuple[str, str]] = field(default_factory=dict)  # title and intro, by topic
 
 
 def read_extras(path: Path, root: Path) -> Extras:
@@ -180,6 +200,7 @@ def read_extras(path: Path, root: Path) -> Extras:
             title=str(data.get("title", "")),
             questions={str(n): _extra(q) for n, q in data.get("questions", {}).items()},
             pictures={str(n): _picture(p, root.resolve()) for n, p in data.get("pictures", {}).items()},
+            subjects={str(t): (s["title"], s.get("intro", "")) for t, s in data.get("subjects", {}).items()},
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
@@ -188,6 +209,7 @@ def read_extras(path: Path, root: Path) -> Extras:
 def _extra(data: dict[str, Any]) -> Extra:
     return Extra(
         look=bool(data.get("look")),
+        group=str(data.get("group", "")),
         options={
             key: Beside(o.get("picture", ""), o.get("say", ""), o.get("opens", ""))
             for key, o in data.get("options", {}).items()
@@ -200,6 +222,9 @@ def _extra(data: dict[str, Any]) -> Extra:
             for t in data.get("tables", [])
         ),
         switch=_texts(data.get("switch", [])),
+        explains=tuple(
+            Part(p["title"], p.get("words", ""), _texts(p.get("pictures", []))) for p in data.get("explains", [])
+        ),
     )
 
 
@@ -258,9 +283,24 @@ class Question:
         named = [tuple(m[2] if m and not m[2].startswith("=") else "" for m in row) for row in rows]
         return [row for row in named if any(row)]
 
+    @property
+    def context(self) -> str:
+        """What is said around the question, without the parts that explain it."""
+        return PART_RE.split(self.record.context)[0].strip()
+
+    @property
+    def explains(self) -> tuple[Part, ...]:
+        """What to read above the choice: each `### heading` in the record's context, then the project's."""
+        found = PART_RE.split(self.record.context)[1:]
+        own = (
+            Part(title, PICTURE_RE.sub("", text).strip(), tuple(m[2] for m in PICTURE_RE.finditer(text)))
+            for title, text in zip(found[::2], found[1::2], strict=True)
+        )
+        return (*own, *self.extra.explains)
+
     def pictures_in_words(self) -> list[str]:
         """Those that stand in what is asked, `![A loaf](docs/loaf.png)`: the way for a question without options."""
-        return [m[2] for text in (self.record.ask, self.record.context) for m in PICTURE_RE.finditer(text)]
+        return [m[2] for text in (self.record.ask, self.context) for m in PICTURE_RE.finditer(text)]
 
     def beside_options(self) -> list[str]:
         """The picture that stands with each option: the project's choice, else the record's first row."""
@@ -271,6 +311,7 @@ class Question:
     def picture_ids(self) -> list[str]:
         """Every picture named for it, in the record or in the project's file, each once."""
         named = [
+            *(name for part in self.explains for name in part.pictures),
             *self.pictures_in_words(),
             *(beside.picture for beside in self.extra.options.values()),
             *(name for row in self._picture_rows() for name in row),
@@ -287,7 +328,8 @@ class Question:
     def in_sight(self) -> list[str]:
         """The pictures on its screen before anything is unfolded."""
         compared = [name for pair in self.extra.compare for name in (pair.now, pair.new)]
-        named = [*self.pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
+        explained = [name for part in self.explains for name in part.pictures]
+        named = [*explained, *self.pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
         return list(dict.fromkeys(name for name in named if name))
 
     @property
@@ -300,6 +342,7 @@ class Question:
         record, (_, undo_why) = self.record, self.undo()
         texts = [record.front.get("short", ""), record.recommended.note, record.otherwise, undo_why, *self.holds_up()]
         texts += [f"{self.label(option)} {option.differs}" for option in record.options]
+        texts += [f"{part.title} {part.words}" for part in self.explains]
         read = sum(map(words, texts)) * 60 / WORDS_A_MINUTE
         return round(read + PICTURE_SECONDS * len(self.in_sight()) + CHOICE_SECONDS)
 
@@ -354,6 +397,11 @@ def _question_faults(question: Question) -> Iterator[str]:
         yield "no options, and no picture to look at"
     elif question.record.options and not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
         yield f"{len(question.record.options)} options, {FEWEST_OPTIONS} to {MOST_OPTIONS}"
+    for part in question.explains:
+        yield from _too_long("the title of what is explained", part.title, "short")
+        yield from _too_long(f"what {part.title!r} explains", part.words, "explains")
+        if not part.pictures:
+            yield f"{part.title!r} explains without a picture"
 
 
 def _option_faults(question: Question) -> Iterator[str]:
@@ -448,6 +496,7 @@ class Subject:
     intro: str = ""
     questions: tuple[Question, ...] = ()  # in the order that builds up
     later: tuple[Question, ...] = ()  # put off, or not to be asked yet
+    topics: tuple[str, ...] = ()  # those of the records in it
 
     def blocking(self) -> list[Question]:
         return [question for question in self.questions if question.heap == BLOCKS]
@@ -485,28 +534,54 @@ def in_order(questions: Iterable[Question]) -> list[Question]:
     return out
 
 
-def _page_of(folder: Path, topic: str) -> tuple[str, str]:
-    """The subject's title and what is said once about it, from `<topic>.md` where there is one."""
+def _page_of(folder: Path, topic: str) -> tuple[str, str, str]:
+    """A subject's title, what is said once about it, and the group it belongs to, from `<topic>.md`
+    where there is one."""
     page = folder / f"{topic}.md"
     if not topic or not page.is_file():
-        return topic.replace("-", " ").capitalize() or NO_SUBJECT, ""
-    lines = page.read_text(encoding="utf-8").splitlines()
+        return topic.replace("-", " ").capitalize() or NO_SUBJECT, "", ""
+    text = page.read_text(encoding="utf-8")
+    lines = text.splitlines()
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]
     title = next((line[2:].strip() for line in lines if line.startswith("# ")), topic)
-    return title, "\n".join(line for line in lines if not line.startswith("# ")).strip()
+    intro = "\n".join(line for line in lines if not line.startswith("# ")).strip()
+    return title, intro, plans.parse_frontmatter(text).get("group") or ""
 
 
-def _subjects(folder: Path, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
-    def of(questions: Sequence[Question], topic: str) -> list[Question]:
-        return [question for question in questions if question.record.front.get("topic", "") == topic]
+def _subjects(folder: Path, extras: Extras, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
+    """Topics, joined where the project says that they belong together. Loading a subject costs a person the
+    most, so what is left with a single question that holds nothing up goes under one heading."""
+    pages: dict[str, tuple[str, str, str]] = {}
+    held: dict[str, list[Question]] = {}
+    for question in (*shown, *later):
+        topic = question.record.front.get("topic", "")
+        if topic not in pages:
+            title, intro, group = _page_of(folder, topic)
+            pages[topic] = (*(extras.subjects.get(topic) or (title, intro)), group)
+        held.setdefault(question.extra.group or pages[topic][2] or pages[topic][0], []).append(question)
+    waits = {question.id for question in shown}
+    made = [_subject(title, questions, pages, waits) for title, questions in held.items()]
+    single = [s for s in made if len(s.questions) == 1 and not s.blocking() and not s.later]
+    if len(single) >= FEWEST_SINGLES:
+        joined = in_order(question for subject in single for question in subject.questions)
+        topics = tuple(topic for subject in single for topic in subject.topics)
+        made = [s for s in made if s not in single]
+        made.append(Subject(SINGLES, "One question each", questions=tuple(joined), topics=topics))
+    return sorted(made, key=lambda s: (not s.blocking(), s.topic == SINGLES, not s.topic, s.title.casefold()))
 
-    topics = dict.fromkeys(question.record.front.get("topic", "") for question in (*shown, *later))
-    made = [
-        Subject(topic, *_page_of(folder, topic), tuple(in_order(of(shown, topic))), tuple(of(later, topic)))
-        for topic in topics
-    ]
-    return sorted(made, key=lambda s: (not s.blocking(), not s.topic, s.title.casefold()))
+
+def _subject(title: str, asked: Sequence[Question], pages: dict[str, tuple[str, str, str]], waits: set[str]) -> Subject:
+    topics = tuple(dict.fromkeys(question.record.front.get("topic", "") for question in asked))
+    alone = len(topics) == 1 and title == pages[topics[0]][0]
+    return Subject(
+        topics[0] if alone else re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-"),
+        title,
+        pages[topics[0]][1] if alone else "\n\n".join(pages[topic][1] for topic in topics if pages[topic][1]),
+        tuple(in_order(question for question in asked if question.id in waits)),
+        tuple(question for question in asked if question.id not in waits),
+        topics,
+    )
 
 
 def _notes(ledger: decisions.Ledger, still_open: Sequence[Question], today: str) -> Iterator[str]:
@@ -586,7 +661,7 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
     unknown = (f"the extras name {n}, which has no record" for n in extras.questions if n not in ledger.by_id)
     still_open = [*shown, *(r.question for r in refused)]
     return Desk(
-        tuple(_subjects(ledger.folder, shown, later)),
+        tuple(_subjects(ledger.folder, extras, shown, later)),
         tuple(refused),
         tuple(unknown),
         (*_notes(ledger, still_open, today), *_loose_wishes(ledger, today)),
@@ -804,11 +879,13 @@ def _screen(question: Question) -> dict[str, object]:
     pictures = question.beside_options()
     return {
         "id": record.id,
+        "topic": record.front.get("topic", "").replace("-", " ").capitalize(),
         "to": decisions.text_mark(record),
         "title": record.title,
         "short": record.front.get("short", ""),
         "about": record.ask,
-        "context": record.context,
+        "context": question.context,
+        "explains": [part._asdict() for part in question.explains],
         "heap": question.heap,
         "holds_up": question.holds_up(),
         "options": [
@@ -840,21 +917,28 @@ def _screen(question: Question) -> dict[str, object]:
     }
 
 
-def _last_said(ledger: decisions.Ledger, topic: str) -> dict[str, object]:
-    """The way back into a subject: what was decided there last, and what came of it."""
-    answered = [r for r in ledger.records if topic and r.front.get("topic") == topic and r.answers]
-    if not answered:
-        return {}
-    record = max(
-        answered, key=lambda r: (r.answers[-1].on if r.answers[-1].on != "undated" else "", decisions.sort_key(r))
-    )
-    answer = record.answers[-1]
-    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
-    first = re.split(r"(?<=[.!?])\s", decisions.one_line(answer.effect) or option or decisions.one_line(answer.words))[
-        0
+def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, object]:
+    """The way back into a subject: the person's own last answer in it, short. What an agent settled there
+    tells them nothing, so then there is no such line."""
+    found = [
+        (answer.on if answer.on != "undated" else "", decisions.sort_key(record), record, answer)
+        for record in ledger.records
+        if record.front.get("topic") in topics and record.front.get("topic")
+        for answer in record.answers
+        if answer.by == "user"
     ]
-    came = [link.note or link.ref for link in record.links("carried-out")]
-    return {"id": record.id, "on": answer.on, "said": decisions.shorten(first, 90), "came_of_it": came[:3]}
+    if not found:
+        return {}
+    *_, record, answer = max(found, key=lambda entry: entry[:2])
+    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
+    own = decisions.one_line(answer.words)
+    # "yes" and "do it" say less than what they said it to.
+    said = own if words(own) > FEW_WORDS or not option else option
+    if not said:
+        return {}
+    parts = said.split()
+    short = " ".join(parts[:MOST_OF_THE_LAST]) + ("\u2026" if len(parts) > MOST_OF_THE_LAST else "")
+    return {"id": record.id, "on": answer.on, "said": short, "own": said is own}
 
 
 def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
@@ -877,7 +961,7 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
                 "topic": subject.topic,
                 "title": subject.title,
                 "intro": subject.intro,
-                "last": _last_said(ledger, subject.topic),
+                "last": _last_said(ledger, subject.topics),
                 "questions": [q.id for q in subject.questions],
                 "later": [q.id for q in subject.later],
             }
@@ -1027,22 +1111,42 @@ def cmd_give(args: argparse.Namespace) -> int:
     drawn = read_json(home / "screens.json")
     try:
         data = json.loads(Path(args.file).read_text(encoding="utf-8"))
-        texts = {name: str(data.get(name) or "") for name in ("kind", "option", "words", "why", "to", "front")}
+        names = ("kind", "option", "words", "why", "to", "front", "about")
+        texts = {name: str(data.get(name) or "") for name in names}
     except (OSError, ValueError, AttributeError) as exc:
         raise decisions.DecisionError(f"{args.file} holds no answer: {exc}") from exc
     given = Given(args.id, **texts)
     if args.draft:
         Store(home).draft(args.id, {name: texts[name] for name in ("option", "words")} if given.words else None)
         return 0
-    if args.id.startswith(SIGHT):
+    kept, changed = keep_answer(home, given, drawn)
+    print(json.dumps({"changed": True, "to": changed} if changed else {"kept": kept}))
+    return LOOK_AGAIN if changed else 0
+
+
+def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, str]:
+    """Checks an answer and keeps it: its key, or else the mark of the text as it reads now."""
+    store = Store(home)
+    if given.id.startswith(SIGHT):
         _check_sight(given, drawn)
+    elif given.kind in AFTER:
+        if not (store.untaken().get(given.id) or store.taken(given.id)):
+            raise decisions.DecisionError(f"nobody has answered {given.id} yet, so there is nothing to add to")
+        if not given.words.strip():
+            raise decisions.DecisionError(f"a {given.kind} to {given.id}, without any words")
     elif changed := _check_answer(given, drawn):
-        print(json.dumps({"changed": True, "to": changed}))
-        return LOOK_AGAIN
-    kept = Store(home).give(given)
+        return "", changed
+    kept = store.give(_in_words(given, drawn))
     publish(home, drawn)
-    print(json.dumps({"kept": kept.key}))
-    return 0
+    return kept.key, ""
+
+
+def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
+    question = drawn.get("questions", {}).get(given.id, {})
+    titles = {sight["id"]: sight["title"] for sight in drawn.get("sights", ())}
+    label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
+    said = label if given.kind == OPTION else SAID[given.kind]
+    return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
 
 
 def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
@@ -1066,6 +1170,25 @@ def _check_answer(given: Given, drawn: dict[str, Any]) -> str:
     if given.kind == WORDS and not given.words.strip():
         raise decisions.DecisionError(f"an answer to {given.id} in words, without any")
     return ""
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    """The project's page. The listener is started when none runs, and an older one is replaced."""
+    import desk_listen  # noqa: PLC0415 - it imports this module, so not at the top
+
+    project = project_of(args.path)
+    only = project.home.name if project.private else ""
+    at = desk_listen.port_for(only)
+    if args.stop:
+        print(f"ended on port {at}" if desk_listen.stop(at) else f"no listener on port {at}")
+        return 0
+    refresh(args.path, args.extras)
+    desk_listen.ensure(only, at)
+    address = f"http://127.0.0.1:{at}/{project.home.name}/{f'#q{args.id}' if args.id else ''}"
+    print(address)
+    if not args.no_browser:
+        webbrowser.open(address)
+    return 0
 
 
 def cmd_wait(args: argparse.Namespace) -> int:
@@ -1111,6 +1234,8 @@ SAID = {
     LATER: "not now",
     MORE: "show me more",
     WORDS: "in their own words",
+    REPLY: "answers your question",
+    CORRECTION: "corrects what you understood",
     FINE: "looked at it: fine",
     WRONG: "looked at it: something is wrong",
 }
@@ -1122,7 +1247,8 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
         return
     for given in news:
         said = f"option {given.option}" if given.kind == OPTION else SAID[given.kind]
-        print(f"THE USER on {given.id}: {said}{f', because: {given.why}' if given.why else ''}")
+        about = f' "{given.about}"' if given.about else ""
+        print(f"THE USER on {given.id}: {said}{about}{f', because: {given.why}' if given.why else ''}")
         print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
     print(
         "Now, for each: desk.py take <number>."
@@ -1192,7 +1318,8 @@ def _with_answer(
         why = f": {decisions.one_line(words)}" if words and keep_words else ""
         mark = f"{decisions.UNCHANGED} {decisions.fingerprint(ledger, record)}{why}"
         return replace(record, front={**record.front, "put-off": mark})
-    reads_as_then = given.to == decisions.text_mark(record)
+    added = given.kind in AFTER and bool(record.answers)
+    reads_as_then = given.kind in AFTER or given.to == decisions.text_mark(record)
     if not args.understood and (words or given.kind != OPTION or not reads_as_then):
         _tell([given], as_data=False)
         moved = "" if reads_as_then else " The question reads differently now than when it was answered."
@@ -1201,8 +1328,8 @@ def _with_answer(
         )
     said = f'The user, {given.at[:10]}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
-        added = " ".join(part for part in (said, args.understood.strip()) if part)
-        return replace(record, context=f"{record.context}\n\n{added}".strip())
+        noted = " ".join(part for part in (said, args.understood.strip()) if part)
+        return replace(record, context=f"{record.context}\n\n{noted}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
     wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
@@ -1210,11 +1337,12 @@ def _with_answer(
     answer = decisions.Answer(
         given.at[:10],
         "user",
-        args.option or given.option,
-        exact=not args.changed,
+        # What is added to an answer leaves its option standing, unless the agent names another one.
+        args.option or given.option or (record.answers[-1].option if added else ""),
+        exact=not args.changed and (not added or bool(args.option)),
         words=words if keep_words else "",
         effect=effect,
-        to=decisions.text_mark(record) if not reads_as_then else given.to,
+        to=decisions.text_mark(record),
         given=given.key,
     )
     return replace(record, answers=(*record.answers, answer), front=front)
@@ -1400,6 +1528,12 @@ def _add_session_commands(commands: Any) -> None:
         parser.set_defaults(func=run)
         return parser
 
+    page = add("open", "open the page on which the person answers", cmd_open)
+    page.add_argument("id", nargs="?", metavar="number", help="at this question")
+    page.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
+    page.add_argument("--no-browser", action="store_true", help="only start the listener and print the address")
+    page.add_argument("--stop", action="store_true", help="end the listener instead")
+
     wait = add("wait", "wait for the person's answer; run it in the background", cmd_wait)
     wait.add_argument("ids", nargs="*", metavar="number", help="your questions (default: all that nobody waits for)")
     wait.add_argument("--who", help="the name of this session, which the person sees")
@@ -1449,7 +1583,7 @@ def _add_session_commands(commands: Any) -> None:
     give = add("give", "for a page: keep an answer of the person's", cmd_give)
     give.add_argument("id", metavar="number")
     give.add_argument(
-        "--from", dest="file", required=True, metavar="FILE", help="JSON: kind, option, words, why, to, front"
+        "--from", dest="file", required=True, metavar="FILE", help="JSON: kind, option, words, why, to, front, about"
     )
     give.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
     give.add_argument("--draft", action="store_true", help="only keep what is typed so far")

@@ -3,6 +3,7 @@
 - `given/<when>-<number>.json`: an answer, from the moment it is given. Written once, never changed.
 - `done/`: the same file, once its record is written and reads back. There is no mark in between that
   could be lost: an answer is either still in `given/`, where any session may take it, or in its record.
+- `withdrawn/`: the same file, when the person took the answer back before any session had it.
 - `waits/<process>.json`: which session waits for which questions; old after a few seconds of silence.
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
@@ -27,8 +28,11 @@ from typing import Any, cast
 
 OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
 FINE, WRONG = "fine", "wrong"  # of a thing to see
-KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG)
-STATES = ("read", "doing", "done")
+REPLY, CORRECTION = "reply", "correction"  # after an answer: to an agent's question, or to what it understood
+AFTER = (REPLY, CORRECTION)
+KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, *AFTER)
+DONE_WITH = "done"
+STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
 ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6})$")
 SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
@@ -79,6 +83,9 @@ class Given:
     why: str = ""  # with "none of these": what is wrong with them
     to: str = ""
     front: str = ""
+    about: str = ""  # with a reply: the agent's question
+    short: str = ""  # what was asked and what was chosen, in words: the question may be gone by the time it is read
+    said: str = ""
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
 
@@ -123,6 +130,10 @@ class Store:
         """Keeps an answer. When this returns, nothing can lose it any more."""
         if not ID_RE.match(given.id) or given.kind not in KINDS:
             raise StateError(f"no such answer: {given.id} {given.kind}")
+        waits = self.untaken().get(given.id)
+        if given.kind in AFTER and waits:
+            # Nobody has read the answer yet, so these are more words of it, and must not take its place.
+            given = replace(waits, words="\n\n".join(part for part in (waits.words, given.words) if part))
         # The time leads, so names sort by it; two in one tick of the clock stay apart by the second try.
         key = f"{time.time_ns()}-{given.id}"
         while (self.home / "given" / f"{key}.json").exists():
@@ -135,6 +146,14 @@ class Store:
     def _in(self, folder: str, number: str = "") -> list[Given]:
         paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
         return [Given(**data) for path in paths if (data := read_json(path))]
+
+    def since(self, day: float) -> list[Given]:
+        """Every answer given after that moment, the oldest first, whether a record has it or not."""
+        after = f"{int(day * 1e9)}"
+        names = sorted({path.name for folder in ("done", "given") for path in (self.home / folder).glob("*.json")})
+        found = [name for name in names if name.split("-")[0] >= after]
+        read = (read_json(self.home / "given" / name) or read_json(self.home / "done" / name) for name in found)
+        return [Given(**data) for data in read if data]
 
     def untaken(self) -> dict[str, Given]:
         """The newest answer to each question whose record does not have it yet."""
@@ -150,6 +169,15 @@ class Store:
             if older.key <= given.key:
                 name = f"{older.key}.json"
                 _move(self.home / "given" / name, self.home / "done" / name)
+
+    def withdraw(self, number: str) -> bool:
+        """The person takes an answer back that nobody has taken yet. False when it is too late for that."""
+        waits = self._in("given", number)
+        if waits:
+            (self.home / "withdrawn").mkdir(mode=0o700, parents=True, exist_ok=True)
+        for given in waits:
+            _move(self.home / "given" / f"{given.key}.json", self.home / "withdrawn" / f"{given.key}.json")
+        return bool(waits)
 
     # ---- what is typed and not given
 

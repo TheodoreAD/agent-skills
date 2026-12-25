@@ -12,6 +12,7 @@ what stands beside an option. The desk starts nothing of the project's.
     desk.py subjects                       # what waits, by subject; --json for other programs
     desk.py subjects --all --json          # over every project that has a desk
 
+    desk.py open                           # the page, in the browser; its listener ends by itself
     desk.py wait 427 428                   # a session waits for its own questions; ends with the answer
     desk.py take 427                       # the answer goes into the record, in this checkout
     desk.py say 427 --doing "..."          # what the person reads about their answer
@@ -41,6 +42,7 @@ import struct
 import subprocess
 import sys
 import time
+import webbrowser
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -1129,6 +1131,25 @@ def _check_answer(given: Given, drawn: dict[str, Any]) -> str:
     return ""
 
 
+def cmd_open(args: argparse.Namespace) -> int:
+    """The project's page. The listener is started when none runs, and an older one is replaced."""
+    import desk_listen  # noqa: PLC0415 - it imports this module, so not at the top
+
+    project = project_of(args.path)
+    only = project.home.name if project.private else ""
+    at = desk_listen.port_for(only)
+    if args.stop:
+        print(f"ended on port {at}" if desk_listen.stop(at) else f"no listener on port {at}")
+        return 0
+    refresh(args.path, args.extras)
+    desk_listen.ensure(only, at)
+    address = f"http://127.0.0.1:{at}/{project.home.name}/{f'#q{args.id}' if args.id else ''}"
+    print(address)
+    if not args.no_browser:
+        webbrowser.open(address)
+    return 0
+
+
 def cmd_wait(args: argparse.Namespace) -> int:
     """Until the person answers. Without numbers: anything that no other session waits for by number."""
     project, _, desk, _ = _look(args.path)
@@ -1465,6 +1486,12 @@ def _add_session_commands(commands: Any) -> None:
         parser.add_argument("--path", type=Path, default=Path.cwd(), help="the checkout (default: here)")
         parser.set_defaults(func=run)
         return parser
+
+    page = add("open", "open the page on which the person answers", cmd_open)
+    page.add_argument("id", nargs="?", metavar="number", help="at this question")
+    page.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
+    page.add_argument("--no-browser", action="store_true", help="only start the listener and print the address")
+    page.add_argument("--stop", action="store_true", help="end the listener instead")
 
     wait = add("wait", "wait for the person's answer; run it in the background", cmd_wait)
     wait.add_argument("ids", nargs="*", metavar="number", help="your questions (default: all that nobody waits for)")

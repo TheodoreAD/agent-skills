@@ -104,6 +104,26 @@ From the first eight real answers, and from reading the design against a crash a
 
 Tests for 1: two quick Dones, a correction during the write, `ask` killed halfway.
 
+### The page, from its first use
+
+- **Text**: 14 px, 15 on a wide screen. The first pages' 18 to 22 px were too large for somebody who
+  comes from a terminal.
+- **Own words are whole paragraphs**, up to some 250 words: a field as wide as the reading text,
+  about seven lines, growing. Enter is a new line, Ctrl+Enter saves.
+- **"Look at this and say what you see" is a question too.** It has no options, no advice and
+  nothing to undo, so those rules do not apply to it. It needs the short question, at least one
+  picture in sight, and what happens without an answer. Its heap is "for the eye", and its answer is
+  own words, so rule 2 holds. No options and no picture stays refused: that is a question for the
+  chat, or one not thought through.
+- **Everything to look at is on the page**: no image viewer, no loose files. A result shown with
+  "done" is there too.
+
+### Finding every desk
+
+Each desk's state folder holds a `desk.json`: the repo, the title and the port. The folders together
+are the register, so no two desks write one file, and a start page or a sidebar can list them. A
+repo under a client's root is marked so and never listed beside others: its name alone would tell.
+
 ### The commands
 
 - `desk.py ask`: checks, builds, starts the listener if none runs, opens the page once and waits. It
@@ -175,7 +195,12 @@ The first pages are still changing. Steps 2 and 4 take over their second round o
   to bring; 89 have no short question yet. This repo has no records, so it still needs a trial with
   questions of its own.
 
+- 2026-12-25: `check` is accepted and waits for its merge. From the first pages' use came the text
+  size, long answers, and questions without options.
+
 ## Next
+
+0. `check` accepts a question without options that has a picture to look at.
 
 1. `desk.py build`: the page as files, from `check`'s desk. Take the style and scripts from the
    first pages once their second round is merged.

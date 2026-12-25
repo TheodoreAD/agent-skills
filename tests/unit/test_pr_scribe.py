@@ -274,6 +274,31 @@ def test_a_stub_among_the_tests_is_no_public_surface(toy: Path, monkeypatch: pyt
     assert "stubs/index.js` —" not in describe(toy)
 
 
+def test_a_wrapped_paragraph_is_one_line_and_what_has_its_own_line_keeps_it():
+    wrapped = (
+        "One paragraph that was\nwrapped by an editor.\n\n- A bullet with\n  a second line\n- another\n\n"
+        "Not run:\n- macOS — no\n  machine\n\n```shell\none\ntwo\n```\n\n> a quote\n> of two\n\n"
+        "Semver impact: **patch**\nNone. Only words\nchange."
+    )
+    assert scribe.join_wrapped(wrapped) == (
+        "One paragraph that was wrapped by an editor.\n\n- A bullet with a second line\n- another\n\n"
+        "Not run:\n- macOS — no machine\n\n```shell\none\ntwo\n```\n\n> a quote\n> of two\n\n"
+        "Semver impact: **patch**\nNone. Only words change."
+    )
+    computed = "<!-- prs:auto hotfix -->\n- a line\n  and its second\n<!-- /prs:auto hotfix -->"
+    assert scribe.join_wrapped(computed) == computed, "what code wrote is laid out as it means to be"
+
+
+def test_a_commit_body_and_a_wrapped_action_arrive_whole(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "docs.md", "x\n")
+    commit(toy, f"Second\n\nA body that a commit\nwraps at 72.\n\n{MODEL}")
+    text = fill(resolve_all(describe(toy, extra=["--from-commits"]), toy)).replace("**minor**", "**major**")
+    assert "A body that a commit wraps at 72." in text
+    text = sealed(toy, monkeypatch, text.replace("Required:\n- None", "Required:\n- Restart the app\n  once"))
+    assert scribe.parse_data(text)["actions"]["required"] == ["Restart the app once"]
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)

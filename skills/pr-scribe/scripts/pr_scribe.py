@@ -727,6 +727,42 @@ def fold(text: str) -> str:
     return text.replace("<!-- prs:section changes -->", "\n".join(block) + "<!-- prs:section changes -->", 1)
 
 
+OWN_LINE_RE = re.compile(
+    r"\s*(?:[-*+] |\d+[.)] |#{1,6} |>|\||<|```|Semver impact: |None\.|Dismissed candidates:|"
+    r"(?:Required|Recommended|Look at first|Safe to skip|Ran|Not run):\s*$)|\s{4}"
+)
+"""A line that starts something, so that it is never the rest of the one before."""
+STANDS_ALONE_RE = re.compile(r"\s*(?:#{1,6} |>|\||<|```|Semver impact: )|.*(?:  |\\|:)$")
+"""A line nothing is joined to: a heading, a quote, a table, a marker, a header, or one that ends in a hard break."""
+
+
+def join_wrapped(body: str) -> str:
+    """Each paragraph and each bullet on one line. The host shows every line end of a description as a break, and
+    a bullet's second line was no part of the action or the reason that a program read from it."""
+    out: list[str] = []
+    fenced = computed = False
+    for line in body.splitlines():
+        fence = line.lstrip().startswith("```")
+        rest = line.strip() and not OWN_LINE_RE.match(line)
+        if rest and out and out[-1].strip() and not (fenced or computed or STANDS_ALONE_RE.match(out[-1])):
+            out[-1] += f" {line.strip()}"
+        else:
+            out.append(line)
+        fenced ^= fence
+        if line.startswith(("<!-- prs:auto", "<!-- /prs:auto")):
+            computed = line.startswith("<!-- prs:auto")
+    return "\n".join(out)
+
+
+def unwrap(text: str) -> str:
+    """The sections an author writes, without the line ends of the editor or the commit they came from."""
+    for sid in ("summary", "breaking", "actions", "review", "verification"):
+        found = re.search(rf"(?s)(?<=<!-- prs:section {sid} -->\n).*?(?=\n<!-- /prs:section {sid} -->)", text)
+        if found:
+            text = text[: found.start()] + join_wrapped(found.group(0)) + text[found.end() :]
+    return text
+
+
 def parse_data(text: str) -> dict[str, Any] | None:
     match = DATA_RE.search(text)
     if not match:
@@ -2098,7 +2134,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
     text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
     if kind == "release":
         text = replace_auto(text, "version", release_verdict(text, facts, cwd))
-    text = fold(text)
+    text = fold(unwrap(text))
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
@@ -2164,7 +2200,7 @@ def seal_text(
     """The description with every computed part derived again. Without `base` and `head` it is for the same two
     branches as they are now: new commits are the usual reason to seal again. The two ids pin the comparison for
     a caller that knows better than this clone's branches."""
-    text = unfold(text)
+    text = unwrap(unfold(text))
     old = parse_data(text) or {}
     recorded = old.get("changes") or {}
     base, head = base or recorded.get("base_ref"), head or recorded.get("head_ref")

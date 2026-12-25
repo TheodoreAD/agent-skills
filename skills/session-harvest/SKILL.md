@@ -147,9 +147,12 @@ toss-up, a rule that was broken, or a destination being restructured:
 Read those, not a summary of them, and confirm with `transcript --expect` that the transcript is
 yours.
 
-**5. Sweep live state.** `sweep --boundary <instant>`, even when the session felt tidy. Before
-judging a row you are not sure of, read [`references/sweep.md`](references/sweep.md). These hold
-whether or not you do:
+**5. Sweep live state.** First
+`python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'
+worktrees and names what it kept and any process of an ended session, each with the command that
+settles it. Then `sweep --boundary <instant>`, even when the session felt tidy. Before judging a row
+you are not sure of, read [`references/sweep.md`](references/sweep.md). These hold whether or not
+you do:
 
 - A listening server: what it serves and to whom is the finding, not that it runs.
 - Never propose removing an artifact the session did not create.

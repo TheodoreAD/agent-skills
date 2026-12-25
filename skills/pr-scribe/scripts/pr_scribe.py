@@ -1117,6 +1117,20 @@ def refresh_verified(text: str, cwd: str | Path | None, head: str = "HEAD") -> s
     return replace_section(text, "trailers", "```text\n" + "\n".join([*kept, *fresh]) + "\n```")
 
 
+def said_of_checks(base: str, head: str, cwd: str | Path | None) -> dict[str, str]:
+    """What the commits' own `Verified:` and `Not-verified:` lines say, as the bullets of the verification section.
+    They are the author's words to go on from; the `Verified:` trailer still comes from the gate's record alone."""
+    raw = git("log", "--reverse", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd).splitlines()
+    ran = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Verified: "))
+    missed = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Not-verified: "))
+    return {
+        "- <TODO: command — result>": "\n".join(f"- {x}" for x in ran),
+        "- <TODO: what was not run — why, or None>": "\n".join(
+            "- " + re.sub(r"^(.*\S) \((.*)\)$", r"\1 — \2", x) for x in missed
+        ),
+    }
+
+
 def commit_trailers(base: str, head: str, cwd: str | Path | None) -> list[str]:
     raw = git("log", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd)
     seen: list[str] = []
@@ -2153,6 +2167,9 @@ def cmd_describe(args: argparse.Namespace) -> int:
         trailers = trailers or [f"Dependency: {bare_ref(ch['head_ref'])}"]
     seed = commit_seed(ch, cwd) if args.from_commits and kind in ("feature", "hotfix") else ""
     text = skeleton(facts, title, trailers, seed, own or kind_sections(facts, cwd, seed))
+    if seed:
+        for asked, said in said_of_checks(ch["base"], ch["head"], cwd).items():
+            text = text.replace(asked, said or asked)
     if kind == "release":
         text = replace_auto(text, "version", release_verdict(text, facts, cwd))
     text = fold(unwrap(text))
@@ -2617,7 +2634,15 @@ def derived_trailers(data: dict[str, Any]) -> list[str]:
         lines.append(f"Shipped: {', '.join(shipped)}")
     if dev:
         lines.append(f"Dev: {', '.join(dev)}")
+    if data.get("kind") not in CODE_WRITTEN:
+        lines += [f"Not-verified: {_with_reason(x)}" for x in data["verification"]["not_ran"]]
     return lines
+
+
+def _with_reason(item: str) -> str:
+    """`what — why` as a commit writes it: `what (why)`."""
+    what, _, why = item.partition(" — ")
+    return f"{what} ({why})" if why else what
 
 
 def squash_message(text: str, number: int | None = None) -> str:

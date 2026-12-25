@@ -471,6 +471,21 @@ def test_squash_keeps_the_commit_worthy_subset(toy: Path, monkeypatch: pytest.Mo
     assert all(scribe.TRAILER_RE.match(x) for x in last_block.splitlines()), "git must read the last block as trailers"
 
 
+def test_what_was_not_verified_goes_from_the_commit_to_the_description_and_back(
+    toy: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    write(toy / "docs.md", "x\n")
+    trailers = f"Verified: looked at on Linux\nNot-verified: macOS (no machine)\n{MODEL}"
+    commit(toy, f"Second\n\nBody.\n\n{trailers}")
+    text = fill(resolve_all(describe(toy, extra=["--from-commits"]), toy)).replace("**minor**", "**major**")
+    said = scribe.parse_sections(text)["verification"]
+    assert said == "Ran:\n- looked at on Linux\n\nNot run:\n- macOS — no machine"
+    message = scribe.squash_message(sealed(toy, monkeypatch, text)).splitlines()
+    assert "Not-verified: macOS (no machine)" in message
+    assert "Verified: looked at on Linux" not in message, "that trailer is the gate's to give"
+
+
 # --------------------------------------------------------------------------------------------
 # Commit messages and gate evidence.
 # --------------------------------------------------------------------------------------------

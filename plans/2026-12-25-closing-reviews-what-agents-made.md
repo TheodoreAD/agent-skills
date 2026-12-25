@@ -1,5 +1,5 @@
 ---
-status: draft
+status: in-progress
 updated: 2026-12-25
 ---
 
@@ -174,21 +174,53 @@ remove = "delete" # or "ask", or a command for the agent to run
 where it expects `claude-…`), so its sweep reports scratch files as if they were ordinary ones.
 Tried 2026-12-25. Fixed with step 2.
 
-## Open questions
+## Rulings (the driver, 2026-12-25)
 
-All three are design, and the driver can settle them:
+The driver session read the design and approved it with one change. These are its rulings, not the
+user's words.
 
-- [NEEDS CLARIFICATION: may `sessions.py close` refuse because of scratch that nobody reviewed?
-  Recommended: yes, with `--unreviewed`. Without it the review is only a request in a brief.]
-- [NEEDS CLARIFICATION: does what is dropped go at once? Recommended: yes, because no later session
-  was seen going back to a scratchpad, and a waiting time needs somebody to end it. The other way is
-  a holding folder for a few days.]
-- [NEEDS CLARIFICATION: does the declaration get a file of its own? Recommended: yes.
-  `.worktree-rebuildable` means "goes without a look", which is a different promise.]
+1. **`sessions.py close` refuses while scratch is unreviewed**, with `--unreviewed "<why>"`. The
+   price stays low: one answer may cover all that is left ("drop the rest: one-off probes, results
+   in plans/x.md"), and a folder that is empty, or holds only what the script can prove, needs no
+   answer. Measure on three real closes what the review costs in tokens and minutes. Over about two
+   minutes, make it less.
+2. **Gone at once is only what is large or can be made again.** Small dropped entries go to a
+   holding folder in the state directory for 14 days, and the next `apply` of any session empties
+   what is older. The limit comes from the data, so that a normal close holds a few MB.
+   `closing.py dropped <word>` says where a thing is and until when. The reason: 145 entries hold 95
+   % of the size, and a pattern answered wrongly would be gone for good. If this takes more than
+   some thirty lines, ask the driver before building it.
+3. **Declarations get a file of their own**, data only and never executed. Built last, and only for
+   what was measured: the browser profiles first.
+4. **`closing.py old` shows for each folder whether it is in use**: open in a live process or a
+   running session, or written to today. The driver reviews its output with the user. No session
+   deletes any of it by itself.
+
+This changes two lines above: "Drop" and "Order of work", step 3, now include the holding folder.
 
 [UNVERIFIED: that `/clear` is why a folder is used under a later session's id. It was inferred from
 who wrote where. The design holds either way, since it never takes the id as proof.]
 
+## As built
+
+**Step 1, `closing.py old`** (2026-12-25), 9 to 17 seconds on the Windows machine:
+
+- **Whose folder it is comes from the transcript's own record** of what Claude Code told the session
+  at its start. All 29 running sessions had one. Paths that a session merely printed don't count:
+  otherwise the output of this very command would mark every folder as in use.
+- **If a running session doesn't state its folder, no folder without a known owner is called free.**
+  The first version looked in the wrong field of that record and found no owner at all, without a
+  word. This makes such a miss visible.
+- **What it doesn't see**: a program that only holds a file open, without having the folder as its
+  working directory or in its command. The rename in `apply` finds those on Windows.
+- **A folder of an ended session that a running one names in its commands is "free", with "named by"
+  beside it.** Look at those first.
+- First count: 150 folders with files, 31.7 GB. In use 42 (7.5 GB), written today 7 (25 MB), free
+  101 (24.2 GB). 30 have no known owner. The count includes folders by project name, from before
+  Claude Code changed its layout, which the 115 above leave out.
+
 ## Progress
 
-- 2026-12-25: measured, and the design written. Next: the driver's word on it, then step 1.
+- 2026-12-25: measured, and the design written.
+- 2026-12-25: approved by the driver, with the rulings above. Step 1 built and tested. Next: step 2,
+  `list` and the answers.

@@ -3307,7 +3307,7 @@ def normalized_status(status: str, *, force: bool = False) -> str:
     known = ", ".join(STATUS_EXACT)
     raise PlanError(
         f"{status!r} is not a status. Use one of {known}, or 'blocked on <reason>' or "
-        "'superseded by <plan>'. (--force writes it anyway, as drift that list and doctor report)"
+        "'superseded by <plan>'. (set-status --force writes it anyway, as drift that list and doctor report)"
     )
 
 
@@ -5074,7 +5074,7 @@ def _refuse_a_foreign_tree(topic: str, cfg: Config, routing: Routing) -> None:
 def _new_unscoped(args: argparse.Namespace, ws: Workspace, cfg: Config) -> int:
     if args.to or args.for_repo:
         raise PlanError("--unscoped belongs to no repo, so it cannot be combined with --to or --for")
-    code = write_plan(cfg.unscoped, args.topic, args.status, "unscoped", None, cfg)
+    code = write_plan(cfg.unscoped, args.topic, args.status, "unscoped", None, cfg, body=args.body)
     inside = ws.routing
     if inside.rule is not None and inside.repo_root is not None:
         # A plan created unscoped from inside a routed repo is very likely that repo's, and the
@@ -5090,6 +5090,9 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
         raise PlanError(f"topic {args.topic!r} must be kebab-case: lowercase letters, digits and single hyphens")
     cfg = ws.require_config()
     _refuse_supersedes_elsewhere(args)
+    args.status = normalized_status(args.status)
+    if args.body is not None:
+        args.body = finished_body(args.body, args.topic, args.status)
     if args.unscoped:
         return _new_unscoped(args, ws, cfg)
     if args.for_repo:
@@ -5118,11 +5121,34 @@ def cmd_new(args: argparse.Namespace, ws: Workspace) -> int:
     tier_store = routing.store.path if where == "store" and routing.store else None
     # Found before anything is written, so a mistyped name refuses with nothing half-done.
     old = locate(cfg, routing, args.supersedes) if args.supersedes else None
-    code = write_plan(target, args.topic, args.status, where, identity, cfg, belongs_to=belongs, store=tier_store)
+    code = write_plan(
+        target, args.topic, args.status, where, identity, cfg, belongs_to=belongs, store=tier_store, body=args.body
+    )
     if where == "store" and (linked := record_link(routing)):
         print(linked)
     _after_new(args.topic, target, routing, old)
     return code
+
+
+def finished_body(text: str, topic: str, status: str) -> str:
+    """What `new --body` puts below the frontmatter, refused before anything is written.
+
+    Without it a plan took `new`, a Read of the skeleton and a Write over it: 355 such calls after 246
+    uses, which is one reason plans were made by hand, with a status of their own (2026-12-25).
+    """
+    text = text.replace("\r\n", "\n").strip("\n")
+    if not text.strip():
+        raise PlanError("--body is empty; leave it out to get the skeleton")
+    if text.startswith("---\n"):
+        raise PlanError("--body is the text below the frontmatter, which `new` writes: drop the `---` block")
+    gates = next((tags for prefix, tags in STATUS_GATES.items() if status.startswith(prefix)), ())
+    if blocking := [line.strip() for _, name, line in tag_lines(text) if name in gates]:
+        raise PlanError(f"open tags block status {status!r}, so nothing was written:\n" + "\n".join(blocking))
+    return text if text.startswith("# ") else f"{plan_heading(topic)}\n\n{text}"
+
+
+def plan_heading(topic: str) -> str:
+    return f"# {topic.replace('-', ' ').capitalize()}"
 
 
 def _refuse_an_undecided_repo_route(to: str, routing: Routing) -> None:
@@ -5198,9 +5224,10 @@ def supersede(old: Path, new: Path) -> None:
     edits gets forgotten, and a `superseded by` status naming nothing is a dead end (adr-tools
     writes both links for the same reason)."""
     text = new.read_text(encoding="utf-8")
-    new.write_text(
-        text.replace("## Context\n\n", f"## Context\n\nSupersedes `{old.name}`.\n\n", 1), encoding="utf-8", newline="\n"
-    )
+    # A `--body` may have no Context section; every plan has its title.
+    place = r"^## Context\n\n" if re.search(r"^## Context\n\n", text, re.MULTILINE) else r"^# .*\n\n"
+    said = re.sub(place, lambda at: f"{at[0]}Supersedes `{old.name}`.\n\n", text, count=1, flags=re.MULTILINE)
+    new.write_text(said, encoding="utf-8", newline="\n")
     status = f"superseded by {new.name}"
     old_text = rewrite_frontmatter(plan_text(old), {"status": status, "updated": today()}, lead=("status", "updated"))
     old_text = old_text.rstrip("\n") + f"\n\n## Superseded by\n\n`{new.name}`, {today()}.\n"
@@ -5254,6 +5281,7 @@ def file_for_repo(args: argparse.Namespace, ws: Workspace) -> int:
         cfg,
         store=store.path,
         source_repo=source.rel or (str(source.repo_root) if source.repo_root else None),
+        body=args.body,
     )
     print(f"filed for: {routing.rel or routing.repo_root}")
     if linked := record_link(routing):
@@ -5267,7 +5295,8 @@ def file_for_repo(args: argparse.Namespace, ws: Workspace) -> int:
     # by every session on this machine, and the commit-immediately rule puts several of them inside
     # that window at once. Without it, whatever a parallel session has staged rides along under this
     # commit's message. Measured twice in one session, 2026-08-29.
-    print("commit:    write the plan, then commit it straight away —")
+    first = "" if args.body else "write the plan, then "
+    print(f"commit:    {first}commit it straight away —")
     print("           plans.py commit <the path above> -m '<repo>: <what it is>'")
     print("           which commits that file alone, through a private index, so a parallel")
     print("           session's staged work can neither ride along nor be disturbed.")
@@ -5285,6 +5314,7 @@ def write_plan(
     belongs_to: str | None = None,
     store: Path | None = None,
     source_repo: str | None = None,
+    body: str | None = None,
 ) -> int:
     path = target / f"{today()}-{topic}.md"
     if path.exists():
@@ -5324,8 +5354,8 @@ def write_plan(
     # files the plan, and falls back to this slug, which is the unusable default that made 369 of
     # 403 measured calls pass `-m` by hand. Seeded from the topic so the fallback is never worse
     # than the old behaviour, and phrased as a placeholder because a slug is not a sentence.
-    lines += ["---", "", f"# {topic.replace('-', ' ').capitalize()}", "", "## Context", ""]
-    if source_repo is not None:
+    lines += ["---", "", body or f"{plan_heading(topic)}\n\n## Context", ""]
+    if source_repo is not None and not body:
         lines += [
             "## Evidence",
             "",
@@ -5336,7 +5366,8 @@ def write_plan(
             "     - the repro: what was asked, what happened, what should have happened -->",
             "",
         ]
-    lines += ["## Open questions", "", "## Recommended direction", ""]
+    if not body:
+        lines += ["## Open questions", "", "## Recommended direction", ""]
 
     target.mkdir(parents=True, exist_ok=True)
     # Exclusive create: the exists() check above and this write are two steps, and two sessions
@@ -12516,6 +12547,7 @@ COMMAND_EXAMPLES = {
         "new store-routing                     # this repo's plan, wherever its routing puts it",
         "new retry-on-timeout --for tools      # another repo's; a bare name works when one repo has it",
         "new an-idea --unscoped                # no repo yet",
+        "new store-routing --status in-progress --body $text   # the whole plan at once, nothing to edit after",
     ),
     "list": ("list", "list --scope family --status in-progress", "list --tag NEEDS-CLARIFICATION --json"),
     "about": ("about src/tools/retry.py     # before editing it", "about tools/retry.py tools/http.py --json"),
@@ -12530,7 +12562,10 @@ COMMAND_EXAMPLES = {
         "commit topic-one topic-two -m 'plans: two related designs'",
     ),
     "scan": ("scan --mode outgoing     # before every push", "scan --path draft.md      # before filing it"),
-    "absorb": ("absorb            # what is owed; silent when nothing is", "absorb --apply    # after the user agreed"),
+    "absorb": (
+        "absorb            # what is owed; silent when nothing is",
+        "absorb --apply    # after the user agreed",
+    ),
     "tags": ("tags", "tags --tag DEFERRED --scope family"),
     "resolve": (
         "resolve scan-merges --answer 'retry three times, then give up'",
@@ -12598,6 +12633,12 @@ def build_parser() -> argparse.ArgumentParser:
     new = add("new", "create today's plan file in the right directory")
     new.add_argument("topic", help="kebab-case topic, e.g. store-routing")
     new.add_argument("--status", default="idea", help="frontmatter status (default: idea)")
+    new.add_argument(
+        "--body",
+        metavar="TEXT",
+        help="the whole plan below the frontmatter, instead of the skeleton; without a `# ` title it gets the "
+        "topic's (under about 30 KB on Windows)",
+    )
     new.add_argument("--to", choices=("repo", "store"), help="override the configured write target")
     new.add_argument(
         "--for",

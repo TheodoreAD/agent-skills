@@ -238,6 +238,23 @@ repo: <origin URL> # store-held plans only — location no longer names the repo
 ---
 ```
 
+**Write it in one call when you know what it says**: `--body` takes everything below the
+frontmatter. In PowerShell a single-quoted here-string keeps backticks, `$` and quotes as typed; in
+a POSIX shell, `--body "$(cat <<'EOF' … EOF)"` does.
+
+```powershell
+python <path> new retry-on-timeout --status in-progress --body @'
+# Retry on a timeout
+
+## Context
+
+The client gives up at the first timeout, and the job starts over.
+'@
+```
+
+Without `--body` you get the skeleton to fill in, which has to be read before it can be written
+over.
+
 Body: `## Context` → `## Open questions` (each unresolved point marked with an inline
 `[NEEDS CLARIFICATION: ...]` tag) → `## Recommended direction` (rough, non-prescriptive).
 

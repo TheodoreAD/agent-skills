@@ -125,4 +125,5 @@ command takes `--json`. `<command> --help` gives each one's flags.
 
 `new <topic>` writes `YYYY-MM-DD-topic.md` with correct frontmatter and the body skeleton:
 `## Context`, `## Open questions` (each unresolved point an inline `[NEEDS CLARIFICATION: …]`),
-`## Recommended direction`. Promote in place, in the same file; never split one topic into two.
+`## Recommended direction`. **When you know what it says, give it all at once with `--body`**, and
+no Read or Write follows. Promote in place, in the same file; never split one topic into two.

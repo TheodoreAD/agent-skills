@@ -77,6 +77,9 @@ path = "/full/path/to/big-drive/research"
   error per entry. Its entries show as `[on an offline root: NAME]` in `index --grep`, and asking
   for one of them says which root to connect. A write that needs an offline root stops with that
   message.
+- **A drive that does not answer within 3 s** (a network or cloud drive, usually) is taken as
+  unknown, with a note on stderr: a root found by label on it reads as offline for that run. Run the
+  command again once the drive is awake.
 - Reading is not changed for `page`, `asset`, `screenshots` and the rest of the writing commands:
   they hold and refresh what is in the root they write to. To read an entry another root holds, name
   it (`map`, `export --root NAME`).

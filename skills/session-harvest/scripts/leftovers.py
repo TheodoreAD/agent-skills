@@ -257,7 +257,10 @@ class Contents:
 
 
 def leads_out(link: Path, home: str) -> bool:
-    target = str(link.readlink()).removeprefix("\\\\?\\")
+    try:
+        target = str(link.readlink()).removeprefix("\\\\?\\")
+    except (OSError, ValueError):  # Windows has more that stands for something else, such as a link made in WSL
+        return True
     return not inside(fold(Path(str(link.parent).removeprefix("\\\\?\\")) / target), home)
 
 

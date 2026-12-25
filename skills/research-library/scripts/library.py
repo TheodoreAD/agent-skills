@@ -88,7 +88,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from html import escape as html_escape
@@ -99,6 +99,7 @@ from typing import Any, Protocol, TypeVar
 from xml.etree import ElementTree
 
 NEEDS_DECISION = 3
+ROBOTS_CLOSED = 4  # one named page its site closes to robots: not fetched, not a failure
 
 MB = 1024 * 1024
 
@@ -2432,24 +2433,61 @@ class Fetcher(Protocol):
 # --------------------------------------------------------------------------------------------
 # politeness: robots.txt, a pause per host, and a server's own Retry-After
 #
-# One page a person names is fetched the way a browser would be; robots.txt is read and, when it
-# disallows the URL, the run says so and fetches anyway, since a person asked for exactly that page
-# (the MCP reference fetch server draws the same line). Anything fetching many URLs on its own — a
-# crawl, a refresh, a list — obeys robots.txt, waits between requests to one host, and backs off when
-# told to. robots.txt is read once per host per run, under RFC 9309's rules: a 4xx means there are
-# none, a 5xx or no answer means "disallow everything" until it can be read.
+# Every fetch asks robots.txt first. One named page it disallows is not fetched: the run exits
+# `ROBOTS_CLOSED` and says to look for another source, and `--despite-robots` with what was tried
+# reads it (decided by the user 2026-12-25; until then it was fetched with a note). Anything fetching
+# many URLs on its own — a crawl, a refresh, a list — skips what is disallowed, with no override,
+# waits between requests to one host, and backs off when told to. robots.txt is read once per host
+# per run, under RFC 9309's rules: a 4xx means there are none, a 5xx or no answer means "disallow
+# everything" for a batch. One named page is still asked for then: the site has closed nothing, and
+# the request says what is wrong with it.
 
 MIN_DELAY = 1.0  # seconds between two requests to one host, unless its robots.txt asks for more
 MAX_RETRY_WAIT = 120.0  # a Retry-After past this is a "come back later", not a pause to sit through
+
+
+# APIs their own sites document for programs. robots.txt speaks to crawlers of pages; these have
+# terms and limits of their own, which the tool keeps to (decided 2026-12-25). Named one by one, by
+# host and path: anything not listed stays under robots.txt. `wiki` and `wiki-info`, which mirror a
+# whole site, do not use the list.
+DOCUMENTED_APIS: dict[str, tuple[str, float]] = {
+    # host/path: (where it is documented, the seconds between requests its terms ask for)
+    "export.arxiv.org/api/query": ("https://info.arxiv.org/help/api/tou.html", 3.0),
+    "en.wikipedia.org/w/api.php": ("https://www.mediawiki.org/wiki/API:Etiquette", MIN_DELAY),
+    "www.pcgamingwiki.com/w/api.php": ("https://www.pcgamingwiki.com/wiki/PCGamingWiki:API", MIN_DELAY),
+}
+
+
+def documented_api(url: str) -> tuple[str, float] | None:
+    parts = urllib.parse.urlsplit(url)
+    return DOCUMENTED_APIS.get(parts.netloc.lower() + parts.path)
+
+
+ROBOTS_ADVICE = (
+    "  The site's robots.txt closes this page to automated clients, so it was not fetched.\n"
+    "  Look for another source first: other searches, the publisher's own copy, an archive\n"
+    "  (`page --archive` reads the Wayback Machine's), a preprint. If none serves and reading on\n"
+    "  could get the user's address blocked, or the site's terms forbid it, ask the user and\n"
+    "  wait. A page the user named is read. Then rerun page, api, asset, discover or\n"
+    '  update --pages <entry> with --despite-robots "<what else was tried>"'
+)
 
 
 class RobotsDisallowed(OSError):
     """robots.txt asks automated clients not to fetch this URL, and this run obeys it."""
 
 
+class RobotsClosed(RobotsDisallowed):
+    """The one page a command named is closed to robots, and nothing said to read it all the same."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(f"{url}: closed to robots")
+        self.url: str = url
+
+
 class Politeness:
-    """What a run owes the sites it reads. `enforce` for a batch or crawl; off, a disallowed URL is
-    noted on stderr and fetched, for the single URL a person named."""
+    """What a run owes the sites it reads. `enforce` for a batch or crawl; off, for the single URL a
+    command names, a disallowed URL raises `RobotsClosed` unless `tried` says why to read it."""
 
     def __init__(
         self,
@@ -2461,8 +2499,13 @@ class Politeness:
         clock: Any = None,
         robots: Any = None,
         warn: Any = None,
+        tried: str = "",
+        documented: bool = True,
     ) -> None:
         self.enforce: bool = enforce
+        self.documented: bool = documented  # whether `DOCUMENTED_APIS` are open to this run
+        self.tried: str = tried  # what else was tried, the caller's words: `--despite-robots`
+        self.overridden: bool = False  # whether `tried` was needed, so the entry records it
         self.delay: float = delay
         self.retries: int = retries
         self.sleep: Any = sleep or time.sleep
@@ -2501,7 +2544,7 @@ class Politeness:
 
     def refusal(self, url: str) -> str:
         """Why robots.txt refuses this URL, or "" when it allows it."""
-        if urllib.parse.urlsplit(url).path == "/robots.txt":
+        if urllib.parse.urlsplit(url).path == "/robots.txt" or (self.documented and documented_api(url)):
             return ""
         rules = self.rules(url)
         if isinstance(rules, str):
@@ -2509,23 +2552,30 @@ class Politeness:
         return "" if rules.can_fetch(url, ROBOTS_AGENT) else "robots.txt disallows it for automated clients"
 
     def admit(self, url: str) -> None:
-        """Raise `RobotsDisallowed` when enforcing and refused; when advising, say so once per host."""
+        """Raise when refused: `RobotsDisallowed` for a batch, `RobotsClosed` for a named URL without
+        `tried`. With `tried`, say once per host that it is read all the same."""
         why = self.refusal(url)
         if not why:
             return
         if self.enforce:
             raise RobotsDisallowed(f"{why}; skipped ({url})")
+        if "disallows" not in why:
+            return  # robots.txt could not be read, so the site has closed nothing
+        if not self.tried:
+            raise RobotsClosed(url)
+        self.overridden = True
         host = urllib.parse.urlsplit(url).netloc.lower()
-        if host not in self._warned and "disallows" in why:
+        if host not in self._warned:
             self._warned.add(host)
-            self.warn(f"  note: {host}'s {why}; fetched anyway because it was named, not crawled")
+            self.warn(f"  note: {host}'s {why}; fetched all the same, --despite-robots")
 
     def wait(self, url: str) -> None:
         """Space requests to one host by `delay`, or by its robots.txt Crawl-delay when longer."""
         host = urllib.parse.urlsplit(url).netloc.lower()
         rules = self.rules(url)
         crawl = rules.crawl_delay(ROBOTS_AGENT) if not isinstance(rules, str) else None
-        delay = max(self.delay, float(crawl or 0))
+        api = documented_api(url)
+        delay = max(self.delay, float(crawl or 0), api[1] if api else 0.0)
         with self._lock:
             now = self.clock()
             start = max(now, self._next.get(host, now))
@@ -2566,13 +2616,21 @@ class PoliteRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def polite_fetcher(*, batch: bool, autonomous: bool = False, attempts: int = 3, pause: float = 2.0) -> LiveFetcher:
-    """The fetcher a command uses: robots.txt advisory for one named URL, enforced for a batch or a
-    crawl, and the User-Agent saying which kind of fetch this is."""
+def polite_fetcher(
+    *,
+    batch: bool,
+    autonomous: bool = False,
+    attempts: int = 3,
+    pause: float = 2.0,
+    tried: str = "",
+    documented: bool = True,
+) -> LiveFetcher:
+    """The fetcher a command uses: for one named URL a closed page raises `RobotsClosed` unless
+    `tried`, for a batch or a crawl it is skipped, and the User-Agent says which kind of fetch it is."""
     return LiveFetcher(
         attempts=attempts,
         pause=pause,
-        policy=Politeness(enforce=batch),
+        policy=Politeness(enforce=batch, tried=tried, documented=documented),
         user_agent=AUTONOMOUS_AGENT if autonomous else USER_AGENT,
     )
 
@@ -2671,6 +2729,37 @@ class LiveFetcher:
                     raise
                 self.sleep(self.pause * attempt)
         raise AssertionError("unreachable")  # pragma: no cover
+
+
+def tried_instead(args: argparse.Namespace) -> str:
+    """`--despite-robots` as one line, "" without the flag. An empty one is refused: the flag is for
+    after looking elsewhere, and says where."""
+    given = getattr(args, "despite_robots", None)
+    if given is None:
+        return ""
+    tried = " ".join(given.split())
+    if not tried:
+        raise LibraryError("--despite-robots needs words: what else was tried before reading a closed page")
+    return tried
+
+
+def fetch_policy(fetch: Any) -> Politeness | None:
+    """The `Politeness` behind a fetcher or its `get`; None for a stand-in that has none."""
+    owner = getattr(fetch, "__self__", fetch)
+    return owner.policy if isinstance(owner, LiveFetcher) else None
+
+
+def admit_first(fetch: Any, url: str) -> None:
+    """Ask robots.txt about the page itself before any route is tried, so that a closed one is
+    refused with nothing but robots.txt asked for: not the site's API, a browser or the archive."""
+    if policy := fetch_policy(fetch):
+        policy.admit(url)
+
+
+def despite_record(fetch: Any) -> tuple[str, str]:
+    """The provenance field for a page read although closed, or an empty pair."""
+    policy = fetch_policy(fetch)
+    return (ROBOTS_FIELD, policy.tried) if policy and policy.overridden else ("", "")
 
 
 @dataclass(frozen=True)
@@ -3526,7 +3615,7 @@ def _wiki_rules(args: argparse.Namespace) -> WikiFileRules:
 
 def cmd_wiki_info(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
     """A MediaWiki site's size and licence, before anything is downloaded. Reads only."""
-    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0).get
+    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0, documented=False).get
     api = _wiki_api_for(fetch, args.url)
     site = _wiki_site(fetch, api)
     site["entry"] = wiki_entry_name(api)
@@ -3558,7 +3647,7 @@ def cmd_wiki(  # noqa: C901 — one command, pages and files
     """Mirror a MediaWiki site into one `docs/` entry: wikitext, and with `--images` its files."""
     root = store_root(args.root)
     if fetch is None:
-        live = polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0)
+        live = polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0, documented=False)
         fetch, fetch_bytes = live.get, fetch_bytes or live
     if fetch_bytes is None:
         page_fetch = fetch
@@ -4053,6 +4142,11 @@ def _image_file_name(url: str, content_type: str, taken: set[str]) -> str:
     return name
 
 
+def closed_images(left_out: list[str]) -> str:
+    """The figures robots.txt kept out, as the entry records them."""
+    return " ".join(line.removesuffix(CLOSED_SUFFIX) for line in left_out if line.endswith(CLOSED_SUFFIX))
+
+
 def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) -> tuple[Any, int, list[str]]:
     """The image step of `page`: `(the copy with `images:` recorded, how many, what was left out)`.
 
@@ -4066,6 +4160,8 @@ def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) 
     images, left_out = save_images(target, copy.html, copy.url or args.url, fetch)
     if images:
         copy = replace(copy, extra=(*copy.extra, (FIGURES_FIELD, str(images))))
+    if closed := closed_images(left_out):
+        copy = replace(copy, extra=(*copy.extra, (CLOSED_IMAGES_FIELD, closed)))
     return copy, images, left_out
 
 
@@ -4084,6 +4180,9 @@ def save_images(target: Path, html: str, base: str, fetch: Any) -> tuple[int, li
     for url, alt in found:
         try:
             got = fetch_page(fetch, url)
+        except RobotsDisallowed:
+            skipped.append(url + CLOSED_SUFFIX)
+            continue
         except (OSError, LibraryError) as error:
             skipped.append(f"{url}: {error}")
             continue
@@ -4284,6 +4383,14 @@ def _answer(call: Any, url: str) -> Fetched:
     return Fetched(url, 200, decode_body(result))
 
 
+def _admit_page(args: argparse.Namespace, fetch: Any) -> None:
+    """Refuse a closed page before any route. A saved file and the archive's copy ask the site for
+    nothing; a list keeps its archive fallback, but its `--render` must not open a closed page."""
+    policy = fetch_policy(fetch)
+    if policy and not args.from_file and not args.archive and (args.render or not policy.enforce):
+        admit_first(fetch, args.url)
+
+
 def cmd_page(
     args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None = None, render: Renderer | None = None
 ) -> dict[str, Any]:
@@ -4294,6 +4401,7 @@ def cmd_page(
     keeps every entry's `url` true.
     """
     root = store_root(args.root)
+    tried = tried_instead(args)
     given = args.url
     # Fetched, named and recorded without its fragment or tracking tags, a mobile wiki host as its
     # desktop one: the entry is the page, not the link someone happened to share.
@@ -4315,7 +4423,8 @@ def cmd_page(
         return payload
 
     attempts: list[str] = []
-    fetch = fetch or polite_fetcher(batch=False).get
+    fetch = fetch or polite_fetcher(batch=False, tried=tried).get
+    _admit_page(args, fetch)
     copy = page_copy(args, fetch, attempts, raw=raw, render=render)
     if copy is None:
         # Loud on purpose: an agent that gets nothing here must say so, not quietly fall back to a
@@ -4343,7 +4452,7 @@ def cmd_page(
             )
     note = "; ".join(n for n in (args.note, copy.note) if n)
     cadence = (REFRESH_FIELD, str(args.refresh)) if getattr(args, "refresh", None) else ("", "")
-    extra = (*copy.extra, (SHA_FIELD, page_sha(target)), cadence)
+    extra = (*copy.extra, (SHA_FIELD, page_sha(target)), cadence, despite_record(fetch))
     provenance = render_provenance(copy.url or args.url, "site-mirror", copy.ref or today(), today(), note, extra=extra)
     (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     text = (target / PAGE_TEXT).read_text(encoding="utf-8") if (target / PAGE_TEXT).is_file() else ""
@@ -4582,7 +4691,9 @@ def discover_posts(fetch: PageFetcher, site: str, prefix: str | None) -> dict[st
 
 
 def cmd_discover(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
-    found = discover_posts(fetch or polite_fetcher(batch=False).get, args.url, args.prefix)
+    fetch = fetch or polite_fetcher(batch=False, tried=tried_instead(args)).get
+    admit_first(fetch, args.url)
+    found = discover_posts(fetch, args.url, args.prefix)
     posts = found["posts"][: args.limit] if args.limit else found["posts"]
     if args.out:
         Path(args.out).write_text("".join(post + "\n" for post in posts), encoding="utf-8", newline="\n")
@@ -4742,6 +4853,8 @@ def _page_command(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     if args.from_list:
         if args.url or args.name or args.from_file:
             raise LibraryError("--from-list takes no URL, --name or --from-file: each line is its own page")
+        if args.despite_robots is not None:
+            raise LibraryError("--despite-robots is for one page at a time, not a list")
         return cmd_page_list(args, runner)
     if not args.url:
         raise LibraryError("pass a URL, or --from-list <file>")
@@ -4778,6 +4891,10 @@ MODIFIED_FIELD = "last-modified"
 SHA_FIELD = "sha256"
 CHECKED_FIELD = "checked"
 REFRESH_FIELD = "refresh"
+# What was tried before a page its site closes to robots was read all the same.
+ROBOTS_FIELD = "despite-robots"
+CLOSED_IMAGES_FIELD = "images-closed"  # the URLs of figures robots.txt kept out
+CLOSED_SUFFIX = ": closed to robots"
 # How many of a page's own images sit in images/. Not `images:`, which is a clone's yes/no flag.
 FIGURES_FIELD = "figures"
 
@@ -4961,6 +5078,8 @@ def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[Page
     not existing, which no other route can fix)."""
     try:
         got = fetch_page(fetch, url)
+    except RobotsClosed:
+        raise  # a redirect into a closed page: no browser or archive route goes round it
     except OSError as error:
         attempts.append(f"direct: {error}")
         return None, False
@@ -5429,6 +5548,7 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
     if had_figures and copy.html:
         figures, left_out = save_images(entry, copy.html, copy.url or fields["url"], fetch)
         attempts.extend(f"image left out: {line}" for line in left_out)
+        copy = replace(copy, extra=(*copy.extra, (CLOSED_IMAGES_FIELD, closed_images(left_out))))
     extractor = fields.get("extracted-by", "")
     if extractor in EXTRACTORS:
         # page.md was the old page's; extracted again from the new one, or the record stops claiming it.
@@ -5450,7 +5570,7 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
     }
     keys = (
         *(ETAG_FIELD, MODIFIED_FIELD, "revision", "title", "fetched", "ref", SHA_FIELD, CHECKED_FIELD, "extracted-by"),
-        *(FIGURES_FIELD, "pdf-url"),
+        *(FIGURES_FIELD, CLOSED_IMAGES_FIELD, "pdf-url"),
     )
     _set_fields(entry, values, keys)
     return record | {"action": f"changed: the old text kept as {kept}", "attempts": attempts}
@@ -5513,8 +5633,14 @@ def cmd_update_pages(args: argparse.Namespace, runner: Runner, fetch: Any = None
         chosen = [e for e in chosen if is_due(_fields(e), args.stale, today())]
     # One entry named by a person is that person's request, as `page` is; a sweep is a crawl.
     one = len(args.entry) == 1
-    fetch = fetch or polite_fetcher(batch=not one, autonomous=not one).get
+    tried = tried_instead(args)
+    if tried and not one:
+        raise LibraryError("--despite-robots is for one page at a time: name one entry")
+    fetch = fetch or polite_fetcher(batch=not one, autonomous=not one, tried=tried).get
     results = [refresh_page(root, entry, fetch, runner, dry_run=args.dry_run) for entry in chosen]
+    if (field := despite_record(fetch)) != ("", ""):
+        for entry in chosen:
+            set_provenance_field(entry, *field)
     payload = {"root": str(root), "updated": results}
     if not args.json:
         for record in results:
@@ -5786,6 +5912,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     """One API answer into `pages/<host>--<source>-<query>/`: `response.json` (or `.xml`) as served,
     `page.txt` readable, and SOURCE.md with the exact request and the query."""
     root = store_root(args.root)
+    tried = tried_instead(args)
     url = api_url(args.source, args.query)
     host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", args.query).strip("-.")[:60] or "query"
@@ -5804,8 +5931,11 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
         if not args.json:
             print(f"would ask {url}\n  into {target}")
         return payload | {"dry_run": True}
+    fetch = fetch or polite_fetcher(batch=False, tried=tried).get
     try:
-        got = fetch_page(fetch or polite_fetcher(batch=False).get, url)
+        got = fetch_page(fetch, url)
+    except RobotsClosed:
+        raise
     except OSError as error:
         raise LibraryError(f"{url}: {error}") from error
     if got.status >= 400:
@@ -5819,7 +5949,7 @@ def cmd_api(args: argparse.Namespace, runner: Runner, fetch: PageFetcher | None 
     target.mkdir(parents=True)
     (target / f"response.{suffix}").write_text(text, encoding="utf-8", newline="\n")
     (target / PAGE_TEXT).write_text(readable, encoding="utf-8", newline="\n")
-    extra = (("source", f"{args.source} ({API_SOURCES[args.source][1]})"), ("query", args.query))
+    extra = (("source", f"{args.source} ({API_SOURCES[args.source][1]})"), ("query", args.query), despite_record(fetch))
     provenance = render_provenance(url, "site-mirror", today(), today(), args.note or "", extra=extra)
     (target / PROVENANCE).write_text(provenance, encoding="utf-8", newline="\n")
     payload["provenance"] = provenance
@@ -6281,12 +6411,38 @@ def _asset_sources(sources: Sequence[str], page: str | None) -> tuple[list[str],
     return urls, files
 
 
+def _despite_line(fetch: Any) -> str:
+    """The `despite-robots:` line an asset's record ends with, or ""."""
+    key, value = despite_record(fetch)
+    return f"{key}: {value}\n" if key else ""
+
+
+def _one_url_reason(args: argparse.Namespace, urls: list[str]) -> str:
+    tried = tried_instead(args)
+    if tried and len(urls) > 1:
+        raise LibraryError("--despite-robots is for one URL at a time")
+    return tried
+
+
+def _admit_asset(fetch: Any, urls: list[str], files: list[str], page: str, target: Path) -> None:
+    """One URL a person named is refused before anything is written: the URL, and the page when it
+    will be asked for. More than one URL is a batch, which skips as it goes."""
+    policy = fetch_policy(fetch)
+    if not policy or policy.enforce:
+        return
+    staged = [target / ORIGIN_DIR / "page.html", *(Path(f).parent / "page.html" for f in files)]
+    asked = [page] if is_web_url(page) and not any(p.is_file() for p in staged) else []
+    for url in [*urls, *asked]:
+        admit_first(fetch, url)
+
+
 def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = None) -> dict[str, Any]:
     """Download files into `assets/<name>/`, every byte kept, and record the page and the licence."""
     root = store_root(args.root)
     urls, files = _asset_sources(args.urls, args.page)
+    tried = _one_url_reason(args, urls)
     # Named by a person, so its User-Agent says so; more than one URL is a batch, and obeys robots.txt.
-    fetch = fetch or polite_fetcher(batch=len(urls) > 1, attempts=6, pause=5.0)
+    fetch = fetch or polite_fetcher(batch=len(urls) > 1, attempts=6, pause=5.0, tried=tried)
     page = args.page or args.urls[0]
     name = entry_dir_name(args.name) if args.name else asset_entry_name(page)
     target = held_entry(root, "assets", name)
@@ -6314,6 +6470,9 @@ def cmd_asset(args: argparse.Namespace, runner: Runner, fetch: Fetcher | None = 
             print(f"would download {len(args.urls)} file(s) into {target}")
             print(f"\n# {target / PROVENANCE}\n{provenance}")
         return payload
+
+    _admit_asset(fetch, urls, files, page, target)
+    provenance += _despite_line(fetch)
 
     target.mkdir(parents=True, exist_ok=True)
     tally = Tally()
@@ -6767,19 +6926,58 @@ class Root:
         return self.path.is_dir()
 
 
+DRIVE_LETTERS = "CDEFGHIJKLMNOPQRSTUVWXYZ"
+# A network or cloud drive can leave a question open for minutes, and every command that reads the
+# roots asks. A drive that has not answered by then is unknown, and is not asked again in this run.
+DRIVE_ANSWER_SECONDS = 3.0
+_SILENT_DRIVES: set[str] = set()
+
+
+def _ask_drives(question: Callable[[Path], Any]) -> list[tuple[Path, Any]]:
+    """`question` of every drive letter side by side, under one time limit, as `(drive, answer)` for
+    those that answered other than None. The threads are daemons: one still waiting on its drive
+    must not keep the process alive."""
+    answers: dict[str, Any] = {}
+
+    def ask(letter: str) -> None:
+        answers[letter] = question(Path(f"{letter}:\\"))
+
+    asked = {
+        letter: threading.Thread(target=ask, args=(letter,), daemon=True)
+        for letter in DRIVE_LETTERS
+        if letter not in _SILENT_DRIVES
+    }
+    for thread in asked.values():
+        thread.start()
+    deadline = time.monotonic() + DRIVE_ANSWER_SECONDS
+    for letter, thread in asked.items():
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            _SILENT_DRIVES.add(letter)
+            print(
+                f"note: drive {letter}: did not answer within {DRIVE_ANSWER_SECONDS:g} s; taken as unknown",
+                file=sys.stderr,
+            )
+    return [(Path(f"{letter}:\\"), answers[letter]) for letter in asked if answers.get(letter) is not None]
+
+
+def _drive_label(drive: Path) -> str | None:
+    # The platform as a block: the only form the Linux type check narrows `windll` by.
+    if sys.platform == "win32" and drive.exists():
+        buffer = ctypes.create_unicode_buffer(261)
+        if ctypes.windll.kernel32.GetVolumeInformationW(str(drive), buffer, 261, None, None, None, None, 0):
+            return buffer.value
+    return None
+
+
 def volume_labels() -> dict[str, Path]:
     """Mounted volumes by label, read only. A label two volumes share is left out: it names no one
     drive. Windows asks each drive for its label; elsewhere the mount folder's name is the label
     (/media/USER/LABEL, /mnt/LABEL, /Volumes/LABEL)."""
     seen: dict[str, list[Path]] = {}
-    if os.name == "nt":
-        buffer = ctypes.create_unicode_buffer(261)
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            drive = Path(f"{letter}:\\")
-            if drive.exists() and ctypes.windll.kernel32.GetVolumeInformationW(
-                str(drive), buffer, 261, None, None, None, None, 0
-            ):
-                seen.setdefault(buffer.value, []).append(drive)
+    if WINDOWS:
+        for drive, label in _ask_drives(_drive_label):
+            seen.setdefault(label, []).append(drive)
     else:
         for base in ("/media", "/mnt", "/Volumes"):
             for entry in sorted(Path(base).glob("*")):
@@ -6944,29 +7142,32 @@ def read_cache(root: Root) -> list[dict[str, str]]:
 
 def detect_drives() -> list[dict[str, Any]]:
     """The machine's drives and their free space, read only. Nothing is created or chosen."""
-    if os.name == "nt":
+    if WINDOWS:
+        return [row for _, row in _ask_drives(_windows_drive_row)]
+    found = [Path("/")]
+    for base in ("/mnt", "/media", "/Volumes"):
+        found += [p for p in sorted(Path(base).glob("*")) if p.is_dir()]
+    return [row for p in found if (row := _drive_row(p, "fixed" if p == Path("/") else "mounted"))]
+
+
+def _windows_drive_row(drive: Path) -> dict[str, Any] | None:
+    if sys.platform == "win32" and drive.exists():
         kinds = {2: "removable", 3: "fixed", 4: "network", 5: "optical", 6: "ram"}
-        found = []
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            path = Path(f"{letter}:\\")
-            if path.exists():
-                kind = kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(path)), "other")
-                found.append((path, kind))
-    else:
-        found = [(Path("/"), "fixed")]
-        for base in ("/mnt", "/media", "/Volumes"):
-            found += [(p, "mounted") for p in sorted(Path(base).glob("*")) if p.is_dir()]
-    rows = []
-    for path, kind in found:
-        try:
-            usage = shutil.disk_usage(path)
-        except OSError:
-            continue
-        rows.append(
-            {"drive": str(path), "kind": kind, "free_gb": round(usage.free / 1024**3, 1),
-             "total_gb": round(usage.total / 1024**3, 1)}
-        )  # fmt: skip
-    return rows
+        return _drive_row(drive, kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(drive)), "other"))
+    return None
+
+
+def _drive_row(drive: Path, kind: str) -> dict[str, Any] | None:
+    try:
+        usage = shutil.disk_usage(drive)
+    except OSError:
+        return None
+    return {
+        "drive": str(drive),
+        "kind": kind,
+        "free_gb": round(usage.free / 1024**3, 1),
+        "total_gb": round(usage.total / 1024**3, 1),
+    }
 
 
 def _root_row(root: Root, want_size: bool) -> dict[str, Any]:
@@ -8434,6 +8635,13 @@ def build_parser() -> argparse.ArgumentParser:
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
     guide.add_argument("moment", nargs="?", help="one of the moments `guide` alone lists")
 
+    for sub in (page, discover, api, asset, update):
+        sub.add_argument(
+            "--despite-robots",
+            metavar="WHAT-WAS-TRIED",
+            help="read one URL the site's robots.txt closes, after looking elsewhere; say what was tried",
+        )
+
     for command, sub in subparsers.choices.items():
         foot = [f"  library.py {example}" for example in COMMAND_EXAMPLES.get(command, ())]
         foot = ["examples:", *foot, ""] if foot else []
@@ -8636,6 +8844,9 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     args = build_parser().parse_args(argv)
     try:
         payload = dispatch(args, runner or LiveRunner())
+    except RobotsClosed as error:
+        print(f"closed to robots: {error.url}\n{ROBOTS_ADVICE}", file=sys.stderr)
+        return ROBOTS_CLOSED
     except LibraryError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

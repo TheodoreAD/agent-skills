@@ -219,11 +219,9 @@ to be 64-bit on Windows.
 - [UNVERIFIED: a removal in a real repo. All were in temporary folders, one of them through
   `checkpoint.py` with the machine's real sessions and processes. The first real run waits for the
   driver's review.]
-- [NEEDS CLARIFICATION: whether agents' scratch may go some time after the merge, or is only listed.
-  The driver has put it to the user (its question 428). Build nothing before the answer. The file
-  can take it as it is: a line such as `.cache after 7d` names no folder for today's version, which
-  then keeps the worktree, so an older copy of the script errs on the safe side (tried 2026-12-25).
-  Only a folder really called that would be misread.]
+- [DECISION: agents' scratch doesn't go by age. The session that made it reviews it at its close,
+  and what it doesn't keep goes then. The user, 2026-12-25, asked whether it may go a week after the
+  merge; the design is in `plans/2026-12-25-closing-reviews-what-agents-made.md`.]
 - **Accepted by the driver, 2026-12-25**: commits an agent made and then reset away live only in
   that worktree's reflog, and go with it.
 - [DEFERRED: branches `worktree-*` that are merged and whose worktree went another way. Only the

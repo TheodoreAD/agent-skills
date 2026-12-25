@@ -166,6 +166,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> 
     stand_in = tmp_path / "leftovers.py"
     stand_in.write_text("import sys\nprint('cleaned:', *sys.argv[1:])\n", encoding="utf-8")
     monkeypatch.setattr(sessions, "LEFTOVERS", stand_in)
+    monkeypatch.setattr(sessions, "CLOSING", tmp_path / "closing.py")  # not installed, unless a test writes one
     return Machine(repo, tmp_path / "claude" / "projects" / "app")
 
 
@@ -1690,3 +1691,94 @@ def test_a_tidy_that_cannot_ask_does_not_fail_the_command_it_is_part_of(capsys: 
 
     assert sessions.tidy_up(silent) == 0
     assert "Claude Code does not answer" in capsys.readouterr().err
+
+
+# --- what a session made outside its project -------------------------------------------------------
+
+
+def closing_says(check: str = "", apply: str = "") -> None:
+    """Stands in for session-harvest's script. `check` is what is open; `apply` is Python to run instead."""
+    script = f"""
+import pathlib, sys
+with open(__file__ + ".calls", "a", encoding="utf-8") as log:
+    print(*sys.argv[1:], file=log)
+tree = pathlib.Path(sys.argv[sys.argv.index("--worktree") + 1]) if "--worktree" in sys.argv else None
+if sys.argv[1] == "check":
+    print({check!r})
+    sys.exit(bool({check!r}))
+{apply or "print('held until 2027-01-08: probe.py')"}
+"""
+    sessions.CLOSING.write_text(script, encoding="utf-8")
+
+
+def closing_calls() -> list[str]:
+    path = Path(f"{sessions.CLOSING}.calls")
+    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+CLOSE = ("close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+
+def test_a_session_that_did_not_review_what_it_made_stays_open(machine: Machine):
+    tree = begin(machine)
+    closing_says(check="no answer: scratchpad/probe.py  5 B")
+
+    with pytest.raises(sessions.Refused, match=r"not reviewed: no answer: scratchpad/probe\.py"):
+        act(machine, *CLOSE)
+
+    assert tree.is_dir()
+    assert machine.terminals
+    assert [call.split()[0] for call in closing_calls()] == ["check"]
+
+
+def test_unreviewed_closes_it_leaves_the_files_and_says_why_on_record(machine: Machine):
+    begin(machine)
+    closing_says(check="no answer: scratchpad/probe.py  5 B")
+
+    assert act(machine, *CLOSE, "--unreviewed", "it hangs") == 0
+
+    assert closing_calls() == []
+    [record] = sessions.records()
+    assert (record["state"], record["unreviewed"]) == ("closed", "it hangs")
+
+
+def test_what_was_answered_for_goes_after_the_session_and_before_its_worktree(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    tree = begin(machine)
+    (tree / ".env").write_text("only here", encoding="utf-8")
+    closing_says(apply='(tree / ".env").unlink(); print("gone: .env"); print("stays: odd.bin (who made it?)")')
+
+    assert act(machine, *CLOSE) == 0
+
+    assert not tree.exists()
+    assert not machine.running.get("job")
+    said = capsys.readouterr().out
+    assert "scratch: 1 things taken away; stays: odd.bin (who made it?)" in said
+
+
+def test_a_worktree_whose_files_could_not_be_taken_away_stays(machine: Machine):
+    tree = begin(machine)
+    (tree / ".env").write_text("only here", encoding="utf-8")
+    closing_says(apply='print("not done: something uses it", file=sys.stderr); sys.exit(1)')
+
+    assert act(machine, *CLOSE) == 0
+
+    assert (tree / ".env").is_file()
+    [record] = sessions.records()
+    assert record["left"].startswith("worktree kept; ignored files")
+
+
+def test_a_kept_worktree_is_not_reviewed_with_the_scratch(machine: Machine):
+    begin(machine)
+    closing_says()
+
+    act(machine, *CLOSE, "--keep-worktree")
+
+    assert [call.split()[0] for call in closing_calls()] == ["check", "apply"]
+    assert not any("--worktree" in call for call in closing_calls())
+
+
+def test_a_started_session_is_told_to_review_what_it_made(machine: Machine):
+    begin(machine)
+    assert "`closing.py list`" in machine.started[0][-1]

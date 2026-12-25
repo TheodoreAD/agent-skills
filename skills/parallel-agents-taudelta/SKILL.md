@@ -54,7 +54,8 @@ and the other way round cannot. See "Handing a job over".
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
   terminals, the transcripts of this session and of those it started, the headers of the installed
   skills, the small records of this project's subagents, and those of every running session with the
-  last line of each transcript. Its limits and the folders a started session may write to come from
+  last line of each transcript. For a question that points to a decision record, that record. Its
+  limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
@@ -327,7 +328,10 @@ with it, and no command here touches it.
 1. **`start <name> --title "<plain words>" --folder <repo> --model … --effort … --worktree
    --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is
-   its address; the title is what the user reads on the tab. It tells the session who started it.
+   its address; the title is what the user reads on the tab: two or three words, 14 letters if
+   possible, 24 at most. The thing first, then what is special about it (`Slow harbours`, not
+   `Make the import survive slow harbours`); no project, article or verb. It tells the session who
+   started it.
    - **The place is ready before the session is**: a worktree from `--base`, the repo's setup
      command run in it, the project's environment active. If the setup fails, the session is told to
      see to it.
@@ -427,6 +431,11 @@ dialog may keep their messages from you. Use the list instead, and go on working
 3. **`settle <id> --answer "<their words>"`** as the first thing when the answer comes, then tell
    the session that waits. `--filed <plan>` when it can wait after all, `--moot <why>` when nobody
    has to answer it any more. `finish` refuses while one of yours is open.
+
+**In a project that keeps decision records** (`docs/decisions/<number>.md`), the question goes there
+first, so that it has one text and one answer. `ask --decision <record>` then puts only a pointer on
+the list, with `--title` and `--blocks` as above. It leaves the list by itself once the record is
+answered, put off or withdrawn, so there is nothing to `settle`.
 
 With no session at work, `AskUserQuestion` is the better way: it is loud, and nothing else waits.
 

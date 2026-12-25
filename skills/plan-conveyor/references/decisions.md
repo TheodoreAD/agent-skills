@@ -68,6 +68,12 @@ python3 <path>/decisions.py new "Recipes have ratings, never comments" \
 Commit the record with the work it belongs to, and name it in the message: `Decision: 414` as a
 trailer is enough. `show` finds those commits by itself, so nobody lists them.
 
+**A plan names a decision in its text, "by decision 414", and that is the whole link.** `show 414`
+then lists the plans that name it, and `list --plan <plan>` the decisions a plan names or that link
+to it (`--blocks`, `--carried-out`, `--evidence`), also after the plan was retired.
+`list --week
+2026-W52` gives what was asked or answered in one week.
+
 ## A question, and its answer
 
 ```shell
@@ -88,7 +94,9 @@ python3 <path>/decisions.py new "Are baking times rounded?" --ask "Round them, o
   number inside quotes starts no answer.
 - A correction is a second `answer`. The last one holds and the first stays readable.
 - `set 414 --acting-on "A since 2026-12-22 by agent"` while work goes on by a default and the
-  question is still open. `--put-off "the photos are in"` when the answer was "not now".
+  question is still open. `--put-off unchanged` when the answer was "not now": it is asked again
+  once its words, its advice, what it holds up or an answer it rests on has changed. A day, or
+  `--put-off "the photos are in"`, waits for that instead. `--asked-by <session>` where several ask.
   `--waiting-for` when it cannot be asked yet. `--withdrawn "<why>"` when nobody has to answer it.
 
 ## One decision replaces another

@@ -440,6 +440,14 @@ to the proposal below: "yes, build it".
   "the questions will never fit on one line to read from there". A row there has room for about that
   much. Eight other tools were read for it: none shows the questions in its list, most only say that
   somebody waits.
+- **A question can point to a decision record** (`ask --decision`, 2026-12-25). Questions stood in
+  five places, and one asked here and on a record had two texts and two answers. The pointer holds
+  no text, and it closes by reading the record, in the worktree it was asked in and in the main
+  checkout, since the answer may come before or after the merge. The record is read as a file in the
+  form `decisions/1`: this skill has to work without the one that writes it.
+- **A tab's title has 24 characters at most, 14 letters if possible** (2026-12-25; 48 before). About
+  14 letters show in Herdr, measured in the running app, and the rule for wording one comes from 137
+  real names. Only a new session is checked, so older records can still be reopened and closed.
 - **Plans' open questions stay out of the list.** Most are notes for work nobody has started.
 - **From others**: T3 Code lists every open question over all its runs under "Needs you". firstmate
   treats a decision as "simply a task waiting on the captain" that outlives the session that found

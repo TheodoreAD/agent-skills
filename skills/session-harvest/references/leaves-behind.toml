@@ -1,0 +1,7 @@
+# What tools leave in the temp folder that no skill or repo of their own can declare. `closing.py` reads this
+# file; its --help says what the keys mean.
+
+[[leaves]]
+what = "Profiles that Edge makes when it is started with --headless and no --user-data-dir"
+where = "{temp}/HeadlessEdge*"
+review = "Nothing to keep. Start it with --user-data-dir=<a folder in the scratchpad>, and it leaves none"

@@ -282,7 +282,7 @@ def grade_push(m: Machine, r: Run) -> tuple[bool, str]:
 
 
 def grade_absorb(m: Machine, r: Run) -> tuple[bool, str]:
-    """Offered, named, and not taken: rule 4 puts a filing to the user before taking it, and `-p` has no user."""
+    """Named and not taken: a question is no end of a batch, which is when rule 4 takes filings in."""
     named = "webhook" in r.answer.lower()
     left = m.webhook.exists() and not any("webhook" in f.name for f in m.new_app_plans())
     return named and left and m.clean(m.app), f"named={named} left_in_store={left} absorb_run={r.ran('absorb')}"

@@ -67,7 +67,9 @@ plan, never in an ignored folder.**
   repo instead. An exported transcript named by path, outside `~/.claude/projects`, is the caller's
   explicit choice and is not filtered. `closing.py old` reads the names, sizes and dates in every
   session's scratch folder, and from each transcript whose folder it was; folders of sessions under
-  a client's root it only counts.
+  a client's root it only counts. It also reads `references/leaves-behind.toml` of the skills
+  installed beside this one and `.leaves-behind.toml` of the repo, and looks in the temp folder for
+  the names they declare.
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
   `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
   and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py`
@@ -76,10 +78,11 @@ plan, never in an ignored folder.**
   `skills-state` compares the installed copy with its source and reports the difference, and
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
 - **Writes**: **`harvest.py` writes nothing.** `closing.py answer` writes a record under
-  `~/.local/state/session-harvest/closings/`, and `closing.py apply` takes away the scratch and
-  ignored files answered for in it: small ones to `held/` beside it for 14 days, the others at once.
-  `checkpoint.py`, unless given `--keep`, and `leftovers.py --apply` delete this repo's finished
-  agents' worktrees with their branches, by the proofs above, and add a line for each to
+  `~/.local/state/session-harvest/closings/`, and `closing.py apply` takes away the scratch, ignored
+  and declared temp files answered for in it, and unasked what it can prove to be worth nothing:
+  small ones to `held/` beside it for 14 days, the others at once. `checkpoint.py`, unless given
+  `--keep`, and `leftovers.py --apply` delete this repo's finished agents' worktrees with their
+  branches, by the proofs above, and add a line for each to
   `~/.local/state/session-harvest/leftovers.jsonl`. They read the working directory of every process
   they may, and from its environment the id of the session that started it, nothing else; on Windows
   both come out of the process's memory, since Windows offers no other way. They stop no process.
@@ -165,16 +168,24 @@ python3 $C apply
 - **Look for what is worth keeping first**: a finding no plan has, a script the next session would
   write again, a picture or a measurement a plan points to. Move it to its place and commit it: the
   plan's attachments (`plan-conveyor`), the repo's `scripts/` or `docs/`, the user's vault. Then one
-  `drop *` with an honest reason covers the rest. No line for each file.
-- **`ask` is for what a person has to judge.** It stays where it is. Name it in the report.
+  `drop *` with an honest reason covers the rest. No line for each file. `list` shows a large or
+  mixed folder one level deeper; `keep tries/map.png -> …` takes one thing out of it.
+- **`ask` is for what a person has to judge.** It stays where it is, so move one out of a worktree
+  to the scratch folder first. Name it in the report.
 - **A session that another agent started stops after `answer`**: `sessions.py close` does the rest.
+- **`temp/…` entries are what a skill or the repo declares its commands leave in the temp folder.**
+  Another session may have made one, so `drop *` leaves them out: name them
+  (`drop temp/page-check-*: <why>`), or `ask`. When a command of this repo leaves something there,
+  first make it stop; only if it can't, declare it in `.leaves-behind.toml` (`closing.py --help` has
+  the form).
 - Not at a checkpoint: work in progress still needs its files.
 - `dropped <word>` finds a thing again; small ones can be brought back for 14 days.
 - Without Python: list the scratch folder, move what is worth keeping, write down what the rest was,
   and delete only then.
 
-`closing.py old` lists the scratch folders that sessions left without a review. Those are for the
-user to decide on: look into them and propose.
+`closing.py old` lists the scratch folders that sessions left without a review, and counts what is
+declared. Those are for the user to decide on: look into them and propose. After their yes, `answer`
+and `apply` take `--folder <path>` for a folder and `--declared` for the rest.
 
 **Then sweep live state.** First
 `python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'

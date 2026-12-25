@@ -100,10 +100,10 @@ command takes `--json`. `<command> --help` gives each one's flags.
    offered it by `absorb`. Never `cd` into another repo to work. **Filing is not where the work
    stops**: when what you are doing needs that change, a session in that repo takes the plan up now
    (`guide cross-repo`).
-4. **Run `absorb` first in a session.** If it offers plans filed for this repo, put them to the user
-   as one question before taking them. **Unless you were started for one of them**: take that one
-   without asking, `absorb --apply --only <file>`, and leave the rest, old plans included, to a
-   session the user opened.
+4. **Run `absorb` first in a session**, to see what is filed for this repo. **At the end of a batch
+   the session that merges and pushes takes all of it in without asking**, `absorb --apply` in the
+   main checkout, and names it in its report. A session in a worktree takes only the plan it was
+   started for, `absorb --apply --only <file>`, and leaves retiring old plans to the user's own.
 5. **Commit plans through `commit`**, which takes the named files alone through a private index, so
    another session's staged work never rides along. It derives the subject; give the why with
    `--body`. Run the repo's quality gate first. Rename with `rename`, never `git mv`.
@@ -130,4 +130,5 @@ command takes `--json`. `<command> --help` gives each one's flags.
 
 `new <topic>` writes `YYYY-MM-DD-topic.md` with correct frontmatter and the body skeleton:
 `## Context`, `## Open questions` (each unresolved point an inline `[NEEDS CLARIFICATION: …]`),
-`## Recommended direction`. Promote in place, in the same file; never split one topic into two.
+`## Recommended direction`. **When you know what it says, give it all at once with `--body`**, and
+no Read or Write follows. Promote in place, in the same file; never split one topic into two.

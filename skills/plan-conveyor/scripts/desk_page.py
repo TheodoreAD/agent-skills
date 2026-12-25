@@ -129,6 +129,7 @@ def question_screen(drawn: Json, subject: Json, question: Json, position: int, t
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
+        "<p class=back hidden><button type=button class=withdraw>Take it back</button></p>"
         f"<p class=prompt id='p{qid}' role=status hidden></p>{said}"
         f"<div class=answers>{none if 'none' in kinds else ''}"
         "<button type=button class=choose data-kind=later data-said='not now'><kbd>N</kbd> Not now</button>"
@@ -279,13 +280,14 @@ def _cell(drawn: Json, row: Json, cell: str) -> str:
 # ---------------------------------------------------------------- a project's first screen
 
 
-def _entry(drawn: Json, question: Json) -> str:
+def _entry(drawn: Json, question: Json, *, topic: bool = False) -> str:
     qid = esc(question["id"])
+    about = f"<small>{esc(question['topic'])}:</small> " if topic and question["topic"] else ""
     if question["heap"] == "yes":
         advice = question["advice"]
         said = next((o["label"] for o in question["options"] if o["key"] == advice["option"]), "")
         return (
-            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {inline(question['will'])} "
+            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {about}{inline(question['will'])} "
             f"<span class=sure>{ADVICE.get(advice['sure'], 'Advice')}</span></a>"
             f'<span class=acts><button type=button class=yesone data-option="{esc(advice["option"])}" '
             f'data-said="{esc(said)}">Yes<span class=sr> to {qid}</span></button>'
@@ -295,7 +297,7 @@ def _entry(drawn: Json, question: Json) -> str:
     held = "".join(f"<span class=holds>{inline(held)}</span>" for held in question["holds_up"])
     return (
         f"<li data-id='{qid}'><a href='#q{qid}'>{_thumb(drawn, question)}"
-        f"<span><small>{qid}</small> {inline(question['short'])}{held}</span></a></li>"
+        f"<span><small>{qid}</small> {about}{inline(question['short'])}{held}</span></a></li>"
     )
 
 
@@ -314,16 +316,18 @@ def _thumb(drawn: Json, question: Json) -> str:
 def _subject(drawn: Json, subject: Json) -> str:
     asked = [drawn["questions"][number] for number in subject["questions"]]
     last = subject["last"]
-    back = f"<p class=last>Last time: {inline(last['said'])} <small>{esc(last['on'])}</small></p>" if last else ""
-    came = "; ".join(last.get("came_of_it", ())) if last else ""
-    back += f"<p class=last>Since then: {inline(came)}</p>" if came else ""
+    back = ""
+    if last:
+        said = f"\u201c{esc(last['said'])}\u201d" if last["own"] else inline(last["said"])
+        back = f"<p class=last>You said last: {said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"
+    entries = "".join(_entry(drawn, question, topic=subject["topic"] == "singles") for question in asked)
     several = sum(question["heap"] == "yes" for question in asked) > 1
     everything = "<button type=button class=yesall>Yes to all the probably yes</button>" if several else ""
     return (
         f'<section class=heap data-topic="{esc(subject["topic"])}">'
         f"<h2>{inline(subject['title'])} <span class=count></span>"
         "<button type=button class=putoff>Not now</button></h2>"
-        f"{paragraphs(subject['intro'])}{back}<ul>{''.join(_entry(drawn, question) for question in asked)}</ul>"
+        f"{paragraphs(subject['intro'])}{back}<ul>{entries}</ul>"
         f"{everything}</section>"
     )
 

@@ -713,17 +713,70 @@ def test_a_receipt_is_held_short(bakery: Path, capsys: pytest.CaptureFixture[str
     assert on_desk(bakery)[0]["receipts"]["1"]["doing"] == "The oven is ordered."
 
 
-def test_a_subject_opens_with_what_was_said_there_last(bakery: Path):
-    old = about("ovens") + "\n## Answered 2026-12-01 by the user: A\n\nStone stays. More on that later.\n"
-    old = old.replace("undo:", "carried-out: plans/ovens.md (The oven was mended)\nundo:")
-    (bakery / "docs/decisions/2.md").write_text(old, encoding="utf-8")
+@pytest.mark.parametrize(
+    ("answers", "said"),
+    [
+        (["2026-12-01 by the user: A\n\n> yes"], ("Stone", False)),
+        (["2026-12-01 by the user: A\n\n> the stone one, it smells right"], ("the stone one, it smells right", True)),
+        (["2026-12-01 by the user\n\n> " + "word " * 13], ("word " * 11 + "word\u2026", True)),
+        (
+            ["2026-12-01 by the user: B", "2026-12-20 by agent: A\n\nTaken, since it is cheap to undo."],
+            ("Steel", False),
+        ),
+        (["2026-12-20 by agent: A\n\nSettled by what came later."], None),
+        (["2026-12-20 by the user\n\nOnly what an agent made of it."], None),
+    ],
+)
+def test_a_subject_opens_with_the_persons_own_last_answer(bakery: Path, answers: list[str], said):
+    text = about("ovens") + "".join(f"\n## Answered {answer}\n" for answer in answers)
+    text = text.replace("**A, The stone oven**", "**A, The stone oven** (Stone)", 1) if "(Stone)" not in text else text
+    (bakery / "docs/decisions/2.md").write_text(text, encoding="utf-8")
     [subject] = on_desk(bakery)[0]["subjects"]
-    assert subject["last"] == {
-        "id": "2",
-        "on": "2026-12-01",
-        "said": "Stone stays.",
-        "came_of_it": ["The oven was mended"],
-    }
+    last = subject["last"]
+    assert ((last["said"], last["own"]) if last else None) == said
+
+
+def test_questions_that_belong_together_stand_under_one_heading(bakery: Path):
+    folder = bakery / "docs/decisions"
+    for number, topic in enumerate(("flour", "salt", "yeast", "flags", "bells", "doors"), 2):
+        (folder / f"{number}.md").write_text(about(topic), encoding="utf-8")
+    (folder / "flour.md").write_text("---\ngroup: What goes in\n---\n\n# Flour\n", encoding="utf-8")
+    file = bakery / "extras.json"
+    questions = {"3": {"group": "What goes in"}, "4": {"group": "What goes in"}}
+    file.write_text(json.dumps({"schema": "desk/1", "questions": questions}), encoding="utf-8")
+    desk.refresh(bakery, str(file))
+    drawn, _ = on_desk(bakery)
+    found = [(subject["title"], subject["questions"]) for subject in drawn["subjects"]]
+    assert found == [("What goes in", ["2", "3", "4"]), ("One question each", ["1", "5", "6", "7"])]
+    page = desk_page.project_page(drawn)
+    assert "<small>Bells:</small>" in page
+    assert "<small>Salt:</small>" not in page
+
+
+def test_two_single_questions_keep_their_own_headings(bakery: Path):
+    (bakery / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+    assert [subject["title"] for subject in on_desk(bakery)[0]["subjects"]] == ["Flour", "Ovens"]
+
+
+def test_only_the_person_takes_an_answer_back_and_only_until_it_is_read(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    home = f"/{desk.project_of(bakery).home.name}/"
+    give(bakery, "1", capsys, kind="option", option="A")
+    # A question that is reworded leaves the answer where it is.
+    assert decisions.main(["set", "1", "--short", "Which oven for cake?", "--path", str(bakery)]) == 0
+    store = on_desk(bakery)[1]
+    assert store.untaken()["1"].option == "A"
+    with listening() as server:
+        assert ask(server, f"{home}withdraw", {"id": "1"})[0] == 204
+        assert store.untaken() == {}
+        assert take(bakery) == 1
+        give(bakery, "1", capsys, kind="option", option="B")
+        assert take(bakery) == 0
+        code, said, _ = ask(server, f"{home}withdraw", {"id": "1"})
+    assert code == 400
+    assert "read already" in json.loads(said)["error"]
+    assert [answer.option for answer in answers_in(bakery)] == ["B"]
 
 
 def test_pictures_come_with_all_that_is_needed_to_draw_them(bakery: Path):

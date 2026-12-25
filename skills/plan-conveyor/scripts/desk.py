@@ -101,6 +101,8 @@ PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
+SINGLES, FEWEST_SINGLES = "singles", 3  # subjects of one question that then stand under one heading
+MOST_OF_THE_LAST, FEW_WORDS = 12, 3  # words of the person's last answer; too few to say anything
 WAITING_SCHEMA = "desk-waiting/1"
 SCREENS_SCHEMA = "desk-screens/1"
 LOOK_AGAIN = 4
@@ -168,6 +170,7 @@ class Extra:
     tables: tuple[Table, ...] = ()
     switch: tuple[str, ...] = ()  # views to change between, the first one shown
     explains: tuple[Part, ...] = ()  # after those of the record itself
+    group: str = ""  # the title of the subject it stands under, where that is not its topic's
 
 
 NO_EXTRA = Extra()
@@ -206,6 +209,7 @@ def read_extras(path: Path, root: Path) -> Extras:
 def _extra(data: dict[str, Any]) -> Extra:
     return Extra(
         look=bool(data.get("look")),
+        group=str(data.get("group", "")),
         options={
             key: Beside(o.get("picture", ""), o.get("say", ""), o.get("opens", ""))
             for key, o in data.get("options", {}).items()
@@ -492,6 +496,7 @@ class Subject:
     intro: str = ""
     questions: tuple[Question, ...] = ()  # in the order that builds up
     later: tuple[Question, ...] = ()  # put off, or not to be asked yet
+    topics: tuple[str, ...] = ()  # those of the records in it
 
     def blocking(self) -> list[Question]:
         return [question for question in self.questions if question.heap == BLOCKS]
@@ -529,33 +534,54 @@ def in_order(questions: Iterable[Question]) -> list[Question]:
     return out
 
 
-def _page_of(folder: Path, topic: str) -> tuple[str, str]:
-    """The subject's title and what is said once about it, from `<topic>.md` where there is one."""
+def _page_of(folder: Path, topic: str) -> tuple[str, str, str]:
+    """A subject's title, what is said once about it, and the group it belongs to, from `<topic>.md`
+    where there is one."""
     page = folder / f"{topic}.md"
     if not topic or not page.is_file():
-        return topic.replace("-", " ").capitalize() or NO_SUBJECT, ""
-    lines = page.read_text(encoding="utf-8").splitlines()
+        return topic.replace("-", " ").capitalize() or NO_SUBJECT, "", ""
+    text = page.read_text(encoding="utf-8")
+    lines = text.splitlines()
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]
     title = next((line[2:].strip() for line in lines if line.startswith("# ")), topic)
-    return title, "\n".join(line for line in lines if not line.startswith("# ")).strip()
+    intro = "\n".join(line for line in lines if not line.startswith("# ")).strip()
+    return title, intro, plans.parse_frontmatter(text).get("group") or ""
 
 
 def _subjects(folder: Path, extras: Extras, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
-    def of(questions: Sequence[Question], topic: str) -> list[Question]:
-        return [question for question in questions if question.record.front.get("topic", "") == topic]
+    """Topics, joined where the project says that they belong together. Loading a subject costs a person the
+    most, so what is left with a single question that holds nothing up goes under one heading."""
+    pages: dict[str, tuple[str, str, str]] = {}
+    held: dict[str, list[Question]] = {}
+    for question in (*shown, *later):
+        topic = question.record.front.get("topic", "")
+        if topic not in pages:
+            title, intro, group = _page_of(folder, topic)
+            pages[topic] = (*(extras.subjects.get(topic) or (title, intro)), group)
+        held.setdefault(question.extra.group or pages[topic][2] or pages[topic][0], []).append(question)
+    waits = {question.id for question in shown}
+    made = [_subject(title, questions, pages, waits) for title, questions in held.items()]
+    single = [s for s in made if len(s.questions) == 1 and not s.blocking() and not s.later]
+    if len(single) >= FEWEST_SINGLES:
+        joined = in_order(question for subject in single for question in subject.questions)
+        topics = tuple(topic for subject in single for topic in subject.topics)
+        made = [s for s in made if s not in single]
+        made.append(Subject(SINGLES, "One question each", questions=tuple(joined), topics=topics))
+    return sorted(made, key=lambda s: (not s.blocking(), s.topic == SINGLES, not s.topic, s.title.casefold()))
 
-    topics = dict.fromkeys(question.record.front.get("topic", "") for question in (*shown, *later))
-    made = [
-        Subject(
-            topic,
-            *(extras.subjects.get(topic) or _page_of(folder, topic)),
-            tuple(in_order(of(shown, topic))),
-            tuple(of(later, topic)),
-        )
-        for topic in topics
-    ]
-    return sorted(made, key=lambda s: (not s.blocking(), not s.topic, s.title.casefold()))
+
+def _subject(title: str, asked: Sequence[Question], pages: dict[str, tuple[str, str, str]], waits: set[str]) -> Subject:
+    topics = tuple(dict.fromkeys(question.record.front.get("topic", "") for question in asked))
+    alone = len(topics) == 1 and title == pages[topics[0]][0]
+    return Subject(
+        topics[0] if alone else re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-"),
+        title,
+        pages[topics[0]][1] if alone else "\n\n".join(pages[topic][1] for topic in topics if pages[topic][1]),
+        tuple(in_order(question for question in asked if question.id in waits)),
+        tuple(question for question in asked if question.id not in waits),
+        topics,
+    )
 
 
 def _notes(ledger: decisions.Ledger, still_open: Sequence[Question], today: str) -> Iterator[str]:
@@ -853,6 +879,7 @@ def _screen(question: Question) -> dict[str, object]:
     pictures = question.beside_options()
     return {
         "id": record.id,
+        "topic": record.front.get("topic", "").replace("-", " ").capitalize(),
         "to": decisions.text_mark(record),
         "title": record.title,
         "short": record.front.get("short", ""),
@@ -890,21 +917,28 @@ def _screen(question: Question) -> dict[str, object]:
     }
 
 
-def _last_said(ledger: decisions.Ledger, topic: str) -> dict[str, object]:
-    """The way back into a subject: what was decided there last, and what came of it."""
-    answered = [r for r in ledger.records if topic and r.front.get("topic") == topic and r.answers]
-    if not answered:
-        return {}
-    record = max(
-        answered, key=lambda r: (r.answers[-1].on if r.answers[-1].on != "undated" else "", decisions.sort_key(r))
-    )
-    answer = record.answers[-1]
-    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
-    first = re.split(r"(?<=[.!?])\s", decisions.one_line(answer.effect) or option or decisions.one_line(answer.words))[
-        0
+def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, object]:
+    """The way back into a subject: the person's own last answer in it, short. What an agent settled there
+    tells them nothing, so then there is no such line."""
+    found = [
+        (answer.on if answer.on != "undated" else "", decisions.sort_key(record), record, answer)
+        for record in ledger.records
+        if record.front.get("topic") in topics and record.front.get("topic")
+        for answer in record.answers
+        if answer.by == "user"
     ]
-    came = [link.note or link.ref for link in record.links("carried-out")]
-    return {"id": record.id, "on": answer.on, "said": decisions.shorten(first, 90), "came_of_it": came[:3]}
+    if not found:
+        return {}
+    *_, record, answer = max(found, key=lambda entry: entry[:2])
+    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
+    own = decisions.one_line(answer.words)
+    # "yes" and "do it" say less than what they said it to.
+    said = own if words(own) > FEW_WORDS or not option else option
+    if not said:
+        return {}
+    parts = said.split()
+    short = " ".join(parts[:MOST_OF_THE_LAST]) + ("\u2026" if len(parts) > MOST_OF_THE_LAST else "")
+    return {"id": record.id, "on": answer.on, "said": short, "own": said is own}
 
 
 def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
@@ -927,7 +961,7 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
                 "topic": subject.topic,
                 "title": subject.title,
                 "intro": subject.intro,
-                "last": _last_said(ledger, subject.topic),
+                "last": _last_said(ledger, subject.topics),
                 "questions": [q.id for q in subject.questions],
                 "later": [q.id for q in subject.later],
             }

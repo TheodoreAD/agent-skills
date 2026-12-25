@@ -3,6 +3,7 @@
 - `given/<when>-<number>.json`: an answer, from the moment it is given. Written once, never changed.
 - `done/`: the same file, once its record is written and reads back. There is no mark in between that
   could be lost: an answer is either still in `given/`, where any session may take it, or in its record.
+- `withdrawn/`: the same file, when the person took the answer back before any session had it.
 - `waits/<process>.json`: which session waits for which questions; old after a few seconds of silence.
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
@@ -168,6 +169,15 @@ class Store:
             if older.key <= given.key:
                 name = f"{older.key}.json"
                 _move(self.home / "given" / name, self.home / "done" / name)
+
+    def withdraw(self, number: str) -> bool:
+        """The person takes an answer back that nobody has taken yet. False when it is too late for that."""
+        waits = self._in("given", number)
+        if waits:
+            (self.home / "withdrawn").mkdir(mode=0o700, parents=True, exist_ok=True)
+        for given in waits:
+            _move(self.home / "given" / f"{given.key}.json", self.home / "withdrawn" / f"{given.key}.json")
+        return bool(waits)
 
     # ---- what is typed and not given
 

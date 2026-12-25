@@ -85,6 +85,7 @@ function run(heard, drafts) {
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const KEY = `desk:${location.pathname}`;
   const AWAY_LONG = 60_000; // without the listener, after which copying is offered
+  const AWAY = 300; // seconds: between two rounds a session is gone for a moment, which says nothing
   const screens = $$("section.question");
   const ids = screens.map((s) => s.dataset.id);
   const screenOf = (id) => screens.find((s) => s.dataset.id === id);
@@ -235,6 +236,21 @@ function run(heard, drafts) {
     await poll();
   }
 
+  // An answer that was sent and that no session has read. Only this press takes one back: that a
+  // question was reworded, or has left the page, never does.
+  async function withdraw(id) {
+    const before = given(id);
+    try {
+      const got = await post("withdraw", { id });
+      say(got.status === 204 ? `${id}: taken back.` : (got.said.error ?? `${id} was not taken back.`));
+      if (got.status === 204 && before?.words && !fieldOf(id).value) fieldOf(id).value = before.words;
+    } catch {
+      offline();
+      say("Not taken back: the desk is not there.");
+    }
+    await poll();
+  }
+
   // Words after the answer. The field is emptied only when they have arrived.
   async function add(said) {
     try {
@@ -308,6 +324,7 @@ function run(heard, drafts) {
           : gone(id)
             ? "This is decided, or it was withdrawn."
             : "";
+      $(".back", screen).hidden = !given(id) || Boolean(answer);
       for (const one of $$(".choose", screen)) {
         const chosen =
           Boolean(answer) &&
@@ -334,7 +351,7 @@ function run(heard, drafts) {
     $(".allsent").hidden = count > 0 || !status?.after.length;
     let line = "";
     if (!online) line = "The desk is not running. What you answer is kept in this browser and sent when it is back.";
-    else if (status && !status.waiting.length) line = "No session is waiting right now. Everything is kept, and read when one is back.";
+    else if (status && status.away > AWAY) line = "No session is waiting right now. Everything is kept, and read when one is back.";
     for (const part of $$(".away")) {
       write(part, line);
       part.classList.toggle("quiet", online);
@@ -590,6 +607,7 @@ function run(heard, drafts) {
     copy: () => copy(),
     done: () => done(),
     undo: () => undo(),
+    withdraw: (_one, screen) => withdraw(screen.dataset.id),
     fresh: () => {
       // Straight to the first of them; what is typed is kept as a draft.
       const [first] = newOnes();

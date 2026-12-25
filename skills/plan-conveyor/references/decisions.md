@@ -138,6 +138,11 @@ two places to answer are worse than either.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
 
+**Few subjects, because loading one is what costs the person most.** `--topic` names it. Topics that
+belong together get one heading: `group: <title>` in the frontmatter of `docs/decisions/<topic>.md`,
+which may also hold the subject's title and what is to be known about it once. Three or more
+subjects of a single question stand under "One question each" by themselves.
+
 `desk.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
 asked. `desk.py open` opens the page. Its listener ends by itself some hours after the last page and
 session. Under a client's root the page has a listener of its own and is on no list.

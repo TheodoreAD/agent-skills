@@ -129,6 +129,7 @@ class Listener(http.server.ThreadingHTTPServer):
         self.who = who(only)
         self.asked = time.time()
         self.looked: dict[str, float] = {}
+        self.waited: dict[str, float] = {}  # when a session last waited, by desk
         self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
         super().__init__(("127.0.0.1", at), Handler)
@@ -185,6 +186,9 @@ class Listener(http.server.ThreadingHTTPServer):
         drawn, store = read_json(home / "screens.json"), Store(home)
         waiters = [str(waiter.get("who") or "a session") for waiter in store.waiters()]
         untaken = store.untaken()
+        now = time.time()
+        if waiters or name not in self.waited:
+            self.waited[name] = now
         self.look_again(name, home)
         return {
             "who": self.who,
@@ -193,6 +197,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "given": {n: {"said": given.said, "words": given.words} for n, given in untaken.items()},
             "sights": [sight.id for sight in store.sights() if sight.id not in untaken],
             "waiting": waiters,
+            "away": round(now - self.waited[name]),
             "after": after(store, time.time()),
         }
 
@@ -324,14 +329,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 write_json(home / KEPT, sent)
             self._send(HTTPStatus.NO_CONTENT)
             return
-        if what not in ("give", "draft"):
+        if what not in ("give", "draft", "withdraw"):
             self._send(HTTPStatus.NOT_FOUND)
             return
         number, drawn = str(sent.get("id", "")), read_json(home / "screens.json")
         texts = {name: str(sent.get(name) or "") for name in ("kind", "option", "words", "why", "to", "about")}
+        if what != "give" and not ID_RE.match(number):
+            raise decisions.DecisionError(f"no question {number!r}")
+        if what == "withdraw":
+            with self.ours.writing:
+                if not Store(home).withdraw(number):
+                    raise decisions.DecisionError(f"{number} has been read already: say there what you meant")
+                desk.publish(home, drawn)
+            self._send(HTTPStatus.NO_CONTENT)
+            return
         if what == "draft":
-            if not ID_RE.match(number):
-                raise decisions.DecisionError(f"no question {number!r}")
             Store(home).draft(number, {n: texts[n] for n in ("option", "words")} if texts["words"] else None)
             self._send(HTTPStatus.NO_CONTENT)
             return

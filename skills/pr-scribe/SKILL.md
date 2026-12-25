@@ -78,8 +78,7 @@ Two sections need judgement the code cannot supply:
 4. **Seal, then check.** `seal <file>` recomputes the table and the data block; `check <file>` must
    exit 0. Read every warning. A finding names the line or the id it is about. `seal` folds the
    sections that declare nothing into one closed line each; to declare something in one later, write
-   its full form in its place and `seal` again. **Then read it as its reader**, in a repository that
-   uses repo-tasks: "Read it before it goes out" below.
+   its full form in its place and `seal` again. Some are then read: "Read a sample as its reader".
 5. **Open.** `open <file> --base <branch>` checks again, pushes the branch and creates the PR with
    the file as its body. Pass `--base` explicitly: in a repository whose default branch is the
    released trunk, a PR opened without it targets the wrong branch.
@@ -126,28 +125,28 @@ A **commit message** gets `commit-check <file|->`: a subject, a blank line, a bo
 block of one-line `Key: value` pairs with `Co-Authored-By:` naming the model and its version. A
 wrapped trailer line makes git read none of the block, which is the failure it exists to catch.
 
-## Read it before it goes out
+## Read a sample as its reader
 
-**In a repository that uses repo-tasks** (`pyproject.toml` names it), for every pull request, a
-release included. Nobody else may ever read the description, and this reading is what improves the
-tools that make it. `check` passing says that nothing is missing, not that it reads well.
+**In a repository that uses repo-tasks** (`pyproject.toml` names it), read its first five pull
+requests, then those whose number ends in 0 or 5, every release, and any that misled somebody. This
+is what improves the tools. The number is known once `open` has run, so read it then and mend it
+with `update`; an older one is `show N`. A reading costs about 1,500 tokens for the text and 4,000
+for the diff.
 
-Read the finished text once from the top, as a senior reviewer who doesn't like to waste time:
+Read the text once from the top, **before the diff**, as a senior reviewer who doesn't like to waste
+time, and the `squash` message as somebody who meets it in `git log` in a year:
 
 - After two sentences, do I know what changes, and for whom?
 - Where can this hurt, and which file do I open first?
-- What do I have to do, and is all of it in one place?
-- What was not tested?
+- What do I have to do, and is all of it in one place? What was not tested?
 - What did I read twice, or could I have skipped?
 
-**Make each part quick to use or to skip, not the whole thing short.** A section stays when some
-reader needs it. Fix what fails, then `seal` and `check` again.
+Then hold what you believed against the diff: what was missing or wrong? **Make each part quick to
+use or to skip, not the whole thing short.**
 
-**Then ask of each fix whether a tool caused it**: a computed line that says nothing, the same
-answer asked for four times, a rule that forced a worse sentence. Those go into a plan with
-`plan-conveyor`, filed for the repository that owns the tool (repo-tasks for its tasks, the skill's
-own for this one), with the pull request and the words quoted. Search the open plans first and add
-to the one that is there. A reading that found nothing files nothing.
+**A fault a tool caused** (a computed line that says nothing, a rule that forced a worse sentence)
+goes into the open plan of the repository that owns the tool, with the number and the words quoted.
+It is mended when a second reading finds it too.
 
 ## Who may merge
 

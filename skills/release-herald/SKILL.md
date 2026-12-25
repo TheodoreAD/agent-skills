@@ -120,9 +120,7 @@ script. Every subcommand takes `--json`.
 
 ## Read them before they go out
 
-**In a repository that uses repo-tasks** (`pyproject.toml` names it), for every release. `check`
-passing says that nothing is missing, not that the notes serve anybody. Read them from the top
-twice.
+**In a repository that uses repo-tasks** (`pyproject.toml` names it), for every release, twice.
 
 As a user with a lot of work of their own:
 
@@ -182,7 +180,8 @@ with no PR are kept as **direct commits**.
   is the other way round. For merge-committed releases the two agree.
 - Back-merges (`sync/*`, with every commit that came through one), version bumps and merge commits
   are excluded, in commits mode too, and the digest says so. A change that touches only internal
-  paths is excluded from the digest's items and still listed in the notes, under Internal.
+  paths is excluded from the digest's items and still listed in the notes, under Internal. A pull
+  request that a hotfix already brought into the previous release is excluded by its `(#N)`.
 
 **Squash-merged PRs** contribute their description and their squash commit message.
 **Merge-committed PRs** contribute their description **and** their individual commit messages. Read

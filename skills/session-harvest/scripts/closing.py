@@ -1,14 +1,37 @@
-"""What did sessions leave in their scratch folders, and may it go?
+"""What did a session make outside its project, is any of it worth keeping, and then away with the rest.
 
-    python3 closing.py old                 # every scratch folder: whose, in use or not, what kinds of files
+    python3 closing.py list                # what this session made, and what nobody has answered for yet
+    python3 closing.py answer "keep map.png -> docs/map.png: the plan shows it" "drop *: one-off probes"
+    python3 closing.py apply               # removes what was answered for; says each path
+    python3 closing.py check               # exits 1 while something has no answer; for another program
+    python3 closing.py dropped <word>      # what became of a thing, and where it is until when
+    python3 closing.py old                 # every session's scratch folder: whose, in use or not, what kinds
     python3 closing.py old <folder>        # one folder: each entry with its kind, size and date
-    python3 closing.py old --root <path>   # look here instead of where Claude Code puts them
-    python3 closing.py old --json
+
+`list`, `answer`, `check` and `apply` are about this session: its scratch folder, and the ignored files in
+its worktree. --session <id> names another one, --folder <path> any scratch folder, --worktree <path> the
+worktree.
+
+An answer is one of these, and the first that fits an entry counts. A pattern takes * and ?.
+
+    keep <entry> -> <place>: <why>     move it there and commit it first; it may lie inside an entry
+    drop <pattern>: <why>
+    ask <pattern>: <why>               stays where it is, for a person to judge
+
+No answer is needed for what is empty, for environments, caches and browser profiles, for a clone with
+nothing in it that its remote lacks, for a file the project's git holds, and for small output of background
+commands.
+
+`apply` refuses while an entry has no answer or has changed since, while a kept thing is not committed at its
+place, and while anybody else uses the folder. What can be made again, or is larger than 5 MB, is gone at
+once. The rest lies in ~/.local/state/session-harvest/held for 14 days, and the next `apply` of any session
+empties what is older. No link is followed. The answers are written to ~/.local/state/session-harvest/closings
+($XDG_STATE_HOME honoured) before anything goes, a line for every entry.
 
 `old` deletes nothing and has no option to. Each folder gets the first of these that holds:
 
     in use          a running process works in it or has it in its command, or a running session has it
-                    as its own scratch folder
+                    as its own scratch folder or has its background commands write there
     written today   something in it changed within a day
     free            neither; whether it may go is for a person to say
 
@@ -19,27 +42,33 @@ processes cannot be listed, nothing is called free. A program that only holds a 
 working there, is not seen. If a running session does not say which folder is its own, no folder without a
 known owner is called free.
 
-Folders of sessions under a client's root (plan-conveyor's config, [activity]) are counted, not listed. One
-whose session is not known is listed with "owner not known".
+Folders and records of sessions under a client's root (plan-conveyor's config, [activity]) are counted, not
+shown, except to a session under the same root. A folder whose session is not known is listed with "owner
+not known".
 
-Reads the scratch folders, the transcripts under ~/.claude/projects, `claude agents --json` and the process
-table. Writes nothing. Stdlib only.
+Reads the scratch folders, the transcripts under ~/.claude/projects, `claude agents --json`, git and the
+process table. Stdlib only. Exit codes: 0 done, 1 refused or something is open, with the reasons, 2 usage.
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
+import fnmatch
 import io
 import json
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -47,6 +76,12 @@ from typing import Any, NamedTuple
 import harvest  # pyrefly: ignore[missing-import]
 import leftovers  # pyrefly: ignore[missing-import]
 
+KEEP, DROP, ASK = "keep", "drop", "ask"
+HELD, GONE = "held", "gone"
+LISTED = 25  # so many entries get a line of their own; the rest is summed up by kind
+SMALL = 5_000_000  # what is dropped and no larger is held; three of four closes then hold 4 MB or less
+HELD_DAYS = 14
+ANSWER = re.compile(r"(keep|drop|ask)\s+(.+?)(?:\s+->\s+(.+?))?:\s+(.+)", re.DOTALL)
 IN_USE, TODAY, FREE = "in use", "written today", "free"
 WORKERS = 8
 MANY = 12  # from here on, starting processes to walk the folders costs less than it saves
@@ -66,6 +101,10 @@ KINDS = {
     "programs and archives": {".exe", ".dll", ".pyd", ".so", ".msi", ".zip", ".tar", ".gz", ".whl", ".7z"},
 }
 CLONE, PROFILE, AGAIN = "clones", "browser profiles", "environments and caches"
+
+
+class Refused(Exception):
+    """The request was understood and is not carried out. Each argument is one reason."""
 
 
 class Owner(NamedTuple):
@@ -215,8 +254,22 @@ def named_in_calls(line: bytes) -> set[str]:
     return {found[1] for found in re.finditer(r"claude(?:-\d+)?[\\/]+[\w-]+[\\/]+([\w-]{6,})", text)}
 
 
+def output_folder(line: bytes) -> str | None:
+    """The folder that a session's background command writes its output to. After a conversation went on under a
+    new session id, that is still the one of the old (told by such a session, 2026-12-25)."""
+    if b'"backgroundOutputPath"' not in line:
+        return None
+    try:
+        said = json.loads(line).get("toolUseResult")
+    except (ValueError, AttributeError):
+        return None
+    path = said.get("backgroundOutputPath") if isinstance(said, dict) else None
+    return leftovers.fold(Path(path).parent.parent) if isinstance(path, str) and path else None
+
+
 class Seen(NamedTuple):
     folders: list[str]  # folded, as the session was told
+    outputs: set[str]  # folded, where its background commands write
     named: set[str]
     title: str
 
@@ -224,6 +277,7 @@ class Seen(NamedTuple):
 def read_transcript(path: Path, whole: bool) -> Seen:
     """A running session's is read to its end, since one that was opened again is told a new folder."""
     folders: list[str] = []
+    outputs: set[str] = set()
     named: set[str] = set()
     title = b""
     read = 0
@@ -232,6 +286,8 @@ def read_transcript(path: Path, whole: bool) -> Seen:
             read += len(line)
             if folder := told_folder(line):
                 folders.append(folder)
+            if output := output_folder(line):
+                outputs.add(output)
             if whole:
                 named |= named_in_calls(line)
             if b'"aiTitle"' in line[:400] and (found := TITLE.search(line)):
@@ -242,7 +298,7 @@ def read_transcript(path: Path, whole: bool) -> Seen:
         words = str(json.loads(b'"' + title + b'"'))
     except ValueError:
         words = ""
-    return Seen(folders, named, words)
+    return Seen(folders, outputs, named, words)
 
 
 @dataclass
@@ -251,6 +307,7 @@ class Sessions:
     by_id: dict[str, Owner]
     named: dict[str, list[str]]  # by the folder's own name, the running sessions that name it
     running: Mapping[str, tuple[str, str]] | None
+    outputs: dict[str, Owner] = field(default_factory=dict)  # by the folded path, the running session writing there
 
     def silent(self) -> list[str]:
         """The running sessions of which nobody knows the scratch folder. One without a transcript has not begun,
@@ -276,6 +333,8 @@ def sessions_of(projects: Path, running: Mapping[str, tuple[str, str]] | None) -
         found.by_id[path.stem] = owner
         for folder in dict.fromkeys(seen.folders):
             found.owners.setdefault(folder, []).append(owner)
+        if path.stem in (running or {}):
+            found.outputs |= dict.fromkeys(seen.outputs, owner)
         for folder in seen.named:
             found.named.setdefault(folder, []).append(owner.title or path.stem[:8])
     return found
@@ -310,6 +369,8 @@ def used_by(path: Path, folder: Folder, sessions: Sessions, processes: Sequence[
         return f'the folder of the running session "{sessions.running[path.name][0]}"'
     if owner := next((owner for owner in folder.owners if owner.session in sessions.running), None):
         return f'the scratch folder of the running session "{owner.title}"'
+    if writer := sessions.outputs.get(leftovers.fold(path)):
+        return f'the background commands of the running session "{writer.title}" write there'
     if not folder.owners and (silent := sessions.silent()):
         return f"it may be the one of a running session that does not say which is its own: {leftovers.shown(silent)}"
     here = leftovers.fold(path)
@@ -384,38 +445,39 @@ def lines_for(folder: Folder) -> list[str]:
     return lines
 
 
+def one_entry(path: Path) -> Folder:
+    """One thing looked into by itself, whether it is a file, a folder or a link."""
+    facts = path.lstat()
+    if leftovers.is_link(facts):
+        return Folder(str(path), newest=facts.st_mtime, kinds={"link": Group(1, 0)})
+    if not path.is_dir():
+        kinds = {kind_of(path.name, set(), set()): Group(1, facts.st_size)}
+        return Folder(str(path), "", files=1, size=facts.st_size, newest=facts.st_mtime, kinds=kinds)
+    found = look_into(path)
+    if path.name in leftovers.BUILT_IN:
+        found.kinds = {AGAIN: Group(found.files, found.size)}
+    elif (path / ".git").is_dir():
+        history = look_into(path / ".git")  # which `contents` leaves out of a checkout
+        found.files, found.size = found.files + history.files, found.size + history.size
+        found.newest = max(found.newest, history.newest)
+        found.kinds = {CLONE: Group(found.files, found.size)}
+    return found
+
+
 def entry_rows(path: Path) -> list[tuple[str, Folder]]:
-    """Each entry of the scratchpad, and of the folder beside it, looked into by itself."""
+    """Each entry of the scratchpad, and of the folder beside it."""
     pad = path / "scratchpad"
-    rows: list[tuple[str, Folder]] = []
-    for base in (path, pad) if pad.is_dir() else (path,):
-        for row in sorted(base.iterdir()):
-            facts = row.lstat()
-            if row == pad:
-                continue
-            name = row.relative_to(path).as_posix()
-            if leftovers.is_link(facts):
-                rows.append((name, Folder(str(row), newest=facts.st_mtime, kinds={"link": Group(1, 0)})))
-            elif row.is_dir():
-                inner = look_into(row)
-                if row.name in leftovers.BUILT_IN:
-                    inner.kinds = {AGAIN: Group(inner.files, inner.size)}
-                elif (row / ".git").is_dir():
-                    history = look_into(row / ".git")  # which `contents` leaves out of a checkout
-                    inner.files, inner.size = inner.files + history.files, inner.size + history.size
-                    inner.newest = max(inner.newest, history.newest)
-                    inner.kinds = {CLONE: Group(inner.files, inner.size)}
-                rows.append((name, inner))
-            else:
-                kinds = {kind_of(name, set(), set()): Group(1, facts.st_size)}
-                rows.append(
-                    (name, Folder(str(row), "", files=1, size=facts.st_size, newest=facts.st_mtime, kinds=kinds))
-                )
+    tops = [row for base in ((path, pad) if pad.is_dir() else (path,)) for row in sorted(base.iterdir()) if row != pad]
+    rows = [(row.relative_to(path).as_posix(), one_entry(row)) for row in tops]
     return sorted(rows, key=lambda row: -row[1].size)
 
 
+def in_json(folder: Folder) -> dict[str, Any]:
+    return {**asdict(folder), "owners": [owner._asdict() for owner in folder.owners]}
+
+
 def old(args: argparse.Namespace) -> int:
-    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    projects = projects_folder()
     if args.folder and not args.folder.is_dir():
         print(f"error: no folder {args.folder}", file=sys.stderr)
         return 1
@@ -426,7 +488,7 @@ def old(args: argparse.Namespace) -> int:
     ours = [folder for folder in folders if not of_a_client(folder, clients)]
     hidden = len(folders) - len(ours)
     if args.json:
-        print(json.dumps({"folders": [asdict(folder) for folder in ours], "under_a_client": hidden}, indent=1))
+        print(json.dumps({"folders": [in_json(folder) for folder in ours], "under_a_client": hidden}, indent=1))
         return 0
     full = sorted((folder for folder in ours if folder.files or folder.size), key=lambda folder: -folder.size)
     for status in (IN_USE, TODAY, FREE):
@@ -450,9 +512,501 @@ def old(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- what a session made -------------------------------------------------------------------------
+
+
+@dataclass
+class Entry:
+    name: str
+    path: str
+    files: int
+    size: int
+    newest: float
+    kinds: str
+    proof: str = ""  # why nobody has to answer for it
+    again: bool = False  # it can be made again, so it is gone at once
+    answer: str = ""
+    why: str = ""
+    place: str = ""
+    state: str = ""  # "", HELD or GONE
+    held_at: str = ""
+    until: str = ""
+
+
+@dataclass
+class Record:
+    key: str
+    project: str
+    title: str = ""
+    entries: list[Entry] = field(default_factory=list)
+    kept: list[dict[str, str]] = field(default_factory=list)  # things inside an entry: name, path, place, why
+
+
+@dataclass
+class Scope:
+    """Whose things are looked at."""
+
+    key: str
+    project: str
+    title: str
+    folders: list[Path]
+    worktree: Path | None
+
+
+def today() -> date:
+    return datetime.now().astimezone().date()
+
+
+def state_folder(kind: str) -> Path:
+    return leftovers.log_file().parent / kind
+
+
+def record_file(key: str) -> Path:
+    found = sorted(state_folder("closings").glob(f"*-{key}.json"))
+    return found[-1] if found else state_folder("closings") / f"{today().isoformat()}-{key}.json"
+
+
+def load(path: Path) -> Record:
+    said = json.loads(path.read_text(encoding="utf-8"))
+    entries = [Entry(**row) for row in said["entries"]]
+    return Record(said["key"], said["project"], said["title"], entries, said["kept"])
+
+
+def save(record: Record) -> Path:
+    path = record_file(record.key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps(asdict(record), indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    part.replace(path)
+    return path
+
+
+def projects_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+
+
+def client_of(project: str) -> str:
+    """The client's root a project lies under, by Claude Code's name for it; "" for none."""
+    low = project.lower()
+    return next((slug for slug in client_slugs() if slug and (low == slug or low.startswith(slug + "-"))), "")
+
+
+def scope_of(args: argparse.Namespace) -> Scope:
+    here = harvest.project_slug(Path.cwd())
+    if args.folder:
+        folder = args.folder.resolve()
+        if not folder.is_dir() or folder not in [p.resolve() for r in args.root or roots() for p in scratch_folders(r)]:
+            raise Refused(f"{folder} is no scratch folder; `old` lists them")
+        owners = sessions_of(projects_folder(), {}).owners.get(leftovers.fold(folder), [])
+        project = max(owners, key=lambda owner: owner.last).project if owners else ""
+        scope = Scope(folder.name, project, owners[-1].title if owners else "", [folder], None)
+    else:
+        session = args.session or os.environ.get(leftovers.SESSION, "")
+        paths = [path for path in projects_folder().glob("*/*.jsonl") if session and path.stem == session]
+        if not paths:
+            raise Refused("this session is not known here: name its scratch folder with --folder")
+        seen = read_transcript(paths[0], whole=True)
+        named = [path for root in args.root or roots() for path in root.glob(f"*/{session}")]
+        # A path a session was told is kept in the spelling for comparing; `resolve` gives the one on the disk.
+        folders = {leftovers.fold(path): path.resolve() for path in [*map(Path, seen.folders), *named] if path.is_dir()}
+        scope = Scope(session, paths[0].parent.name, seen.title, list(folders.values()), None)
+        scope.worktree = args.worktree or (None if args.session else own_worktree())
+    if client_of(scope.project) not in ("", client_of(here)):
+        raise Refused("that session worked under a client's root, and this one does not")
+    return scope
+
+
+def own_worktree() -> Path | None:
+    """The agent's worktree this command runs in."""
+    here = Path.cwd().resolve()
+    return next((path for path in (here, *here.parents) if path.parent.as_posix().endswith(leftovers.PLACE)), None)
+
+
+def ignored_in(worktree: Path) -> list[tuple[str, Folder]]:
+    """What git ignores there and neither a command nor the main checkout has."""
+    repo = leftovers.open_repo(worktree)
+    listed = leftovers.git(worktree, "status", "--porcelain", "-z", "--ignored=matching").split("\0")
+    rows: list[tuple[str, Folder]] = []
+    for name in (row[3:].rstrip("/") for row in listed if row.startswith("!! ")):
+        path, steps = worktree / name, name.split("/")
+        if any(leftovers.can_be_made_again("/".join(steps[:end]), repo.patterns) for end in range(1, len(steps) + 1)):
+            continue
+        if leftovers.same_in_main(repo.main, worktree, name):
+            continue
+        # `.cache` holds a folder for each thing an agent tried, so each is an entry.
+        parts = sorted(path.iterdir()) if steps[-1] == ".cache" and path.is_dir() else [path]
+        rows += [(f"worktree/{part.relative_to(worktree).as_posix()}", one_entry(part)) for part in parts]
+    return rows
+
+
+def nothing_only_here(clone: Path) -> bool:
+    """Whether a clone's remote has all that is in it. A repository's own settings can name programs that git
+    would run, so one with such a setting is not asked."""
+    try:
+        settings = leftovers.git(clone, "config", "--local", "--name-only", "--list").split("\n")
+        if any(re.match(r"(filter|include|includeif)\.", name.lower()) for name in settings):
+            return False
+        address = leftovers.git_ran(clone, "remote", "get-url", "origin").stdout.decode("utf-8", "replace").strip()
+        if not re.match(r"(https?|ssh|git)://|[\w.-]+@[\w.-]+:", address):  # one on this machine may go too
+            return False
+        listed = leftovers.git(clone, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all")
+        rows = [row for row in listed.split("\0") if row]
+        changed = [row for row in rows if row[:2] != "!!" or not leftovers.BUILT_IN & set(row[3:].split("/"))]
+        alone = leftovers.git(clone, "log", "--format=%h", "--branches", "--tags", "HEAD", "--not", "--remotes")
+        stashed = leftovers.git(clone, "stash", "list")
+    except (leftovers.LeftoversError, OSError):
+        return False
+    return not (changed or alone.strip() or stashed.strip())
+
+
+def prove(name: str, path: Path, looked: Folder, project_has: Callable[[Path, int], bool]) -> tuple[str, bool]:
+    """Why nobody has to answer for an entry, and whether it can be made again."""
+    if leftovers.is_link(path.lstat()):
+        return "a link; what it leads to stays", False
+    if not (looked.files or looked.size or looked.links or looked.unread):
+        return "empty", True
+    if name.rsplit("/", 1)[-1] in leftovers.BUILT_IN:
+        return "a command makes it again", True
+    if name in ("tasks", "started") and looked.size <= SMALL:
+        return "the harness's copy of what background commands printed", False
+    if (path / "Local State").is_file():
+        return "a browser's profile", True
+    if (path / ".git").is_dir() and nothing_only_here(path):
+        return "a clone, and its remote has all of it", True
+    if path.is_file() and project_has(path, looked.size):
+        return "the project's git has it", True
+    return "", False
+
+
+def held_by_project(scope: Scope) -> Callable[[Path, int], bool]:
+    """Whether a file's content is in the repository this command runs in. Its objects are listed once."""
+    known: list[tuple[str, set[str]]] = []
+
+    def has(path: Path, size: int) -> bool:
+        if size > SMALL:
+            return False
+        try:
+            if not known:
+                at = scope.worktree or Path.cwd()
+                algorithm = leftovers.git(at, "rev-parse", "--show-object-format").strip()
+                objects = leftovers.git(at, "rev-list", "--objects", "--no-object-names", "--all").split()
+                known.append((algorithm, set(objects)))
+            return bool(leftovers.content_ids(path, size, known[0][0]) & known[0][1])
+        except (leftovers.LeftoversError, OSError):
+            return False
+
+    return has
+
+
+def entries_now(scope: Scope) -> list[Entry]:
+    rows = [row for folder in scope.folders for row in entry_rows(folder)]
+    if scope.worktree:
+        rows += ignored_in(scope.worktree)
+    has = held_by_project(scope)
+    found: list[Entry] = []
+    for name, looked in rows:
+        proof, again = prove(name, Path(looked.path), looked, has)
+        size = (looked.files, looked.size, looked.newest)
+        found.append(Entry(name, looked.path, *size, in_words(looked.kinds, 3), proof, again))
+    return found
+
+
+def with_answers(scope: Scope) -> Record:
+    """The record as it stands: old answers count for what has not changed since."""
+    path = record_file(scope.key)
+    record = load(path) if path.is_file() else Record(scope.key, scope.project)
+    record.title = scope.title or record.title
+    settled = [entry for entry in record.entries if entry.state]
+    before = {entry.path: entry for entry in record.entries if not entry.state}
+    now = entries_now(scope)
+    for entry in now:
+        old_one = before.get(entry.path)
+        same = old_one and (old_one.files, old_one.size, old_one.newest) == (entry.files, entry.size, entry.newest)
+        if old_one and (same or entry.proof):
+            entry.answer, entry.why, entry.place = old_one.answer, old_one.why, old_one.place
+    record.entries = settled + now
+    return record
+
+
+# --- answers -------------------------------------------------------------------------------------
+
+
+def not_kept_yet(source: Path, place: str) -> str:
+    """Why a kept thing is not safe at its place yet; "" when it is."""
+    target = Path(place).expanduser().resolve()
+    if target.is_dir() and source.is_file():
+        target /= source.name
+    if not target.exists():
+        return f"nothing is at {target}"
+    if source.is_dir():
+        names = [name for name, _ in leftovers.contents(source, sorted(leftovers.BUILT_IN)).files]
+        if missing := [name for name in names if not (target / name).exists()]:
+            return f"{len(missing)} files are not in {target}: {leftovers.shown(missing)}"
+    if "_attachments" in target.parts:
+        return ""  # plan-conveyor keeps large ones there, and git ignores them on purpose
+    try:
+        at = target.parent
+        listed = leftovers.git(at, "ls-files", "--", str(target)).strip()
+        open_there = leftovers.git(at, "status", "--porcelain", "--ignored", "--", str(target)).strip()
+    except leftovers.LeftoversError as error:
+        return f"{target} is in no repository: {error}"
+    return "" if listed and not open_there else f"{target} is not committed"
+
+
+def fits(pattern: str, name: str) -> bool:
+    short = name.removeprefix("scratchpad/")
+    return any(fnmatch.fnmatchcase(way, pattern) for way in (name, short))
+
+
+def source_of(name: str, scope: Scope) -> Path | None:
+    ways = [folder / at / name for folder in scope.folders for at in ("scratchpad", ".")]
+    if scope.worktree:
+        ways.append(scope.worktree / name.removeprefix("worktree/"))
+    return next((way for way in ways if way.exists()), None)
+
+
+def take_answers(record: Record, scope: Scope, answers: Sequence[str]) -> list[str]:
+    """Writes the answers into the record. Returns what is wrong with them."""
+    wrong: list[str] = []
+    waiting = [entry for entry in record.entries if not entry.state]
+    taken: set[str] = set()
+    for text in answers:
+        said = ANSWER.fullmatch(text.strip())
+        if said is None or (said[1] == KEEP) != bool(said[3]):
+            wrong.append(f"not an answer: {text!r} (keep <entry> -> <place>: <why>, drop <pattern>: <why>, ask …)")
+            continue
+        kind, pattern, place, why = said[1], said[2].strip().replace("\\", "/"), said[3] or "", said[4].strip()
+        hit = [entry for entry in waiting if fits(pattern, entry.name)]
+        if kind == KEEP and not hit and (source := source_of(pattern, scope)):
+            record.kept = [row for row in record.kept if row["path"] != str(source)]
+            record.kept.append({"name": pattern, "path": str(source), "place": full_place(place), "why": why})
+        elif not hit and pattern != "*":
+            wrong.append(f"nothing is called {pattern}")
+        elif kind == KEEP and len(hit) > 1:
+            wrong.append(f"{pattern} is {len(hit)} entries: keep each at a place of its own")
+        for entry in hit:
+            if entry.path not in taken:
+                taken.add(entry.path)
+                entry.answer, entry.why, entry.place = kind, why, full_place(place)
+    return wrong
+
+
+def full_place(place: str) -> str:
+    return str(Path(place).expanduser().resolve()) if place else ""
+
+
+def still_open(record: Record) -> list[str]:
+    """What keeps a record from being settled, a line each."""
+    waiting = [entry for entry in record.entries if not entry.state]
+    found = [
+        f"no answer: {entry.name}  {leftovers.readable_size(entry.size)}  {day(entry.newest)}  {entry.kinds}"
+        for entry in waiting
+        if not (entry.answer or entry.proof)
+    ]
+    found += [
+        f"goes with its worktree, so it cannot wait there: move {entry.name} to the scratch folder, or answer otherwise"
+        for entry in waiting
+        if entry.answer == ASK and entry.name.startswith("worktree/")
+    ]
+    keeps = [(e.name, e.path, e.place) for e in waiting if e.answer == KEEP]
+    keeps += [(row["name"], row["path"], row["place"]) for row in record.kept if Path(row["path"]).exists()]
+    return found + [f"not kept yet: {name}: {why}" for name, at, to in keeps if (why := not_kept_yet(Path(at), to))]
+
+
+def say(waits: Sequence[str]) -> None:
+    for wait in waits[:LISTED]:
+        print(wait)
+    if len(waits) > LISTED:
+        print(f"and {len(waits) - LISTED} more (`list` sums them up)")
+
+
+def show_list(args: argparse.Namespace) -> int:
+    record = with_answers(scope_of(args))
+    waiting = [entry for entry in record.entries if not entry.state]
+    # What is open comes first, folders before loose files, since a folder says less by its name.
+    waiting.sort(key=lambda e: (bool(e.answer or e.proof), Path(e.path).is_file(), -e.size))
+    for entry in waiting[:LISTED]:
+        said = f"{entry.answer}: {entry.why}" if entry.answer else entry.proof or "no answer yet"
+        size = leftovers.readable_size(entry.size)
+        print(f"{size}  {day(entry.newest)}  {entry.name}  {entry.kinds}  [{said}]")
+    by_kind: dict[str, list[Entry]] = {}
+    for entry in waiting[LISTED:]:
+        kind = entry.kinds.split(" (")[0].rsplit(" ", 1)[0] if not (entry.answer or entry.proof) else "settled"
+        by_kind.setdefault(kind, []).append(entry)
+    for kind, entries in by_kind.items():
+        names = [entry.name.removeprefix("scratchpad/") for entry in entries]
+        size = leftovers.readable_size(sum(entry.size for entry in entries))
+        print(f"and {len(entries)} more, {kind}, {size}: {leftovers.shown(names)}")
+    waits = still_open(record)
+    print(f"{len(waits)} open" if waits else "nothing is open")
+    return 0
+
+
+def answer(args: argparse.Namespace) -> int:
+    scope = scope_of(args)
+    record = with_answers(scope)
+    if wrong := take_answers(record, scope, args.answers):
+        raise Refused(*wrong)
+    path = save(record)
+    waits = still_open(record)
+    say(waits)
+    print(f"{len(waits)} open" if waits else f"every entry has an answer: {path}")
+    return 1 if waits else 0
+
+
+def check(args: argparse.Namespace) -> int:
+    waits = still_open(with_answers(scope_of(args)))
+    say(waits)
+    return 1 if waits else 0
+
+
+# --- taking away ---------------------------------------------------------------------------------
+
+
+def somebody_else(scope: Scope) -> str:
+    """Who uses the folders besides the session that asks. That one counts only for its own."""
+    running = leftovers.running_sessions()
+    processes = leftovers.running_processes()
+    asking = os.environ.get(leftovers.SESSION, "")
+    if running and scope.key == asking:
+        running = {session: said for session, said in running.items() if session != asking}
+    parents = {process.pid: process.parent for process in processes or ()}
+    line, pid = set[int](), os.getpid()
+    while pid and pid not in line:  # this command and the shells it was started from name the folder too
+        line.add(pid)
+        pid = parents.get(pid, 0)
+    others = None if processes is None else [process for process in processes if process.pid not in line]
+    sessions = sessions_of(projects_folder(), running)
+    for folder in scope.folders:
+        looked = Folder(str(folder), owners=sessions.owners.get(leftovers.fold(folder), []))
+        if user := used_by(folder, looked, sessions, others):
+            return f"{folder}: {user}"
+    return ""
+
+
+def put_away(entry: Entry, record: Record) -> str:
+    """Holds an entry or deletes it. Returns what was in the way."""
+    path = Path(entry.path)
+    facts = path.lstat()
+    going = path.with_name(f"{leftovers.GOING}{path.name}")
+    try:
+        path.rename(going)  # on Windows this fails while anybody uses it
+    except OSError as error:
+        return f"something uses it: {error.strerror}"
+    if entry.again or entry.size > SMALL:
+        if stat.S_ISDIR(facts.st_mode) and not leftovers.is_link(facts):
+            kept = leftovers.delete(leftovers.long(going))
+        else:
+            kept = remove_file(going)
+        entry.state = GONE
+        return f"{len(kept)} files stay in {going}: {leftovers.shown(kept)}" if kept else ""
+    target = state_folder("held") / f"{today().isoformat()}-{record.key}" / entry.name
+    while os.path.lexists(target):
+        target = target.with_name(target.name + "-again")
+    leftovers.long(target).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        move(leftovers.long(going), leftovers.long(target))
+    except OSError as error:
+        going.rename(path)
+        return f"could not be moved: {error}"
+    entry.state, entry.held_at = HELD, str(target)
+    entry.until = (today() + timedelta(days=HELD_DAYS)).isoformat()
+    return ""
+
+
+def remove_file(path: Path) -> list[str]:
+    try:
+        path.unlink()
+    except OSError as error:
+        return [f"{path.name}: {error.strerror}"]
+    return []
+
+
+def move(source: Path, target: Path) -> None:
+    try:
+        source.rename(target)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        shutil.move(source, target)  # the state folder is on another disk
+
+
+def empty_held() -> None:
+    """Whatever has lain there for its time goes, whoever put it there."""
+    for folder in sorted(state_folder("held").glob("????-??-??-*")):
+        if date.fromisoformat(folder.name[:10]) + timedelta(days=HELD_DAYS) < today():
+            kept = leftovers.delete(leftovers.long(folder))
+            print(f"gone after {HELD_DAYS} days: {folder}" + (f"; {len(kept)} files stay" if kept else ""))
+
+
+def apply(args: argparse.Namespace) -> int:
+    scope = scope_of(args)
+    record = with_answers(scope)
+    if waits := still_open(record):
+        raise Refused(*waits[:LISTED], *([f"and {len(waits) - LISTED} more"] if len(waits) > LISTED else []))
+    if user := somebody_else(scope):
+        raise Refused(user)
+    mine = scope.key == os.environ.get(leftovers.SESSION, "")
+    save(record)
+    failed = 0
+    for entry in [entry for entry in record.entries if not entry.state]:
+        # What lies beside the scratchpad belongs to the harness while the session runs.
+        if entry.answer == ASK or (mine and "/" not in entry.name):
+            print(f"stays: {entry.path}" + (f" ({entry.why})" if entry.why else ""))
+            continue
+        problem = put_away(entry, record)
+        save(record)
+        failed += bool(problem)
+        said = f"held until {entry.until}" if entry.state == HELD else entry.state or "stays"
+        print(f"{said}: {entry.path}" + (f": {problem}" if problem else ""))
+    if not mine:
+        for folder in (at for top in scope.folders for at in (top / "scratchpad", top)):
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+    empty_held()
+    return 1 if failed else 0
+
+
+def dropped(args: argparse.Namespace) -> int:
+    here = client_of(harvest.project_slug(Path.cwd()))
+    hidden = found = 0
+    for path in sorted(state_folder("closings").glob("*.json"), reverse=True):
+        record = load(path)
+        rows = [e for e in record.entries if e.state and args.word.lower() in f"{e.name} {e.why} {e.place}".lower()]
+        if rows and client_of(record.project) not in ("", here):
+            hidden += len(rows)
+            continue
+        for entry in rows:
+            found += 1
+            there = entry.state == HELD and os.path.lexists(leftovers.long(Path(entry.held_at)))
+            now = f"until {entry.until} in {entry.held_at}" if there else "gone"
+            kept = f"; kept as {entry.place}" if entry.place else ""
+            print(f"{path.name[:10]}  {entry.name}  ({entry.why or entry.proof}): {now}{kept}")
+    print(f"{found} found" + (f"; {hidden} of a client's sessions, not shown" if hidden else ""))
+    return 0 if found else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    for name, act, words in (
+        ("list", show_list, "what this session made outside the project, and what is still open"),
+        ("answer", answer, "keep, drop or ask, each with a reason"),
+        ("check", check, "exits 1 while something is open"),
+        ("apply", apply, "take away what was answered for"),
+    ):
+        one = commands.add_parser(name, help=words)
+        if name == "answer":
+            one.add_argument("answers", nargs="+", metavar="ANSWER", help="such as: drop *.py: one-off probes")
+        whose = one.add_mutually_exclusive_group()
+        whose.add_argument("--session", metavar="ID", help="another session than this one")
+        whose.add_argument("--folder", type=Path, help="this scratch folder, whoever had it")
+        one.add_argument("--worktree", type=Path, help="with the ignored files in this worktree")
+        one.add_argument("--root", type=Path, action="append", help="where scratch folders lie")
+        one.set_defaults(act=act)
+    gone = commands.add_parser("dropped", help="what became of a thing that was dropped")
+    gone.add_argument("word", help="a part of its name or of the reason")
+    gone.set_defaults(act=dropped)
     one = commands.add_parser("old", help="what lies in the scratch folders of all sessions; deletes nothing")
     one.add_argument("folder", nargs="?", type=Path, help="one folder, to see each entry in it")
     one.add_argument(
@@ -463,7 +1017,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.act(args)
-    except OSError as error:
+    except Refused as refusal:
+        for reason in refusal.args:
+            print(f"not done: {reason}", file=sys.stderr)
+        return 1
+    except (OSError, leftovers.LeftoversError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

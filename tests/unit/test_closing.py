@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -131,6 +132,20 @@ def test_an_ended_session_does_not_free_the_folder_that_a_running_one_took_over(
     machine.session(OTHER, folder)
     machine.running = {OTHER: ("after clear", "/elsewhere")}
     assert machine.look(folder).status == "in use"
+
+
+def test_the_folder_of_an_old_session_that_a_running_ones_commands_write_to_is_in_use(machine: Machine):
+    folder = machine.folder(f"0123456789abcdef/{OWNER}")
+    machine.session(OWNER)
+    result = {"backgroundTaskId": "b1", "backgroundOutputPath": str(folder / "tasks" / "b1.output")}
+    machine.session(OTHER, machine.folder("s/111111111"), {"type": "user", "toolUseResult": result})
+    assert machine.look(folder).status == "free"
+    machine.running = {OTHER: ("tests", "/elsewhere")}
+    found = machine.look(folder)
+    assert (found.status, found.why) == (
+        "in use",
+        'the background commands of the running session "tests" write there',
+    )
 
 
 @pytest.mark.parametrize("by", ["folder", "command"])
@@ -301,3 +316,355 @@ def test_folders_of_a_clients_sessions_are_counted_and_not_named(
     assert closing.main(["old", "--root", str(command.root), "--json"]) == 0
     told = json.loads(capsys.readouterr().out)
     assert ([row["path"] for row in told["folders"]], told["under_a_client"]) == ([str(mine)], 1)
+    assert told["folders"][0]["owners"][0]["session"] == OTHER
+
+
+# --- the review ------------------------------------------------------------------------------------
+
+
+def git(folder: Path, *words: str) -> str:
+    clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    settings = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main")
+    done = subprocess.run(
+        ["git", "-C", str(folder), *settings, *words], capture_output=True, text=True, env=clean, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@dataclass
+class Close:
+    """A session in a project that has files in its scratch folder, about to close."""
+
+    machine: Machine
+    project: Path
+    folder: Path
+    capsys: pytest.CaptureFixture[str]
+
+    @property
+    def pad(self) -> Path:
+        return self.folder / "scratchpad"
+
+    def make(self, name: str, text: str = "text\n") -> Path:
+        path = leftovers.long(self.pad / name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return self.pad / name
+
+    def run(self, *words: str) -> tuple[int, str]:
+        done = closing.main([*words, "--root", str(self.machine.root)])
+        said = self.capsys.readouterr()
+        return done, said.out + said.err
+
+    def dropped(self, word: str) -> str:
+        closing.main(["dropped", word])
+        return self.capsys.readouterr().out
+
+
+@pytest.fixture
+def close(
+    command: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Close:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OWNER)
+    project = tmp_path / "app"
+    project.mkdir()
+    git(project, "init", "-q")
+    (project / "tracked.md").write_text("in git\n", encoding="utf-8", newline="\n")
+    git(project, "add", ".")
+    git(project, "commit", "-qm", "first")
+    monkeypatch.chdir(project)
+    folder = command.root / "s" / "123456789"
+    (folder / "scratchpad").mkdir(parents=True)
+    command.session(OWNER, folder)
+    command.running = {OWNER: ("docs", "/elsewhere")}
+    return Close(command, project, folder, capsys)
+
+
+def test_nothing_goes_while_an_entry_has_no_answer(close: Close):
+    kept, other = close.make("probe.py"), close.make("notes.md", "a finding\n")
+    done, said = close.run("answer", "drop *.py: a probe")
+    assert (done, "no answer: scratchpad/notes.md" in said) == (1, True)
+    done, said = close.run("apply")
+    assert (done, "not done: no answer: scratchpad/notes.md" in said) == (1, True)
+    assert kept.is_file()
+    assert other.is_file()
+
+
+def test_one_answer_can_cover_the_rest_and_all_of_it_is_on_record(close: Close):
+    probe, notes = close.make("probe.py"), close.make("tries/one.txt")
+    assert close.run("answer", "drop *: one-off probes, results in plans/x.md")[0] == 0
+    done, said = close.run("apply")
+    assert done == 0
+    assert str(probe) in said
+    assert str(close.pad / "tries") in said
+    assert not probe.exists()
+    assert not notes.exists()
+    assert close.pad.is_dir()  # the session still runs and may need it
+    told = close.dropped("results in plans")
+    assert "scratchpad/probe.py" in told
+    assert "scratchpad/tries" in told
+    assert close.run("check") == (0, "")
+
+
+def test_a_long_list_is_summed_up_by_kind_and_says_how_much_is_open(close: Close):
+    for number in range(closing.LISTED + 5):
+        close.make(f"probe-{number:02}.py")
+    close.make("tries/a.txt")
+    lines = close.run("list")[1].splitlines()
+    assert "scratchpad/tries" in lines[0]
+    assert len(lines) == closing.LISTED + 2
+    assert lines[-2].startswith("and 6 more, scripts, 30 B: probe-")
+    assert lines[-1] == f"{closing.LISTED + 6} open"
+    assert close.run("check")[1].splitlines()[-1] == "and 6 more (`list` sums them up)"
+
+
+def test_a_small_thing_is_held_and_can_be_brought_back(close: Close):
+    close.make("probe.py", "print(1)\n")
+    close.run("answer", "drop *: wrong")
+    close.run("apply")
+    [held] = (closing.state_folder("held")).rglob("probe.py")
+    assert held.read_text(encoding="utf-8") == "print(1)\n"
+    assert str(held) in close.dropped("probe")
+
+
+def test_what_is_large_is_gone_at_once(close: Close, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(closing, "SMALL", 10)
+    close.make("big.txt", "x" * 11)
+    close.run("answer", "drop *: a download")
+    assert close.run("apply")[0] == 0
+    assert not list(closing.state_folder("held").rglob("*"))
+    assert "(a download): gone" in close.dropped("big")
+
+
+def test_what_was_held_for_its_time_goes_with_the_next_apply_and_nothing_else(close: Close):
+    late, still = (closing.state_folder("held") / f"{closing.today() - closing.timedelta(days=n)}-x" for n in (15, 14))
+    for folder in (late, still):
+        folder.mkdir(parents=True)
+        (folder / "a.txt").write_text("a", encoding="utf-8")
+    done, said = close.run("apply")
+    assert (done, str(late) in said, str(still) in said) == (0, True, False)
+    assert (late.exists(), still.exists()) == (False, True)
+
+
+def test_a_kept_file_has_to_be_committed_at_its_place_first(close: Close):
+    picture = close.make("map.png", "picture\n")
+    keep = "keep map.png -> docs/map.png: the plan shows it"
+    done, said = close.run("answer", keep)
+    assert (done, "not kept yet: scratchpad/map.png: nothing is at" in said) == (1, True)
+    (close.project / "docs").mkdir()
+    (close.project / "docs" / "map.png").write_text("picture\n", encoding="utf-8", newline="\n")
+    done, said = close.run("apply")
+    assert (done, "is not committed" in said, picture.is_file()) == (1, True, True)
+    git(close.project, "add", ".")
+    git(close.project, "commit", "-qm", "the map")
+    assert close.run("apply")[0] == 0
+    assert not picture.exists()
+    assert "kept as" in close.dropped("map.png")
+
+
+def test_a_thing_inside_an_entry_can_be_kept_and_the_entry_still_needs_an_answer(close: Close):
+    close.make("tries/best.txt", "in git\n")
+    close.make("tries/other.txt")
+    keep = "keep tries/best.txt -> tracked.md: the one that worked"
+    assert close.run("answer", keep)[0] == 1
+    assert close.run("answer", keep, "drop tries: the rest did not")[0] == 0
+
+
+def test_a_kept_folder_has_to_be_there_with_every_file(close: Close):
+    close.make("site/a.md")
+    close.make("site/b.md")
+    (close.project / "site").mkdir()
+    (close.project / "site" / "a.md").write_text("text\n", encoding="utf-8")
+    git(close.project, "add", ".")
+    git(close.project, "commit", "-qm", "half")
+    assert "1 files are not in" in close.run("answer", "keep site -> site: the draft")[1]
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("drop probe.py", "not an answer"),
+        ("keep probe.py: good", "not an answer"),
+        ("throw probe.py: bad", "not an answer"),
+        ("drop prob.py: a slip", "nothing is called prob.py"),
+        ("keep * -> docs: all", "2 entries"),
+    ],
+)
+def test_an_answer_that_makes_no_sense_changes_nothing(close: Close, text: str, why: str):
+    close.make("probe.py")
+    close.make("other.py")
+    done, said = close.run("answer", text)
+    assert (done, why in said) == (1, True)
+    assert not closing.state_folder("closings").exists()
+
+
+def test_what_changed_after_its_answer_needs_a_new_one(close: Close):
+    probe = close.make("probe.py")
+    close.run("answer", "drop *: a probe")
+    close.make("probe.py", "a finding, much longer\n")
+    close.make("new.txt")
+    done, said = close.run("apply")
+    assert done == 1
+    assert "no answer: scratchpad/probe.py" in said
+    assert "no answer: scratchpad/new.txt" in said
+    assert probe.is_file()
+
+
+def test_what_a_person_has_to_judge_stays(close: Close):
+    probe = close.make("odd.bin")
+    assert close.run("answer", "ask odd.bin: nobody knows what made it")[0] == 0
+    done, said = close.run("apply")
+    assert (done, probe.is_file(), "nobody knows what made it" in said) == (0, True, True)
+
+
+def test_what_can_be_proved_needs_no_answer(close: Close):
+    close.make("copy.md", "in git\n")
+    close.make(".venv/lib/a.py")
+    close.make("profile/Local State")
+    (close.pad / "nothing").mkdir()
+    (close.folder / "tasks").mkdir()
+    (close.folder / "tasks" / "a.output").write_text("said\n", encoding="utf-8")
+    assert close.run("check") == (0, "")
+    assert close.run("apply")[0] == 0
+    assert list(close.pad.iterdir()) == []
+    assert (close.folder / "tasks" / "a.output").is_file()  # the harness writes there while the session runs
+
+
+@pytest.mark.parametrize(
+    ("spoil", "proved"),
+    [
+        (lambda _: None, True),
+        (lambda clone: (clone / "new.txt").write_text("mine", encoding="utf-8"), False),
+        (lambda clone: git(clone, "commit", "-qm", "mine", "--allow-empty"), False),
+        (lambda clone: git(clone, "remote", "set-url", "origin", str(clone.parent)), False),
+        (lambda clone: git(clone, "config", "filter.x.clean", "run-me"), False),
+    ],
+    ids=["clean", "a new file", "a commit of its own", "a remote on this machine", "settings that run a program"],
+)
+def test_a_clone_goes_unasked_only_when_its_remote_has_everything(
+    close: Close, spoil: Callable[[Path], object], proved: bool
+):
+    clone = close.pad / "library"
+    git(close.pad, "clone", "-q", str(close.project), "library")
+    git(clone, "remote", "set-url", "origin", "https://example.com/library.git")
+    (clone / ".git" / "info" / "exclude").write_text(".venv/\n", encoding="utf-8")
+    close.make("library/.venv/lib/a.py")
+    spoil(clone)
+    assert (close.run("check")[0] == 0) is proved
+
+
+def test_a_link_goes_and_what_it_leads_to_stays(close: Close, tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "precious.txt").write_text("text", encoding="utf-8")
+    link_folder(close.pad / "beside", outside)
+    close.make("tries/a.txt")
+    link_folder(close.pad / "tries" / "inside", outside)
+    close.run("answer", "drop *: tries")
+    assert close.run("apply")[0] == 0
+    assert list(close.pad.iterdir()) == []
+    for folder in closing.state_folder("held").iterdir():
+        assert leftovers.delete(leftovers.long(folder)) == []
+    assert (outside / "precious.txt").is_file()
+
+
+def test_a_path_longer_than_windows_likes_goes_too(close: Close, monkeypatch: pytest.MonkeyPatch):
+    close.make("/".join(["deep", *["a" * 60] * 5, "file.txt"]))
+    monkeypatch.setattr(closing, "SMALL", 1)
+    close.run("answer", "drop *: tries")
+    assert close.run("apply")[0] == 0
+    assert list(close.pad.iterdir()) == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Windows keeps an open file from being moved")
+def test_a_file_in_use_stays_and_is_said(close: Close):
+    probe = close.make("probe.log")
+    close.run("answer", "drop *: a log")
+    with probe.open(encoding="utf-8"):
+        done, said = close.run("apply")
+    assert (done, probe.is_file(), "something uses it" in said) == (1, True, True)
+
+
+def test_a_folder_that_another_running_session_shares_stays(close: Close):
+    probe = close.make("probe.py")
+    close.run("answer", "drop *: a probe")
+    close.machine.session(OTHER, close.folder)
+    assert close.machine.running is not None
+    close.machine.running[OTHER] = ("after clear", "/elsewhere")
+    done, said = close.run("apply")
+    assert (done, 'running session "' in said, probe.is_file()) == (1, True, True)
+
+
+def test_a_server_that_still_runs_there_keeps_it_and_this_command_does_not(close: Close):
+    probe = close.make("probe.py")
+    close.run("answer", "drop *: a probe")
+    text = leftovers.as_written(str(close.folder))
+    close.machine.processes = [
+        leftovers.Process(os.getpid(), "", text, parent=7),
+        leftovers.Process(7, "", text, parent=1),
+        leftovers.Process(99, "", text, parent=1, args="python serve.py"),
+    ]
+    done, said = close.run("apply")
+    assert (done, "process 99" in said, probe.is_file()) == (1, True, True)
+    close.machine.processes.pop()
+    assert close.run("apply")[0] == 0
+
+
+def test_another_session_is_cleared_away_whole_once_it_has_ended(close: Close, monkeypatch: pytest.MonkeyPatch):
+    close.make("probe.py")
+    close.run("answer", "drop *: a probe")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OTHER)
+    assert close.run("apply", "--session", OWNER)[0] == 1
+    assert close.folder.is_dir()
+    close.machine.running = {}
+    assert close.run("apply", "--session", OWNER)[0] == 0
+    assert not close.folder.exists()
+
+
+def test_any_scratch_folder_can_be_reviewed_and_no_other_folder(close: Close, tmp_path: Path):
+    lost = close.machine.folder("s/987654321")
+    assert "scratchpad/probe.py" in close.run("list", "--folder", str(lost))[1]
+    close.run("answer", "--folder", str(lost), "drop *: a probe")
+    assert close.run("apply", "--folder", str(lost))[0] == 0
+    assert not lost.exists()
+    done, said = close.run("list", "--folder", str(tmp_path / "app"))
+    assert (done, "is no scratch folder" in said) == (1, True)
+
+
+def test_ignored_files_of_the_worktree_are_reviewed_too(close: Close, monkeypatch: pytest.MonkeyPatch):
+    (close.project / ".gitignore").write_text(".cache/\n.claude/\n.venv/\n.env\n", encoding="utf-8")
+    git(close.project, "add", ".gitignore")
+    git(close.project, "commit", "-qm", "ignore")
+    tree = close.project / ".claude" / "worktrees" / "job"
+    git(close.project, "worktree", "add", "-q", str(tree))
+    for name in (".cache/rooms/a.txt", ".cache/maps/b.txt", ".venv/c.py", ".env"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text("text\n", encoding="utf-8")
+    (close.project / ".env").write_text("text\n", encoding="utf-8")
+    monkeypatch.chdir(tree)
+    said = close.run("check")[1]
+    assert sorted(line.split("  ")[0] for line in said.splitlines()) == [
+        "no answer: worktree/.cache/maps",
+        "no answer: worktree/.cache/rooms",
+    ]
+    done, said = close.run("answer", "ask worktree/.cache/maps: odd", "drop worktree/.cache/*: tries")
+    assert (done, "it cannot wait there: move worktree/.cache/maps" in said) == (1, True)
+    close.run("answer", "drop worktree/.cache/*: tries")
+    assert close.run("apply")[0] == 0
+    assert list((tree / ".cache").iterdir()) == []
+
+
+def test_a_clients_record_is_not_shown_elsewhere(close: Close, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    close.make("secret-name.py")
+    close.run("answer", "drop *: a probe")
+    close.run("apply")
+    config = {"projects_root": str(tmp_path / "work"), "activity": {"acme": "contractor"}}
+    monkeypatch.setattr(closing.harvest, "plan_conveyor_config", lambda: config)
+    [path] = closing.state_folder("closings").glob("*.json")
+    record = closing.load(path)
+    record.project = closing.harvest.project_slug(tmp_path / "work" / "acme" / "api")
+    closing.save(record)
+    told = close.dropped("secret")
+    assert "secret-name" not in told
+    assert "1 of a client's sessions, not shown" in told

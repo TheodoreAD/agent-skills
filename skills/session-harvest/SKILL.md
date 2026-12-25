@@ -75,9 +75,11 @@ plan, never in an ignored folder.**
   repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
   `skills-state` compares the installed copy with its source and reports the difference, and
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
-- **Writes**: **`harvest.py` and `closing.py` write nothing.** `checkpoint.py`, unless given
-  `--keep`, and `leftovers.py --apply` delete this repo's finished agents' worktrees with their
-  branches, by the proofs above, and add a line for each to
+- **Writes**: **`harvest.py` writes nothing.** `closing.py answer` writes a record under
+  `~/.local/state/session-harvest/closings/`, and `closing.py apply` takes away the scratch and
+  ignored files answered for in it: small ones to `held/` beside it for 14 days, the others at once.
+  `checkpoint.py`, unless given `--keep`, and `leftovers.py --apply` delete this repo's finished
+  agents' worktrees with their branches, by the proofs above, and add a line for each to
   `~/.local/state/session-harvest/leftovers.jsonl`. They read the working directory of every process
   they may, and from its environment the id of the session that started it, nothing else; on Windows
   both come out of the process's memory, since Windows offers no other way. They stop no process.
@@ -150,7 +152,31 @@ toss-up, a rule that was broken, or a destination being restructured:
 Read those, not a summary of them, and confirm with `transcript --expect` that the transcript is
 yours.
 
-**5. Sweep live state.** First
+**5. Review what this session made outside the project**, while you still know what it was: scratch
+files, its subagents' too, and ignored files in its worktree.
+
+```shell
+C=~/.agents/skills/session-harvest/scripts/closing.py
+python3 $C list
+python3 $C answer "keep map.png -> docs/map.png: the plan shows it" "drop *: one-off probes, results in plans/x.md"
+python3 $C apply
+```
+
+- **Look for what is worth keeping first**: a finding no plan has, a script the next session would
+  write again, a picture or a measurement a plan points to. Move it to its place and commit it: the
+  plan's attachments (`plan-conveyor`), the repo's `scripts/` or `docs/`, the user's vault. Then one
+  `drop *` with an honest reason covers the rest. No line for each file.
+- **`ask` is for what a person has to judge.** It stays where it is. Name it in the report.
+- **A session that another agent started stops after `answer`**: `sessions.py close` does the rest.
+- Not at a checkpoint: work in progress still needs its files.
+- `dropped <word>` finds a thing again; small ones can be brought back for 14 days.
+- Without Python: list the scratch folder, move what is worth keeping, write down what the rest was,
+  and delete only then.
+
+`closing.py old` lists the scratch folders that sessions left without a review. Those are for the
+user to decide on: look into them and propose.
+
+**Then sweep live state.** First
 `python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'
 worktrees and names what it kept and any process of an ended session, each with the command that
 settles it. Then `sweep --boundary <instant>`, even when the session felt tidy. Before judging a row

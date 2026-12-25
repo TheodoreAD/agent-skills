@@ -244,6 +244,36 @@ def test_describe_finds_a_removed_public_name_and_a_removed_manifest_key(toy: Pa
     assert "TODO" in text, "a candidate is left for the agent to answer"
 
 
+def _palette(*entries: tuple[str, str], title: str = "Toy") -> str:
+    listed = [{"title": says, "command": command, "words": "a b"} for command, says in entries]
+    return json.dumps({"title": title, "palette": listed}, indent=2) + "\n"
+
+
+def test_an_object_in_a_json_list_is_one_name_and_not_its_fields(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "mod.json", _palette(("toy.open", "Open"), ("toy.old", "Old")))
+    base = commit(toy, "palette")
+    write(toy / "mod.json", _palette(("toy.open", "Open it"), ("toy.new", "New")))
+    head = commit(toy, "move the palette")
+    changes = scribe.numstat(base, head, toy)
+    candidates, additions = scribe.find_candidates(base, head, changes, scribe.Settings(), toy)
+    assert {(c["kind"], c["name"]) for c in candidates} == {("changed", "toy.open"), ("removed", "toy.old")}
+    assert all(c["line"] > 1 for c in candidates), "each says where it stood"
+    assert [a["name"] for a in additions] == ["toy.new"]
+    write(toy / "mod.json", _palette(("toy.open", "Open it"), ("toy.new", "New"), title="Another"))
+    later = commit(toy, "a new title of its own")
+    found, _ = scribe.find_candidates(head, later, scribe.numstat(head, later, toy), scribe.Settings(), toy)
+    assert [c["name"] for c in found] == ["title"], "a key outside the list is still a key"
+
+
+def test_a_stub_among_the_tests_is_no_public_surface(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "tests" / "stubs" / "index.js", "export function exec() {}\n")
+    commit(toy, "a stub")
+    assert "stubs/index.js` —" not in describe(toy)
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)

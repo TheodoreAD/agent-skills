@@ -443,6 +443,53 @@ def _names_in_diff(path: str, diff: str) -> tuple[dict[str, tuple[int, str]], di
     return gone, came
 
 
+ENTRY_ID = ("command", "id", "name", "key")
+"""What tells one object of a JSON list from the next, first match first."""
+
+
+def _json_parts(text: str) -> tuple[dict[str, Any], dict[str, list[Any]]]:
+    """The objects that stand in lists, by what identifies each, and every key outside them with its values."""
+    entries: dict[str, Any] = {}
+    keys: dict[str, list[Any]] = {}
+
+    def walk(node: Any, listed: bool) -> None:
+        if isinstance(node, list):
+            for one in node:
+                walk(one, True)
+        elif isinstance(node, dict):
+            ident = next((node[k] for k in ENTRY_ID if isinstance(node.get(k), str)), None) if listed else None
+            if ident:
+                entries.setdefault(ident, node)
+                return
+            for key, value in node.items():
+                keys.setdefault(key, []).append(value)
+                walk(value, False)
+
+    walk(json.loads(text) if text.strip() else {}, False)
+    return entries, keys
+
+
+def _by_entry(
+    gone: dict[str, tuple[int, str]], came: dict[str, str], before: str, after: str
+) -> tuple[dict[str, tuple[int, str]], dict[str, str]]:
+    """A changed object in a list is one name, its own, and not one for each of its fields: `title`, `command` and
+    `words` of a palette entry say nothing to a reviewer and asked an author the same question three times."""
+    try:
+        (old, old_keys), (new, new_keys) = _json_parts(before), _json_parts(after)
+    except ValueError:
+        return gone, came  # JSON with comments, or broken: its lines are all there is to go by
+    own = {k for k in {*gone, *came} if old_keys.get(k) != new_keys.get(k)}
+    gone = {k: v for k, v in gone.items() if k in own}
+    came = {k: v for k, v in came.items() if k in own}
+    lines = before.splitlines()
+    for ident in (i for i in old if old[i] != new.get(i)):
+        at = next((n for n, line in enumerate(lines, 1) if json.dumps(ident, ensure_ascii=False) in line), 0)
+        gone.setdefault(ident, (at, lines[at - 1].strip() if at else ident))
+    for ident in (i for i in new if new[i] != old.get(i)):
+        came.setdefault(ident, ident)
+    return gone, came
+
+
 def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
     """A `package.json` that says `"private": true` at the head."""
     if not path.endswith("package.json"):
@@ -454,6 +501,11 @@ def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
     return isinstance(manifest, dict) and manifest.get("private") is True
 
 
+def is_surface(path: str, settings: Settings) -> bool:
+    """A test's stub may be called `index.js` too, and nobody outside depends on it."""
+    return any(glob_match(path, g) for g in settings.surface) and classify(path, settings)[0] != "tests"
+
+
 def find_candidates(
     base: str, head: str, changes: list[FileChange], settings: Settings, cwd: str | Path | None
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -461,7 +513,7 @@ def find_candidates(
     candidates: list[dict[str, Any]] = []
     additions: list[dict[str, str]] = []
     for change in changes:
-        if not any(glob_match(change.path, g) for g in settings.surface):
+        if not is_surface(change.path, settings):
             continue
         diff = git(
             "diff",
@@ -475,6 +527,8 @@ def find_candidates(
             cwd=cwd,
         )
         gone, came = _names_in_diff(change.path, diff)
+        if change.path.endswith(".json") and (gone or came):
+            gone, came = _by_entry(gone, came, *(file_at(ref, change.path, cwd) for ref in (base, head)))
         if _is_private_manifest(head, change.path, cwd):
             # A private package has no consumer holding its name, so renaming it breaks no one.
             gone.pop("name", None)
@@ -964,7 +1018,7 @@ def gather_facts(
         },
         "candidates": candidates,
         "additions": additions,
-        "surface_files": [c.path for c in changes if any(glob_match(c.path, g) for g in settings.surface)],
+        "surface_files": [c.path for c in changes if is_surface(c.path, settings)],
         "hotspots": hotspots(changes, rows, settings),
     }
 

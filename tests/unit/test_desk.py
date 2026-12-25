@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -1143,6 +1144,34 @@ def test_a_project_can_name_its_subjects(bakery: Path):
     desk.refresh(bakery, str(file))
     [subject] = on_desk(bakery)[0]["subjects"]
     assert (subject["title"], subject["intro"]) == ("The two ovens", "Both are warm.")
+
+
+@pytest.mark.parametrize(
+    ("typed", "read"),
+    [
+        ("one rule for all", "One rule for all."),
+        ("The oven is warm.", "The oven is warm."),
+        ('it says "stop!"', "It says &quot;stop!&quot;"),
+        ("`bake` runs", "<code>bake</code> runs."),
+        ("", ""),
+    ],
+)
+def test_a_reason_reads_as_a_sentence_however_it_was_typed(typed: str, read: str):
+    assert desk_page.sentence(typed) == read
+
+
+def test_an_answer_has_the_day_of_the_person_and_not_of_greenwich():
+    midnight = datetime(2026, 12, 26, 0, 22).astimezone()
+    assert desk._day(midnight.astimezone(UTC).isoformat()) == "2026-12-26"
+
+
+def test_saying_what_is_being_done_says_that_it_is_being_done(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery) == 0
+    assert desk.main(["say", "1", "--doing", "The stones are laid.", "--path", str(bakery)]) == 0
+    receipt = on_desk(bakery)[1].receipt("1")
+    assert receipt is not None
+    assert receipt.state == "doing"
 
 
 @pytest.mark.parametrize("refusals", [2, 1000])

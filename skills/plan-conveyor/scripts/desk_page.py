@@ -36,6 +36,15 @@ def inline(text: str) -> str:
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
 
 
+def sentence(text: str) -> str:
+    """A reason stands among others on the page, so it begins and ends like a sentence however it was typed."""
+    text = text.strip()
+    if text[:1].islower():
+        text = text[0].upper() + text[1:]
+    ends = text.rstrip("\"'`*)\u201d")[-1:] in {".", "!", "?", ":", "\u2026"}
+    return inline(text) + ("" if ends or not text else ".")
+
+
 def _joined(text: str) -> str:
     return inline(re.sub(r"\s+", " ", text))
 
@@ -100,17 +109,17 @@ def question_screen(drawn: Json, subject: Json, question: Json, position: int, t
     advice = question["advice"]
     options = question["options"]
     chosen = next((option for option in options if option["key"] == advice["option"]), None)
-    holds = "".join(f"<p class=holds>{inline(held)}</p>" for held in question["holds_up"])
-    stakes = f"<b>If you say nothing:</b> {inline(question['otherwise'])}"
+    holds = "".join(f"<p class=holds>{sentence(held)}</p>" for held in question["holds_up"])
+    stakes = f"<b>If you say nothing:</b> {sentence(question['otherwise'])}"
     if question["undo"]["how"]:
         how = UNDO_WORDS.get(question["undo"]["how"], question["undo"]["how"])
-        stakes += f" <b>Can be changed later:</b> {esc(how)}. {inline(question['undo']['why'])}"
+        stakes += f" <b>Can be changed later:</b> {esc(how)}. {sentence(question['undo']['why'])}"
     advised = ""
     if chosen:
         sure = ADVICE.get(advice["sure"], "Advice")
-        advised = f"<p class=advice><b>{sure}:</b> {inline(chosen['label'])}. {inline(advice['why'])}</p>"
+        advised = f"<p class=advice><b>{sure}:</b> {inline(chosen['label'])}. {sentence(advice['why'])}</p>"
     elif options:
-        advised = f"<p class=advice><b>Your taste.</b> {inline(advice['why'])}</p>"
+        advised = f"<p class=advice><b>Your taste.</b> {sentence(advice['why'])}</p>"
     before = question.get("said_before")
     said = f"<div class=before><p>What you said before:</p>{_spoken(before)}</div>" if before else ""
     none = (
@@ -188,7 +197,7 @@ def _options(drawn: Json, question: Json) -> str:
     cards = "".join(
         f"<article><h2>{inline(option['label'])}</h2>"
         f"{picture(drawn, option['picture'], switch) if pictured else '<span></span>'}"
-        f"<p>{inline(option['differs'])}</p>"
+        f"<p>{sentence(option['differs'])}</p>"
         f'<button type=button class=choose data-kind=option data-option="{esc(option["key"])}" '
         f'data-said="{esc(option["label"])}"{_needs(option)}>'
         f"<kbd>{i}</kbd> Choose<span class=sr>: {esc(option['label'])}</span></button></article>"
@@ -287,14 +296,14 @@ def _entry(drawn: Json, question: Json, *, topic: bool = False) -> str:
         advice = question["advice"]
         said = next((o["label"] for o in question["options"] if o["key"] == advice["option"]), "")
         return (
-            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {about}{inline(question['will'])} "
+            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {about}{sentence(question['will'])} "
             f"<span class=sure>{ADVICE.get(advice['sure'], 'Advice')}</span></a>"
             f'<span class=acts><button type=button class=yesone data-option="{esc(advice["option"])}" '
             f'data-said="{esc(said)}">Yes<span class=sr> to {qid}</span></button>'
             f"<button type=button class=leave aria-pressed=false>Leave out<span class=sr> {qid}</span></button>"
             "</span></li>"
         )
-    held = "".join(f"<span class=holds>{inline(held)}</span>" for held in question["holds_up"])
+    held = "".join(f"<span class=holds>{sentence(held)}</span>" for held in question["holds_up"])
     return (
         f"<li data-id='{qid}'><a href='#q{qid}'>{_thumb(drawn, question)}"
         f"<span><small>{qid}</small> {about}{inline(question['short'])}{held}</span></a></li>"

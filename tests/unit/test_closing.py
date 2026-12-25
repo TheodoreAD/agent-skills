@@ -273,6 +273,9 @@ def command(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setattr(leftovers, "running_sessions", lambda: machine.running)
     monkeypatch.setattr(leftovers, "running_processes", lambda: machine.processes)
     monkeypatch.setattr(closing.harvest, "plan_conveyor_config", dict)
+    temp = machine.root.parent / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(closing, "temp_folder", lambda: temp)
     return machine
 
 
@@ -668,3 +671,122 @@ def test_a_clients_record_is_not_shown_elsewhere(close: Close, monkeypatch: pyte
     told = close.dropped("secret")
     assert "secret-name" not in told
     assert "1 of a client's sessions, not shown" in told
+
+
+# --- what a skill or a repo declares ---------------------------------------------------------------
+
+
+@dataclass
+class Temp:
+    """The temp folder, while a session that began an hour ago closes."""
+
+    close: Close
+    folder: Path
+
+    def make(self, name: str, file: str = "a.txt", days_old: float = 0) -> Path:
+        path = self.folder / name / file
+        path.parent.mkdir(parents=True)
+        path.write_text("text\n", encoding="utf-8", newline="\n")
+        when = time.time() - days_old * 24 * 3600 - 30 * 60
+        for touched in (path, *path.parents):
+            if touched == self.folder:
+                break
+            os.utime(touched, (when, when))
+        return self.folder / name
+
+    def declare(self, where: str) -> None:
+        text = f"[[leaves]]\nwhat = 'Page checks'\nwhere = '{where}'\nreview = 'See build/'\n"
+        (self.close.project / ".leaves-behind.toml").write_text(text, encoding="utf-8", newline="\n")
+        git(self.close.project, "add", ".")
+        git(self.close.project, "commit", "-qm", "declare")
+
+
+@pytest.fixture
+def temp(close: Close, monkeypatch: pytest.MonkeyPatch) -> Temp:
+    began = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 3600))
+    close.machine.session(OWNER, close.folder, {"type": "user", "timestamp": began})
+    monkeypatch.setattr(closing, "HOUR", 60)
+    return Temp(close, closing.temp_folder())
+
+
+def test_a_profile_edge_made_for_one_start_goes_unasked_and_an_older_one_stays(temp: Temp):
+    """Only `Default` was left in 150 of 161 such folders, 2026-12-25."""
+    ours = temp.make("HeadlessEdge3806836014609", "Default/a.db")
+    older = temp.make("HeadlessEdge4863236016437", "Default/a.db", days_old=3)
+    assert temp.close.run("check") == (0, "")
+    said = temp.close.run("list")[1]
+    assert "1 declared things in the temp folder are older" in said
+    assert "--user-data-dir" in said
+    assert temp.close.run("apply")[0] == 0
+    assert (ours.exists(), older.exists()) == (False, True)
+    assert "HeadlessEdge3806836014609" in temp.close.dropped("Headless")
+
+
+def test_what_a_repo_declares_needs_an_answer_that_names_it(temp: Temp):
+    ours, other = temp.make("page-check-1"), temp.make("page-chart")
+    temp.declare("{temp}/page-check-*")
+    done, said = temp.close.run("check")
+    assert (done, "no answer: temp/page-check-1" in said, "Page checks. See build/" in said) == (1, True, True)
+    assert temp.close.run("answer", "drop *: all of it")[0] == 1
+    assert temp.close.run("answer", "drop temp/page-check-*: in build/")[0] == 0
+    assert temp.close.run("apply")[0] == 0
+    assert (ours.exists(), other.exists()) == (False, True)
+
+
+def test_a_declared_profile_with_a_name_of_its_own_is_asked_about(temp: Temp):
+    temp.make("shop-login", "Local State")
+    temp.declare("{temp}/shop-login")
+    assert temp.close.run("check")[0] == 1
+
+
+def test_a_declaration_counts_only_once_it_is_on_the_default_branch(temp: Temp):
+    temp.make("page-check-1")
+    temp.declare("{temp}/page-check-*")
+    git(temp.close.project, "branch", "-m", "side")
+    git(temp.close.project, "branch", "main", "HEAD~1")
+    assert temp.close.run("check") == (0, "")
+
+
+@pytest.mark.parametrize(
+    "where", ["{temp}/*", "{temp}/a*", "{temp}/../page*", "{temp}/page/x*", "/page-check-*", "{home}/page-check-*"]
+)
+def test_a_declaration_that_reaches_too_far_is_named_and_counts_for_nothing(temp: Temp, where: str):
+    temp.make("page-check-1")
+    temp.declare(where)
+    done, said = temp.close.run("check")
+    assert (done, "not read" in said, "no answer" in said) == (0, True, False)
+
+
+def test_a_declaration_cannot_name_the_scratch_folders(temp: Temp):
+    temp.make("claude", "s/123456789/scratchpad/a.txt")
+    temp.declare("{temp}/claude*")
+    assert temp.close.run("check") == (0, "")
+
+
+def test_a_declared_thing_in_use_stays_and_the_close_goes_on(temp: Temp):
+    ours = temp.make("HeadlessEdge3806836014609", "Default/a.db")
+    probe = temp.close.make("probe.py")
+    text = leftovers.as_written(f"msedge --user-data-dir={ours}")
+    temp.close.machine.processes = [leftovers.Process(99, "", text, parent=1, args="msedge")]
+    temp.close.run("answer", "drop *: a probe")
+    done, said = temp.close.run("apply")
+    assert (done, ours.exists(), probe.exists()) == (0, True, False)
+    assert "process 99" in said
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows does not move what is open, and needs no such rule")
+def test_a_declared_thing_that_was_just_written_to_stays(temp: Temp, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(closing, "HOUR", 3600)
+    ours = temp.make("HeadlessEdge3806836014609", "Default/a.db")
+    done, said = temp.close.run("apply")
+    assert (done, ours.exists(), "written to within the hour" in said) == (0, True, True)
+
+
+def test_what_others_left_is_counted_and_goes_only_by_an_answer(temp: Temp):
+    older = temp.make("HeadlessEdge4863236016437", "Default/a.db", days_old=3)
+    assert "5 B  1 at" in temp.close.run("old")[1]
+    assert temp.close.run("apply", "--declared")[0] == 1
+    assert older.exists()
+    assert temp.close.run("answer", "--declared", "drop temp/HeadlessEdge*: the user agreed")[0] == 0
+    assert temp.close.run("apply", "--declared")[0] == 0
+    assert not older.exists()

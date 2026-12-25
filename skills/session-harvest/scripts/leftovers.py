@@ -196,15 +196,19 @@ def merged_at(main: Path, head: str, ref: str) -> float:
     return float(times[-1] if times else git(main, "show", "-s", "--format=%ct", head).strip())
 
 
-def rebuildable(main: Path, refs: Sequence[str]) -> list[str]:
-    """The names every repo has, and those this one adds. Read from the default branch, not from a
-    checkout, so that no agent's unmerged edit decides what may go."""
-    lines: list[str] = []
+def on_default_branch(main: Path, refs: Sequence[str], name: str) -> str:
+    """A file as the default branch has it, not a checkout, so that no agent's unmerged edit decides what
+    may go. "" when there is none."""
     for ref in refs:
-        ran = git_ran(main, "show", f"{ref}:{REBUILDABLE_FILE}")
+        ran = git_ran(main, "show", f"{ref}:{name}")
         if ran.returncode == 0:
-            lines = ran.stdout.decode("utf-8", "replace").splitlines()
-            break
+            return ran.stdout.decode("utf-8", "replace")
+    return ""
+
+
+def rebuildable(main: Path, refs: Sequence[str]) -> list[str]:
+    """The names every repo has, and those this one adds."""
+    lines = on_default_branch(main, refs, REBUILDABLE_FILE).splitlines()
     named = [line.split("#", 1)[0].strip().strip("/") for line in lines]
     # A line of wildcards alone would name everything, scratch included.
     return [*sorted(BUILT_IN), *(line for line in named if re.search(r"\w", line))]

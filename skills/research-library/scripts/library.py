@@ -88,7 +88,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from html import escape as html_escape
@@ -6884,19 +6884,58 @@ class Root:
         return self.path.is_dir()
 
 
+DRIVE_LETTERS = "CDEFGHIJKLMNOPQRSTUVWXYZ"
+# A network or cloud drive can leave a question open for minutes, and every command that reads the
+# roots asks. A drive that has not answered by then is unknown, and is not asked again in this run.
+DRIVE_ANSWER_SECONDS = 3.0
+_SILENT_DRIVES: set[str] = set()
+
+
+def _ask_drives(question: Callable[[Path], Any]) -> list[tuple[Path, Any]]:
+    """`question` of every drive letter side by side, under one time limit, as `(drive, answer)` for
+    those that answered other than None. The threads are daemons: one still waiting on its drive
+    must not keep the process alive."""
+    answers: dict[str, Any] = {}
+
+    def ask(letter: str) -> None:
+        answers[letter] = question(Path(f"{letter}:\\"))
+
+    asked = {
+        letter: threading.Thread(target=ask, args=(letter,), daemon=True)
+        for letter in DRIVE_LETTERS
+        if letter not in _SILENT_DRIVES
+    }
+    for thread in asked.values():
+        thread.start()
+    deadline = time.monotonic() + DRIVE_ANSWER_SECONDS
+    for letter, thread in asked.items():
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            _SILENT_DRIVES.add(letter)
+            print(
+                f"note: drive {letter}: did not answer within {DRIVE_ANSWER_SECONDS:g} s; taken as unknown",
+                file=sys.stderr,
+            )
+    return [(Path(f"{letter}:\\"), answers[letter]) for letter in asked if answers.get(letter) is not None]
+
+
+def _drive_label(drive: Path) -> str | None:
+    # The platform as a block: the only form the Linux type check narrows `windll` by.
+    if sys.platform == "win32" and drive.exists():
+        buffer = ctypes.create_unicode_buffer(261)
+        if ctypes.windll.kernel32.GetVolumeInformationW(str(drive), buffer, 261, None, None, None, None, 0):
+            return buffer.value
+    return None
+
+
 def volume_labels() -> dict[str, Path]:
     """Mounted volumes by label, read only. A label two volumes share is left out: it names no one
     drive. Windows asks each drive for its label; elsewhere the mount folder's name is the label
     (/media/USER/LABEL, /mnt/LABEL, /Volumes/LABEL)."""
     seen: dict[str, list[Path]] = {}
-    if os.name == "nt":
-        buffer = ctypes.create_unicode_buffer(261)
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            drive = Path(f"{letter}:\\")
-            if drive.exists() and ctypes.windll.kernel32.GetVolumeInformationW(
-                str(drive), buffer, 261, None, None, None, None, 0
-            ):
-                seen.setdefault(buffer.value, []).append(drive)
+    if WINDOWS:
+        for drive, label in _ask_drives(_drive_label):
+            seen.setdefault(label, []).append(drive)
     else:
         for base in ("/media", "/mnt", "/Volumes"):
             for entry in sorted(Path(base).glob("*")):
@@ -7061,29 +7100,32 @@ def read_cache(root: Root) -> list[dict[str, str]]:
 
 def detect_drives() -> list[dict[str, Any]]:
     """The machine's drives and their free space, read only. Nothing is created or chosen."""
-    if os.name == "nt":
+    if WINDOWS:
+        return [row for _, row in _ask_drives(_windows_drive_row)]
+    found = [Path("/")]
+    for base in ("/mnt", "/media", "/Volumes"):
+        found += [p for p in sorted(Path(base).glob("*")) if p.is_dir()]
+    return [row for p in found if (row := _drive_row(p, "fixed" if p == Path("/") else "mounted"))]
+
+
+def _windows_drive_row(drive: Path) -> dict[str, Any] | None:
+    if sys.platform == "win32" and drive.exists():
         kinds = {2: "removable", 3: "fixed", 4: "network", 5: "optical", 6: "ram"}
-        found = []
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            path = Path(f"{letter}:\\")
-            if path.exists():
-                kind = kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(path)), "other")
-                found.append((path, kind))
-    else:
-        found = [(Path("/"), "fixed")]
-        for base in ("/mnt", "/media", "/Volumes"):
-            found += [(p, "mounted") for p in sorted(Path(base).glob("*")) if p.is_dir()]
-    rows = []
-    for path, kind in found:
-        try:
-            usage = shutil.disk_usage(path)
-        except OSError:
-            continue
-        rows.append(
-            {"drive": str(path), "kind": kind, "free_gb": round(usage.free / 1024**3, 1),
-             "total_gb": round(usage.total / 1024**3, 1)}
-        )  # fmt: skip
-    return rows
+        return _drive_row(drive, kinds.get(ctypes.windll.kernel32.GetDriveTypeW(str(drive)), "other"))
+    return None
+
+
+def _drive_row(drive: Path, kind: str) -> dict[str, Any] | None:
+    try:
+        usage = shutil.disk_usage(drive)
+    except OSError:
+        return None
+    return {
+        "drive": str(drive),
+        "kind": kind,
+        "free_gb": round(usage.free / 1024**3, 1),
+        "total_gb": round(usage.total / 1024**3, 1),
+    }
 
 
 def _root_row(root: Root, want_size: bool) -> dict[str, Any]:

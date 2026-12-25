@@ -321,3 +321,8 @@ it leaves none. Chrome leaves none on Windows (one start) or on Linux (two).
   the old folders and the profiles; the answer comes through the driver. Step 6 built. **Next**: the
   driver's merge of it; the old folders after the yes; three real closes, whose cost the driver
   reports; then step 7.
+- 2026-12-25: the first real review, by a session of about ten hours with 107 MB of scratch: 5
+  calls, the last 5 seconds long, and one thing found that was worth keeping. Two things were
+  unclear and are mended: the refusal of `ask` in a worktree says where to move the file, and `list`
+  shows a large or mixed folder one level deeper. Two more real closes to come, and what `apply`
+  says.

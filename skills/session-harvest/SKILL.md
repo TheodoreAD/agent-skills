@@ -168,8 +168,10 @@ python3 $C apply
 - **Look for what is worth keeping first**: a finding no plan has, a script the next session would
   write again, a picture or a measurement a plan points to. Move it to its place and commit it: the
   plan's attachments (`plan-conveyor`), the repo's `scripts/` or `docs/`, the user's vault. Then one
-  `drop *` with an honest reason covers the rest. No line for each file.
-- **`ask` is for what a person has to judge.** It stays where it is. Name it in the report.
+  `drop *` with an honest reason covers the rest. No line for each file. `list` shows a large or
+  mixed folder one level deeper; `keep tries/map.png -> …` takes one thing out of it.
+- **`ask` is for what a person has to judge.** It stays where it is, so move one out of a worktree
+  to the scratch folder first. Name it in the report.
 - **A session that another agent started stops after `answer`**: `sessions.py close` does the rest.
 - **`temp/…` entries are what a skill or the repo declares its commands leave in the temp folder.**
   Another session may have made one, so `drop *` leaves them out: name them

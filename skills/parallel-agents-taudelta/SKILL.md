@@ -174,6 +174,8 @@ Paste the limits that apply:
   at a time." The full gate is the driver's.
 - "Scratch files go in `<scratch folder>/<your own subfolder>`. Give every script a timeout and a
   cap on size."
+- "Delete no scratch files. Name in your report the ones worth keeping, with the reason." You review
+  them all when you close, and by then you may have needed one.
 - "Delete nothing you did not create, and stop no process you did not start."
 - For the built-in Explore, Plan and web-fetch agents, which load no instructions, and for
   claude-code-guide: "Read files with Read, Grep and Glob, not through the shell. One command per
@@ -349,6 +351,10 @@ with it, and no command here touches it.
    - **The session closes itself out first**, because only it knows what it skipped, and nobody asks
      it later. `start` tells it to: run `session-harvest`, put what is open into a plan, and end
      with a list headed LEFT. No such list in its last reply? Ask for it before you close.
+   - **It reviews what it made outside its repo** (scratch files, ignored files): keep or drop, with
+     a reason, by the `closing.py` of `session-harvest`. `close` refuses before that, and then takes
+     away what was answered for. A session that cannot answer any more: `--unreviewed "<why>"`,
+     which leaves the files. "stays" in its output is something a person has to judge: report it.
    - Open the files it names. A left item that is only in its reply is lost with it.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
      checks it for work that is nowhere else and leaves it in place.

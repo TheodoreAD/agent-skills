@@ -39,6 +39,9 @@ or a command makes it again: the environments and caches every repository has, a
 on disk. It asks what the session leaves undone (--left, once for each, with the file that says so, or
 --nothing-left).
 
+Where the session-harvest skill is installed beside this one, `close` also wants the session to have said of
+each thing it made outside its project whether it is worth keeping (`closing.py` there). What it answered for
+goes with it. --unreviewed goes past that and leaves the files.
 Typing into a session does not make it the person's to clean up. Once what they asked there is done, they have
 seen the answer (Herdr's `herdr.seen` label) and half an hour has passed, --answered closes it.
 
@@ -121,6 +124,7 @@ HOSTS = {
 }
 START_SECONDS = 40
 LEFTOVERS = Path(__file__).resolve().parents[2] / "session-harvest" / "scripts" / "leftovers.py"
+CLOSING = LEFTOVERS.with_name("closing.py")
 LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and delete
 # How a new worktree gets its environment: the first of these files that it holds decides.
 SETUP = (("repo-tasks.toml", ("uv", "run", "inv", "dev-env.setup")), ("uv.lock", ("uv", "sync")))
@@ -1002,6 +1006,52 @@ def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], Non
     return "worktree and branch removed"
 
 
+def closing_script(command: str, record: Record, seconds: int = LEFTOVERS_SECONDS) -> tuple[int, str]:
+    """What session-harvest's script says about the files a session made outside its project."""
+    words = [sys.executable, str(CLOSING), command, "--session", record["session"]]
+    if record["worktree"] and Path(record["worktree"]).is_dir():
+        words += ["--worktree", record["worktree"]]
+    try:
+        done = subprocess.run(
+            words,
+            cwd=record["folder"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=seconds,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, f"{CLOSING.name} did not finish: {error}"
+    return done.returncode, "\n".join(filter(None, (done.stdout.strip(), done.stderr.strip())))
+
+
+def unreviewed(record: Record) -> list[str]:
+    """The things a session made and has not said a word about. None where the script is not installed."""
+    if not CLOSING.is_file():
+        return []
+    code, said = closing_script("check", record)
+    if not code:
+        return []
+    rows = said.splitlines() or ["no reason given"]
+    more = f" (+{len(rows) - 5} more)" if len(rows) > 5 else ""
+    return [
+        f"what it made outside its project is not reviewed: {'; '.join(rows[:5])}{more}. Have it run `closing.py list`"
+        " and `answer`; --unreviewed '<why>' closes it and leaves the files"
+    ]
+
+
+def clear_scratch(record: Record) -> str:
+    """Takes away what an ended session answered for. Returns one line, and never fails a `close`."""
+    code, said = closing_script("apply", record)
+    rows = said.splitlines()
+    trouble = [row for row in rows if not row.startswith(("held until", "gone", "stays"))] if code else []
+    judge = [row for row in rows if row.startswith("stays")]
+    line = f"scratch: {sum(row.startswith(('held until', 'gone:')) for row in rows)} things taken away"
+    return "; ".join([line, *judge, *trouble])
+
+
 def clear_leftovers(folders: Iterable[str]) -> None:
     """What agents left in these repositories. A failure here is a line, never a failed `close` or `finish`."""
     if not LEFTOVERS.is_file():
@@ -1058,7 +1108,9 @@ def closing_words(answer_to: str) -> str:
         " files that another session left from that session, if it is still open. Start no sessions of your own:"
         " where another repo has to change, file a plan for it, tell that session, and go on with what does not wait."
         "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
-        " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
+        " if it is installed. Say of what you made outside the repo, scratch files included, what is worth keeping and"
+        " why the rest may go (its `closing.py list` and `answer`): you cannot be closed before that. Leave the files"
+        " where they are. Anything unfinished, untested or undecided goes into a plan. End that message with"
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
@@ -1328,7 +1380,10 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         record["clone"] = full(args.clone)
     reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner), args.user_asked, bool(args.answered))
     checked = {**record, "worktree": None} if args.keep_worktree else record
-    reasons += unsaved_work(runner, checked, args.drop_ignored)
+    open_ones = [] if args.unreviewed else unreviewed(checked)
+    reviewed = CLOSING.is_file() and not (args.unreviewed or open_ones)
+    # What was reviewed is taken away before the worktree goes, so its ignored files are no reason any more.
+    reasons += open_ones + unsaved_work(runner, checked, args.drop_ignored or reviewed)
     if reasons:
         raise Refused(*reasons)
     if args.dry_run:
@@ -1337,7 +1392,9 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     ending = {"verdict": args.verdict, "note": args.note, "open_items": args.left or []}
     if args.answered:
         ending["answered"] = args.answered
-    left = end(runner, record, ending, sleep, args.keep_worktree)
+    if args.unreviewed:
+        ending["unreviewed"] = args.unreviewed
+    left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
     tidy_up(runner, sleep)
     clear_leftovers([record["folder"]])
@@ -1345,9 +1402,16 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
 
 
 def end(
-    runner: Runner, record: Record, ending: Record, sleep: Callable[[float], None], keep_worktree: bool = False
+    runner: Runner,
+    record: Record,
+    ending: Record,
+    sleep: Callable[[float], None],
+    keep_worktree: bool = False,
+    reviewed: bool = False,
+    drop_ignored: bool = False,
 ) -> str:
-    """Ends a checked session: its program, its tab, its worktree. Says what became of the worktree."""
+    """Ends a checked session: its program, its tab, the files it answered for, its worktree. Says what became
+    of the worktree, which stays if the files in it could not be taken away first."""
     if terminal_of(runner, record) is not None:
         runner(["hc", "kill", record["terminal"], "--json"])
         for _ in range(10):
@@ -1358,7 +1422,12 @@ def end(
             raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
-    left = "worktree kept" if keep_worktree else remove_worktree(runner, record, sleep)
+    rest: list[str] = []
+    if reviewed:
+        print(clear_scratch({**record, "worktree": None} if keep_worktree else record))
+        rest = [] if keep_worktree else unsaved_work(runner, record, drop_ignored)
+    stays = "; ".join(["worktree kept", *rest]) if keep_worktree or rest else ""
+    left = stays or remove_worktree(runner, record, sleep)
     save({**record, "state": "closed", "closed": now(), "left": left, **ending})
     return left
 
@@ -1399,7 +1468,8 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
         reasons.append("the person typed into it and has not seen the answer yet")
     if any(q["session"] == record["session"] for q in open_questions()):
         reasons.append("a question it asked the person is open")
-    return reasons + unsaved_work(runner, record, drop_ignored=False)
+    # Scratch that nobody reviewed is no reason: the files stay, and a session nobody asks again would never close.
+    return reasons + unsaved_work(runner, record, drop_ignored=CLOSING.is_file() and not unreviewed(record))
 
 
 def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -1421,7 +1491,10 @@ def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep) -> int:
                 continue
             ending = {"verdict": None, "note": f"closed by tidy: {why}", "open_items": items}
             # With something left it stays in `tree`, since nobody has reported it to the person.
-            left = end(runner, record, {**ending, "finished": None if items else now()}, sleep)
+            reviewed = CLOSING.is_file() and not unreviewed(record)
+            if not reviewed and CLOSING.is_file():
+                ending["unreviewed"] = "closed by tidy"
+            left = end(runner, record, {**ending, "finished": None if items else now()}, sleep, reviewed=reviewed)
             print(f"tidied: {record['name']} ({why}): {left}; `reopen {record['name']}` brings it back")
             for item in items or []:
                 print(f"  left by {record['name']}: {item}")
@@ -1844,6 +1917,9 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--clone", metavar="FOLDER", help="a clone it worked in, when `start` was not told")
     end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
     end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
+    end.add_argument(
+        "--unreviewed", metavar="WHY", help="close it though it did not review what it made; its scratch files stay"
+    )
     end.add_argument("--user-asked", action="store_true", help="the user told you to close it, though it is theirs")
     end.add_argument("--answered", metavar="WORDS", help="what the user asked it directly, and how that ended")
     end.add_argument("--dry-run", action="store_true", help="only say whether it would close")

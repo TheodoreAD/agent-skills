@@ -2540,8 +2540,9 @@ def _check_groups(sections: dict[str, str], found: Findings, *, claims_nothing: 
 
 
 def _check_trailers(
-    sections: dict[str, str], cwd: str | Path | None, ran: list[str], found: Findings, kind: str | None
+    sections: dict[str, str], cwd: str | Path | None, head: str, ran: list[str], found: Findings, kind: str | None
 ) -> None:
+    """`head` is the commit described: a plan is looked for there, whatever branch the folder stands on."""
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
     if kind in CODE_WRITTEN:
@@ -2555,8 +2556,8 @@ def _check_trailers(
     for line in trailers:
         if line.startswith("Plan: ") and cwd is not None:
             plan = line.split(": ", 1)[1].strip()
-            if git("ls-files", "--error-unmatch", plan, cwd=cwd, check=False).strip() == "":
-                found.errors.append(f"`Plan:` names {plan!r}, which this repository does not track")
+            if git("cat-file", "-t", f"{head}:{plan}", cwd=cwd, check=False).strip() != "blob":
+                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head[:8]}, the commit described")
     if ran and not any(t.startswith("Verified: ") for t in trailers):
         found.warnings.append("commands are listed under `Ran:` but no `Verified:` trailer carries them")
 
@@ -2614,7 +2615,7 @@ def check_text(
         _check_rollup(sections, list(data["rollup"]), cwd, found)
     _check_said(sections, kind, found)
     ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind in CODE_WRITTEN)
-    _check_trailers(sections, cwd, ran, found, kind)
+    _check_trailers(sections, cwd, recorded["head"], ran, found, kind)
 
     derived = derive_data(text, facts)
     stored = {k: data.get(k) for k in derived}

@@ -443,6 +443,20 @@ def test_a_bad_trailer_is_refused(toy: Path, monkeypatch: pytest.MonkeyPatch, tr
     assert any(problem in e for e in errors)
 
 
+def test_a_plan_is_looked_for_in_the_commit_described_and_not_in_the_folder(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "plans" / "idea.md", "x\n")
+    commit(toy, f"Plan it\n\nBody.\n\nPlan: plans/idea.md\n{MODEL}")
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    assert "Plan: plans/idea.md" in text
+    git(toy, "checkout", "-q", "main")
+    assert findings(toy, monkeypatch, text)[0] == [], "the folder stands on a branch without the plan"
+    write(toy / "plans" / "other.md", "x\n")
+    commit(toy, "a plan that only main has")
+    errors, _ = findings(toy, monkeypatch, text.replace("plans/idea.md", "plans/other.md"))
+    assert any("'plans/other.md', which is no file in" in e for e in errors)
+
+
 def test_a_title_with_two_hyphens_would_end_its_own_comment_and_is_refused(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = fill(resolve_all(describe(toy, title="Rename a -- b"), toy)).replace("**minor**", "**major**")

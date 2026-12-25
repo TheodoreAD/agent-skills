@@ -26,6 +26,10 @@ that later commits contradict, and the agent corrects them and brings the active
 fresh session could carry on from it alone. When the context is compacted without warning, nothing
 is lost.
 
+The same script clears away what agents leave in the repo: worktrees whose work is merged and that
+nobody uses. It removes one only when every proof holds, down to the last ignored file, and names
+the rest with the reason.
+
 ## At the end
 
 - Rereads the actual conversation, not the agent's own summary of it. That includes your answers to
@@ -101,11 +105,12 @@ Needs Python 3.11 or newer and git. It uses `gh` and `docker` when they are pres
 
 ## What it touches
 
-Its scripts write nothing. The agent following it writes in three places: the repo you are working
-in, that repo's `plans/`, and the plans store. It never edits another repo's working tree or an
-installed copy of anything. Stopping a leftover process is proposed to you, not done. The network is
-used only for `git fetch` to each repo's own remote and `gh` for CI. The complete list is in
-[`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
+Its scripts delete one thing: agents' worktrees that are merged, clean and unused, with a log of
+each so that a branch can be brought back. The agent following it writes in three places: the repo
+you are working in, that repo's `plans/`, and the plans store. It never edits another repo's working
+tree or an installed copy of anything. Stopping a leftover process is proposed to you, not done. The
+network is used only for `git fetch` to each repo's own remote and `gh` for CI. The complete list is
+in [`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
 
 ## Read more
 

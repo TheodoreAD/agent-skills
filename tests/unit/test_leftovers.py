@@ -232,6 +232,11 @@ def test_what_speaks_against_removing_it_names_it(place: Place, spoil: Callable[
     assert any(row.text.startswith(why) or why in row.text for row in found.why), found.why
 
 
+def test_a_new_file_is_said_once(place: Place):
+    write(place.tree / "new.py")
+    assert [row.text for row in place.judge().why] == ["changed or new: new.py"]
+
+
 def _process(cwd: str = "", command: str = "") -> Callable[[Place], None]:
     def spoil(place: Place) -> None:
         names = {"tree": str(place.tree)}
@@ -422,6 +427,197 @@ def test_paths_beyond_what_windows_takes_are_read(place: Place):
     found = place.judge(folder)
     assert found.verdict == "named"
     assert "1 files that exist nowhere else, 9 B" in found.why[0].text
+
+
+# --- removing --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return tmp_path / "state" / "session-harvest" / "leftovers.jsonl"
+
+
+def apply(place: Place) -> int:
+    return leftovers.main(["--repo", str(place.main), "--apply"], place.world)
+
+
+def branches(place: Place) -> list[str]:
+    return git(place.main, "branch", "--format=%(refname:short)").split()
+
+
+def test_a_useless_worktree_goes_with_its_record_and_branch_and_can_be_brought_back(
+    place: Place, log: Path, capsys: pytest.CaptureFixture[str]
+):
+    place.commit()
+    place.merge()
+    head = git(place.tree, "rev-parse", "HEAD")
+    assert apply(place) == 0
+    assert "1 removed" in capsys.readouterr().out.splitlines()[-1]
+    assert list((place.main / ".claude" / "worktrees").iterdir()) == []
+    assert git(place.main, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert branches(place) == ["main"]
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [(row["step"], row["head"], row["branch"]) for row in rows] == [
+        ("removing", head, "worktree-agent-a1"),
+        ("removed", head, "worktree-agent-a1"),
+    ]
+    git(place.main, "branch", rows[0]["branch"], rows[0]["head"])
+
+
+def test_a_forgotten_folder_goes_and_the_worktree_beside_it_stays(place: Place, log: Path):
+    folder = place.forgotten()
+    place.commit()  # so the worktree is not merged
+    assert apply(place) == 0
+    assert not folder.exists()
+    assert (place.tree / "work.txt").is_file()
+    assert "worktree-agent-a1" in branches(place)
+    assert log.is_file()
+
+
+@pytest.mark.usefixtures("log")
+@pytest.mark.parametrize("spoil", [Place.commit, _edited, _linked, lambda p: p.agent(finished=False)])
+def test_what_is_named_or_waits_is_not_touched(place: Place, spoil: Callable[[Place], object]):
+    spoil(place)
+    before = leftovers.contents(place.tree, ())
+    assert apply(place) == 0
+    assert leftovers.contents(place.tree, ()) == before
+    assert git(place.tree, "rev-parse", "--abbrev-ref", "HEAD") == "worktree-agent-a1"
+
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as error:
+        pytest.skip(f"this machine may not make symlinks: {error}")
+
+
+@pytest.mark.usefixtures("log")
+@pytest.mark.parametrize("make", [link_folder, _symlink], ids=["junction", "symlink"])
+def test_a_link_goes_and_what_it_leads_to_stays(place: Place, make: Callable[[Path, Path], None]):
+    make(place.tree / ".venv" / "elsewhere", place.outside)
+    make(place.tree / ".venv" / "lib" / "deeper", place.outside)
+    assert apply(place) == 0
+    assert not place.tree.exists()
+    assert (place.outside / "precious.txt").read_text(encoding="utf-8") == "text\n"
+
+
+@pytest.mark.usefixtures("log")
+def test_long_paths_and_read_only_files_go_too(place: Place):
+    deep = place.tree / ".venv" / "/".join(["a-folder-with-quite-a-long-name"] * 9) / "module.py"
+    write(deep).chmod(0o444)
+    assert apply(place) == 0
+    assert list((place.main / ".claude" / "worktrees").iterdir()) == []
+
+
+@pytest.mark.usefixtures("log")
+def test_only_a_branch_made_for_an_agent_goes(place: Place, capsys: pytest.CaptureFixture[str]):
+    git(place.tree, "switch", "-qc", "feature")
+    assert apply(place) == 0
+    assert not place.tree.exists()
+    assert sorted(branches(place)) == ["feature", "main", "worktree-agent-a1"]
+    assert "its branch feature was not made for an agent and stays" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("log")
+def test_it_is_judged_again_right_before(place: Place):
+    """Between the listing and the removal another session may have taken the worktree up."""
+    repo = leftovers.open_repo(place.main)
+    found, _ = leftovers.judge(repo, place.world)
+    assert found[0].verdict == "useless"
+    _edited(place)
+    (after,) = leftovers.clean(repo, found, place.world, lambda: place.world)
+    assert after.verdict == "named"
+    assert place.tree.is_dir()
+
+
+@pytest.mark.usefixtures("log")
+def test_a_look_at_what_runs_does_not_stay_good_for_long(place: Place, monkeypatch: pytest.MonkeyPatch):
+    repo = leftovers.open_repo(place.main)
+    found, _ = leftovers.judge(repo, place.world)
+    old = place.world
+    place.change(sessions={"s": ("fixer", leftovers.fold(place.tree))})
+    monkeypatch.setattr(leftovers, "FRESH", -1)
+    (after,) = leftovers.clean(repo, found, old, lambda: place.world)
+    assert after.why[0].text == "the session fixer runs in it"
+    assert place.tree.is_dir()
+
+
+@pytest.mark.usefixtures("log")
+def test_what_was_written_to_while_it_was_moved_comes_back(place: Place, monkeypatch: pytest.MonkeyPatch):
+    repo = leftovers.open_repo(place.main)
+    found = place.judge()
+    rename = Path.rename
+
+    def written_to(self: Path, target: Path) -> Path:
+        if self == place.tree:
+            write(self / "late.txt")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", written_to)
+    after = leftovers.remove(repo, found)
+    assert (after.verdict, after.why[0].text) == ("waits", "it was written to this moment")
+    assert (place.tree / "late.txt").is_file()
+    assert git(place.tree, "status", "--porcelain") == "?? late.txt"
+
+
+@pytest.mark.usefixtures("log")
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere an open file does not hold its folder")
+def test_a_folder_that_windows_holds_stays_whole(place: Place):
+    with (place.tree / "code.py").open(encoding="utf-8"):
+        after = leftovers.remove(leftovers.open_repo(place.main), place.judge())
+    assert after.verdict == "waits"
+    assert "something uses it" in after.why[0].text
+    assert (place.tree / ".venv" / "lib" / "module.py").is_file()
+
+
+@pytest.mark.usefixtures("log")
+def test_a_removal_that_was_cut_short_is_finished_by_the_next(place: Place, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(leftovers, "delete", lambda _: ["code.py: busy"])
+    after = leftovers.remove(leftovers.open_repo(place.main), place.judge())
+    assert after.verdict == "removed"
+    assert "1 files could not be deleted" in after.why[0].text
+    (left,) = (place.main / ".claude" / "worktrees").iterdir()
+    assert left.name.startswith(".going-agent-a1-")
+    monkeypatch.undo()
+    monkeypatch.setenv("XDG_STATE_HOME", str(place.outside))
+    assert apply(place) == 0
+    assert not left.exists()
+
+
+def test_a_line_that_is_only_tried_removes_nothing(place: Place):
+    with pytest.raises(SystemExit):
+        leftovers.main(["--repo", str(place.main), "--apply", "--rebuildable", "scratch"], place.world)
+    assert place.tree.is_dir()
+
+
+@pytest.mark.usefixtures("log")
+def test_the_flows_get_one_line(place: Place, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(leftovers, "look", lambda: place.world)
+    _only_copy(place, place.forgotten())
+    said = leftovers.clean_up(place.main)
+    assert said.startswith("cleaned: 1 worktree, ")
+    assert said.endswith("; 1 named (leftovers.py says why)")
+    shutil.rmtree(place.main / ".claude" / "worktrees")
+    assert leftovers.clean_up(place.main) == ""
+    assert leftovers.clean_up(place.outside).startswith("cleaned: nothing, git worktree")
+
+
+@pytest.mark.parametrize("spoil", [lambda p: write(p.tree / "scratch" / "a" / "notes.md"), lambda p: None])
+def test_the_short_judgement_says_the_same_as_the_long_one(place: Place, spoil: Callable[[Place], object]):
+    spoil(place)
+    _only_copy(place, place.forgotten())
+    repo = leftovers.open_repo(place.main)
+    long, short = (leftovers.judge(repo, place.world, brief)[0] for brief in (False, True))
+    assert [f.verdict for f in long] == [f.verdict for f in short]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Windows has the limit")
+def test_paths_are_spelled_so_that_windows_takes_any_length(tmp_path: Path):
+    """Asserted as text: a machine whose registry lifts the limit takes the plain spelling too."""
+    assert str(leftovers.long(tmp_path)) == f"\\\\?\\{tmp_path}"
+    assert leftovers.long(leftovers.long(tmp_path)) == leftovers.long(tmp_path)
+    assert str(leftovers.long(Path("//server/share/x"))) == "\\\\?\\UNC\\server\\share\\x"
 
 
 # --- asking the machine ----------------------------------------------------------------------------

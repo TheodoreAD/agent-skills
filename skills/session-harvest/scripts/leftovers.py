@@ -1,6 +1,7 @@
 """What did agents leave behind here: worktrees that are merged and done with, and folders git has forgotten?
 
     python3 leftovers.py                   # this repo: what would be removed, and what is kept and why
+    python3 leftovers.py --apply           # remove it, and say so
     python3 leftovers.py --repo <path>     # another one; may be given more than once
     python3 leftovers.py --all             # every repo under plan-conveyor's projects root
     python3 leftovers.py --json
@@ -17,8 +18,14 @@ Only what lies under the main checkout's `.claude/worktrees` is looked at; other
 What can be made again is `BUILT_IN` plus the lines of `.worktree-rebuildable` at the root of the
 default branch: a folder's name, or a path from the root, `*` allowed, `#` for a comment.
 
-Removes nothing. Reads git, `claude agents --json`, the records of Claude Code's subagents and the
-process table; skips the repos under a client's root with --all.
+--apply judges each thing once more, renames its folder, deletes that without following a link, and
+drops git's record and the branch, if that is merged and named `worktree-*`. A folder that Windows does
+not let it rename is in use and stays whole. Every removal is written to
+~/.local/state/session-harvest/leftovers.jsonl ($XDG_STATE_HOME honoured) before it happens, with the
+commit, so `git branch <name> <head>` brings a branch back.
+
+Reads git, `claude agents --json`, the records of Claude Code's subagents and the process table; skips
+the repos under a client's root with --all.
 """
 
 from __future__ import annotations
@@ -36,9 +43,12 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -64,10 +74,12 @@ BUILT_IN = frozenset(
     }
 )
 UNDER_WAY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
-USELESS, WAITS, NAMED = "useless", "waits", "named"
+USELESS, WAITS, NAMED, REMOVED = "useless", "waits", "named", "removed"
 WORKERS = 6
 MANY = 12  # from here on, starting processes to walk the folders costs less than it saves
 SHOWN = 3
+FRESH = 10  # seconds a look at what runs is good for while things are being removed
+GOING = ".going-"  # what a folder is called while it is deleted
 
 
 class LeftoversError(Exception):
@@ -259,11 +271,15 @@ def take_in(told: Contents, entry: Entry, home: str, patterns: Sequence[str]) ->
     return made_again
 
 
-def contents(folder: Path, patterns: Sequence[str]) -> Contents:
-    """Everything in a folder except its own `.git`. No link is followed."""
+def contents(folder: Path, patterns: Sequence[str], enough: Callable[[str], bool] | None = None) -> Contents:
+    """Everything in a folder except its own `.git`. No link is followed.
+
+    Ends early at a file for which `enough` says so. What can be made again is walked last, since it is
+    most of a worktree and never such a file.
+    """
     told, home, top = Contents(), fold(folder), long(folder)
     device = top.lstat().st_dev
-    waiting = [(top, "", False)]
+    waiting: deque[tuple[Path, str, bool]] = deque([(top, "", False)])
     while waiting:
         at, rel, again = waiting.pop()
         try:
@@ -276,7 +292,7 @@ def contents(folder: Path, patterns: Sequence[str]) -> Contents:
         for name, facts in rows:
             elsewhere = not WINDOWS and facts.st_dev != device
             if again and not elsewhere:
-                # Most of a worktree is its environment, where only sizes and dates matter.
+                # Only sizes and dates matter here.
                 if not stat.S_ISDIR(facts.st_mode):
                     told.size += facts.st_size
                 elif not is_link(facts):
@@ -287,7 +303,9 @@ def contents(folder: Path, patterns: Sequence[str]) -> Contents:
                 continue
             made_again = take_in(told, entry, home, patterns)
             if is_folder(entry) and not elsewhere:
-                waiting.append((entry.path, entry.name, made_again))
+                (waiting.appendleft if made_again else waiting.append)((entry.path, entry.name, made_again))
+        if enough and any(enough(name) for name, _ in told.files):
+            return told
     return told
 
 
@@ -431,7 +449,9 @@ def as_written(command: str) -> str:
 
 def running_processes() -> list[Process] | None:
     table = harvest.process_table(harvest.LiveRunner())
-    found = [(pid, folder_of(pid), as_written(proc.args)) for pid, proc in table.items() if pid != os.getpid()]
+    # This process counts by its folder alone: its command names the repo it was asked about.
+    mine = os.getpid()
+    found = [(pid, folder_of(pid), as_written(proc.args) if pid != mine else "") for pid, proc in table.items()]
     return [Process(pid, fold(cwd) if cwd else "", command) for pid, cwd, command in found] or None
 
 
@@ -519,8 +539,8 @@ def unfit_contents(told: Contents) -> list[Why]:
     return found
 
 
-def work_in(tree: Tree) -> list[Why]:
-    """Work that git knows of and that is in no commit."""
+def work_in(tree: Tree) -> tuple[list[Why], set[str]]:
+    """Work that git knows of and that is in no commit, and the files `status` lists."""
     found: list[Why] = []
     ask = f"git -C {tree.path} status"
     # Without its `.git` file, git would answer for the checkout around it, which may well be clean.
@@ -538,10 +558,10 @@ def work_in(tree: Tree) -> list[Why]:
     own = Path(git(tree.path, "rev-parse", "--absolute-git-dir").strip())
     if under_way := [name for name in UNDER_WAY if (own / name).exists()]:
         found.append(Why(f"in the middle of something: {shown(under_way)}", ask))
-    return found
+    return found, set(changed)
 
 
-def judge_worktree(repo: Repo, tree: Tree, world: World) -> Finding:
+def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) -> Finding:
     found = Finding(str(repo.main), str(tree.path), "worktree", NAMED, head=tree.head, branch=tree.branch)
     try:
         user, found.why = at_work(tree.path, world)
@@ -558,13 +578,14 @@ def judge_worktree(repo: Repo, tree: Tree, world: World) -> Finding:
             name = repo.refs[0].split("/", 2)[-1]
             alone = f"git -C {tree.path} log --oneline {name}..HEAD"
             found.why.append(Why(f"not merged into {name}", alone))
-        found.why += work_in(tree)
-        told = contents(tree.path, repo.patterns)
+        work, known = work_in(tree)
+        found.why += work
+        known |= set(git(tree.path, "ls-files", "-z").split("\0"))
+        told = contents(tree.path, repo.patterns, (lambda rel: rel not in known) if brief else None)
         found.size = told.size
-        tracked = set(git(tree.path, "ls-files", "-z").split("\0"))
         found.why += unfit_contents(told)
         # Whatever is neither tracked nor new is ignored: git has no copy of it.
-        if scratch := [(rel, size) for rel, size in told.files if rel not in tracked]:
+        if scratch := [(rel, size) for rel, size in told.files if rel not in known]:
             size = readable_size(sum(size for _, size in scratch))
             add = f"look at it, then name it in {REBUILDABLE_FILE} or remove it"
             found.why.append(Why(f"ignored files that git has no copy of, {size}: {largest(scratch)}", add))
@@ -592,15 +613,16 @@ def content_ids(path: Path, size: int, algorithm: str) -> set[str]:
     return {hashlib.new(algorithm, b"blob %d\0" % len(way) + way).hexdigest() for way in ways}
 
 
-def only_copies(repo: Repo, folder: Path, files: Sequence[tuple[str, int]]) -> list[tuple[str, int]]:
-    """The files whose content no branch or tag holds. An object that nothing refers to does not count:
-    git throws it away one day."""
+def only_copies(repo: Repo, folder: Path, files: Sequence[tuple[str, int]], brief: bool) -> list[tuple[str, int]]:
+    """The files whose content no branch or tag holds, or the first of them. An object that nothing
+    refers to does not count: git throws it away one day."""
     if not files:
         return []
     algorithm = git(repo.main, "rev-parse", "--show-object-format").strip()
     held = set(git(repo.main, "rev-list", "--objects", "--no-object-names", "--all").split())
     top = long(folder)
-    return [(rel, size) for rel, size in files if size and not content_ids(top / rel, size, algorithm) & held]
+    alone = (row for row in files if row[1] and not content_ids(top / row[0], row[1], algorithm) & held)
+    return list(islice(alone, 1 if brief else None))
 
 
 def whose_checkout(repo: Repo, folder: Path) -> list[Why]:
@@ -620,7 +642,7 @@ def whose_checkout(repo: Repo, folder: Path) -> list[Why]:
     return []
 
 
-def judge_folder(repo: Repo, folder: Path, world: World) -> Finding:
+def judge_folder(repo: Repo, folder: Path, world: World, brief: bool = False) -> Finding:
     """A folder where worktrees are kept that git does not list."""
     found = Finding(str(repo.main), str(folder), "folder", NAMED)
     try:
@@ -639,7 +661,7 @@ def judge_folder(repo: Repo, folder: Path, world: World) -> Finding:
         plain = [name for name in sorted(told.again) if not git_yes(repo.main, "check-ignore", "-q", f"{name}/x")]
         if plain:
             found.why.append(Why(f"not ignored here, so it may be work: {shown(plain)}"))
-        if alone := only_copies(repo, folder, told.files):
+        if alone := only_copies(repo, folder, told.files, brief):
             size = readable_size(sum(size for _, size in alone))
             text = f"{len(alone)} files that exist nowhere else, {size}: {largest(alone)}"
             found.why.append(Why(text, f"look at them, then name them in {REBUILDABLE_FILE} or remove the folder"))
@@ -668,15 +690,159 @@ def candidates(repo: Repo) -> tuple[list[Tree], list[Path], int]:
     return agents, forgotten, sum(not inside(path, place) for path in known)
 
 
-def judge_one(repo: Repo, what: Tree | Path, world: World) -> Finding:
-    return judge_worktree(repo, what, world) if isinstance(what, Tree) else judge_folder(repo, what, world)
+def judge_one(repo: Repo, what: Tree | Path, world: World, brief: bool = False) -> Finding:
+    """`brief` says no more than one reason and no size of what is kept, for a caller that only counts."""
+    if isinstance(what, Tree):
+        return judge_worktree(repo, what, world, brief)
+    return judge_folder(repo, what, world, brief)
 
 
-def judge(repo: Repo, world: World) -> tuple[list[Finding], int]:
+def judge(repo: Repo, world: World, brief: bool = False) -> tuple[list[Finding], int]:
     agents, forgotten, others = candidates(repo)
     jobs = [*agents, *forgotten]
-    with (ProcessPoolExecutor if len(jobs) >= MANY else ThreadPoolExecutor)(WORKERS) as pool:
-        return list(pool.map(judge_one, [repo] * len(jobs), jobs, [world] * len(jobs))), others
+    many = len(jobs)
+    with (ProcessPoolExecutor if many >= MANY else ThreadPoolExecutor)(WORKERS) as pool:
+        return list(pool.map(judge_one, [repo] * many, jobs, [world] * many, [brief] * many)), others
+
+
+# --- removing ------------------------------------------------------------------------------------
+
+
+def log_file() -> Path:
+    base = os.environ.get("XDG_STATE_HOME")
+    return (Path(base) if base else Path.home() / ".local" / "state") / "session-harvest" / "leftovers.jsonl"
+
+
+def write_down(found: Finding, step: str) -> None:
+    path = log_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    said = {name: getattr(found, name) for name in ("repo", "path", "kind", "head", "branch", "size")}
+    with path.open("a", encoding="utf-8", newline="\n") as log:
+        log.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), "step": step, **said}) + "\n")
+
+
+def delete(top: Path) -> list[str]:
+    """Deletes a folder. A link is taken away and never followed. Returns what could not be deleted."""
+    kept: list[str] = []
+    for row in list(os.scandir(top)):
+        facts, path = row.stat(follow_symlinks=False), top / row.name
+        if stat.S_ISDIR(facts.st_mode) and not is_link(facts):
+            kept += delete(path)
+            continue
+        try:
+            try:
+                path.unlink()
+            except PermissionError:
+                if is_link(facts):
+                    raise
+                path.chmod(stat.S_IWRITE | stat.S_IREAD)  # git writes its files read-only
+                path.unlink()
+        except OSError as error:
+            kept.append(f"{path.name}: {error.strerror}")
+    if not kept:
+        try:
+            top.rmdir()
+        except OSError as error:
+            kept.append(f"{top.name}: {error.strerror}")
+    return kept
+
+
+def drop_branch(repo: Repo, found: Finding) -> str:
+    """Returns what is to be said about a branch that stays."""
+    if not found.branch:
+        return ""
+    name = f"refs/heads/{found.branch}"
+    if not found.branch.startswith("worktree-"):
+        return f"its branch {found.branch} was not made for an agent and stays"
+    if git(repo.main, "rev-parse", "--verify", name).strip() != found.head:
+        return f"its branch {found.branch} has moved on and stays"
+    # `-d` would compare with what the main checkout has out, which may be older than the remote. That this
+    # commit is in the default branch has been proved, and git still refuses a branch that is in use.
+    ran = git_ran(repo.main, "branch", "-D", found.branch)
+    return f"its branch stays: {ran.stderr.decode('utf-8', 'replace').strip()}" if ran.returncode else ""
+
+
+def remove(repo: Repo, found: Finding) -> Finding:
+    """Takes away what was judged useless a moment ago."""
+    folder = Path(found.path)
+    going = folder.with_name(f"{GOING}{folder.name.removeprefix(GOING)}-{os.getpid()}")
+    before = contents(folder, repo.patterns)
+    try:
+        folder.rename(going)
+    except OSError as error:
+        return replace(found, verdict=WAITS, why=[Why(f"it cannot be moved, so something uses it: {error.strerror}")])
+    # From here on nobody finds it under its name. Whoever wrote to it until then gets it back.
+    if contents(going, repo.patterns) != before:
+        going.rename(folder)
+        return replace(found, verdict=WAITS, why=[Why("it was written to this moment")])
+    write_down(found, "removing")
+    kept = delete(long(going))
+    said = [Why(f"{len(kept)} files could not be deleted and are in {going}: {shown(kept)}")] if kept else []
+    if found.kind == "worktree":
+        try:
+            git(repo.main, "worktree", "remove", str(folder))  # its record alone: the folder is gone
+            if stays := drop_branch(repo, found):
+                said.append(Why(stays))
+        except LeftoversError as error:
+            said.append(Why(f"its record in git stays: {error}", f"git -C {repo.main} worktree prune"))
+    write_down(found, "removed")
+    return replace(found, verdict=REMOVED, why=said)
+
+
+def judge_and_remove(repo: Repo, found: Finding, world: World) -> Finding | None:
+    """None when somebody else has removed it meanwhile."""
+    path = Path(found.path)
+    now: Tree | Path | None = path if path.is_dir() else None
+    if found.kind == "worktree":
+        now = next((tree for tree in worktrees(repo.main) if str(tree.path) == found.path), None)
+    if now is None:
+        return None
+    again = judge_one(repo, now, world)
+    if again.verdict != USELESS:
+        return again
+    try:
+        return remove(repo, again)
+    except (LeftoversError, OSError) as error:
+        return replace(again, verdict=NAMED, why=[Why(f"could not be removed: {error}")])
+
+
+def clean(repo: Repo, findings: Sequence[Finding], world: World, look_again: Callable[[], World]) -> list[Finding]:
+    """The findings after the useless ones were removed. Each is judged again right before."""
+    seen = time.monotonic()
+    done: list[Finding] = []
+    for found in findings:
+        if found.verdict != USELESS:
+            done.append(found)
+            continue
+        if time.monotonic() - seen > FRESH:
+            world, seen = look_again(), time.monotonic()
+        if after := judge_and_remove(repo, found, world):
+            done.append(after)
+    return done
+
+
+def clean_up(folder: Path) -> str:
+    """Removes what is useless in one repo, and says it in one line. For the flows; "" when there is nothing."""
+    try:
+        repo, world = open_repo(folder), look()
+        findings = clean(repo, judge(repo, world, brief=True)[0], world, look)
+    except (LeftoversError, OSError) as error:
+        return f"cleaned: nothing, {error}"
+    if not findings:
+        return ""
+    counted = tally(findings)
+    many, size = counted[REMOVED]
+    gone = f"{many} worktree{'s' * (many != 1)}, {readable_size(size)}" if many else "nothing"
+    rest = [
+        f"{counted[verdict][0]} {word}"
+        for verdict, word in ((NAMED, "named"), (WAITS, "in use or not a day old"))
+        if counted[verdict][0]
+    ]
+    return (
+        f"cleaned: {gone}"
+        + (f"; {', '.join(rest)}" if rest else "")
+        + (" (leftovers.py says why)" if counted[NAMED][0] else "")
+    )
 
 
 # --- the command ---------------------------------------------------------------------------------
@@ -693,7 +859,7 @@ def repos_on_this_machine() -> tuple[list[Path], int]:
 
 
 def tally(findings: Iterable[Finding]) -> dict[str, tuple[int, int]]:
-    counted: dict[str, tuple[int, int]] = dict.fromkeys((USELESS, WAITS, NAMED), (0, 0))
+    counted: dict[str, tuple[int, int]] = dict.fromkeys((USELESS, WAITS, NAMED, REMOVED), (0, 0))
     for finding in findings:
         many, size = counted[finding.verdict]
         counted[finding.verdict] = (many + 1, size + finding.size)
@@ -701,7 +867,7 @@ def tally(findings: Iterable[Finding]) -> dict[str, tuple[int, int]]:
 
 
 def report(findings: Sequence[Finding]) -> Iterator[str]:
-    headings = {USELESS: "would remove", WAITS: "waits", NAMED: "named"}
+    headings = {USELESS: "would remove", REMOVED: "removed", WAITS: "waits", NAMED: "named"}
     for verdict, heading in headings.items():
         for finding in (f for f in findings if f.verdict == verdict):
             size = f" ({readable_size(finding.size)})" if finding.size else ""
@@ -721,18 +887,25 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
         metavar="NAME",
         help=f"judge as if {REBUILDABLE_FILE} had this line too",
     )
+    parser.add_argument("--apply", action="store_true", help="remove what is useless")
     parser.add_argument("--json", action="store_true", help="machine-readable, every row")
     args = parser.parse_args(argv)
+    if args.apply and args.rebuildable:
+        parser.error(f"--rebuildable is for trying a line out: to remove by it, add it to {REBUILDABLE_FILE}")
     skipped = 0
     folders: list[Path] = args.repo or [Path()]
     if args.all:
         folders, skipped = repos_on_this_machine()
+    look_again = (lambda: world) if world else look
     world = world or look()
     findings: list[Finding] = []
     others = failed = 0
     for folder in folders:
         try:
-            judged, elsewhere = judge(open_repo(folder, args.rebuildable), world)
+            repo = open_repo(folder, args.rebuildable)
+            judged, elsewhere = judge(repo, world)
+            if args.apply:
+                judged = clean(repo, judged, world, look_again)
         except (LeftoversError, OSError) as error:
             print(f"error: {folder}: {error}", file=sys.stderr)
             failed += 1
@@ -746,10 +919,10 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
         return 1 if failed else 0
     for line in report(findings):
         print(line)
-    useless, waits, named = (counted[verdict] for verdict in (USELESS, WAITS, NAMED))
+    useless, waits, named = (counted[verdict] for verdict in (REMOVED if args.apply else USELESS, WAITS, NAMED))
     print(
-        f"{useless[0]} to remove ({readable_size(useless[1])}), {waits[0]} wait, {named[0]} named;"
-        f" not ours: {others} worktrees elsewhere"
+        f"{useless[0]} {'removed' if args.apply else 'to remove'} ({readable_size(useless[1])}), {waits[0]} wait,"
+        f" {named[0]} named; not ours: {others} worktrees elsewhere"
         + (f"; {skipped} repos under a client's root not looked at" if skipped else "")
     )
     return 1 if failed else 0

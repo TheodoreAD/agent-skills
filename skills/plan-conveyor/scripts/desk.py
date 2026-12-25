@@ -50,11 +50,14 @@ from typing import Any, NamedTuple, cast
 
 import decisions
 from desk_state import (
+    AFTER,
+    CORRECTION,
     FINE,
     LATER,
     MORE,
     NONE,
     OPTION,
+    REPLY,
     SIGHT,
     STATES,
     WORDS,
@@ -1027,22 +1030,34 @@ def cmd_give(args: argparse.Namespace) -> int:
     drawn = read_json(home / "screens.json")
     try:
         data = json.loads(Path(args.file).read_text(encoding="utf-8"))
-        texts = {name: str(data.get(name) or "") for name in ("kind", "option", "words", "why", "to", "front")}
+        names = ("kind", "option", "words", "why", "to", "front", "about")
+        texts = {name: str(data.get(name) or "") for name in names}
     except (OSError, ValueError, AttributeError) as exc:
         raise decisions.DecisionError(f"{args.file} holds no answer: {exc}") from exc
     given = Given(args.id, **texts)
     if args.draft:
         Store(home).draft(args.id, {name: texts[name] for name in ("option", "words")} if given.words else None)
         return 0
-    if args.id.startswith(SIGHT):
+    kept, changed = keep_answer(home, given, drawn)
+    print(json.dumps({"changed": True, "to": changed} if changed else {"kept": kept}))
+    return LOOK_AGAIN if changed else 0
+
+
+def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, str]:
+    """Checks an answer and keeps it: its key, or else the mark of the text as it reads now."""
+    store = Store(home)
+    if given.id.startswith(SIGHT):
         _check_sight(given, drawn)
+    elif given.kind in AFTER:
+        if not (store.untaken().get(given.id) or store.taken(given.id)):
+            raise decisions.DecisionError(f"nobody has answered {given.id} yet, so there is nothing to add to")
+        if not given.words.strip():
+            raise decisions.DecisionError(f"a {given.kind} to {given.id}, without any words")
     elif changed := _check_answer(given, drawn):
-        print(json.dumps({"changed": True, "to": changed}))
-        return LOOK_AGAIN
-    kept = Store(home).give(given)
+        return "", changed
+    kept = store.give(given)
     publish(home, drawn)
-    print(json.dumps({"kept": kept.key}))
-    return 0
+    return kept.key, ""
 
 
 def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
@@ -1111,6 +1126,8 @@ SAID = {
     LATER: "not now",
     MORE: "show me more",
     WORDS: "in their own words",
+    REPLY: "answers your question",
+    CORRECTION: "corrects what you understood",
     FINE: "looked at it: fine",
     WRONG: "looked at it: something is wrong",
 }
@@ -1122,7 +1139,8 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
         return
     for given in news:
         said = f"option {given.option}" if given.kind == OPTION else SAID[given.kind]
-        print(f"THE USER on {given.id}: {said}{f', because: {given.why}' if given.why else ''}")
+        about = f' "{given.about}"' if given.about else ""
+        print(f"THE USER on {given.id}: {said}{about}{f', because: {given.why}' if given.why else ''}")
         print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
     print(
         "Now, for each: desk.py take <number>."
@@ -1192,7 +1210,8 @@ def _with_answer(
         why = f": {decisions.one_line(words)}" if words and keep_words else ""
         mark = f"{decisions.UNCHANGED} {decisions.fingerprint(ledger, record)}{why}"
         return replace(record, front={**record.front, "put-off": mark})
-    reads_as_then = given.to == decisions.text_mark(record)
+    added = given.kind in AFTER and bool(record.answers)
+    reads_as_then = given.kind in AFTER or given.to == decisions.text_mark(record)
     if not args.understood and (words or given.kind != OPTION or not reads_as_then):
         _tell([given], as_data=False)
         moved = "" if reads_as_then else " The question reads differently now than when it was answered."
@@ -1201,8 +1220,8 @@ def _with_answer(
         )
     said = f'The user, {given.at[:10]}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
-        added = " ".join(part for part in (said, args.understood.strip()) if part)
-        return replace(record, context=f"{record.context}\n\n{added}".strip())
+        noted = " ".join(part for part in (said, args.understood.strip()) if part)
+        return replace(record, context=f"{record.context}\n\n{noted}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
     wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
@@ -1210,11 +1229,12 @@ def _with_answer(
     answer = decisions.Answer(
         given.at[:10],
         "user",
-        args.option or given.option,
-        exact=not args.changed,
+        # What is added to an answer leaves its option standing, unless the agent names another one.
+        args.option or given.option or (record.answers[-1].option if added else ""),
+        exact=not args.changed and (not added or bool(args.option)),
         words=words if keep_words else "",
         effect=effect,
-        to=decisions.text_mark(record) if not reads_as_then else given.to,
+        to=decisions.text_mark(record),
         given=given.key,
     )
     return replace(record, answers=(*record.answers, answer), front=front)
@@ -1449,7 +1469,7 @@ def _add_session_commands(commands: Any) -> None:
     give = add("give", "for a page: keep an answer of the person's", cmd_give)
     give.add_argument("id", metavar="number")
     give.add_argument(
-        "--from", dest="file", required=True, metavar="FILE", help="JSON: kind, option, words, why, to, front"
+        "--from", dest="file", required=True, metavar="FILE", help="JSON: kind, option, words, why, to, front, about"
     )
     give.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
     give.add_argument("--draft", action="store_true", help="only keep what is typed so far")

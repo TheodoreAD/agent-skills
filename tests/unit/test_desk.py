@@ -810,3 +810,30 @@ def test_a_half_typed_answer_outlives_other_words_for_the_question(bakery: Path)
     store.draft("1", {"option": "", "words": "half a sen"})
     assert decisions.main(["set", "1", "--short", "Which oven, really?", "--path", str(bakery)]) == 0
     assert on_desk(bakery)[1].read_draft("1")["words"] == "half a sen"
+
+
+def test_a_reply_after_the_answer_is_added_to_it(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery) == 0
+    assert desk.main(["say", "1", "--path", str(bakery), "--ask", "With a door?", "--choice", "Yes"]) == 0
+    assert give(bakery, "1", capsys, kind="reply", words="Yes, a red one", about="With a door?")[0] == 0
+    assert take(bakery) == 1
+    assert 'THE USER on 1: answers your question "With a door?"' in capsys.readouterr().out
+    assert take(bakery, "--understood", "The door is red.") == 0
+    first, second = answers_in(bakery)
+    assert (first.option, first.words) == ("A", "")
+    assert (second.option, second.exact, second.words) == ("A", False, "Yes, a red one")
+
+
+def test_a_correction_before_anybody_has_read_the_answer_does_not_replace_it(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="option", option="B", words="but smaller")
+    give(bakery, "1", capsys, kind="correction", words="much smaller")
+    waits = on_desk(bakery)[1].untaken()["1"]
+    assert (waits.kind, waits.option, waits.words) == ("option", "B", "but smaller\n\nmuch smaller")
+
+
+def test_nothing_is_added_to_an_answer_that_was_never_given(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    assert give(bakery, "1", capsys, kind="reply", words="yes")[0] == 1
+    assert on_desk(bakery)[1].untaken() == {}

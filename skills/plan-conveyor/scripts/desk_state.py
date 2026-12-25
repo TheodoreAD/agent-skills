@@ -27,7 +27,9 @@ from typing import Any, cast
 
 OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
 FINE, WRONG = "fine", "wrong"  # of a thing to see
-KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG)
+REPLY, CORRECTION = "reply", "correction"  # after an answer: to an agent's question, or to what it understood
+AFTER = (REPLY, CORRECTION)
+KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, *AFTER)
 STATES = ("read", "doing", "done")
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
 ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6})$")
@@ -79,6 +81,7 @@ class Given:
     why: str = ""  # with "none of these": what is wrong with them
     to: str = ""
     front: str = ""
+    about: str = ""  # with a reply: the agent's question
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
 
@@ -123,6 +126,10 @@ class Store:
         """Keeps an answer. When this returns, nothing can lose it any more."""
         if not ID_RE.match(given.id) or given.kind not in KINDS:
             raise StateError(f"no such answer: {given.id} {given.kind}")
+        waits = self.untaken().get(given.id)
+        if given.kind in AFTER and waits:
+            # Nobody has read the answer yet, so these are more words of it, and must not take its place.
+            given = replace(waits, words="\n\n".join(part for part in (waits.words, given.words) if part))
         # The time leads, so names sort by it; two in one tick of the clock stay apart by the second try.
         key = f"{time.time_ns()}-{given.id}"
         while (self.home / "given" / f"{key}.json").exists():

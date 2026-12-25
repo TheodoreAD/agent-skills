@@ -213,8 +213,22 @@ def test_its_tab_shows_a_title_and_again_after_reopening(machine: Machine, words
 
 def test_a_name_becomes_words_and_a_long_title_is_refused():
     assert sessions.title_of(None, "tab-takes_title") == "tab takes title"
-    with pytest.raises(sessions.Refused, match="this one has 49"):
-        sessions.title_of("x" * 49, "job")
+    with pytest.raises(sessions.Refused, match="at most 24 characters; this one has 25"):
+        sessions.title_of("x" * 25, "job")
+
+
+@pytest.mark.parametrize("title", [None, "A title from when forty-eight were allowed"])
+def test_an_older_session_with_a_longer_title_can_still_be_shown(title: str | None):
+    asked: list[Sequence[str]] = []
+    name = "a-name-from-before-the-shorter-limit"
+
+    def window(command: Sequence[str]) -> str:
+        asked.append(command)
+        return "{}"
+
+    sessions.name_tab(window, {"tab": "job-1", "name": name, "title": title}, lambda _seconds: None)
+
+    assert asked[0][-1] == (title or "a name from before the shorter limit")
 
 
 def test_a_tab_that_cannot_be_named_does_not_stop_the_start(capsys: pytest.CaptureFixture[str]):
@@ -700,6 +714,92 @@ def test_a_job_cannot_finish_over_an_open_question(machine: Machine, how: str):
     with pytest.raises(sessions.Refused, match="no open question"):
         act(machine, "settle", port, how, "again")
     assert act(machine, "finish") == 0
+
+
+OPEN_RECORD = "---\nshort: Which port?\n---\n\n# The port\n\n## Asked\n\nWhich port should the server use?\n"
+
+
+def decision(checkout: Path, text: str = OPEN_RECORD) -> Path:
+    record = checkout / "docs" / "decisions" / "417.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(text, encoding="utf-8")
+    return record
+
+
+def test_a_question_on_a_decision_record_is_only_pointed_to(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    record = decision(machine.repo)
+    name = f"{machine.repo.name}-417"
+    act(machine, "ask", "--decision", str(record), "--title", "Port", "--blocks", "the server")
+
+    [question] = sessions.open_questions()
+    assert (question["id"], question["title"], question["blocks"]) == (name, "Port", "the server")
+    assert (question["choices"], question["otherwise"]) == ([], None)
+    capsys.readouterr()
+    act(machine, "questions")
+    assert f"the question is in {record.resolve()}" in capsys.readouterr().out
+    with pytest.raises(sessions.Refused, match="is answered on its record"):
+        act(machine, "settle", name, "--answer", "8080")
+    with pytest.raises(sessions.Refused, match=f"question {name} is open"):
+        act(machine, "finish")
+
+
+@pytest.mark.parametrize(
+    ("text", "state"),
+    [
+        (OPEN_RECORD + "\n## Answered 2026-12-25 by the user\n\n> 8080\n", "answer"),
+        (OPEN_RECORD.replace("---\n\n#", "put-off: unchanged 3f9c21ab07\n---\n\n#"), "filed"),
+        (OPEN_RECORD.replace("---\n\n#", "withdrawn: there is no server any more\n---\n\n#"), "moot"),
+    ],
+)
+def test_a_pointer_closes_when_its_record_does(machine: Machine, text: str, state: str):
+    act(machine, "ask", "--decision", str(decision(machine.repo)), "--title", "Port")
+    decision(machine.repo, text)
+
+    assert sessions.open_questions() == []
+    assert sessions.records("questions")[0]["state"] == state
+    with pytest.raises(sessions.Refused, match="needs no answer"):
+        act(machine, "ask", "--decision", str(decision(machine.repo, text)), "--title", "Port")
+
+
+def test_a_question_asked_in_a_worktree_can_be_answered_after_its_merge(machine: Machine, tmp_path: Path):
+    worktree = tmp_path / "other"
+    git(machine.repo, "worktree", "add", "-q", "-b", "other", str(worktree))
+    record = decision(worktree)
+    act(machine, "ask", "--decision", str(record), "--title", "Port")
+    record.unlink()
+    [question] = sessions.open_questions()
+    assert question["id"] == f"{machine.repo.name}-417"
+
+    decision(machine.repo, OPEN_RECORD + "\n## Answered 2026-12-25 by the user\n\n> 8080\n")
+
+    assert sessions.open_questions() == []
+
+
+def test_a_pointer_whose_record_is_gone_can_be_settled(machine: Machine):
+    record = decision(machine.repo)
+    act(machine, "ask", "--decision", str(record), "--title", "Port")
+    record.unlink()
+
+    act(machine, "settle", f"{machine.repo.name}-417", "--moot", "the ledger was removed")
+
+    assert sessions.open_questions() == []
+
+
+@pytest.mark.parametrize(
+    ("words", "reason"),
+    [
+        (("Which port?", "--decision", "417.md"), "stand on the record"),
+        (("--decision", "417.md", "--choice", "80", "--choice", "81"), "stand on the record"),
+        (("--decision", "README.md"), "is no decision record"),
+        (("Which port?",), "give the question and --otherwise"),
+        ((), "give the question and --otherwise"),
+    ],
+)
+def test_a_question_stands_in_one_place(machine: Machine, words: tuple[str, ...], reason: str):
+    with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "ask", "--title", "Port", *words)
 
 
 def install(folder: Path, name: str, description: str) -> None:

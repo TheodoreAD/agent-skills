@@ -113,8 +113,8 @@ def test_what_holds_work_up_comes_first_then_taste_then_by_number(shop):
     put(shop, "10", GOOD)
     put(shop, "11", TASTE)
     put(shop, "12", GOOD.replace("will:", "blocks: work (No bread is baked until then.)\nwill:"))
-    shown = laid_out(shop).shown
-    assert [(q.id, q.heap) for q in shown] == [("12", "blocks"), ("11", "eye"), ("2", "yes"), ("10", "yes")]
+    (subject,) = laid_out(shop).subjects
+    assert [(q.id, q.heap) for q in subject.questions] == [("12", "blocks"), ("11", "eye"), ("2", "yes"), ("10", "yes")]
 
 
 def test_a_question_put_off_to_a_day_comes_back_on_that_day(shop):
@@ -128,7 +128,95 @@ def test_a_question_put_off_to_a_day_comes_back_on_that_day(shop):
 def test_an_answered_question_is_not_on_the_desk(shop):
     put(shop, "7", GOOD + "\n## Answered 2026-12-24 by the user: A\n\n> stone\n")
     found = laid_out(shop)
-    assert (found.shown, found.refused, found.later) == ((), (), ())
+    assert (found.subjects, found.refused) == ((), ())
+
+
+def about(topic: str, **front: str) -> str:
+    """The good question under a subject, with more in its frontmatter."""
+    lines = "".join(f"{key.replace('_', '-')}: {value}\n" for key, value in front.items())
+    return GOOD.replace("will:", f"topic: {topic}\n{lines}will:")
+
+
+def test_subjects_come_whole_and_what_holds_work_up_first(shop):
+    put(shop, "1", about("flour"))
+    put(shop, "2", about("ovens"))
+    put(shop, "3", about("flour"))
+    put(shop, "4", about("yeast", blocks="work (No dough is made until then.)"))
+    put(shop, "5", about("ovens", put_off="the oven is mended"))
+    put(shop, "6", GOOD)
+    (shop / "ledger" / "ovens.md").write_text("# The two ovens\n\nOne is stone, one is steel.\n", encoding="utf-8")
+    found = laid_out(shop).subjects
+    assert [(s.title, [q.id for q in s.questions], [q.id for q in s.later]) for s in found] == [
+        ("Yeast", ["4"], []),
+        ("Flour", ["1", "3"], []),
+        ("The two ovens", ["2"], ["5"]),
+        ("No subject", ["6"], []),
+    ]
+    assert [s.intro for s in found] == ["", "", "One is stone, one is steel.", ""]
+
+
+def test_a_question_comes_after_the_one_it_rests_on(shop):
+    put(shop, "1", about("ovens", depends_on="3"))
+    put(shop, "2", about("ovens", depends_on="1", blocks="work (No bread until then.)"))
+    put(shop, "3", about("ovens"))
+    put(shop, "4", about("ovens", depends_on="5"))
+    put(shop, "5", about("ovens", depends_on="4"))
+    (subject,) = laid_out(shop).subjects
+    assert [q.id for q in subject.questions] == ["3", "1", "2", "4", "5"]
+
+
+LOOK = """\
+---
+short: What do you see in this loaf?
+topic: ovens
+---
+
+# The first loaf
+
+## Asked
+
+Look at the loaf and say what you see.
+
+![A loaf with a dark crust](stone.png)
+
+## Options
+
+Without an answer: The next one is baked the same way.
+"""
+
+
+def test_a_question_may_only_ask_what_one_sees(shop):
+    assert why_not(shop, LOOK) == []
+    (question,) = laid_out(shop).shown
+    assert (question.heap, question.in_sight()) == ("eye", ["stone.png"])
+    without = LOOK.replace("![A loaf with a dark crust](stone.png)\n\n", "")
+    assert "no options, and no picture to look at" in why_not(shop, without)
+
+
+def test_not_now_wakes_when_the_question_is_reworded(shop):
+    put(shop, "7", GOOD)
+    ledger = decisions.load(shop / "ledger", shop)
+    mark = decisions.fingerprint(ledger, ledger.by_id["7"])
+    put(shop, "7", GOOD.replace("will:", f"put-off: unchanged {mark}\nwill:"))
+    assert [q.id for q in laid_out(shop).later] == ["7"]
+    put(shop, "7", GOOD.replace("will:", f"put-off: unchanged {mark}\nwill:").replace("bakes the bread?", "is hotter?"))
+    assert [q.id for q in laid_out(shop).shown] == ["7"]
+
+
+def test_what_is_old_or_too_much_is_noted_and_still_shown(shop):
+    (shop / "plans").mkdir()
+    (shop / "plans" / "bread.md").write_text("---\nstatus: landed\n---\n\n# Bread\n", encoding="utf-8")
+    for number in range(1, 9):
+        put(shop, str(number), about("ovens"))
+    put(shop, "9", about("flour", asked="2026-12-10", blocks="plans/bread.md (The bread.)"))
+    put(shop, "10", about("flour", asked="2026-12-11"))
+    found = laid_out(shop)
+    assert len(found.shown) == 10
+    assert found.notes == (
+        "ovens has 8 open questions: decide the small ones yourself, or split it",
+        "9 was asked 15 days ago: does the work still need it?",
+        "9 holds up plans/bread.md, which is landed",
+    )
 
 
 STONE = {"pictures": {"stone": {"file": "stone.png", "alt": "A loaf with a thick crust"}}}
@@ -187,9 +275,11 @@ def test_check_says_it_and_exits_1_while_one_cannot_be_shown(shop, capsys):
     put(shop, "8", GOOD.replace("short: Which oven bakes the bread?\n", ""))
     put(shop, "9", GOOD.replace(": Faster, with a thin crust.", ""))
     assert desk.main(["check", "--dir", str(shop / "ledger")]) == 1
-    assert capsys.readouterr().out.splitlines()[-4:] == [
-        "7     probably yes: Which oven bakes the bread?",
+    assert capsys.readouterr().out.splitlines()[-6:] == [
+        "No subject: 1, about 1 min",
+        "  7     probably yes: Which oven bakes the bread?",
         "9     NOT SHOWN: option B does not say what sets it apart",
         "NOT SHOWN, no short question yet (--json has every reason): 8",
+        "NOTE without a subject: 7, 8, 9",
         "1 can be shown, 2 cannot, 0 put off or waiting",
     ]

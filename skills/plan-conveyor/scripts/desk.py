@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""The desk: the open questions of one project, fit to be decided with the least to read.
+"""The desk: the open questions of one project by subject, fit to be decided with the least to read.
 
-A question is a record of the decision ledger (`decisions.py`). What only its picture needs comes
-from a JSON file that the project writes, `--extras`: pictures, tables and what stands beside an
-option. The desk starts nothing of the project's.
+Loading a subject costs a person more than answering, so a subject's questions stand together, in an
+order that builds up. A question is a record of the decision ledger (`decisions.py`), its `topic` is
+the subject, and `<topic>.md` beside the records may say once what one needs to know about it. What
+only the page needs comes from a JSON file that the project writes, `--extras`: pictures, tables and
+what stands beside an option. The desk starts nothing of the project's.
 
     desk.py check                          # which open questions can be shown, and why others cannot
     desk.py check --extras build/desk.json
@@ -17,10 +19,13 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
@@ -48,7 +53,11 @@ FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
 # What an answer says that is no option: an option named so could not be told from it.
 RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
 PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")  # a cell of a record that is a picture: an id, or a file
-DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+FULL = 7  # open questions in one subject, above which `check` says so
+OLD = 14  # days
+NO_SUBJECT = "No subject"
+# How long a question takes, until the page has measured it: reading speed, a look, making up one's mind.
+WORDS_A_MINUTE, PICTURE_SECONDS, CHOICE_SECONDS = 200, 8, 15
 
 
 # ---------------------------------------------------------------- what a project adds
@@ -193,6 +202,10 @@ class Question:
         rows = [[PICTURE_RE.fullmatch(cell) for cell in row.cells] for row in self.record.rows]
         return [tuple(m[2] if m else "" for m in row) for row in rows if any(row)]
 
+    def _pictures_in_words(self) -> list[str]:
+        """Those that stand in what is asked, `![A loaf](docs/loaf.png)`: the way for a question without options."""
+        return [m[2] for text in (self.record.ask, self.record.context) for m in PICTURE_RE.finditer(text)]
+
     def beside_options(self) -> list[str]:
         """The picture that stands with each option: the project's choice, else the record's first row."""
         rows = self._picture_rows()
@@ -202,6 +215,7 @@ class Question:
     def picture_ids(self) -> list[str]:
         """Every picture named for it, in the record or in the project's file, each once."""
         named = [
+            *self._pictures_in_words(),
             *(beside.picture for beside in self.extra.options.values()),
             *(name for row in self._picture_rows() for name in row),
             *self.extra.show,
@@ -212,7 +226,26 @@ class Question:
 
     def has_picture(self) -> bool:
         """Whether one is in sight at once: a figure is a step down, so it does not count."""
-        return any([*self.beside_options(), *self.extra.show]) or bool(self.extra.compare)
+        return bool(self.in_sight())
+
+    def in_sight(self) -> list[str]:
+        """The pictures on its screen before anything is unfolded."""
+        compared = [name for pair in self.extra.compare for name in (pair.now, pair.new)]
+        named = [*self._pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
+        return list(dict.fromkeys(name for name in named if name))
+
+    @property
+    def only_look(self) -> bool:
+        """ "Look at this and say what you see": nothing to choose, so nothing to advise or undo."""
+        return not self.record.options and self.has_picture()
+
+    def seconds(self) -> int:
+        """About how long it takes: what is in sight is read and looked at, then decided."""
+        record, (_, undo_why) = self.record, self.undo()
+        texts = [record.front.get("short", ""), record.recommended.note, record.otherwise, undo_why, *self.holds_up()]
+        texts += [f"{self.label(option)} {option.differs}" for option in record.options]
+        read = sum(map(words, texts)) * 60 / WORDS_A_MINUTE
+        return round(read + PICTURE_SECONDS * len(self.in_sight()) + CHOICE_SECONDS)
 
     @property
     def heap(self) -> str:
@@ -220,7 +253,7 @@ class Question:
         option is probably right."""
         if self.record.links("blocks"):
             return BLOCKS
-        return EYE if self.record.sure == "taste" else YES
+        return EYE if self.record.sure == "taste" or self.only_look else YES
 
 
 def words(text: str) -> int:
@@ -239,10 +272,11 @@ def _too_long(name: str, text: str, limit: str) -> Iterator[str]:
 
 def refusals(question: Question, pictures: dict[str, Picture]) -> list[str]:
     """Why a question may not be put to somebody; empty when it may."""
+    chosen = () if question.only_look else (*_advice_faults(question), *_undo_faults(question))
     return [
         *_question_faults(question),
         *_option_faults(question),
-        *_advice_faults(question),
+        *chosen,
         *_stake_faults(question),
         *_picture_faults(question, pictures),
     ]
@@ -253,7 +287,9 @@ def _question_faults(question: Question) -> Iterator[str]:
     if not short:
         yield "no short question"
     yield from _too_long("the question", short, "short")
-    if not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
+    if not question.record.options and not question.only_look:
+        yield "no options, and no picture to look at"
+    elif question.record.options and not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
         yield f"{len(question.record.options)} options, {FEWEST_OPTIONS} to {MOST_OPTIONS}"
 
 
@@ -295,17 +331,20 @@ def _advice_faults(question: Question) -> Iterator[str]:
 
 
 def _stake_faults(question: Question) -> Iterator[str]:
-    record, (how, why) = question.record, question.undo()
-    if not record.otherwise:
+    if not question.record.otherwise:
         yield "does not say what happens without an answer"
-    yield from _too_long("what happens without an answer", record.otherwise, "otherwise")
+    yield from _too_long("what happens without an answer", question.record.otherwise, "otherwise")
+    for held in question.holds_up():
+        yield from _too_long("what it holds up", held, "blocks")
+
+
+def _undo_faults(question: Question) -> Iterator[str]:
+    how, why = question.undo()
     if not how:
         yield "does not say how hard it is to undo"
     yield from _too_long("why it can be changed", why, "undo_why")
-    for held in question.holds_up():
-        yield from _too_long("what it holds up", held, "blocks")
     if question.heap == YES:
-        will = record.front.get("will", "")
+        will = question.record.front.get("will", "")
         if how == "hard":
             yield '"probably yes" on something hard to undo'
         if not will:
@@ -334,23 +373,111 @@ class Refused(NamedTuple):
 
 
 @dataclass(frozen=True)
+class Subject:
+    """What one loads into one's mind at once. `intro` is said once, above all its questions."""
+
+    topic: str
+    title: str
+    intro: str = ""
+    questions: tuple[Question, ...] = ()  # in the order that builds up
+    later: tuple[Question, ...] = ()  # put off, or not to be asked yet
+
+    def blocking(self) -> list[Question]:
+        return [question for question in self.questions if question.heap == BLOCKS]
+
+    def minutes(self) -> int:
+        return math.ceil(sum(question.seconds() for question in self.questions) / 60)
+
+
+@dataclass(frozen=True)
 class Desk:
-    shown: tuple[Question, ...]  # in the order they are put: by heap, then by number
+    subjects: tuple[Subject, ...]  # those that hold work up first, then by title
     refused: tuple[Refused, ...]
-    later: tuple[Question, ...]  # put off, or not to be asked yet
     faults: tuple[str, ...]  # of the extras alone
+    notes: tuple[str, ...] = ()  # what is old or too much: worth a look, and no reason to refuse
+
+    @property
+    def shown(self) -> list[Question]:
+        return [question for subject in self.subjects for question in subject.questions]
+
+    @property
+    def later(self) -> list[Question]:
+        return [question for subject in self.subjects for question in subject.later]
 
 
-def _put_off(record: decisions.Record, today: str) -> bool:
-    """Until a day that has not come, or until something happens that no program can see."""
-    until = record.front.get("put-off", "")
-    day = DAY_RE.fullmatch(until.strip())
-    return bool(until) and not (day and until.strip() <= today)
+def in_order(questions: Iterable[Question]) -> list[Question]:
+    """What a question rests on comes before it; else what holds work up, then taste, then by number."""
+    todo = sorted(questions, key=lambda q: (HEAPS.index(q.heap), decisions.sort_key(q.record)))
+    out: list[Question] = []
+    while todo:
+        open_ids = {question.id for question in todo}
+        ready = (q for q in todo if not any(ln.ref in open_ids - {q.id} for ln in q.record.links("depends-on")))
+        chosen = next(ready, todo[0])  # two that rest on each other: the first by the other order
+        todo.remove(chosen)
+        out.append(chosen)
+    return out
+
+
+def _page_of(folder: Path, topic: str) -> tuple[str, str]:
+    """The subject's title and what is said once about it, from `<topic>.md` where there is one."""
+    page = folder / f"{topic}.md"
+    if not topic or not page.is_file():
+        return topic.replace("-", " ").capitalize() or NO_SUBJECT, ""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        lines = lines[lines.index("---", 1) + 1 :]
+    title = next((line[2:].strip() for line in lines if line.startswith("# ")), topic)
+    return title, "\n".join(line for line in lines if not line.startswith("# ")).strip()
+
+
+def _subjects(folder: Path, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
+    def of(questions: Sequence[Question], topic: str) -> list[Question]:
+        return [question for question in questions if question.record.front.get("topic", "") == topic]
+
+    topics = dict.fromkeys(question.record.front.get("topic", "") for question in (*shown, *later))
+    made = [
+        Subject(topic, *_page_of(folder, topic), tuple(in_order(of(shown, topic))), tuple(of(later, topic)))
+        for topic in topics
+    ]
+    return sorted(made, key=lambda s: (not s.blocking(), not s.topic, s.title.casefold()))
+
+
+def _notes(ledger: decisions.Ledger, still_open: Sequence[Question], today: str) -> Iterator[str]:
+    counted = Counter(question.record.front.get("topic", "") for question in still_open)
+    if lost := [question.id for question in still_open if not question.record.front.get("topic")]:
+        yield f"without a subject: {', '.join(lost)}"
+    for topic, count in counted.items():
+        if topic and count > FULL:
+            yield f"{topic} has {count} open questions: decide the small ones yourself, or split it"
+    for question in still_open:
+        asked = question.record.front.get("asked", "")
+        if (age := _days(asked, today)) > OLD:
+            yield f"{question.id} was asked {age} days ago: does the work still need it?"
+        for link in question.record.links("blocks"):
+            if ended := _ended_plan(ledger.root, link.ref):
+                yield f"{question.id} holds up {link.ref}, which is {ended}"
+
+
+def _days(since: str, today: str) -> int:
+    try:
+        return (date.fromisoformat(today) - date.fromisoformat(since)).days
+    except ValueError:  # not written down, or not a day
+        return 0
+
+
+def _ended_plan(root: Path | None, ref: str) -> str:
+    """How a plan ended, or "" when it is open or no plan. One that is gone is a fault of the ledger."""
+    path = root / ref if root and ref.endswith(".md") else None
+    if path is None or not path.is_file():
+        return ""
+    status = plans.parse_frontmatter(path.read_text(encoding="utf-8")).get("status") or ""
+    return status if status.startswith(("landed", "abandoned", "superseded")) else ""
 
 
 def _own_pictures(record: decisions.Record, root: Path | None) -> dict[str, Picture]:
     """Files that the record itself shows, `![A loaf](docs/loaf.png)`; none may lead out of the repo."""
     cells = [m for row in record.rows for cell in row.cells if (m := PICTURE_RE.fullmatch(cell))]
+    cells += [m for text in (record.ask, record.context) for m in PICTURE_RE.finditer(text)]
     if root is None:
         return {}
     files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells}
@@ -370,15 +497,20 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
         if state not in (decisions.OPEN, decisions.WAITING):
             continue
         question = Question(record, extras.questions.get(record.id, NO_EXTRA))
-        if state == decisions.WAITING or _put_off(record, today):
+        if state == decisions.WAITING or decisions.is_put_off(ledger, record, today):
             later.append(question)
         elif why := refusals(question, _own_pictures(record, ledger.root) | extras.pictures):
             refused.append(Refused(question, why))
         else:
             shown.append(question)
-    shown.sort(key=lambda q: (HEAPS.index(q.heap), decisions.sort_key(q.record)))
     unknown = (f"the extras name {n}, which has no record" for n in extras.questions if n not in ledger.by_id)
-    return Desk(tuple(shown), tuple(refused), tuple(later), tuple(unknown))
+    still_open = [*shown, *(r.question for r in refused)]
+    return Desk(
+        tuple(_subjects(ledger.folder, shown, later)),
+        tuple(refused),
+        tuple(unknown),
+        tuple(_notes(ledger, still_open, today)),
+    )
 
 
 # ---------------------------------------------------------------- commands
@@ -397,16 +529,28 @@ def cmd_check(args: argparse.Namespace, at: decisions.Place) -> int:
 
 def as_json(desk: Desk) -> dict[str, object]:
     return {
-        "shown": [{"id": q.id, "heap": q.heap} for q in desk.shown],
+        "subjects": [
+            {
+                "topic": subject.topic,
+                "title": subject.title,
+                "minutes": subject.minutes(),
+                "questions": [{"id": q.id, "heap": q.heap} for q in subject.questions],
+                "later": [q.id for q in subject.later],
+            }
+            for subject in desk.subjects
+        ],
         "refused": [{"id": r.question.id, "why": r.why} for r in desk.refused],
-        "later": [q.id for q in desk.later],
         "faults": list(desk.faults),
+        "notes": list(desk.notes),
     }
 
 
 def _told(desk: Desk) -> Iterable[str]:
-    for question in desk.shown:
-        yield f"{question.id:<5} {HEAP_TITLES[question.heap]}: {question.record.front['short']}"
+    for subject in desk.subjects:
+        if subject.questions:
+            yield f"{subject.title}: {len(subject.questions)}, about {subject.minutes()} min"
+        for question in subject.questions:
+            yield f"  {question.id:<5} {HEAP_TITLES[question.heap]}: {question.record.front['short']}"
     unwritten = [r.question.id for r in desk.refused if "short" not in r.question.record.front]
     for question, why in desk.refused:
         if question.id not in unwritten:
@@ -414,6 +558,7 @@ def _told(desk: Desk) -> Iterable[str]:
     if unwritten:
         yield f"NOT SHOWN, no short question yet (--json has every reason): {', '.join(unwritten)}"
     yield from (f"FAULT {fault}" for fault in desk.faults)
+    yield from (f"NOTE {note}" for note in desk.notes)
     yield f"{len(desk.shown)} can be shown, {len(desk.refused)} cannot, {len(desk.later)} put off or waiting"
 
 

@@ -119,7 +119,7 @@ LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and d
 SETUP = (("repo-tasks.toml", ("uv", "run", "inv", "dev-env.setup")), ("uv.lock", ("uv", "sync")))
 SETUP_SECONDS = 600
 LOCK = "sessions.py: {}"  # why a worktree made here is locked
-TAB_TITLE_LENGTH = 48
+TAB_TITLE_LENGTH = 24  # for a new session; about 14 letters show in Herdr. Older records may hold longer ones
 RESTING = ("idle", "done")
 # How long a session has rested before it is closed: after an answer to the person, when nobody is left to close
 # it, and when the one that started it still runs but may have forgotten it.
@@ -622,9 +622,13 @@ def looked_at(runner: Runner, address: str) -> bool:
     return any(t["terminal"] == address and t.get("pane") == focused for t in panes)
 
 
+def in_words(name: str) -> str:
+    return name.replace("-", " ").replace("_", " ")
+
+
 def title_of(words: str | None, name: str) -> str:
-    """What the tab is called. The name is an address; without a title its hyphens become spaces."""
-    title = " ".join((words or name.replace("-", " ").replace("_", " ")).split())
+    """What a new tab is called. The name is an address; without a title its hyphens become spaces."""
+    title = " ".join((words or in_words(name)).split())
     if not 0 < len(title) <= TAB_TITLE_LENGTH:
         raise Refused(f"--title is a few plain words, at most {TAB_TITLE_LENGTH} characters; this one has {len(title)}")
     return title
@@ -632,7 +636,7 @@ def title_of(words: str | None, name: str) -> str:
 
 def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
     """Puts the title on the tab, which shows its number until somebody names it. A failure costs only the title."""
-    title = record.get("title") or title_of(None, record["name"])
+    title = record.get("title") or in_words(record["name"])
     for attempt in range(5):
         try:
             runner(["herdr-app", "do", "tab.rename", "--id", record["tab"], "--name", title])
@@ -1519,9 +1523,39 @@ def tree(args: argparse.Namespace, runner: Runner = run) -> int:
 TITLE_LENGTH = 32  # what fits on one row of a sidebar
 
 
+def ended_on_record(question: Record) -> str | None:
+    """How the decision record that a question points to ended it, or None while it is open there.
+
+    The record is a Markdown file of a decision ledger, form `decisions/1`: an answer is a section
+    `## Answered …`; `withdrawn:` and `put-off:` stand in the frontmatter. It may have been answered in
+    the worktree it was asked in or, once merged, in the main checkout, so both are looked at.
+    """
+    for place in question.get("records") or ():
+        try:
+            text = Path(place).read_text(encoding="utf-8")
+        except OSError:
+            continue  # not merged yet, or its worktree is gone
+        front = text.split("\n---", 1)[0] if text.startswith("---") else ""
+        for state, sign, part in (
+            ("moot", r"^withdrawn:[ ]*\S", front),
+            ("answer", r"^## Answered ", text),
+            ("filed", r"^put-off:[ ]*\S", front),
+        ):
+            if re.search(sign, part, re.MULTILINE):
+                return state
+    return None
+
+
 def open_questions() -> list[Record]:
-    """What waits for the user: a question that holds up work first, then the oldest."""
-    waiting = [q for q in records("questions") if q["state"] == "open"]
+    """What waits for the user: a question that holds up work first, then the oldest. One that points to a
+    decision record is closed here once that record is answered, put off or withdrawn."""
+    waiting: list[Record] = []
+    for question in [q for q in records("questions") if q["state"] == "open"]:
+        if ended := ended_on_record(question):
+            closed = {**question, "state": ended, "said": question["file"], "settled": now()}
+            write(state_folder("questions") / f"{question['id']}.json", closed)
+        else:
+            waiting.append(question)
     return sorted(waiting, key=lambda q: (not q["blocks"], q["started"]))
 
 
@@ -1531,6 +1565,13 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
     mine = next((r for r in records() if r["session"] == session and r["state"] == "open"), None)
     if mine and mine["driver"] in running:
         raise Refused(f'"{running[mine["driver"]].get("name")}" started you: send it the question with SendMessage')
+    given = [flag for flag in ("choice", "recommend", "otherwise") if getattr(args, flag)]
+    if args.decision and (args.question or given):
+        raise Refused(
+            "with --decision the question, its choices and what happens without an answer stand on the record"
+        )
+    if not args.decision and not (args.question and args.otherwise):
+        raise Refused("give the question and --otherwise, or --decision with the record that holds both")
     if args.recommend and not 1 <= args.recommend <= len(args.choice):
         raise Refused(f"--recommend is the number of a choice, 1 to {len(args.choice)}")
     if len(args.choice) == 1:
@@ -1542,7 +1583,7 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
         "id": uuid.uuid4().hex[:4],
         "state": "open",
         "title": title,
-        "question": args.question.strip(),
+        "question": title if args.decision else args.question.strip(),
         "choices": args.choice,
         "recommended": args.recommend,
         "blocks": args.blocks,
@@ -1554,9 +1595,29 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
         "terminal": os.environ.get("HC_TERMINAL_ID"),
         "started": now(),
     }
+    if args.decision:
+        question |= pointer_to(runner, args.decision)
     write(state_folder("questions") / f"{question['id']}.json", question)
     print(f"question {question['id']} is on the user's list")
     return 0
+
+
+def pointer_to(runner: Runner, given: str) -> Record:
+    """What makes a question a pointer: the record's number with its project, and where the record can stand."""
+    record = Path(given).expanduser().resolve()
+    if not record.is_file() or not re.fullmatch(r"\d+[a-z]?", record.stem):
+        raise Refused(f"{given} is no decision record: give the file, such as docs/decisions/417.md")
+    places, project = [record], record.parent.name
+    try:
+        checkout = Path(repository(runner, str(record.parent), for_worktree=False)).resolve()
+        main = Path(repository(runner, str(record.parent), for_worktree=True)).resolve()
+        places, project = list(dict.fromkeys([record, main / record.relative_to(checkout)])), main.name
+    except Unavailable:
+        pass  # a folder of records outside git
+    question: Record = {"id": f"{project}-{record.stem}", "file": str(record), "records": [str(p) for p in places]}
+    if ended := ended_on_record(question):
+        raise Refused(f"decision {record.stem} needs no answer: {ended} on its record")
+    return question
 
 
 def list_questions(args: argparse.Namespace, runner: Runner = run) -> int:
@@ -1569,10 +1630,11 @@ def list_questions(args: argparse.Namespace, runner: Runner = run) -> int:
         print(f"{q['id']}  {q['question']}")
         for number, choice in enumerate(q["choices"], 1):
             print(f"      {number}. {choice}{' (recommended)' if number == q['recommended'] else ''}")
-        print(f"      holds up: {q['blocks'] or 'nothing now'}; without an answer: {q['otherwise']}")
+        otherwise = "" if q.get("records") else f"; without an answer: {q['otherwise']}"
+        print(f"      holds up: {q['blocks'] or 'nothing now'}{otherwise}")
         print(f"      from {q['asked_by'] or q['session_name'] or 'unknown'}{gone}, {q['started']}")
         if q["file"]:
-            print(f"      more in {q['file']}")
+            print(f"      {'the question is' if q.get('records') else 'more'} in {q['file']}")
     if not asked:
         print("no open questions")
     return 0
@@ -1583,6 +1645,11 @@ def settle(args: argparse.Namespace, runner: Runner = run) -> int:
     question = next((q for q in open_questions() if q["id"] == args.id), None)
     if question is None:
         raise Refused(f"no open question {args.id}")
+    if any(Path(place).is_file() for place in question.get("records") or ()):
+        raise Refused(
+            f"{args.id} is answered on its record, {question['file']}, and leaves this list by itself:"
+            " `decisions.py answer`, or `set` with --put-off or --withdrawn"
+        )
     how = next(kind for kind in ("answer", "filed", "moot") if getattr(args, kind))
     ending = {"state": how, "said": getattr(args, how), "settled": now()}
     write(state_folder("questions") / f"{question['id']}.json", {**question, **ending})
@@ -1640,7 +1707,8 @@ def new_session(one: argparse.ArgumentParser) -> None:
     one.add_argument(
         "--title",
         metavar="WORDS",
-        help=f"what its tab is called, in plain words, at most {TAB_TITLE_LENGTH} characters (default: the name)",
+        help=f"what its tab is called: two or three words, 14 letters if possible, at most {TAB_TITLE_LENGTH} (default:"
+        " the name). The thing first, then what is special about it: 'Slow harbours'. No project, article or verb",
     )
     one.add_argument("--folder", required=True, help="the repository it works in")
     one.add_argument("--model", required=True, help="haiku, sonnet or opus, or a full id of one")
@@ -1722,7 +1790,10 @@ def build_parser() -> argparse.ArgumentParser:
     graph.set_defaults(act=tree)
 
     question = commands.add_parser("ask", help="put a question on the user's list and go on working")
-    question.add_argument("question", help="clear to somebody who has read nothing else")
+    question.add_argument("question", nargs="?", help="clear to somebody who has read nothing else")
+    question.add_argument(
+        "--decision", metavar="FILE", help="the decision record that holds the question, instead of asking it here"
+    )
     question.add_argument(
         "--title",
         required=True,
@@ -1734,7 +1805,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     question.add_argument("--recommend", type=int, metavar="N", help="the number of the choice you would take")
     question.add_argument("--blocks", metavar="WHAT", help="the work that stands still until it is answered")
-    question.add_argument("--otherwise", required=True, metavar="WHAT", help="what happens without an answer")
+    question.add_argument("--otherwise", metavar="WHAT", help="what happens without an answer")
     question.add_argument("--asked-by", metavar="NAME", help="the session you pass it on for")
     question.add_argument("--file", help="the plan or file with the details")
     question.set_defaults(act=ask_user)

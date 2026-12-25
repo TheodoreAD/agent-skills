@@ -21,6 +21,7 @@ decision is needed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -29,6 +30,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -47,6 +49,7 @@ STATES = (OPEN, WAITING, DECIDED, REPLACED, WITHDRAWN)
 # The frontmatter keys, in the order they are written. All are optional.
 KEYS = (
     "asked",
+    "asked-by",
     "short",
     "topic",
     "also",
@@ -64,6 +67,8 @@ KEYS = (
     "evidence",
     "withdrawn",
 )
+UNCHANGED = "unchanged"  # `put-off: unchanged 3f9c21ab07`: until the question is another one
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # What an answer settles, so that it leaves the record with it.
 ANSWER_ENDS = ("acting-on", "waiting-for", "put-off")
 LISTS = ("also", "replaces", "depends-on", "related", "blocks", "carried-out", "evidence")
@@ -248,9 +253,9 @@ def render(record: Record) -> str:
     if record.ask or record.context:
         out += ["## Asked", ""]
         out += [part for text in (record.ask, record.context) if text for part in (text, "")]
-    if record.options:
+    if record.options or record.otherwise:
         out += ["## Options", ""]
-        out += [_option_line(option) for option in record.options] + [""]
+        out += [*(_option_line(option) for option in record.options), ""] if record.options else []
         if record.rows:
             out += [_table_line(["", *(o.key for o in record.options)]), "|" + " --- |" * (len(record.options) + 1)]
             out += [_table_line([row.label, *row.cells]) for row in record.rows] + [""]
@@ -454,6 +459,34 @@ def load(folder: Path, root: Path | None = None) -> Ledger:
     paths = [path for path in folder.glob("*.md") if ID_RE.match(path.stem)] if folder.is_dir() else []
     records = [parse(path.read_text(encoding="utf-8"), path.stem, path) for path in paths]
     return Ledger(tuple(sorted(records, key=sort_key)), folder, root)
+
+
+# ---------------------------------------------------------------- putting off
+
+
+def fingerprint(ledger: Ledger, record: Record) -> str:
+    """What the question is to whoever answers it. A context mended or a link added does not change it;
+    other words, another advice, other work held up, or an answer to what it rests on does."""
+    said = [
+        record.front.get("short") or record.ask,
+        *(f"{o.key}|{o.label or o.name}|{o.differs}" for o in record.options),
+        f"{record.recommended.ref}|{record.sure}",
+        *(link.text() for link in record.links("blocks")),
+        *(
+            f"{link.ref}|{ledger.state(ledger.by_id[link.ref])}"
+            for link in record.links("depends-on")
+            if link.ref in ledger.by_id
+        ),
+    ]
+    return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
+
+
+def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
+    """Until the question changes, until a day, or until something happens that no program can see."""
+    until = record.front.get("put-off", "").strip()
+    if until.startswith(f"{UNCHANGED} "):
+        return until.split()[1].rstrip(":") == fingerprint(ledger, record)
+    return bool(until) and not (DAY_RE.fullmatch(until) and until <= today)
 
 
 # ---------------------------------------------------------------- numbers
@@ -675,6 +708,7 @@ def tag_entries(folder: Path, root: Path) -> list[Entry]:
 # A number in a sentence, never the year of a date: "decision 13c, 2026-12-21" names one decision.
 CITED = r"\d{1,4}[a-z]?(?![\w-]*\d)\b"
 CITE_RE = re.compile(rf"\b(?:decisions?|questions?)\s+({CITED}(?:(?:, | and | or | to ){CITED})*)", re.IGNORECASE)
+PLAN_LINKS = ("blocks", "carried-out", "evidence")  # what a record can say of a plan
 TEXT_SUFFIXES = (".md", ".py", ".js", ".ts", ".yaml", ".yml", ".toml", ".txt", ".rs", ".go")
 
 
@@ -691,10 +725,53 @@ def citations(root: Path, ledger: Ledger) -> Iterator[Citation]:
         path = root / rel
         if path.suffix not in TEXT_SUFFIXES or path.is_relative_to(ledger.folder) or not path.is_file():
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            for match in CITE_RE.finditer(line):
-                for name in re.findall(r"\d+[a-z]?", match[1]):
-                    yield Citation(f"{rel}:{number}", name, line)
+        yield from _cited_in(path, rel)
+
+
+def _cited_in(path: Path, shown: str) -> Iterator[Citation]:
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        for match in CITE_RE.finditer(line):
+            for name in re.findall(r"\d+[a-z]?", match[1]):
+                yield Citation(f"{shown}:{number}", name, line)
+
+
+def plans_naming(folder: Path | None, ledger: Ledger, record: Record) -> list[str]:
+    """The plans that say "decision 417", worked out on reading: nobody keeps this end of the link."""
+    files = sorted(folder.glob("*.md")) if folder and folder.is_dir() else []
+    return [path.name for path in files if any(record in ledger.named(c.name) for c in _cited_in(path, path.name))]
+
+
+def of_plan(folder: Path | None, ledger: Ledger, plan: str) -> list[Record]:
+    """The decisions of a plan: those that link to it, and those it names. A plan that was retired and is
+    gone still has the first kind, so its name is enough."""
+    name = Path(plan).name.removesuffix(".md")
+    files = sorted(folder.glob("*.md")) if folder and folder.is_dir() else []
+    stems = {path.stem for path in files} | {
+        Path(link.ref).stem for r in ledger.records for key in PLAN_LINKS for link in r.links(key) if "/" in link.ref
+    }
+    found = sorted(stem for stem in stems if stem == name) or sorted(stem for stem in stems if name in stem)
+    if len(found) != 1:
+        which = f"is part of {', '.join(found)}: say which" if found else "is no plan here, and no decision links to it"
+        raise DecisionError(f"{plan} {which}")
+    cited = [c for path in files if path.stem == found[0] for c in _cited_in(path, path.name)]
+    named = {record.id for c in cited for record in ledger.named(c.name)}
+    linked = {
+        r.id for r in ledger.records for key in PLAN_LINKS for ln in r.links(key) if Path(ln.ref).stem == found[0]
+    }
+    return [record for record in ledger.records if record.id in named | linked]
+
+
+def in_week(record: Record, week: str) -> bool:
+    """Whether it was asked or answered in that ISO week, `2026-W52`."""
+    return week in {_week(record.front.get("asked", "")), *(_week(answer.on) for answer in record.answers)}
+
+
+def _week(day: str) -> str:
+    try:
+        year, number, _ = date.fromisoformat(day).isocalendar()
+    except ValueError:  # not written down, or not a day
+        return ""
+    return f"{year}-W{number:02}"
 
 
 def commits_naming(root: Path, number: str) -> list[tuple[str, str]]:
@@ -726,6 +803,7 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
         "topic": front.get("topic", ""),
         "state": ledger.state(record),
         "asked": front.get("asked", ""),
+        "asked_by": front.get("asked-by", ""),
         "short": front.get("short", ""),
         "ask": record.ask,
         "context": record.context,
@@ -808,7 +886,8 @@ def headline(ledger: Ledger, record: Record) -> str:
     if state == REPLACED:
         when = f" by {', '.join(r.id for r in ledger.successors(record))}"
     elif state in (OPEN, WAITING):
-        when += f", put off until {record.front['put-off']}" if record.front.get("put-off") else ""
+        if until := record.front.get("put-off"):
+            when += ", put off until it changes" if until.startswith(UNCHANGED) else f", put off until {until}"
         when += f", acting on {record.front['acting-on']}" if record.front.get("acting-on") else ""
     return f"{record.id:<5} [{state}{when}] {record.title}"
 
@@ -1049,7 +1128,7 @@ def _phrase(record: Record, words: str, said: str, own: str) -> Reply | None:
     """An answer that is no option: not now, show me more, none of these, in my words."""
     plain = _plain(said)
     if plain in NOT_NOW:
-        return Reply(record.id, words, put_off=True)
+        return Reply(record.id, own or words, put_off=True)
     if plain == SHOW_MORE:
         return Reply(record.id, words, problem="asks to see more before it is answered")
     for phrase in (NONE_OF, OWN_WORDS):
@@ -1099,7 +1178,7 @@ def cmd_reply(args: argparse.Namespace, at: Place) -> int:
         meant = "put off" if reply.put_off else f"option {reply.option}" if reply.option else "their own words"
         print(f"{reply.id:<5} {meant}: {reply.words!r}")
         if args.apply:
-            _save(_with_reply(ledger.get(reply.id), reply, args.on or plans.today()))
+            _save(_with_reply(ledger, ledger.get(reply.id), reply, args.on or plans.today()))
     wrong = sum(bool(reply.problem) for reply in replies)
     print(
         f"{len(replies) - wrong} understood, {wrong} not" + ("" if args.apply else "; nothing written without --apply")
@@ -1107,9 +1186,10 @@ def cmd_reply(args: argparse.Namespace, at: Place) -> int:
     return 1 if wrong else 0
 
 
-def _with_reply(record: Record, reply: Reply, on: str) -> Record:
+def _with_reply(ledger: Ledger, record: Record, reply: Reply, on: str) -> Record:
     if reply.put_off:
-        return replace(record, front={**record.front, "put-off": f"asked again, {on}: {reply.words}"})
+        why = "" if _plain(reply.words) in NOT_NOW else f": {reply.words}"
+        return replace(record, front={**record.front, "put-off": f"{UNCHANGED} {fingerprint(ledger, record)}{why}"})
     front = {k: v for k, v in record.front.items() if k not in ANSWER_ENDS}
     answer = Answer(on, "user", reply.option, exact=not reply.changed, words=reply.words)
     return replace(record, answers=(*record.answers, answer), front=front)
@@ -1122,6 +1202,9 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
     for key in args.drop or ():
         front.pop(key, None)
     changed = replace(record, front=front)
+    if args.put_off == UNCHANGED:
+        # Of the question as it stands after the other flags, so that this very call does not wake it.
+        front["put-off"] = f"{UNCHANGED} {fingerprint(ledger, changed)}"
     if changed == record:
         raise DecisionError("nothing to set: see decisions.py set --help")
     _save(changed)
@@ -1137,6 +1220,8 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
             named = commits_naming(cast("Path", at.root), str(shown["id"]))
             held = {link["ref"] for link in shown["carried_out"]}
             shown["carried_out"] += [{"kind": "commit", "ref": s, "why": w} for s, w in named if s not in held]
+        for shown, record in zip(cast("list[dict[str, object]]", payload["records"]), chosen, strict=True):
+            shown["cited_by"] = plans_naming(at.plans, ledger, record)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
     for record in chosen:
@@ -1149,6 +1234,8 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
             print(f"      {link.ref} rests on it")
         for sha, subject in commits_naming(at.root, record.id) if at.root else ():
             print(f"      {sha} {shorten(subject, 100)}")
+        for plan in plans_naming(at.plans, ledger, record):
+            print(f"      named in {plan}")
         print()
         print(record.path.read_text(encoding="utf-8") if record.path else "")
     return 0
@@ -1156,8 +1243,12 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
 
 def cmd_list(args: argparse.Namespace, at: Place) -> int:
     ledger = load(at.folder, at.root)
-    wanted = args.state or [OPEN, WAITING]
-    chosen = [r for r in ledger.records if args.all or ledger.state(r) in wanted]
+    if args.week and not re.fullmatch(r"\d{4}-W\d{2}", args.week):
+        raise DecisionError(f"{args.week} is no week: write it as 2026-W52")
+    # Who names a plan or a week wants what was decided too.
+    wanted = args.state or (STATES if args.all or args.plan or args.week else (OPEN, WAITING))
+    chosen = of_plan(at.plans, ledger, args.plan) if args.plan else list(ledger.records)
+    chosen = [r for r in chosen if ledger.state(r) in wanted and (not args.week or in_week(r, args.week))]
     if args.topic:
         chosen = [r for r in chosen if r.front.get("topic") == args.topic]
     if args.json:
@@ -1169,8 +1260,9 @@ def cmd_list(args: argparse.Namespace, at: Place) -> int:
             print(f"      waits for {record.front['waiting-for']}")
         if record.front.get("blocks") and ledger.state(record) in (OPEN, WAITING):
             print(f"      holds up {record.front['blocks']}")
-    tally = Counter(ledger.state(r) for r in ledger.records)
-    print(f"{len(ledger.records)} decision(s): " + ", ".join(f"{tally[s]} {s}" for s in STATES if tally[s]))
+    counted = chosen if args.plan or args.week else ledger.records
+    tally = Counter(ledger.state(r) for r in counted)
+    print(f"{len(counted)} decision(s): " + ", ".join(f"{tally[s]} {s}" for s in STATES if tally[s]))
     return 0
 
 
@@ -1238,6 +1330,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
     acting = data.get("acting_on") or {}
     front = {
         "asked": data.get("asked"),
+        "asked-by": data.get("asked_by"),
         "short": data.get("short"),
         "topic": data.get("topic"),
         "also": ", ".join(data.get("aliases") or ()),
@@ -1379,10 +1472,15 @@ def _add_front_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--carried-out", action="append", metavar="REF", help="a page, a file, a commit or a plan")
     parser.add_argument("--evidence", action="append", metavar="PATH", help="'docs/x.md (the study)'")
     parser.add_argument("--also", action="append", metavar="NAME", help="another number it was called by")
+    parser.add_argument("--asked-by", metavar="WHO", help="the session that asks, where several do")
     parser.add_argument("--short", help="the question in at most 15 words")
     parser.add_argument("--undo", metavar="'HOW: WHY'", help=f"how hard to undo: {', '.join(UNDO)}")
     parser.add_argument("--will", metavar="WHAT", help="what will happen if the recommended option is taken")
-    parser.add_argument("--put-off", metavar="UNTIL", help="still open, not now: a date or what has to happen")
+    parser.add_argument(
+        "--put-off",
+        metavar="UNTIL",
+        help=f"still open, not now: `{UNCHANGED}` (until it changes), a date, or what has to happen",
+    )
     parser.add_argument("--other-words", help="8 to 12 words that somebody else might search it by")
     parser.add_argument("--waiting-for", metavar="WHAT", help="why it cannot be asked yet")
     parser.add_argument("--acting-on", metavar="OPTION", help="'A since 2026-12-22 by agent': work goes on as if")
@@ -1413,6 +1511,8 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--all", action="store_true")
     listing.add_argument("--state", action="append", choices=STATES)
     listing.add_argument("--topic")
+    listing.add_argument("--plan", help="those that link to this plan or are named in it, in every state")
+    listing.add_argument("--week", metavar="2026-W52", help="those asked or answered in this week, in every state")
     listing.add_argument("--json", action="store_true")
 
     new = add("new", cmd_new, "a question, or a decision just made; takes the next number")

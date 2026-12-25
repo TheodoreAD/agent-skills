@@ -66,8 +66,13 @@ why = "loads audit.py, or prompts.py which imports it"
 
 [[test.couplings]]
 changed = "skills/session-harvest/scripts/**"
-tests = ["tests/unit/test_checkpoint.py", "tests/unit/test_compartments.py", "tests/unit/test_harvest.py"]
-why = "loads harvest.py or checkpoint.py"
+tests = [
+  "tests/unit/test_checkpoint.py",
+  "tests/unit/test_compartments.py",
+  "tests/unit/test_harvest.py",
+  "tests/unit/test_leftovers.py",
+]
+why = "loads harvest.py, checkpoint.py or leftovers.py"
 
 [[test.couplings]]
 changed = "skills/skill-fitness/scripts/**"
@@ -93,8 +98,8 @@ why = "load herald.py"
 
 [[test.couplings]]
 changed = "skills/parallel-agents-taudelta/scripts/**"
-tests = ["tests/unit/test_sessions.py"]
-why = "loads sessions.py"
+tests = ["tests/unit/test_leftovers.py", "tests/unit/test_sessions.py"]
+why = "loads sessions.py, whose list of rebuildable folders leftovers.py shares"
 
 [[test.couplings]]
 changed = "skills/repo-pitch/scripts/**"

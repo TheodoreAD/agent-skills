@@ -1,0 +1,762 @@
+"""What did agents leave behind here: worktrees that are merged and done with, and folders git has forgotten?
+
+    python3 leftovers.py                   # this repo: what would be removed, and what is kept and why
+    python3 leftovers.py --repo <path>     # another one; may be given more than once
+    python3 leftovers.py --all             # every repo under plan-conveyor's projects root
+    python3 leftovers.py --json
+
+Three answers, and a thing gets the first only when every proof holds. What cannot be found out counts
+against removing it.
+
+    useless   merged, clean, unlocked, nobody's, untouched for a day, and ignored files only where the
+              repo says they can be made again
+    waits     somebody is at work in it, or was within a day: it settles itself
+    named     something speaks against it, said in one line with the command that settles it
+
+Only what lies under the main checkout's `.claude/worktrees` is looked at; other worktrees are counted.
+What can be made again is `BUILT_IN` plus the lines of `.worktree-rebuildable` at the root of the
+default branch: a folder's name, or a path from the root, `*` allowed, `#` for a comment.
+
+Removes nothing. Reads git, `claude agents --json`, the records of Claude Code's subagents and the
+process table; skips the repos under a client's root with --all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import fnmatch
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, NamedTuple
+
+# A standalone script importing its sibling by bare name: Python puts the script's folder on the path.
+import harvest  # pyrefly: ignore[missing-import]
+
+WINDOWS = os.name == "nt"
+DAY = 24 * 3600
+PLACE = ".claude/worktrees"
+REBUILDABLE_FILE = ".worktree-rebuildable"
+# Ignored folders that a setup command or a test run makes again. `sessions.py close` has the same list,
+# and a test keeps the two equal.
+BUILT_IN = frozenset(
+    {
+        ".venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".pyrefly_cache",
+        ".hypothesis",
+    }
+)
+UNDER_WAY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
+USELESS, WAITS, NAMED = "useless", "waits", "named"
+WORKERS = 6
+MANY = 12  # from here on, starting processes to walk the folders costs less than it saves
+SHOWN = 3
+
+
+class LeftoversError(Exception):
+    """A question that could not be answered, so nothing may be concluded from it."""
+
+
+class Why(NamedTuple):
+    text: str
+    settle: str = ""  # the command that settles it
+
+
+@dataclass
+class Finding:
+    repo: str
+    path: str
+    kind: str  # "worktree" or "folder"
+    verdict: str
+    why: list[Why] = field(default_factory=list)
+    size: int = 0
+    head: str = ""
+    branch: str = ""
+
+
+# --- git -----------------------------------------------------------------------------------------
+
+
+def git_ran(folder: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    # A hook's or a caller's GIT_DIR would answer for another repository.
+    clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    settings = ("-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off")
+    return subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(folder), *settings, *args],
+        capture_output=True,
+        input=stdin,
+        stdin=subprocess.DEVNULL if stdin is None else None,
+        env=clean,
+        check=False,
+    )
+
+
+def git(folder: Path, *args: str, stdin: bytes | None = None) -> str:
+    """What git printed. A warning is a failure too: it says that git did not see everything."""
+    ran = git_ran(folder, *args, stdin=stdin)
+    said = ran.stderr.decode("utf-8", "replace").strip()
+    if ran.returncode or said:
+        raise LeftoversError(f"git {args[0]}: {(said or f'exit {ran.returncode}').splitlines()[0]}")
+    return ran.stdout.decode("utf-8", "surrogateescape")
+
+
+def git_yes(folder: Path, *args: str) -> bool:
+    ran = git_ran(folder, *args)
+    if ran.returncode not in (0, 1):
+        raise LeftoversError(f"git {args[0]}: {ran.stderr.decode('utf-8', 'replace').strip()}")
+    return ran.returncode == 0
+
+
+@dataclass(frozen=True)
+class Tree:
+    """One entry of `git worktree list`."""
+
+    path: Path
+    head: str
+    branch: str  # "" when detached
+    locked: str | None
+
+
+def worktrees(folder: Path) -> list[Tree]:
+    """The main checkout first, then the others."""
+    found: list[Tree] = []
+    for block in git(folder, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        rows = [line.partition(" ") for line in block.split("\0") if line]
+        said = {key: value for key, _, value in rows}
+        if "worktree" in said:
+            branch = said.get("branch", "").removeprefix("refs/heads/")
+            found.append(Tree(Path(said["worktree"]), said.get("HEAD", ""), branch, said.get("locked")))
+    return found
+
+
+def default_refs(main: Path) -> list[str]:
+    """The default branch as it is on the remote and here. Empty when nobody says which one it is."""
+    said = git_ran(main, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").stdout.decode().strip()
+    for name in [said.removeprefix("refs/remotes/origin/")] if said else ["main", "master"]:
+        refs = [f"refs/remotes/origin/{name}", f"refs/heads/{name}"]
+        if known := [ref for ref in refs if git_yes(main, "show-ref", "--verify", "--quiet", ref)]:
+            return known
+    return []
+
+
+def merged_into(main: Path, head: str, refs: Sequence[str]) -> str | None:
+    return next((ref for ref in refs if git_yes(main, "merge-base", "--is-ancestor", head, ref)), None)
+
+
+def merged_at(main: Path, head: str, ref: str) -> float:
+    """When the default branch got this commit: the oldest step of its own line that has it."""
+    after = set(git(main, "rev-list", "--ancestry-path", f"{head}..{ref}").split())
+    line = git(main, "log", "--first-parent", "--format=%H %ct", f"{head}..{ref}").splitlines()
+    steps = [row.split() for row in line]
+    times = [int(when) for sha, when in steps if sha in after]
+    return float(times[-1] if times else git(main, "show", "-s", "--format=%ct", head).strip())
+
+
+def rebuildable(main: Path, refs: Sequence[str]) -> list[str]:
+    """The names every repo has, and those this one adds. Read from the default branch, not from a
+    checkout, so that no agent's unmerged edit decides what may go."""
+    lines: list[str] = []
+    for ref in refs:
+        ran = git_ran(main, "show", f"{ref}:{REBUILDABLE_FILE}")
+        if ran.returncode == 0:
+            lines = ran.stdout.decode("utf-8", "replace").splitlines()
+            break
+    named = [line.split("#", 1)[0].strip().strip("/") for line in lines]
+    # A line of wildcards alone would name everything, scratch included.
+    return [*sorted(BUILT_IN), *(line for line in named if re.search(r"\w", line))]
+
+
+# --- the files of one folder ---------------------------------------------------------------------
+
+
+def long(path: Path) -> Path:
+    """A path Windows takes at any length."""
+    text = str(path.absolute())
+    if not WINDOWS or text.startswith("\\\\?\\"):
+        return path.absolute()
+    return Path("\\\\?\\UNC\\" + text[2:] if text.startswith("\\\\") else "\\\\?\\" + text)
+
+
+def fold(path: Path | str) -> str:
+    """One spelling per folder, for comparing."""
+    text = os.path.realpath(path).removeprefix("\\\\?\\")
+    return os.path.normcase(text).replace("\\", "/").rstrip("/")
+
+
+def inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder + "/")
+
+
+def can_be_made_again(rel: str, patterns: Iterable[str]) -> bool:
+    parts = rel.split("/")
+    for pattern in patterns:
+        wanted = pattern.split("/")
+        have = parts[-1:] if len(wanted) == 1 else parts
+        if len(have) == len(wanted) and all(fnmatch.fnmatchcase(h, w) for h, w in zip(have, wanted, strict=True)):
+            return True
+    return False
+
+
+def is_link(entry: os.stat_result) -> bool:
+    """A symlink, a junction, or anything else on Windows that stands for something elsewhere."""
+    return stat.S_ISLNK(entry.st_mode) or bool(getattr(entry, "st_reparse_tag", 0))
+
+
+@dataclass
+class Contents:
+    size: int = 0
+    newest: float = 0
+    files: list[tuple[str, int]] = field(default_factory=list)  # without what can be made again
+    again: set[str] = field(default_factory=set)  # the topmost folders and files that can be made again
+    links: list[str] = field(default_factory=list)  # that lead out, and lie outside what can be made again
+    unread: list[str] = field(default_factory=list)
+
+
+def leads_out(link: Path, home: str) -> bool:
+    target = str(link.readlink()).removeprefix("\\\\?\\")
+    return not inside(fold(Path(str(link.parent).removeprefix("\\\\?\\")) / target), home)
+
+
+class Entry(NamedTuple):
+    path: Path
+    name: str  # from the top of the folder, with slashes
+    facts: os.stat_result
+    elsewhere: bool  # on another disk, mounted here
+
+
+def is_folder(entry: Entry) -> bool:
+    return stat.S_ISDIR(entry.facts.st_mode) and not is_link(entry.facts)
+
+
+def take_in(told: Contents, entry: Entry, home: str, patterns: Sequence[str]) -> bool:
+    """Count one entry. Returns whether it can be made again."""
+    made_again = can_be_made_again(entry.name, patterns)
+    if made_again:
+        told.again.add(entry.name)
+    if entry.elsewhere or (is_link(entry.facts) and not made_again and leads_out(entry.path, home)):
+        told.links.append(entry.name)
+    elif not is_link(entry.facts) and not is_folder(entry):
+        told.size += entry.facts.st_size
+        if not made_again:
+            told.files.append((entry.name, entry.facts.st_size))
+    return made_again
+
+
+def contents(folder: Path, patterns: Sequence[str]) -> Contents:
+    """Everything in a folder except its own `.git`. No link is followed."""
+    told, home, top = Contents(), fold(folder), long(folder)
+    device = top.lstat().st_dev
+    waiting = [(top, "", False)]
+    while waiting:
+        at, rel, again = waiting.pop()
+        try:
+            with os.scandir(at) as listing:
+                rows = [(row.name, row.stat(follow_symlinks=False)) for row in listing]
+        except OSError:
+            told.unread.append(rel or ".")
+            continue
+        told.newest = max(told.newest, *(facts.st_mtime for _, facts in rows), 0)
+        for name, facts in rows:
+            elsewhere = not WINDOWS and facts.st_dev != device
+            if again and not elsewhere:
+                # Most of a worktree is its environment, where only sizes and dates matter.
+                if not stat.S_ISDIR(facts.st_mode):
+                    told.size += facts.st_size
+                elif not is_link(facts):
+                    waiting.append((at / name, rel, True))
+                continue
+            entry = Entry(at / name, f"{rel}/{name}" if rel else name, facts, elsewhere)
+            if entry.name == ".git":
+                continue
+            made_again = take_in(told, entry, home, patterns)
+            if is_folder(entry) and not elsewhere:
+                waiting.append((entry.path, entry.name, made_again))
+    return told
+
+
+def readable_size(size: float) -> str:
+    for unit in ("B", "KB", "MB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
+
+
+def shown(rows: Sequence[str]) -> str:
+    return ", ".join(rows[:SHOWN]) + (f", +{len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
+
+
+def largest(files: Iterable[tuple[str, int]]) -> str:
+    """Files by their first two folders, the largest first."""
+    sizes: dict[str, int] = {}
+    for rel, size in files:
+        parts = rel.split("/")
+        top = "/".join(parts[:2]) + ("/" if len(parts) > 2 else "")
+        sizes[top] = sizes.get(top, 0) + size
+    return shown([f"{top} ({readable_size(size)})" for top, size in sorted(sizes.items(), key=lambda row: -row[1])])
+
+
+# --- who is at work ------------------------------------------------------------------------------
+
+
+class Process(NamedTuple):
+    pid: int
+    cwd: str  # folded; "" when it cannot be read
+    command: str  # with forward slashes, folded like a path
+
+
+class Agent(NamedTuple):
+    """A subagent with a worktree, from Claude Code's own record of it."""
+
+    session: str
+    name: str
+    finished: bool
+    log: Path
+
+
+@dataclass(frozen=True)
+class World:
+    """What runs on this machine at one moment."""
+
+    now: float
+    sessions: Mapping[str, tuple[str, str]] | None  # id to (name, folded folder); None when not to be had
+    processes: Sequence[Process] | None
+    agents: Mapping[str, Sequence[Agent]]  # by the folded path of the worktree
+    projects: Path  # Claude Code's transcripts
+
+
+def running_sessions() -> dict[str, tuple[str, str]] | None:
+    program = shutil.which("claude")
+    if program is None:
+        return None
+    try:
+        ran = subprocess.run([program, "agents", "--json"], capture_output=True, check=False, timeout=60)
+        rows = json.loads(ran.stdout)
+        return {row["sessionId"]: (row.get("name") or row["sessionId"][:8], fold(row["cwd"])) for row in rows}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+
+
+def agents_with_a_worktree(projects: Path) -> dict[str, list[Agent]]:
+    found: dict[str, list[Agent]] = {}
+    for meta in projects.glob("*/*/subagents/**/agent-*.meta.json"):
+        try:
+            said = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        log = meta.with_name(meta.name.removesuffix(".meta.json") + ".jsonl")
+        for key in ("worktreePath", "inheritedWorktreePath"):
+            if said.get(key):
+                session = meta.relative_to(projects).parts[1]
+                agent = Agent(session, log.stem, bool(said.get("finished")), log)
+                found.setdefault(fold(said[key]), []).append(agent)
+    return found
+
+
+def waits_for_its_own(log: Path) -> bool:
+    """Whether a background command of a finished agent has not reported back. It wakes the agent."""
+    started: set[str] = set()
+    ended: set[str] = set()
+    with log.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"backgroundTaskId"' in line:
+                started |= set(re.findall(r'"backgroundTaskId":\s*"([^"]+)"', line))
+            if "task-id>" in line or '"KillShell"' in line or '"TaskStop"' in line:
+                ended |= set(re.findall(r"<task-id>([^<]+)</task-id>", line))
+                ended |= set(re.findall(r'"(?:shell_id|task_id)":\s*"([^"]+)"', line))
+    return bool(started - ended)
+
+
+def windows_folder(pid: int) -> str:
+    """The working directory of a process, out of its own memory: Windows tells it no other way."""
+    if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
+        kernel, native = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel.OpenProcess(0x1000 | 0x0010, False, pid))  # limited information, read memory
+        if not handle:
+            return ""
+
+        def read(at: int, size: int) -> bytes:
+            into, got = ctypes.create_string_buffer(size), ctypes.c_size_t()
+            place, wanted = ctypes.c_void_p(at), ctypes.c_size_t(size)
+            ok = kernel.ReadProcessMemory(handle, place, into, wanted, ctypes.byref(got))
+            return into.raw if ok and got.value == size else b""
+
+        def number(at: int, size: int = 8) -> int:
+            return int.from_bytes(read(at, size), "little")
+
+        try:
+            basic = (ctypes.c_void_p * 6)()
+            if native.NtQueryInformationProcess(handle, 0, basic, ctypes.sizeof(basic), None):
+                return ""
+            # PEB.ProcessParameters, then CurrentDirectory: a length in bytes and a pointer to UTF-16.
+            parameters = number((basic[1] or 0) + 0x20)
+            size, at = number(parameters + 0x38, 2), number(parameters + 0x40)
+            return read(at, size).decode("utf-16-le", "replace") if parameters and size and at else ""
+        finally:
+            kernel.CloseHandle(handle)
+    return ""
+
+
+def folder_of(pid: int) -> str:
+    if WINDOWS:
+        return windows_folder(pid)
+    try:
+        return str(Path(f"/proc/{pid}/cwd").readlink()).removesuffix(" (deleted)")
+    except OSError:
+        return ""
+
+
+def as_written(command: str) -> str:
+    text = re.sub(r"[\\/]+", "/", command)
+    return text.lower() if WINDOWS else text
+
+
+def running_processes() -> list[Process] | None:
+    table = harvest.process_table(harvest.LiveRunner())
+    found = [(pid, folder_of(pid), as_written(proc.args)) for pid, proc in table.items() if pid != os.getpid()]
+    return [Process(pid, fold(cwd) if cwd else "", command) for pid, cwd, command in found] or None
+
+
+def look() -> World:
+    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    return World(time.time(), running_sessions(), running_processes(), agents_with_a_worktree(projects), projects)
+
+
+def agent_at_work(here: str, world: World) -> tuple[str, list[Why]]:
+    """Only agents of a running session count: with their session's process they end too."""
+    unknown: list[Why] = []
+    for agent in world.agents.get(here, ()):
+        if world.sessions is None or agent.session not in world.sessions:
+            continue
+        who = f"{agent.name} of the session {world.sessions[agent.session][0]}"
+        if not agent.finished:
+            return f"{who} has not finished", []
+        if not agent.log.is_file():
+            unknown.append(Why(f"{who} has no transcript to look at"))
+        elif waits_for_its_own(agent.log):
+            return f"{who} waits for its own background command", []
+    return "", unknown
+
+
+def at_work(folder: Path, world: World) -> tuple[str, list[Why]]:
+    """Who uses a folder, and what about that could not be found out."""
+    here = fold(folder)
+    for name, cwd in (world.sessions or {}).values():
+        if inside(cwd, here):
+            return f"the session {name} runs in it", []
+    user, unknown = agent_at_work(here, world)
+    # By the end of the path, so that a relative or a POSIX spelling of it counts too.
+    spelled = re.compile(re.escape(as_written(f"{PLACE}/{folder.name}")) + r"(?![\w.-])")
+    for process in world.processes or ():
+        if not user and (inside(process.cwd, here) or spelled.search(process.command)):
+            user = f"process {process.pid} uses it: {process.command[:80]}"
+    if world.sessions is None:
+        unknown.append(Why("the running sessions could not be listed", "claude agents --json"))
+    if world.processes is None:
+        unknown.append(Why("the running processes could not be listed"))
+    return user, unknown
+
+
+def last_word(folder: Path, world: World) -> float:
+    """When somebody who worked in this folder last said something."""
+    logs = [agent.log for agent in world.agents.get(fold(folder), ())]
+    logs += (world.projects / harvest.project_slug(folder)).glob("*.jsonl")
+    return max((log.stat().st_mtime for log in logs if log.is_file()), default=0.0)
+
+
+# --- judging -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Repo:
+    main: Path
+    trees: tuple[Tree, ...]
+    refs: tuple[str, ...]
+    patterns: tuple[str, ...]
+
+    @property
+    def place(self) -> Path:
+        return self.main / PLACE
+
+
+def open_repo(folder: Path, more: Sequence[str] = ()) -> Repo:
+    trees = worktrees(folder)
+    main = trees[0].path
+    refs = default_refs(main)
+    return Repo(main, tuple(trees[1:]), tuple(refs), (*rebuildable(main, refs), *more))
+
+
+def younger_than_a_day(times: Mapping[str, float], world: World) -> str:
+    what, when = max(times.items(), key=lambda row: row[1])
+    hours = (world.now - when) / 3600
+    return f"{what} {max(hours, 0):.0f} hours ago" if hours < DAY / 3600 else ""
+
+
+def unfit_contents(told: Contents) -> list[Why]:
+    found: list[Why] = []
+    if told.unread:
+        found.append(Why(f"could not be read: {shown(told.unread)}"))
+    if told.links:
+        found.append(Why(f"links lead out of it: {shown(told.links)}"))
+    return found
+
+
+def work_in(tree: Tree) -> list[Why]:
+    """Work that git knows of and that is in no commit."""
+    found: list[Why] = []
+    ask = f"git -C {tree.path} status"
+    # Without its `.git` file, git would answer for the checkout around it, which may well be clean.
+    if fold(git(tree.path, "rev-parse", "--show-toplevel").strip()) != fold(tree.path):
+        raise LeftoversError("its .git file is gone, so git takes it for a part of the checkout around it")
+    listed = git(tree.path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    changed = [row[3:] for row in listed.split("\0") if row[2:3] == " "]
+    if changed:
+        found.append(Why(f"changed or new: {shown(changed)}", ask))
+    marks = [row.split(" ", 1) for row in git(tree.path, "ls-files", "-v", "-z").split("\0") if row]
+    # A lower-case letter or an S: git was told not to look at this file, so `status` says nothing of it.
+    unseen = [name for mark, name in marks if (mark.islower() or mark == "S") and (tree.path / name).exists()]
+    if unseen:
+        found.append(Why(f"git was told not to report changes in: {shown(unseen)}", f"git -C {tree.path} ls-files -v"))
+    own = Path(git(tree.path, "rev-parse", "--absolute-git-dir").strip())
+    if under_way := [name for name in UNDER_WAY if (own / name).exists()]:
+        found.append(Why(f"in the middle of something: {shown(under_way)}", ask))
+    return found
+
+
+def judge_worktree(repo: Repo, tree: Tree, world: World) -> Finding:
+    found = Finding(str(repo.main), str(tree.path), "worktree", NAMED, head=tree.head, branch=tree.branch)
+    try:
+        user, found.why = at_work(tree.path, world)
+        if user:
+            found.verdict, found.why = WAITS, [Why(user)]
+            return found
+        if tree.locked is not None:
+            unlock = f"git -C {repo.main} worktree unlock {tree.path}"
+            found.why.append(Why(f"locked: {tree.locked or 'no reason given'}", unlock))
+        into = merged_into(repo.main, tree.head, repo.refs)
+        if not repo.refs:
+            found.why.append(Why("no default branch is known", f"git -C {repo.main} remote set-head origin --auto"))
+        elif into is None:
+            name = repo.refs[0].split("/", 2)[-1]
+            alone = f"git -C {tree.path} log --oneline {name}..HEAD"
+            found.why.append(Why(f"not merged into {name}", alone))
+        found.why += work_in(tree)
+        told = contents(tree.path, repo.patterns)
+        found.size = told.size
+        tracked = set(git(tree.path, "ls-files", "-z").split("\0"))
+        found.why += unfit_contents(told)
+        # Whatever is neither tracked nor new is ignored: git has no copy of it.
+        if scratch := [(rel, size) for rel, size in told.files if rel not in tracked]:
+            size = readable_size(sum(size for _, size in scratch))
+            add = f"look at it, then name it in {REBUILDABLE_FILE} or remove it"
+            found.why.append(Why(f"ignored files that git has no copy of, {size}: {largest(scratch)}", add))
+        if found.why or into is None:
+            return found
+        times = {
+            "written": told.newest,
+            "an agent's last message": last_word(tree.path, world),
+            "merged": merged_at(repo.main, tree.head, into),
+        }
+        young = younger_than_a_day(times, world)
+        found.verdict, found.why = (WAITS, [Why(young)]) if young else (USELESS, [])
+    except (LeftoversError, OSError) as error:
+        found.verdict = NAMED
+        found.why.append(Why(f"could not be checked: {error}"))
+    return found
+
+
+def content_ids(path: Path, size: int, algorithm: str) -> set[str]:
+    """The names git would give this content: as it is, and with the line ends git stores for text."""
+    data = path.read_bytes()
+    if len(data) != size:
+        raise LeftoversError(f"{path} changed while it was read")
+    ways = {data, data.replace(b"\r\n", b"\n")}
+    return {hashlib.new(algorithm, b"blob %d\0" % len(way) + way).hexdigest() for way in ways}
+
+
+def only_copies(repo: Repo, folder: Path, files: Sequence[tuple[str, int]]) -> list[tuple[str, int]]:
+    """The files whose content no branch or tag holds. An object that nothing refers to does not count:
+    git throws it away one day."""
+    if not files:
+        return []
+    algorithm = git(repo.main, "rev-parse", "--show-object-format").strip()
+    held = set(git(repo.main, "rev-list", "--objects", "--no-object-names", "--all").split())
+    top = long(folder)
+    return [(rel, size) for rel, size in files if size and not content_ids(top / rel, size, algorithm) & held]
+
+
+def whose_checkout(repo: Repo, folder: Path) -> list[Why]:
+    """What the `.git` of a folder says that git does not list: another repository's, or a moved worktree."""
+    marker = folder / ".git"
+    if not os.path.lexists(marker):
+        return []
+    if not marker.is_file() or marker.is_symlink():
+        return [Why("it is a repository of its own", f"git -C {folder} status")]
+    said = marker.read_text(encoding="utf-8", errors="replace").strip()
+    record = folder / said.removeprefix("gitdir:").strip()
+    common = Path(git(repo.main, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    if not said.startswith("gitdir:") or fold(record.parent) != fold(common / "worktrees"):
+        return [Why("it belongs to another repository", f"git -C {folder} status")]
+    if record.exists():
+        return [Why("git knows it under another path", f"git -C {repo.main} worktree repair {folder}")]
+    return []
+
+
+def judge_folder(repo: Repo, folder: Path, world: World) -> Finding:
+    """A folder where worktrees are kept that git does not list."""
+    found = Finding(str(repo.main), str(folder), "folder", NAMED)
+    try:
+        if is_link(os.lstat(folder)):
+            found.why.append(Why("it is a link"))
+            return found
+        user, found.why = at_work(folder, world)
+        if user:
+            found.verdict, found.why = WAITS, [Why(user)]
+            return found
+        found.why += whose_checkout(repo, folder)
+        told = contents(folder, repo.patterns)
+        found.size = told.size
+        found.why += unfit_contents(told)
+        # A name counts only for what git ignores there, as in the worktree this once was.
+        plain = [name for name in sorted(told.again) if not git_yes(repo.main, "check-ignore", "-q", f"{name}/x")]
+        if plain:
+            found.why.append(Why(f"not ignored here, so it may be work: {shown(plain)}"))
+        if alone := only_copies(repo, folder, told.files):
+            size = readable_size(sum(size for _, size in alone))
+            text = f"{len(alone)} files that exist nowhere else, {size}: {largest(alone)}"
+            found.why.append(Why(text, f"look at them, then name them in {REBUILDABLE_FILE} or remove the folder"))
+        if found.why:
+            return found
+        young = younger_than_a_day({"written": told.newest, "an agent's last message": last_word(folder, world)}, world)
+        found.verdict, found.why = (WAITS, [Why(young)]) if young else (USELESS, [])
+    except (LeftoversError, OSError) as error:
+        found.verdict = NAMED
+        found.why.append(Why(f"could not be checked: {error}"))
+    return found
+
+
+def candidates(repo: Repo) -> tuple[list[Tree], list[Path], int]:
+    """The agents' worktrees, the folders beside them that git does not list, and how many other worktrees."""
+    place = fold(repo.place)
+    known = {fold(tree.path): tree for tree in repo.trees}
+    agents = [tree for path, tree in known.items() if inside(path, place) and tree.path.is_dir()]
+    forgotten: list[Path] = []
+    if repo.place.is_dir() and not is_link(os.lstat(repo.place)):
+        for folder in sorted(repo.place.iterdir()):
+            # `a/b` as a worktree's name makes a folder `a` that is only the way to it.
+            here = f"{place}/{os.path.normcase(folder.name)}"
+            if folder.is_dir() and not any(inside(path, here) for path in known):
+                forgotten.append(folder)
+    return agents, forgotten, sum(not inside(path, place) for path in known)
+
+
+def judge_one(repo: Repo, what: Tree | Path, world: World) -> Finding:
+    return judge_worktree(repo, what, world) if isinstance(what, Tree) else judge_folder(repo, what, world)
+
+
+def judge(repo: Repo, world: World) -> tuple[list[Finding], int]:
+    agents, forgotten, others = candidates(repo)
+    jobs = [*agents, *forgotten]
+    with (ProcessPoolExecutor if len(jobs) >= MANY else ThreadPoolExecutor)(WORKERS) as pool:
+        return list(pool.map(judge_one, [repo] * len(jobs), jobs, [world] * len(jobs))), others
+
+
+# --- the command ---------------------------------------------------------------------------------
+
+
+def repos_on_this_machine() -> tuple[list[Path], int]:
+    """Every checkout under the projects root, and how many were left out for lying under a client's."""
+    root = harvest.projects_root()
+    activity: dict[str, str] = harvest.plan_conveyor_config().get("activity", {})
+    clients = [key.strip("/") for key, value in activity.items() if value == "contractor"]
+    every = harvest.checkouts(root)
+    ours = [path for path in every if not any(inside(path.relative_to(root).as_posix(), key) for key in clients)]
+    return ours, len(every) - len(ours)
+
+
+def tally(findings: Iterable[Finding]) -> dict[str, tuple[int, int]]:
+    counted: dict[str, tuple[int, int]] = dict.fromkeys((USELESS, WAITS, NAMED), (0, 0))
+    for finding in findings:
+        many, size = counted[finding.verdict]
+        counted[finding.verdict] = (many + 1, size + finding.size)
+    return counted
+
+
+def report(findings: Sequence[Finding]) -> Iterator[str]:
+    headings = {USELESS: "would remove", WAITS: "waits", NAMED: "named"}
+    for verdict, heading in headings.items():
+        for finding in (f for f in findings if f.verdict == verdict):
+            size = f" ({readable_size(finding.size)})" if finding.size else ""
+            yield f"{heading}: {finding.kind} {finding.path}{size}"
+            for why in finding.why:
+                yield f"    {why.text}{f'  -> {why.settle}' if why.settle else ''}"
+
+
+def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--repo", type=Path, action="append", help="a path inside the repo (default: here)")
+    parser.add_argument("--all", action="store_true", help="every repo under the projects root")
+    parser.add_argument(
+        "--rebuildable",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=f"judge as if {REBUILDABLE_FILE} had this line too",
+    )
+    parser.add_argument("--json", action="store_true", help="machine-readable, every row")
+    args = parser.parse_args(argv)
+    skipped = 0
+    folders: list[Path] = args.repo or [Path()]
+    if args.all:
+        folders, skipped = repos_on_this_machine()
+    world = world or look()
+    findings: list[Finding] = []
+    others = failed = 0
+    for folder in folders:
+        try:
+            judged, elsewhere = judge(open_repo(folder, args.rebuildable), world)
+        except (LeftoversError, OSError) as error:
+            print(f"error: {folder}: {error}", file=sys.stderr)
+            failed += 1
+            continue
+        findings += judged
+        others += elsewhere
+    counted = tally(findings)
+    if args.json:
+        rows: list[dict[str, Any]] = [{**vars(f), "why": [why._asdict() for why in f.why]} for f in findings]
+        print(json.dumps({"findings": rows, "worktrees_elsewhere": others, "repos_skipped": skipped}, indent=1))
+        return 1 if failed else 0
+    for line in report(findings):
+        print(line)
+    useless, waits, named = (counted[verdict] for verdict in (USELESS, WAITS, NAMED))
+    print(
+        f"{useless[0]} to remove ({readable_size(useless[1])}), {waits[0]} wait, {named[0]} named;"
+        f" not ours: {others} worktrees elsewhere"
+        + (f"; {skipped} repos under a client's root not looked at" if skipped else "")
+    )
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):  # a Windows pipe defaults to the console's code page
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    raise SystemExit(main())

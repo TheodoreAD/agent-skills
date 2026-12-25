@@ -1,0 +1,485 @@
+"""Tests for `skills/session-harvest/scripts/leftovers.py`, on real git repositories in a temporary
+folder. Who runs on the machine is made up here, so no test sees the user's own sessions."""
+
+# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
+# importable package, so every symbol it exposes is Any by construction.
+# pyright: reportAny=false
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SKILLS = Path(__file__).resolve().parents[2] / "skills"
+WINDOWS = os.name == "nt"
+DAY = 24 * 3600
+IGNORED = ".venv/\n.claude/\nscratch/\nbuild/\n"
+
+
+def _load(name: str, skill: str):
+    spec = importlib.util.spec_from_file_location(name, SKILLS / skill / "scripts" / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_load("harvest", "session-harvest")  # `leftovers.py` imports it by its bare name
+leftovers = _load("leftovers", "session-harvest")
+sessions = _load("sessions", "parallel-agents-taudelta")
+
+
+def git(folder: Path, *args: str) -> str:
+    clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    settings = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.longpaths=true")
+    ran = subprocess.run(
+        ["git", "-C", str(folder), *settings, *args], capture_output=True, text=True, env=clean, check=False
+    )
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout.strip()
+
+
+def write(path: Path, text: str = "text\n") -> Path:
+    path = leftovers.long(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def link_folder(link: Path, target: Path) -> None:
+    """What a tool makes to point at a folder: a junction on Windows, a symlink elsewhere."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if WINDOWS:
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@dataclass
+class Place:
+    """A repository with a remote, one agent's worktree in it, and a machine on which nobody works."""
+
+    main: Path
+    tree: Path
+    outside: Path
+    world: Any  # pyrefly: ignore[explicit-any]  # a class of the script
+
+    def judge(self, folder: Path | None = None):
+        found, _ = leftovers.judge(leftovers.open_repo(self.main), self.world)
+        return next(f for f in found if Path(f.path) == (folder or self.tree))
+
+    def change(self, **facts: object) -> None:
+        self.world = replace(self.world, **facts)
+
+    def commit(self, name: str = "work.txt", text: str = "work\n") -> None:
+        write(self.tree / name, text)
+        git(self.tree, "add", "-f", name)
+        git(self.tree, "commit", "-qm", "work")
+
+    def merge(self) -> None:
+        git(self.main, "merge", "-q", "--no-ff", "-m", "merge", "worktree-agent-a1")
+
+    def agent(self, finished: bool = True, session: str = "s1", log: str = "{}\n") -> Path:
+        path = write(self.outside / "logs" / "agent-a1.jsonl", log)
+        os.utime(path, (time.time(), time.time()))
+        row = leftovers.Agent(session, "agent-a1", finished, path)
+        self.change(sessions={"s1": ("driver", "/elsewhere")}, agents={leftovers.fold(self.tree): [row]})
+        return path
+
+    def forgotten(self, name: str = "agent-gone") -> Path:
+        """A folder that git once knew: a worktree's files without its registration."""
+        folder = self.main / ".claude" / "worktrees" / name
+        shutil.copytree(self.tree, folder)
+        (folder / ".git").unlink()
+        return folder
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.mktemp("template")
+    git(base, "init", "-q", "--bare", "-b", "main", "origin.git")
+    git(base, "clone", "-q", "origin.git", "main")
+    write(base / "main" / ".gitignore", IGNORED)
+    write(base / "main" / "code.py", "print(1)\nprint(2)\n")
+    git(base / "main", "switch", "-qc", "main")
+    git(base / "main", "add", ".")
+    git(base / "main", "commit", "-qm", "first")
+    git(base / "main", "push", "-q", "origin", "main")
+    git(base / "main", "remote", "set-head", "origin", "main")
+    return base
+
+
+@pytest.fixture
+def place(template: Path, tmp_path: Path) -> Place:
+    main = tmp_path / "repo"
+    shutil.copytree(template / "main", main)
+    tree = main / ".claude" / "worktrees" / "agent-a1"
+    git(main, "worktree", "add", "-q", "-b", "worktree-agent-a1", str(tree))
+    write(tree / ".venv" / "lib" / "module.py")
+    outside = tmp_path / "outside"
+    write(outside / "precious.txt")
+    # Two days on, so that everything made here is old enough.
+    world = leftovers.World(time.time() + 2 * DAY, {}, (), {}, tmp_path / "projects")
+    return Place(main, tree, outside, world)
+
+
+def test_a_merged_clean_worktree_that_nobody_uses_is_useless(place: Place):
+    place.commit()
+    place.merge()
+    found = place.judge()
+    assert (found.verdict, found.why) == ("useless", [])
+    assert found.branch == "worktree-agent-a1"
+    assert found.head == git(place.tree, "rev-parse", "HEAD")
+    assert found.size > 0
+
+
+def test_a_merge_that_only_the_remote_has_counts(place: Place):
+    place.commit()
+    git(place.main, "update-ref", "refs/remotes/origin/main", git(place.tree, "rev-parse", "HEAD"))
+    assert place.judge().verdict == "useless"
+
+
+# --- one test for each reason to keep a worktree ---------------------------------------------------
+
+
+def _edited(place: Place) -> None:
+    write(place.tree / "code.py", "print(3)\n")
+
+
+def _edited_unseen(place: Place) -> None:
+    git(place.tree, "update-index", "--assume-unchanged", "code.py")
+    _edited(place)
+
+
+def _skipped_unseen(place: Place) -> None:
+    git(place.tree, "update-index", "--skip-worktree", "code.py")
+    _edited(place)
+
+
+def _environment_git_does_not_ignore(place: Place) -> None:
+    write(place.tree / "node_modules" / "mine.js")
+
+
+def _named_as_rebuildable_only_here(place: Place) -> None:
+    write(place.tree / "scratch" / "notes.md")
+    write(place.main / ".worktree-rebuildable", "scratch\n")
+
+
+def _linked(place: Place) -> None:
+    link_folder(place.tree / "scratch" / "elsewhere", place.outside)
+
+
+def _broken(place: Place) -> None:
+    (place.tree / ".git").unlink()  # hidden on Windows, where a hidden file cannot be written over
+    write(place.tree / ".git", "gitdir: nowhere\n")
+
+
+def _half_deleted(place: Place) -> None:
+    (place.tree / ".git").unlink()
+
+
+def _without_a_default_branch(place: Place) -> None:
+    git(place.main, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    git(place.main, "update-ref", "-d", "refs/remotes/origin/main")
+    git(place.main, "branch", "-m", "main", "trunk")
+
+
+def _agent_without_a_transcript(place: Place) -> None:
+    place.agent().unlink()
+
+
+@pytest.mark.parametrize(
+    ("spoil", "why"),
+    [
+        (Place.commit, "not merged into origin/main"),
+        (_edited, "changed or new: code.py"),
+        (lambda p: write(p.tree / "new.py"), "changed or new: new.py"),
+        (_edited_unseen, "git was told not to report changes in: code.py"),
+        (_skipped_unseen, "git was told not to report changes in: code.py"),
+        (lambda p: git(p.tree, "bisect", "start"), "in the middle of something: BISECT_LOG"),
+        (lambda p: git(p.main, "worktree", "lock", "--reason", "mine", str(p.tree)), "locked: mine"),
+        (
+            lambda p: write(p.tree / "scratch" / "notes.md"),
+            "ignored files that git has no copy of, 5 B: scratch/notes.md",
+        ),
+        (lambda p: write(p.tree / "build" / "x.bin"), "ignored files that git has no copy of, 5 B: build/x.bin"),
+        (_named_as_rebuildable_only_here, "ignored files that git has no copy of"),
+        (_environment_git_does_not_ignore, "changed or new: node_modules/mine.js"),
+        (_linked, "links lead out of it: scratch/elsewhere"),
+        (_broken, "could not be checked"),
+        (_half_deleted, "its .git file is gone"),
+        (_without_a_default_branch, "no default branch is known"),
+        (lambda p: p.change(sessions=None), "the running sessions could not be listed"),
+        (lambda p: p.change(processes=None), "the running processes could not be listed"),
+        (_agent_without_a_transcript, "has no transcript to look at"),
+    ],
+)
+def test_what_speaks_against_removing_it_names_it(place: Place, spoil: Callable[[Place], object], why: str):
+    spoil(place)
+    found = place.judge()
+    assert found.verdict == "named"
+    assert any(row.text.startswith(why) or why in row.text for row in found.why), found.why
+
+
+def _process(cwd: str = "", command: str = "") -> Callable[[Place], None]:
+    def spoil(place: Place) -> None:
+        names = {"tree": str(place.tree)}
+        folder = leftovers.fold(cwd.format(**names)) if cwd else ""
+        place.change(processes=(leftovers.Process(7, folder, leftovers.as_written(command.format(**names))),))
+
+    return spoil
+
+
+STARTED = '{"toolUseResult": {"backgroundTaskId": "b1"}}\n'
+
+
+@pytest.mark.parametrize(
+    ("spoil", "why"),
+    [
+        (lambda p: p.change(sessions={"s": ("fixer", leftovers.fold(p.tree / "src"))}), "the session fixer runs in it"),
+        (lambda p: p.agent(finished=False), "agent-a1 of the session driver has not finished"),
+        (lambda p: p.agent(log=STARTED), "agent-a1 of the session driver waits for its own background command"),
+        (_process(cwd="{tree}/src"), "process 7 uses it"),
+        (_process(command="python {tree}/serve.py"), "process 7 uses it"),
+        (_process(command="python .claude/worktrees/agent-a1/serve.py"), "process 7 uses it"),
+        (lambda p: p.change(now=time.time() + 60), "0 hours ago"),
+    ],
+)
+def test_a_worktree_in_use_or_not_a_day_old_waits(place: Place, spoil: Callable[[Place], object], why: str):
+    spoil(place)
+    found = place.judge()
+    assert found.verdict == "waits"
+    assert why in found.why[0].text
+
+
+def test_the_day_runs_from_the_last_of_writing_talking_and_merging(place: Place):
+    now = time.time()
+    place.commit()
+    place.merge()
+    old = now - 5 * DAY
+    for path in [place.tree, *place.tree.rglob("*")]:
+        os.utime(path, (old, old))
+    place.change(now=now + 60)
+    assert place.judge().why[0].text == "merged 0 hours ago"
+
+    place.change(now=now + 2 * DAY)
+    assert place.judge().verdict == "useless"
+    log = place.agent()
+    os.utime(log, (now + 1.9 * DAY, now + 1.9 * DAY))
+    assert "an agent's last message 2 hours ago" in place.judge().why[0].text
+
+    os.utime(log, (old, old))
+    assert place.judge().verdict == "useless"
+    written = place.tree / ".venv" / "lib" / "module.py"
+    os.utime(written, (now + 1.9 * DAY, now + 1.9 * DAY))
+    assert "written 2 hours ago" in place.judge().why[0].text
+
+
+# --- and what is no reason -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "harmless",
+    [
+        lambda p: p.agent(log=STARTED + '{"content": "<task-notification><task-id>b1</task-id>"}\n'),
+        lambda p: p.agent(finished=False, session="ended"),
+        _process(command="python {tree}2/serve.py"),
+        lambda p: link_folder(p.tree / ".venv" / "elsewhere", p.outside),
+    ],
+    ids=["a finished agent", "an ended session's agent", "the neighbour's process", "a link in the environment"],
+)
+def test_no_reason_to_keep_it(place: Place, harmless: Callable[[Place], object]):
+    harmless(place)
+    found = place.judge()
+    assert (found.verdict, found.why) == ("useless", [])
+
+
+def test_a_repo_adds_what_it_can_make_again_on_its_default_branch(place: Place):
+    write(place.tree / "build" / "catalog" / "x.bin")
+    write(place.tree / "build" / "goldens" / "y.png")
+    write(place.main / ".worktree-rebuildable", "# made by the build\n/build/catalog/\n*\n")
+    git(place.main, "add", ".")
+    git(place.main, "commit", "-qm", "name it")
+    git(place.main, "push", "-q", "origin", "main")
+    (why,) = place.judge().why
+    assert "build/goldens/" in why.text
+    assert "catalog" not in why.text
+
+
+def test_other_worktrees_are_counted_and_left_alone(place: Place):
+    git(place.main, "worktree", "add", "-q", "--detach", str(place.outside / "mine"))
+    found, others = leftovers.judge(leftovers.open_repo(place.main), place.world)
+    assert ([Path(f.path) for f in found], others) == ([place.tree], 1)
+
+
+def test_from_inside_a_worktree_it_finds_the_same(place: Place):
+    assert leftovers.open_repo(place.tree) == leftovers.open_repo(place.main)
+
+
+# --- folders git does not know ---------------------------------------------------------------------
+
+
+def test_a_forgotten_folder_whose_content_git_holds_is_useless(place: Place):
+    folder = place.forgotten()
+    (folder / "code.py").write_bytes(b"print(1)\r\nprint(2)\r\n")
+    write(folder / "empty.txt", "")
+    found = place.judge(folder)
+    assert (found.kind, found.verdict, found.why) == ("folder", "useless", [])
+
+
+def _only_copy(place: Place, folder: Path) -> None:
+    del place
+    write(folder / "scratch" / "picture.png", "only here")
+
+
+def _loose_object(place: Place, folder: Path) -> None:
+    write(folder / "note.md", "only here")
+    git(place.main, "hash-object", "-w", str(folder / "note.md"))
+
+
+def _own_repository(place: Place, folder: Path) -> None:
+    del place
+    git(folder, "init", "-q")
+
+
+def _other_repository(place: Place, folder: Path) -> None:
+    write(folder / ".git", f"gitdir: {(place.outside / '.git' / 'worktrees' / 'x').as_posix()}\n")
+
+
+def _moved_worktree(place: Place, folder: Path) -> None:
+    write(folder / ".git", (place.tree / ".git").read_text(encoding="utf-8"))
+
+
+def _not_ignored(place: Place, folder: Path) -> None:
+    del place
+    write(folder / "node_modules" / "mine.js")
+
+
+@pytest.mark.parametrize(
+    ("spoil", "why"),
+    [
+        (_only_copy, "1 files that exist nowhere else, 9 B: scratch/picture.png"),
+        (_loose_object, "1 files that exist nowhere else"),
+        (_own_repository, "it is a repository of its own"),
+        (_other_repository, "it belongs to another repository"),
+        (_moved_worktree, "git knows it under another path"),
+        (_not_ignored, "not ignored here, so it may be work: node_modules"),
+        (lambda p, f: link_folder(f / "to", p.outside), "links lead out of it: to"),
+        (lambda p, _: p.change(sessions=None), "the running sessions could not be listed"),
+    ],
+)
+def test_what_speaks_against_a_forgotten_folder_names_it(
+    place: Place, spoil: Callable[[Place, Path], object], why: str
+):
+    folder = place.forgotten()
+    spoil(place, folder)
+    found = place.judge(folder)
+    assert found.verdict == "named"
+    assert any(why in row.text for row in found.why), found.why
+
+
+def test_a_forgotten_folder_waits_a_day_and_for_whoever_is_in_it(place: Place):
+    folder = place.forgotten()
+    later = place.world
+    place.change(now=time.time() + 60)
+    assert "hours ago" in place.judge(folder).why[0].text
+    place.world = later
+    place.change(sessions={"s": ("fixer", leftovers.fold(folder))})
+    assert place.judge(folder).why[0].text == "the session fixer runs in it"
+
+
+def test_a_link_among_the_worktrees_is_named_and_not_entered(place: Place):
+    link = place.main / ".claude" / "worktrees" / "linked"
+    link_folder(link, place.outside)
+    found = place.judge(link)
+    assert (found.verdict, found.why[0].text, found.size) == ("named", "it is a link", 0)
+
+
+def test_the_folder_on_the_way_to_a_worktree_is_no_leftover(place: Place):
+    git(place.main, "worktree", "add", "-q", "--detach", str(place.main / ".claude/worktrees/group/one"))
+    found, _ = leftovers.judge(leftovers.open_repo(place.main), place.world)
+    assert sorted(Path(f.path).name for f in found) == ["agent-a1", "one"]
+
+
+def test_paths_beyond_what_windows_takes_are_read(place: Place):
+    deep = "/".join(["a-folder-with-quite-a-long-name"] * 9)
+    assert len(str(place.tree / deep)) > 260
+    write(place.tree / ".venv" / deep / "module.py")
+    assert place.judge().verdict == "useless"
+    folder = place.forgotten("agent-deep") if not WINDOWS else place.main / ".claude" / "worktrees" / "agent-deep"
+    write(folder / deep / "note.md", "only here")
+    found = place.judge(folder)
+    assert found.verdict == "named"
+    assert "1 files that exist nowhere else, 9 B" in found.why[0].text
+
+
+# --- asking the machine ----------------------------------------------------------------------------
+
+
+def test_a_real_process_is_seen_in_its_folder(tmp_path: Path):
+    waiting = [sys.executable, "-c", "import sys; print('up', flush=True); sys.stdin.read()"]
+    with subprocess.Popen(waiting, cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
+        process.stdout.readline()
+        rows = leftovers.running_processes()
+        process.communicate()
+    # Not by its pid: on Windows a virtual environment's python only starts the real one.
+    assert any(row.cwd == leftovers.fold(tmp_path) and "python" in row.command.lower() for row in rows)
+
+
+def test_agents_are_read_from_claude_codes_own_records(tmp_path: Path):
+    records = tmp_path / "project" / "session-1" / "subagents"
+    write(records / "agent-a1.meta.json", json.dumps({"worktreePath": str(tmp_path / "x"), "finished": True}))
+    write(records / "agent-a2.meta.json", json.dumps({"inheritedWorktreePath": str(tmp_path / "x")}))
+    write(records / "agent-a3.meta.json", "{broken")
+    write(records / "agent-a4.meta.json", json.dumps({"finished": True}))
+    found = leftovers.agents_with_a_worktree(tmp_path)
+    assert list(found) == [leftovers.fold(tmp_path / "x")]
+    rows = sorted((a.session, a.name, a.finished) for a in found[leftovers.fold(tmp_path / "x")])
+    assert rows == [("session-1", "agent-a1", True), ("session-1", "agent-a2", False)]
+
+
+def test_a_missing_claude_is_no_empty_list_of_sessions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert leftovers.running_sessions() is None
+
+
+def test_both_skills_agree_on_what_a_setup_makes_again():
+    assert leftovers.BUILT_IN == sessions.REGENERATED
+
+
+# --- the command -----------------------------------------------------------------------------------
+
+
+def test_the_report_has_a_line_for_each_and_removes_nothing(place: Place, capsys: pytest.CaptureFixture[str]):
+    _only_copy(place, folder := place.forgotten())
+    assert leftovers.main(["--repo", str(place.main)], place.world) == 0
+    said = capsys.readouterr().out
+    assert f"would remove: worktree {place.tree}" in said
+    assert f"named: folder {folder}" in said
+    assert "1 to remove" in said.splitlines()[-1]
+    assert place.tree.is_dir()
+    assert folder.is_dir()
+
+
+def test_all_leaves_out_what_lies_under_a_clients_root(
+    place: Place, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "projects"
+    for name in ("mine/app", "acme/app"):
+        git(tmp_path, "init", "-q", str(root / name))
+    config = write(tmp_path / "config.toml", f'projects_root = "{root.as_posix()}"\n[activity]\nacme = "contractor"\n')
+    monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    assert leftovers.main(["--all", "--json"], place.world) == 0
+    assert json.loads(capsys.readouterr().out)["repos_skipped"] == 1

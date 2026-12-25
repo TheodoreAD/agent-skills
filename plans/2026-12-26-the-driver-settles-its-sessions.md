@@ -61,6 +61,10 @@ the real records, read only. Report when 1 to 4 stand.
     has ended and its worktree is clean and holds no commit of its own. One such record (session
     48d7d327) still says open.
 
+13. **A worktree that the session removed from git itself**: `close` prints "worktree kept at ...:
+    fatal: ... is not a working tree" and leaves an empty folder. A folder git no longer knows and
+    that holds no file can go; one that holds files is named with their count.
+
 A session `how-others` reads how other projects run this lifecycle. Its page is input for the
 design; nothing waits for it. Points 11 and 12 come after 1, 2 and 4.
 
@@ -71,7 +75,58 @@ design; nothing waits for it. Points 11 and 12 come after 1, 2 and 4.
 - The session that works on the tab display is told the name of the new field in the records:
   `resting`, `{"for", "since"}`.
 
+## The next batch, for a fresh session
+
+Chosen by the driver session on 2026-12-26 from a page in the user's `dev` vault,
+`30-resources/knowledge-tooling/the-life-of-a-subordinate-session.md`, "What it means for ours" (its
+numbers in brackets). In this order, each a small commit with a test, and SKILL.md not longer than
+its 5591 words.
+
+1. **`wait`, with six words for how a session stands** (1, 2): works, asks, finished, rests on
+   purpose, stopped without an end, gone. The driver runs it in the background, like `gh run watch`:
+   no hook, no timer. It takes in what `watch` does, so that a driver has one waiter.
+   - `watch` is most of it already: `unsettled` in `sessions.py` tells finished, rests, stopped,
+     gone and never began. Missing are "asks", and what the user typed. So rename and extend it;
+     don't build a second one.
+   - `rest` is set by the driver today. The page wants a line from the session,
+     `RESTING: <why>, until <what>`. Both should give the same word.
+   - **That it wakes an idle driver and survives its compaction is proven**, both on 2026-12-26:
+     every background command of the session that wrote this woke it when it ended, and a watcher
+     that the driver had started before a compaction ended eight minutes after it and woke the
+     driver as usual. After a compaction the harness itself tells the driver each running command
+     with its id.
+2. **The LEFT list as a session's first act** (first idea): every deliverable on it, struck out as
+   it is done; `close` reads the last state.
+   - [PITFALL: today a reply with a list headed LEFT means "I am done", for `unsettled`,
+     `still_needed` and `tidy_up`. A session that writes one first would be named as delivered, and
+     `tidy` could close it when its driver is gone. So the list of the beginning needs another
+     heading, or a mark that says it is not the end, before the closing words ask for it.]
+3. **`start` refuses inside a session that was itself started** (3), and says the way out: ask the
+   driver for a sibling. A session that was handed its job may start others.
+4. **`close` checks each file named in `--left`** (6): it exists and git holds it. Look before the
+   worktree goes, in the worktree, the repo and the plans store. An item without a file ("for you:
+   merge") is allowed.
+5. **`job` and `adopt`** (4, 5): the whole of a job on one page after a compaction. The record keeps
+   only the first line of the task, so keep the brief's path too. `take_over` in `sessions.py`
+   already makes the next driver in the same repo the starter of one whose own is gone;
+   `adopt <name>` is the same by hand, and tells the session who drives it now.
+6. **What the user typed into a worker, word for word**, in `read` and `wait` (8). `typed` finds
+   those turns already. And one sentence in the skill: two tries, then up (9).
+7. **Points 11 to 13 above** are written and were never run: `apply-points-11-to-13.py`, attached,
+   changes `sessions.py` and its tests when it is run once from the root of the repo. It was written
+   against the commit that builds points 1, 2 and 4. The rule on trust was tried on 39 real records:
+   all 37 sessions that ran were in a trusted folder.
+
+Then 8, 5, 6, 9 and 10 of the list. Not now: `--after` (7). Not at all: patrols, mail, heartbeats
+and a second level (10).
+
 ## Progress
 
-- 2026-12-26: 3 is written and in the gate. 1, 2 and 4 are written as a change to `sessions.py` and
-  not applied yet.
+- 2026-12-26: 3 is committed (75c6f94). 1, 2 and 4 are built and in the gate, and were tried on that
+  night's 18 open records, read only: two that had delivered and two that never began were named,
+  and none that was at work. SKILL.md had 5596 words before and has fewer now. **Next**: 11 and 12,
+  then 8, 5, 6, 9, 10, and the plan for 7.
+
+## Attachments
+
+- `apply-points-11-to-13.py` — committed, 11 KB, attached 2026-12-26

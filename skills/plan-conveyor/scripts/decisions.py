@@ -1,0 +1,1426 @@
+#!/usr/bin/env python3
+"""The decision ledger: one small Markdown file for each question put to somebody and its answer.
+
+A record is `<number>.md`, and the number is permanent. It holds the question, its options, every
+answer with its date and the user's own words, and the links to other records. The state, the
+reverse of each link and the faults are worked out on reading and written nowhere, so two ends of a
+link cannot disagree.
+
+Two sessions cannot get one number: `new` claims it as a git ref, which git creates only when it is
+not there, and every worktree of a clone sees the same refs. Two clones that never met can still
+both take one. The file is named by the number alone, so git then reports a conflict instead of
+merging both; `renumber` settles it.
+
+Where records live follows the plans (`plans.py where`): `docs/decisions/` in a repo that keeps its
+own plans, `_decisions/<repo>/` in the store otherwise.
+
+Run `decisions.py <command> --help`. Exit codes: 0 done, 1 an error or a fault found, 3 a routing
+decision is needed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import math
+import re
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from functools import cached_property
+from pathlib import Path
+from typing import Any, NamedTuple, cast
+
+import plans
+
+SCHEMA = "decisions/1"
+REPO_DIR = Path("docs") / "decisions"
+STORE_AREA = "_decisions"
+ID_RE = re.compile(r"^\d+[a-z]?$")
+WHO = ("user", "agent", "council")
+SURE = ("sure", "leaning", "taste")  # taste: it depends on what the person likes, so nothing is marked
+UNDO = ("easy", "some work", "hard")
+OPEN, WAITING, DECIDED, REPLACED, WITHDRAWN = "open", "waiting", "decided", "replaced", "withdrawn"
+STATES = (OPEN, WAITING, DECIDED, REPLACED, WITHDRAWN)
+# The frontmatter keys, in the order they are written. All are optional.
+KEYS = (
+    "asked",
+    "short",
+    "topic",
+    "also",
+    "other-words",
+    "waiting-for",
+    "put-off",
+    "undo",
+    "acting-on",
+    "replaces",
+    "depends-on",
+    "related",
+    "blocks",
+    "carried-out",
+    "evidence",
+    "withdrawn",
+)
+# What an answer settles, so that it leaves the record with it.
+ANSWER_ENDS = ("acting-on", "waiting-for", "put-off")
+LISTS = ("also", "replaces", "depends-on", "related", "blocks", "carried-out", "evidence")
+
+
+class DecisionError(plans.PlanError):
+    """Something the caller can correct: said in one line, exit 1."""
+
+
+# ---------------------------------------------------------------- the record
+
+
+class Link(NamedTuple):
+    """A target and what is said about it: `60 (only the soups)`."""
+
+    ref: str
+    note: str = ""
+
+    def text(self) -> str:
+        return f"{self.ref} ({self.note})" if self.note else self.ref
+
+
+NO_LINK = Link("")
+
+
+class Option(NamedTuple):
+    key: str
+    name: str
+    differs: str = ""  # the one thing that sets it apart
+
+
+class Row(NamedTuple):
+    """What differs between the options: a label and one cell for each option."""
+
+    label: str
+    cells: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Answer:
+    on: str
+    by: str
+    option: str = ""
+    exact: bool = True
+    words: str = ""
+    effect: str = ""
+
+
+@dataclass(frozen=True)
+class Record:
+    id: str
+    title: str
+    path: Path | None = None
+    ask: str = ""
+    context: str = ""
+    options: tuple[Option, ...] = ()
+    rows: tuple[Row, ...] = ()
+    recommended: Link = NO_LINK
+    sure: str = ""
+    otherwise: str = ""
+    answers: tuple[Answer, ...] = ()
+    front: dict[str, str] = field(default_factory=dict)
+
+    def links(self, key: str) -> list[Link]:
+        return split_links(self.front.get(key, ""))
+
+    @property
+    def own_state(self) -> str:
+        """The state by this record alone; only the ledger knows whether another replaced it."""
+        if self.front.get("withdrawn"):
+            return WITHDRAWN
+        if self.answers:
+            return DECIDED
+        return WAITING if self.front.get("waiting-for") else OPEN
+
+
+def split_links(value: str) -> list[Link]:
+    """`60, 93 (only the soups, for now)` as links: a comma inside brackets does not separate."""
+    parts: list[str] = []
+    depth, start = 0, 0
+    for i, char in enumerate(value):
+        depth += (char == "(") - (char == ")")
+        if char == "," and depth == 0:
+            parts.append(value[start:i])
+            start = i + 1
+    parts.append(value[start:])
+    out: list[Link] = []
+    for part in (p.strip() for p in parts):
+        if match := re.match(r"^(.*?)\s+\((.*)\)$", part, re.DOTALL):
+            out.append(Link(match[1], match[2]))
+        elif part:
+            out.append(Link(part))
+    return out
+
+
+ANSWER_RE = re.compile(r"^## Answered (\S+) by (?:the )?(\w+)(?:: (\S+?)(, changed)?)?\s*$")
+OPTION_RE = re.compile(r"^- \*\*([^,*]+), (.+?)\*\*(?:: (.+?))?\s*$")
+ADVICE_RE = re.compile(rf"^Recommended: ([^\s.(]+)(?: \(({'|'.join(SURE)})\))?\.?\s*(.*)$", re.DOTALL)
+
+
+def one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _paragraphs(lines: Sequence[str]) -> list[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n", "\n".join(lines)) if p.strip()]
+
+
+def _cells(line: str) -> tuple[str, ...]:
+    return tuple(c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|")))
+
+
+def parse(text: str, number: str, path: Path | None = None) -> Record:
+    """The record in `text`. Sections it does not know are left alone and reported by `check`."""
+    front = {k: v for k, v in plans.parse_frontmatter(text).items() if v}
+    body = text.splitlines()
+    if body and body[0].strip() == "---":
+        body = body[body.index("---", 1) + 1 :] if "---" in body[1:] else body
+    title, sections, current = "", [], ("", list[str]())
+    sections.append(current)
+    for line in body:
+        if line.startswith("# ") and not title:
+            title = line[2:].strip()
+        elif line.startswith("## "):
+            current = (line.rstrip(), [])
+            sections.append(current)
+        else:
+            current[1].append(line)
+    record = Record(number, title, path, front=front)
+    answers: list[Answer] = []
+    for heading, lines in sections:
+        if match := ANSWER_RE.match(heading):
+            words = [one_line(ln.lstrip("> ")) for ln in lines if ln.startswith(">")]
+            rest = [ln for ln in lines if not ln.startswith(">")]
+            answers.append(
+                Answer(
+                    match[1],
+                    match[2],
+                    match[3] or "",
+                    not match[4],
+                    one_line(" ".join(words)),
+                    "\n\n".join(_paragraphs(rest)),
+                )
+            )
+        elif heading == "## Options":
+            record = _with_options(record, lines)
+        elif heading in ("", "## Asked"):
+            paragraphs = _paragraphs(lines)
+            if paragraphs:
+                record = replace(record, ask=one_line(paragraphs[0]), context="\n\n".join(paragraphs[1:]))
+    return replace(record, answers=tuple(answers))
+
+
+def _with_options(record: Record, lines: Sequence[str]) -> Record:
+    options: list[Option] = []
+    rows: list[Row] = []
+    recommended, sure, otherwise = NO_LINK, "", ""
+    for paragraph in _paragraphs(lines):
+        flat = one_line(paragraph)
+        if advice := ADVICE_RE.match(flat):
+            recommended = Link("" if advice[1] == "none" else advice[1], advice[3])
+            sure = advice[2] or ""
+        elif flat.startswith("Without an answer: "):
+            otherwise = flat.removeprefix("Without an answer: ")
+        elif paragraph.startswith("|"):
+            rows = [Row(c[0], c[1:]) for c in map(_cells, paragraph.splitlines()[2:]) if c]
+        else:
+            joined = re.sub(r"\n\s+", " ", paragraph)
+            options += [Option(m[1], m[2], m[3] or "") for ln in joined.splitlines() if (m := OPTION_RE.match(ln))]
+    return replace(
+        record, options=tuple(options), rows=tuple(rows), recommended=recommended, sure=sure, otherwise=otherwise
+    )
+
+
+def render(record: Record) -> str:
+    """The file for a record. `parse(render(r))` gives the same record back."""
+    front = [f"{key}: {plans.yaml_scalar(record.front[key])}" for key in KEYS if record.front.get(key)]
+    out = ["---", *front, "---", "", f"# {record.title}", ""]
+    if record.ask or record.context:
+        out += ["## Asked", ""]
+        out += [part for text in (record.ask, record.context) if text for part in (text, "")]
+    if record.options:
+        out += ["## Options", ""]
+        out += [f"- **{o.key}, {o.name}**{f': {o.differs}' if o.differs else ''}" for o in record.options] + [""]
+        if record.rows:
+            out += [_table_line(["", *(o.key for o in record.options)]), "|" + " --- |" * (len(record.options) + 1)]
+            out += [_table_line([row.label, *row.cells]) for row in record.rows] + [""]
+        if record.recommended != NO_LINK or record.sure:
+            sure = f" ({record.sure})" if record.sure else ""
+            out += [f"Recommended: {record.recommended.ref or 'none'}{sure}. {record.recommended.note}".rstrip(), ""]
+        if record.otherwise:
+            out += [f"Without an answer: {record.otherwise}", ""]
+    for answer in record.answers:
+        by = "the user" if answer.by == "user" else answer.by
+        choice = f": {answer.option}{'' if answer.exact else ', changed'}" if answer.option else ""
+        out += [f"## Answered {answer.on} by {by}{choice}", ""]
+        out += [f"> {answer.words}", ""] if answer.words else []
+        out += [answer.effect, ""] if answer.effect else []
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _table_line(cells: Iterable[str]) -> str:
+    return "| " + " | ".join(one_line(c).replace("|", "\\|") for c in cells) + " |"
+
+
+# ---------------------------------------------------------------- the ledger
+
+
+class Fault(NamedTuple):
+    id: str
+    what: str
+
+
+@dataclass(frozen=True)
+class Ledger:
+    """Every record of one folder, and what only the whole of them can say."""
+
+    records: tuple[Record, ...]
+    folder: Path
+    root: Path | None = None  # the repo that paths in the records are relative to
+
+    @cached_property
+    def by_id(self) -> dict[str, Record]:
+        return {record.id: record for record in self.records}
+
+    @cached_property
+    def by_name(self) -> dict[str, list[Record]]:
+        """Records by their number and by each other name (`also`)."""
+        out: dict[str, list[Record]] = {}
+        for record in self.records:
+            for name in (record.id, *(link.ref for link in record.links("also"))):
+                out.setdefault(name, []).append(record)
+        return out
+
+    def group(self, name: str) -> list[Record]:
+        """The records that a bare number stands for when it was a group of lettered questions."""
+        lettered = [r for known, found in self.by_name.items() if re.fullmatch(rf"{name}[a-z]", known) for r in found]
+        return sorted({r.id: r for r in lettered}.values(), key=sort_key) if name.isdigit() else []
+
+    def named(self, name: str) -> list[Record]:
+        """Every record a citation of `name` can mean: by its number, another name, or its group."""
+        return self.by_name.get(name) or self.group(name)
+
+    def _reverse(self, key: str) -> dict[str, list[Link]]:
+        out: dict[str, list[Link]] = {}
+        for record in self.records:
+            for link in record.links(key):
+                out.setdefault(link.ref, []).append(Link(record.id, link.note))
+        return out
+
+    @cached_property
+    def replaced_by(self) -> dict[str, list[Link]]:
+        # A replacement that is only asked replaces nothing yet.
+        links = self._reverse("replaces")
+        decided = {r.id for r in self.records if r.own_state == DECIDED}
+        return {ref: kept for ref, found in links.items() if (kept := [ln for ln in found if ln.ref in decided])}
+
+    @cached_property
+    def needed_by(self) -> dict[str, list[Link]]:
+        return self._reverse("depends-on")
+
+    def state(self, record: Record) -> str:
+        whole = any(not link.note for link in self.replaced_by.get(record.id, ()))
+        return REPLACED if whole and record.own_state != WITHDRAWN else record.own_state
+
+    def get(self, name: str) -> Record:
+        if name in self.by_id:
+            return self.by_id[name]
+        found = self.by_name.get(name, [])
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise DecisionError(f"{name} is a name of {', '.join(r.id for r in found)}: say which")
+        if group := self.group(name):
+            raise DecisionError(f"{name} is a group of questions: {', '.join(r.id for r in group)}")
+        raise DecisionError(f"no decision {name} in {self.folder}")
+
+    def successors(self, record: Record) -> list[Record]:
+        return [self.by_id[link.ref] for link in self.replaced_by.get(record.id, ())]
+
+    @cached_property
+    def faults(self) -> list[Fault]:
+        return [fault for record in self.records for fault in self._faults_of(record)]
+
+    def _faults_of(self, record: Record) -> Iterator[Fault]:
+        found = [
+            *self._name_faults(record),
+            *self._link_faults(record),
+            *self._missing_files(record),
+            *content_faults(record),
+        ]
+        yield from (Fault(record.id, what) for what in found)
+
+    def _name_faults(self, record: Record) -> Iterator[str]:
+        if not record.title:
+            yield "has no title"
+        yield from (f"has a key nobody reads: {key}" for key in record.front if key not in KEYS)
+        for link in record.links("also"):
+            if len(self.by_name.get(link.ref, ())) > 1:
+                yield f"is also called {link.ref}, and so is another record"
+
+    def _link_faults(self, record: Record) -> Iterator[str]:
+        for key in ("replaces", "depends-on", "related"):
+            for link in record.links(key):
+                if link.ref not in self.by_id:
+                    yield f"{key} {link.ref}, which is not there"
+                elif link.ref == record.id:
+                    yield f"{key} itself"
+        for link in record.links("depends-on"):
+            target = self.by_id.get(link.ref)
+            if target and self.state(target) == REPLACED and record.own_state != WITHDRAWN:
+                now = ", ".join(r.id for r in self.successors(target))
+                yield f"rests on {link.ref}, which {now} replaced"
+        if self._replaces_in_a_circle(record):
+            yield "replaces itself in a circle"
+
+    def _missing_files(self, record: Record) -> Iterator[str]:
+        for key in ("carried-out", "evidence", "blocks"):
+            for link in record.links(key):
+                if self.root and looks_like_path(link.ref) and not (self.root / link.ref).exists():
+                    yield f"{key} {link.ref}, which is not there"
+
+    def _replaces_in_a_circle(self, record: Record) -> bool:
+        seen: set[str] = set()
+        todo = [link.ref for link in record.links("replaces")]
+        while todo:
+            ref = todo.pop()
+            if ref == record.id:
+                return True
+            if ref in self.by_id and ref not in seen:
+                seen.add(ref)
+                todo += [link.ref for link in self.by_id[ref].links("replaces")]
+        return False
+
+
+def content_faults(record: Record) -> Iterator[str]:
+    """What is wrong inside one record, whatever the others say."""
+    keys = [option.key for option in record.options]
+    if len(set(keys)) != len(keys):
+        yield "has two options with one key"
+    if record.recommended.ref and record.recommended.ref not in keys:
+        yield f"recommends {record.recommended.ref}, which is no option"
+    for row in record.rows:
+        if len(row.cells) != len(keys):
+            yield f"row {row.label!r} has {len(row.cells)} cells for {len(keys)} options"
+    for answer in record.answers:
+        yield from _answer_faults(answer, keys)
+    if record.sure == "taste" and record.recommended.ref:
+        yield "is a matter of taste and recommends an option"
+    if (undo := record.front.get("undo")) and not undo.startswith(UNDO):
+        yield f"undo is {undo!r}, not one of {', '.join(UNDO)}"
+    if record.own_state in (OPEN, WAITING) and not record.ask:
+        yield "is open and asks nothing"
+
+
+def _answer_faults(answer: Answer, keys: Sequence[str]) -> Iterator[str]:
+    if answer.by not in WHO:
+        yield f"is answered by {answer.by}, not one of {', '.join(WHO)}"
+    if answer.option and keys and answer.option not in keys:
+        yield f"is answered {answer.option}, which is no option"
+    if answer.words and answer.by != "user":
+        yield f"quotes words that are not the user's ({answer.by})"
+    if not answer.words and not answer.option and not answer.effect:
+        yield f"has an empty answer ({answer.on})"
+
+
+def looks_like_path(ref: str) -> bool:
+    return "/" in ref and "://" not in ref and " " not in ref
+
+
+def sort_key(record: Record) -> tuple[int, str]:
+    digits = re.match(r"\d+", record.id)
+    return (int(digits[0]) if digits else 0, record.id)
+
+
+def load(folder: Path, root: Path | None = None) -> Ledger:
+    paths = [path for path in folder.glob("*.md") if ID_RE.match(path.stem)] if folder.is_dir() else []
+    records = [parse(path.read_text(encoding="utf-8"), path.stem, path) for path in paths]
+    return Ledger(tuple(sorted(records, key=sort_key)), folder, root)
+
+
+# ---------------------------------------------------------------- numbers
+
+
+def claim_number(folder: Path, namespace: str) -> str:
+    """The next number, taken so that no other session of this clone can take it too.
+
+    The floor is every number that this clone has seen: in the folder, in the last commit, on the
+    remote's default branch, and claimed by a session whose branch is not merged yet.
+    """
+    root = plans.repo_root_of(folder)
+    seen = {int(m[0]) for p in folder.glob("*.md") if (m := re.match(r"\d+", p.name))}
+    if root is None:
+        return str(max(seen, default=0) + 1)
+    rel = folder.resolve().relative_to(root.resolve()).as_posix()
+    for ref in ("HEAD", "origin/HEAD"):
+        listed = plans.git(["ls-tree", "--name-only", ref, f"{rel}/"], root) or ""
+        seen |= {int(m[1]) for line in listed.splitlines() if (m := re.match(r".*/(\d+)[a-z]?\.md$", line))}
+    area = f"refs/decisions/{namespace}/" if namespace else "refs/decisions/id/"
+    target = (plans.git(["hash-object", "-w", "--stdin"], root) or "").strip()
+    if not target:
+        raise DecisionError(f"git could not write in {root}, so no number can be claimed")
+    for _ in range(1000):
+        claimed = plans.git(["for-each-ref", "--format=%(refname)", area], root) or ""
+        seen |= {int(name.rsplit("/", 1)[1]) for name in claimed.split()}
+        number = max(seen, default=0) + 1
+        if plans.git(["update-ref", f"{area}{number}", target, "0" * len(target)], root) is not None:
+            return str(number)
+        seen.add(number)
+    raise DecisionError("a thousand numbers in a row were taken: something else is wrong")
+
+
+# ---------------------------------------------------------------- finding
+
+
+STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "can",
+        "do",
+        "for",
+        "from",
+        "has",
+        "have",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "make",
+        "more",
+        "must",
+        "not",
+        "of",
+        "on",
+        "one",
+        "or",
+        "our",
+        "own",
+        "shall",
+        "she",
+        "so",
+        "some",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "they",
+        "this",
+        "to",
+        "too",
+        "up",
+        "us",
+        "use",
+        "was",
+        "we",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+        "should",
+        "could",
+        "than",
+        "only",
+        "just",
+        "all",
+        "any",
+        "each",
+        "let",
+    ]
+)
+WEIGHT = {"title": 3.0, "topic": 2.0}
+
+
+def stem(word: str) -> str:
+    """A rough stem: enough that `doors` finds `door` and `sizing` finds `size`."""
+    for end in ("ations", "ation", "ings", "ing", "ies", "ers", "er", "ed", "es", "s", "ly"):
+        if word.endswith(end) and len(word) - len(end) >= 3:
+            word = word[: -len(end)] + ("y" if end == "ies" else "")
+            break
+    return word[:-1] if len(word) > 4 and word[-1] == word[-2] else word.rstrip("e")
+
+
+def terms(text: str) -> list[str]:
+    return [stem(w) for w in re.findall(r"[a-z][a-z0-9]+|\d+[a-z]?", text.lower()) if w not in STOP]
+
+
+class Hit(NamedTuple):
+    score: float
+    entry: Entry
+
+
+class Entry(NamedTuple):
+    """Something `find` can return: a record, or a decision tagged in a plan."""
+
+    record: Record | None
+    title: str
+    where: str
+    fields: dict[str, str]
+
+
+def record_entry(record: Record) -> Entry:
+    fields = {
+        "title": record.title,
+        "topic": record.front.get("topic", "").replace("-", " "),
+        "asked": f"{record.ask} {record.context}",
+        "options": " ".join(o.name for o in record.options),
+        "answered": " ".join(f"{a.words} {a.effect}" for a in record.answers),
+        "names": f"{record.id} {record.front.get('also', '')} {record.front.get('other-words', '')}",
+    }
+    return Entry(record, record.title, record.path.name if record.path else record.id, fields)
+
+
+def rank(entries: Sequence[Entry], query: str) -> list[Hit]:
+    """Entries by BM25 over their words, the title and the topic counting for more."""
+    counts: list[Counter[str]] = []
+    weights: list[Counter[str]] = []
+    for entry in entries:
+        weighted: Counter[str] = Counter()
+        for name, text in entry.fields.items():
+            for term in terms(text):
+                weighted[term] += WEIGHT.get(name, 1.0)  # type: ignore[assignment]
+        weights.append(weighted)
+        counts.append(Counter(weighted.keys()))
+    if not entries:
+        return []
+    document_count = Counter(term for count in counts for term in count)
+    lengths = [sum(w.values()) for w in weights]
+    average = sum(lengths) / len(lengths) or 1.0
+    hits: list[Hit] = []
+    for entry, weighted, length in zip(entries, weights, lengths, strict=True):
+        score = 0.0
+        for term in set(terms(query)):
+            if tf := weighted[term]:
+                rarity = math.log(1 + (len(entries) - document_count[term] + 0.5) / (document_count[term] + 0.5))
+                score += rarity * tf * 2.2 / (tf + 1.2 * (0.4 + 0.6 * length / average))
+        if score:
+            hits.append(Hit(score, entry))
+    return sorted(hits, key=lambda hit: -hit.score)
+
+
+def passage(entry: Entry, query: str) -> str:
+    """The sentence of an entry that has most of the words asked for: why it was found."""
+    wanted = set(terms(query))
+    text = " ".join(entry.fields.get(name, "") for name in ("answered", "asked", "options"))
+    sentences = [s for s in re.split(r"(?<=[.;:?!])\s+", one_line(text)) if s]
+    return max(sentences, key=lambda s: len(wanted & set(terms(s))), default="")
+
+
+def unknown_words(entries: Sequence[Entry], words: Sequence[str]) -> list[str]:
+    """The words of a query that no entry has: a search by them found nothing, whatever it shows."""
+    known = {term for entry in entries for text in entry.fields.values() for term in terms(text)}
+    return [word for word in words if (found := terms(word)) and not known & set(found)]
+
+
+def tag_entries(folder: Path, root: Path) -> list[Entry]:
+    """The `[DECISION: …]` tags of the plans, which `find` reads and nothing copies."""
+    out: list[Entry] = []
+    for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for number, tag, _ in plans.tag_lines("\n".join(lines)):
+            if tag != "DECISION":
+                continue
+            text = lines[number - 1].split("[DECISION:", 1)[1]
+            for line in lines[number : number + 12]:
+                if text.count("]") > text.count("[") or not line.strip():
+                    break
+                text += " " + line.strip()
+            text = one_line(text.rstrip("] "))
+            where = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+            fields = {"title": text[:90], "topic": path.stem[11:].replace("-", " "), "answered": text}
+            out.append(Entry(None, text, f"{where}:{number}", fields))
+    return out
+
+
+# ---------------------------------------------------------------- citations
+
+
+# A number in a sentence, never the year of a date: "decision 13c, 2026-12-21" names one decision.
+CITED = r"\d{1,4}[a-z]?(?![\w-]*\d)\b"
+CITE_RE = re.compile(rf"\b(?:decisions?|questions?)\s+({CITED}(?:(?:, | and | or | to ){CITED})*)", re.IGNORECASE)
+TEXT_SUFFIXES = (".md", ".py", ".js", ".ts", ".yaml", ".yml", ".toml", ".txt", ".rs", ".go")
+
+
+class Citation(NamedTuple):
+    where: str
+    name: str
+    line: str
+
+
+def citations(root: Path, ledger: Ledger) -> Iterator[Citation]:
+    """Each place in the tracked files that names a decision by number, the ledger itself left out."""
+    listed = plans.git(["ls-files"], root) or ""
+    for rel in listed.splitlines():
+        path = root / rel
+        if path.suffix not in TEXT_SUFFIXES or path.is_relative_to(ledger.folder) or not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for match in CITE_RE.finditer(line):
+                for name in re.findall(r"\d+[a-z]?", match[1]):
+                    yield Citation(f"{rel}:{number}", name, line)
+
+
+def commits_naming(root: Path, number: str) -> list[tuple[str, str]]:
+    """The commits whose message names a decision: by a `Decision: 414` trailer or in a sentence."""
+    pattern = rf"(decisions?|questions?):? ([0-9a-z]+(, | and | to ))*{number}([^0-9a-z]|$)"
+    found = plans.git(["log", "-i", "-E", f"--grep={pattern}", "--format=%h%x09%s"], root) or ""
+    return [(sha, subject) for sha, _, subject in (line.partition("\t") for line in found.splitlines())]
+
+
+# ---------------------------------------------------------------- output
+
+
+def as_json(ledger: Ledger, records: Iterable[Record]) -> dict[str, object]:
+    chosen = list(records)
+    ids = {record.id for record in chosen}
+    return {
+        "schema": SCHEMA,
+        "records": [_record_json(ledger, record) for record in chosen],
+        "faults": [fault._asdict() for fault in ledger.faults if fault.id in ids],
+    }
+
+
+def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
+    front = record.front
+    out: dict[str, object] = {
+        "id": record.id,
+        "aliases": [link.ref for link in record.links("also")],
+        "title": record.title,
+        "topic": front.get("topic", ""),
+        "state": ledger.state(record),
+        "asked": front.get("asked", ""),
+        "short": front.get("short", ""),
+        "ask": record.ask,
+        "context": record.context,
+        "options": [option._asdict() for option in record.options],
+        "rows": [_row_json(row) for row in record.rows],
+        "recommendation": {
+            "option": record.recommended.ref,
+            "why": record.recommended.note,
+            "sure": record.sure,
+        },
+        "otherwise": record.otherwise,
+        "waiting_for": front.get("waiting-for", ""),
+        "blocks": [_ref_json(link) for link in record.links("blocks")],
+        "answers": [_answer_json(answer) for answer in record.answers],
+        "replaces": [{"id": link.ref, "part": link.note} for link in record.links("replaces")],
+        "replaced_by": [{"id": link.ref, "part": link.note} for link in ledger.replaced_by.get(record.id, ())],
+        "depends_on": [link.ref for link in record.links("depends-on")],
+        "needed_by": [link.ref for link in ledger.needed_by.get(record.id, ())],
+        "related": [{"id": link.ref, "why": link.note} for link in record.links("related")],
+        "carried_out": [_ref_json(link) for link in record.links("carried-out")],
+        "evidence": [{"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")],
+        "other_words": front.get("other-words", ""),
+        "source": record.path.as_posix() if record.path else "",
+    }
+    if acting := front.get("acting-on"):
+        option, _, rest = acting.partition(" since ")
+        on, _, by = rest.partition(" by ")
+        out["acting_on"] = {"option": option, "on": on, "by": by or "agent"}
+    if undo := front.get("undo"):
+        how, _, why = undo.partition(": ")
+        out["undo"] = {"how": how, "why": why}
+    if put_off := front.get("put-off"):
+        out["put_off"] = {"until": put_off}
+    if front.get("withdrawn"):
+        out["withdrawn"] = front["withdrawn"]
+    return out
+
+
+def _row_json(row: Row) -> dict[str, object]:
+    pictures = [re.fullmatch(r"!\[[^\]]*\]\(([^)]+)\)", cell) for cell in row.cells]
+    if row.cells and all(m or not cell for m, cell in zip(pictures, row.cells, strict=True)):
+        return {"label": row.label, "kind": "pictures", "cells": [m[1] if m else "" for m in pictures]}
+    return {"label": row.label, "kind": "words", "cells": list(row.cells)}
+
+
+def _answer_json(answer: Answer) -> dict[str, object]:
+    out: dict[str, object] = {
+        "on": answer.on,
+        "by": answer.by,
+        "option": answer.option,
+        "words": answer.words,
+        "effect": answer.effect,
+    }
+    return out if answer.exact else {**out, "exact": False}
+
+
+def _ref_json(link: Link) -> dict[str, str]:
+    if ID_RE.match(link.ref):
+        kind = "decision"
+    elif re.fullmatch(r"[0-9a-f]{7,40}", link.ref):
+        kind = "commit"
+    elif looks_like_path(link.ref):
+        kind = "plan" if link.ref.startswith("plans/") else "page" if link.ref.endswith(".md") else "file"
+    else:
+        kind = "text"
+    return {"kind": kind, "ref": link.ref, "why": link.note}
+
+
+def shorten(text: str, width: int) -> str:
+    flat = one_line(text)
+    return flat if len(flat) <= width else flat[: width - 1].rstrip() + "…"
+
+
+def headline(ledger: Ledger, record: Record) -> str:
+    state = ledger.state(record)
+    last = record.answers[-1] if record.answers else None
+    when = f" {last.on} by {'the user' if last.by == 'user' else last.by}" if last else ""
+    if state == REPLACED:
+        when = f" by {', '.join(r.id for r in ledger.successors(record))}"
+    elif state in (OPEN, WAITING):
+        when += f", put off until {record.front['put-off']}" if record.front.get("put-off") else ""
+        when += f", acting on {record.front['acting-on']}" if record.front.get("acting-on") else ""
+    return f"{record.id:<5} [{state}{when}] {record.title}"
+
+
+def brief(ledger: Ledger, record: Record) -> list[str]:
+    """A record in two to four lines: enough to know whether it binds the work at hand."""
+    out = [headline(ledger, record)]
+    if record.answers:
+        last = record.answers[-1]
+        if last.option:
+            name = next((o.name for o in record.options if o.key == last.option), "")
+            out.append(f"      {last.option}{'' if last.exact else ' (changed)'}{': ' + name if name else ''}")
+        if last.words:
+            out.append(f'      "{shorten(last.words, 220)}"')
+        if last.effect:
+            out.append(f"      {shorten(last.effect, 260)}")
+    elif record.ask:
+        out.append(f"      {shorten(record.ask, 260)}")
+    out += [f"      in part replaced by {ln.ref}: {ln.note}" for ln in ledger.replaced_by.get(record.id, ()) if ln.note]
+    return out
+
+
+# ---------------------------------------------------------------- where
+
+
+class Place(NamedTuple):
+    folder: Path
+    root: Path | None  # what paths in a record are relative to
+    plans: Path | None
+    namespace: str  # keeps the claims of several repos apart in one store
+
+
+def place(args: argparse.Namespace) -> Place:
+    if args.dir:
+        folder = Path(args.dir).expanduser().resolve()
+        root = plans.repo_root_of(folder if folder.is_dir() else folder.parent)
+        return Place(folder, root, root / "plans" if root else None, "")
+    routing = plans.Workspace(args.path).require_routable()
+    root = routing.repo_root
+    if routing.rule and routing.rule.write == "store":
+        if routing.writes_refused or routing.store is None:
+            raise plans.NeedsDecision("the plans store refuses writes for this repo: see plans.py where")
+        store = routing.store.path.expanduser()
+        rel = routing.write_dir.relative_to(store).as_posix()
+        return Place(store / STORE_AREA / rel, root, routing.write_dir, rel)
+    if root is None:
+        raise DecisionError("not inside a repo: pass --path <repo> or --dir <folder>")
+    return Place(root / REPO_DIR, root, root / "plans", "")
+
+
+# ---------------------------------------------------------------- commands
+
+
+# A line of dashes under text makes that text a heading, which a Markdown formatter then writes as `##`.
+UNDERLINE_RE = re.compile(r"^.*\S.*\n {0,3}(?:-+|=+)[ \t]*$", re.MULTILINE)
+
+
+def reads_back(record: Record) -> bool:
+    """Whether the file gives this very record again, also after a formatter: a heading in a field does not."""
+    fields = (record.ask, record.context, *(answer.effect for answer in record.answers))
+    if any(UNDERLINE_RE.search(field) for field in fields):
+        return False
+    return parse(render(record), record.id, record.path) == record
+
+
+def _save(record: Record) -> None:
+    if record.path is None:
+        raise DecisionError(f"decision {record.id} has no file")
+    if not reads_back(record):
+        raise DecisionError(f"decision {record.id} would not read back as given: a heading or a quote inside a field?")
+    record.path.parent.mkdir(parents=True, exist_ok=True)
+    record.path.write_text(render(record), encoding="utf-8", newline="\n")
+
+
+def _links(values: Sequence[str]) -> str:
+    return ", ".join(values)
+
+
+def _front_from(args: argparse.Namespace, old: dict[str, str]) -> dict[str, str]:
+    """The frontmatter with what the flags say: a list flag adds, a single one replaces."""
+    front = dict(old)
+    for key in KEYS:
+        given = getattr(args, key.replace("-", "_"), None)
+        if not given:
+            continue
+        if key in LISTS:
+            held = [link.text() for link in split_links(front.get(key, ""))]
+            front[key] = _links([*held, *(v for v in given if v not in held)])
+        else:
+            front[key] = one_line(given)
+    return front
+
+
+def _answer_from(args: argparse.Namespace) -> Answer | None:
+    if not (args.words or args.effect or args.option):
+        return None
+    by = args.by or ("user" if args.words else "")
+    if not by:
+        raise DecisionError("no --words of the user: say who decided with --by agent, council or user")
+    if args.words and by != "user":
+        raise DecisionError("--words is for the user's own words; put anybody else's reading in --effect")
+    return Answer(
+        args.on or plans.today(),
+        by,
+        args.option or "",
+        not args.changed,
+        one_line(args.words or ""),
+        (args.effect or "").strip(),
+    )
+
+
+def _report(ledger: Ledger, record: Record, did: str) -> int:
+    fresh = load(ledger.folder, ledger.root)
+    now = fresh.by_id[record.id]
+    print(f"{did}: {now.path}")
+    print("\n".join(brief(fresh, now)))
+    faults = [f for f in fresh.faults if f.id == record.id]
+    for fault in faults:
+        print(f"FAULT {fault.id} {fault.what}")
+    return 1 if faults else 0
+
+
+def cmd_new(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    options = tuple(_option(value) for value in args.options or ())
+    rows = tuple(Row(label.strip(), _cells(cells)) for label, _, cells in (v.partition(":") for v in args.row or ()))
+    key, _, why = (args.recommend or "").partition(":")
+    answer = _answer_from(args)
+    if answer is None and not args.ask:
+        raise DecisionError("say what is asked with --ask, or what was decided with --words or --effect")
+    similar = [] if args.anyway else rank([record_entry(r) for r in ledger.records], args.title)[:3]
+    number = claim_number(at.folder, at.namespace)
+    front = _front_from(args, {"asked": args.on or plans.today()})
+    record = Record(
+        number,
+        one_line(args.title),
+        at.folder / f"{number}.md",
+        one_line(args.ask or ""),
+        (args.context or "").strip(),
+        options,
+        rows,
+        Link("" if args.sure == "taste" else key.strip(), one_line(why)),
+        args.sure or "",
+        one_line(args.otherwise or ""),
+        (answer,) if answer else (),
+        front,
+    )
+    _save(record)
+    code = _report(ledger, record, "wrote")
+    replaced = split_links(front.get("replaces", ""))
+    for link in replaced:
+        print(f"replaces {link.text()}, which now says so by itself")
+    linked = {link.ref for link in replaced}
+    near = [hit.entry.record for hit in similar if hit.entry.record and hit.entry.record.id not in linked]
+    for old in near:
+        print(f"near:  {headline(ledger, old)}")
+    if near:
+        print(f"       if it changes one of these: decisions.py set {number} --replaces '<id> (<which part>)'")
+    return code
+
+
+def _option(value: str) -> Option:
+    key, sep, rest = value.partition(":")
+    if not sep or not key.strip() or "," in key:
+        raise DecisionError(f"an option is 'A: its name | what sets it apart', not {value!r}")
+    name, _, differs = rest.partition("|")
+    return Option(key.strip(), one_line(name), one_line(differs))
+
+
+def cmd_answer(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    record = ledger.get(args.id)
+    answer = _answer_from(args)
+    if answer is None:
+        raise DecisionError("an answer needs --words, --option or --effect")
+    front = {k: v for k, v in _front_from(args, record.front).items() if k not in ANSWER_ENDS}
+    changed = replace(record, answers=(*record.answers, answer), front=front)
+    _save(changed)
+    return _report(ledger, changed, "answered")
+
+
+REPLY_RE = re.compile(r"(?:^|(?<=[\s.;,]))(\d{1,4}[a-z]?(?:(?:, | and | to )\d{1,4}[a-z]?)*)\s*:\s*")
+NOT_NOW = ("not now", "later", "skip")
+NONE_OF = "none of these"
+
+
+class Reply(NamedTuple):
+    """One answer of a pasted message. `problem` says why it was not understood; then nothing is written."""
+
+    id: str
+    words: str
+    option: str = ""
+    put_off: bool = False
+    problem: str = ""
+
+
+def read_reply(text: str, ledger: Ledger) -> list[Reply]:
+    """`390: on the front page. 414: yes. 392: not now.` as answers, matched and never guessed."""
+    marks = list(REPLY_RE.finditer(text))
+    out: list[Reply] = []
+    for i, mark in enumerate(marks):
+        words = one_line(text[mark.end() : marks[i + 1].start() if i + 1 < len(marks) else None])
+        names = re.findall(r"\d+[a-z]?", mark[1])
+        for first, last in re.findall(r"(\d+) to (\d+)", mark[1]):
+            names += [str(n) for n in range(int(first) + 1, int(last))]
+        out += [_match(name, words, ledger) for name in sorted(names, key=lambda n: (len(n), n))]
+    return out
+
+
+def _match(name: str, words: str, ledger: Ledger) -> Reply:
+    try:
+        record = ledger.get(name)
+    except DecisionError as exc:
+        return Reply(name, words, problem=str(exc))
+    if ledger.state(record) not in (OPEN, WAITING):
+        return Reply(record.id, words, problem=f"is {ledger.state(record)} already: use `answer` to correct it")
+    plain = _plain(words)
+    if not plain:
+        return Reply(record.id, words, problem="has no answer after its number")
+    if plain in NOT_NOW:
+        return Reply(record.id, words, put_off=True)
+    if plain.startswith(NONE_OF):
+        said = words[len(NONE_OF) :].lstrip(" :")
+        said = quoted[1] if (quoted := re.fullmatch(r'"(.*)"[.,;]?', said)) else said
+        return Reply(record.id, said, problem="" if said else "says none of these, and not what instead")
+    if not record.options:
+        return Reply(record.id, words)
+    options = [o for o in record.options if plain in (_plain(o.key), _plain(o.name), _plain(f"{o.key} {o.name}"))]
+    if not options and plain in ("yes", "ok", "accept", "as you recommend") and record.recommended.ref:
+        options = [o for o in record.options if o.key == record.recommended.ref]
+    if len(options) == 1:
+        return Reply(record.id, words, options[0].key)
+    known = "; ".join(f"{o.key}, {o.name}" for o in record.options)
+    return Reply(record.id, words, problem=f"is none of: {known}")
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]+", "", one_line(text).lower()).strip()
+
+
+def cmd_reply(args: argparse.Namespace, at: Place) -> int:
+    """The user's pasted answers: what each was understood as, and with --apply written down."""
+    ledger = load(at.folder, at.root)
+    text = Path(args.file).read_text(encoding="utf-8") if args.file else " ".join(args.text)
+    replies = read_reply(text, ledger)
+    if not replies:
+        raise DecisionError("no answer in it: each starts with a number and a colon, '414: yes'")
+    for reply in replies:
+        if reply.problem:
+            print(f"{reply.id:<5} NOT UNDERSTOOD: {reply.words!r} {reply.problem}")
+            continue
+        meant = "put off" if reply.put_off else f"option {reply.option}" if reply.option else "their own words"
+        print(f"{reply.id:<5} {meant}: {reply.words!r}")
+        if args.apply:
+            _save(_with_reply(ledger.get(reply.id), reply, args.on or plans.today()))
+    wrong = sum(bool(reply.problem) for reply in replies)
+    print(
+        f"{len(replies) - wrong} understood, {wrong} not" + ("" if args.apply else "; nothing written without --apply")
+    )
+    return 1 if wrong else 0
+
+
+def _with_reply(record: Record, reply: Reply, on: str) -> Record:
+    if reply.put_off:
+        return replace(record, front={**record.front, "put-off": f"asked again, {on}: {reply.words}"})
+    front = {k: v for k, v in record.front.items() if k not in ANSWER_ENDS}
+    return replace(record, answers=(*record.answers, Answer(on, "user", reply.option, words=reply.words)), front=front)
+
+
+def cmd_set(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    record = ledger.get(args.id)
+    front = _front_from(args, record.front)
+    for key in args.drop or ():
+        front.pop(key, None)
+    changed = replace(record, front=front)
+    if changed == record:
+        raise DecisionError("nothing to set: see decisions.py set --help")
+    _save(changed)
+    return _report(ledger, changed, "set")
+
+
+def cmd_show(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    chosen = [ledger.get(name) for name in args.id]
+    if args.json:
+        payload = as_json(ledger, chosen)
+        for shown in cast("list[dict[str, list[dict[str, str]]]]", payload["records"]) if at.root else ():
+            named = commits_naming(cast("Path", at.root), str(shown["id"]))
+            held = {link["ref"] for link in shown["carried_out"]}
+            shown["carried_out"] += [{"kind": "commit", "ref": s, "why": w} for s, w in named if s not in held]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+    for record in chosen:
+        print(headline(ledger, record))
+        for link in ledger.replaced_by.get(record.id, ()):
+            print(
+                f"      {'in part ' if link.note else ''}replaced by {link.ref}{': ' + link.note if link.note else ''}"
+            )
+        for link in ledger.needed_by.get(record.id, ()):
+            print(f"      {link.ref} rests on it")
+        for sha, subject in commits_naming(at.root, record.id) if at.root else ():
+            print(f"      {sha} {shorten(subject, 100)}")
+        print()
+        print(record.path.read_text(encoding="utf-8") if record.path else "")
+    return 0
+
+
+def cmd_list(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    wanted = args.state or [OPEN, WAITING]
+    chosen = [r for r in ledger.records if args.all or ledger.state(r) in wanted]
+    if args.topic:
+        chosen = [r for r in chosen if r.front.get("topic") == args.topic]
+    if args.json:
+        print(json.dumps(as_json(ledger, chosen), indent=2, ensure_ascii=False))
+        return 0
+    for record in chosen:
+        print(headline(ledger, record))
+        if record.front.get("waiting-for"):
+            print(f"      waits for {record.front['waiting-for']}")
+        if record.front.get("blocks") and ledger.state(record) in (OPEN, WAITING):
+            print(f"      holds up {record.front['blocks']}")
+    tally = Counter(ledger.state(r) for r in ledger.records)
+    print(f"{len(ledger.records)} decision(s): " + ", ".join(f"{tally[s]} {s}" for s in STATES if tally[s]))
+    return 0
+
+
+def cmd_find(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    entries = [record_entry(record) for record in ledger.records]
+    if at.plans and not args.records_only:
+        entries += tag_entries(at.plans, at.root or at.plans.parent)
+    words = " ".join(args.words).split()
+    query = " ".join(words)
+    hits = rank(entries, query)
+    if args.json:
+        found = [hit.entry.record for hit in hits[: args.limit] if hit.entry.record]
+        print(json.dumps(as_json(ledger, found), indent=2, ensure_ascii=False))
+        return 0
+    shown: set[str] = set()
+    for hit in hits[: args.limit]:
+        _print_hit(ledger, hit.entry, query, shown)
+    if len(hits) > args.limit:
+        print(f"{len(hits) - args.limit} more have one of these words: --limit {args.limit * 3}")
+    if unknown := unknown_words(entries, words):
+        print(f"nothing recorded has: {', '.join(unknown)}")
+    print("not there? try the plain names of the things it touches, or `list --all`: every title, one line each")
+    return 0
+
+
+def _print_hit(ledger: Ledger, entry: Entry, query: str, shown: set[str]) -> None:
+    if entry.record is None:
+        print(f"-     [in a plan] {entry.where}\n      {shorten(entry.title, 240)}")
+        return
+    for record in (entry.record, *ledger.successors(entry.record)):
+        if record.id in shown:
+            continue
+        shown.add(record.id)
+        print(headline(ledger, record))
+        why = passage(record_entry(record), query)
+        if why and one_line(why) != record.title:
+            print(f"      {shorten(why, 240)}")
+
+
+def cmd_check(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    faults = [f"{fault.id} {fault.what}" for fault in ledger.faults]
+    if args.citations:
+        if at.root is None:
+            raise DecisionError("--citations needs a repo to read")
+        for cite in citations(at.root, ledger):
+            found = ledger.named(cite.name)
+            if not found:
+                faults.append(f"{cite.where} names decision {cite.name}, which is not there")
+            elif len(found) == 1 and ledger.state(found[0]) == REPLACED:
+                now = [r.id for r in ledger.successors(found[0])]
+                if not any(re.search(rf"\b{n}\b", cite.line) for n in now):
+                    faults.append(f"{cite.where} names decision {cite.name}, which {', '.join(now)} replaced")
+    print("\n".join(faults) if faults else f"{len(ledger.records)} decision(s), no fault")
+    return 1 if faults else 0
+
+
+def from_json(data: dict[str, Any], folder: Path) -> Record:
+    """A record from its `--json` form. What is worked out on reading (`replaced_by`, `state`) is ignored."""
+
+    def refs(key: str, name: str, note: str) -> str:
+        return ", ".join(Link(str(i[name]), one_line(str(i.get(note) or ""))).text() for i in data.get(key) or ())
+
+    acting = data.get("acting_on") or {}
+    front = {
+        "asked": data.get("asked"),
+        "short": data.get("short"),
+        "topic": data.get("topic"),
+        "also": ", ".join(data.get("aliases") or ()),
+        "other-words": data.get("other_words"),
+        "waiting-for": data.get("waiting_for"),
+        "acting-on": f"{acting['option']} since {acting['on']} by {acting.get('by', 'agent')}" if acting else "",
+        "replaces": refs("replaces", "id", "part"),
+        "depends-on": ", ".join(data.get("depends_on") or ()),
+        "related": refs("related", "id", "why"),
+        "blocks": refs("blocks", "ref", "why"),
+        "carried-out": refs("carried_out", "ref", "why"),
+        "evidence": refs("evidence", "ref", "label"),
+        "withdrawn": data.get("withdrawn"),
+    }
+    undo = data.get("undo") or {}
+    front["undo"] = ": ".join(part for part in (undo.get("how"), undo.get("why")) if part)
+    front["put-off"] = (data.get("put_off") or {}).get("until")
+    advice = data.get("recommendation") or {}
+    number = str(data.get("id") or "")
+    return Record(
+        number,
+        one_line(data.get("title") or ""),
+        folder / f"{number}.md",
+        one_line(data.get("ask") or ""),
+        (data.get("context") or "").strip(),
+        tuple(
+            Option(str(o["key"]), one_line(o["name"]), one_line(o.get("differs") or ""))
+            for o in data.get("options") or ()
+        ),
+        tuple(Row(one_line(r["label"]), _row_cells(r)) for r in data.get("rows") or ()),
+        Link(advice.get("option") or "", one_line(advice.get("why") or "")),
+        advice.get("sure") or "",
+        one_line(data.get("otherwise") or ""),
+        tuple(
+            Answer(
+                a["on"],
+                a["by"],
+                a.get("option") or "",
+                a.get("exact", True),
+                one_line(a.get("words") or ""),
+                a.get("effect") or "",
+            )
+            for a in data.get("answers") or ()
+        ),
+        {key: one_line(value) for key, value in front.items() if value},
+    )
+
+
+def _row_cells(row: dict[str, Any]) -> tuple[str, ...]:
+    pictures = row.get("kind") == "pictures"
+    return tuple(f"![]({cell})" if pictures and cell else one_line(cell) for cell in row["cells"])
+
+
+def _records_in(source: Path, folder: Path) -> list[Record]:
+    data = json.loads(source.read_text(encoding="utf-8"))
+    if data.get("schema") != SCHEMA:
+        raise DecisionError(f"{source} is not {SCHEMA}")
+    given = [from_json(item, folder) for item in data["records"]]
+    twice = [number for number, count in Counter(r.id for r in given if r.id).items() if count > 1]
+    if twice:
+        raise DecisionError(f"the file has these numbers more than once: {', '.join(twice)}")
+    if bad := [r.id for r in given if r.id and not ID_RE.match(r.id)]:
+        raise DecisionError(f"not a number, or a number and one letter: {', '.join(bad)}")
+    return given
+
+
+def cmd_import(args: argparse.Namespace, at: Place) -> int:
+    """Records from a JSON file in the `--json` form: a list of what would happen, then `--apply`."""
+    held = load(at.folder, at.root)
+    given = _records_in(Path(args.file), at.folder)
+    fresh = [r for r in given if r.id not in held.by_id]
+    numbered = [r for r in fresh if r.id]
+    after = Ledger(tuple(sorted([*held.records, *numbered], key=sort_key)), at.folder, at.root)
+    print(f"{len(given)} in the file: {len(given) - len(fresh)} already here, {len(numbered)} keep their number,")
+    print(f"{len(fresh) - len(numbered)} have none and get the next free ones")
+    broken = [record for record in fresh if not reads_back(record)]
+    lines = [f"FAULT {fault.id} {fault.what}" for fault in after.faults]
+    lines += [f"FAULT {r.id or shorten(r.title, 60)}: a heading or a quote inside a field" for r in broken]
+    if args.apply and broken:
+        raise DecisionError("nothing written, these would not read back:\n" + "\n".join(lines[-len(broken) :]))
+    if args.apply:
+        _write_all(fresh, at)
+        lines.append(f"wrote {len(fresh)} record(s) in {at.folder}")
+    else:
+        lines += [f"would write {headline(after, record)}" for record in fresh]
+        lines.append("nothing written: --apply writes them")
+    print("\n".join(lines))
+    return 0
+
+
+def _write_all(records: Sequence[Record], at: Place) -> None:
+    """The numbered ones first, so that a new number is higher than any of theirs."""
+    for record in sorted(records, key=lambda r: not r.id):
+        number = record.id or claim_number(at.folder, at.namespace)
+        _save(replace(record, id=number, path=at.folder / f"{number}.md"))
+
+
+def cmd_renumber(args: argparse.Namespace, at: Place) -> int:
+    ledger = load(at.folder, at.root)
+    source = Path(args.file) if args.file else ledger.get(args.id).path
+    if source is None or not source.is_file():
+        raise DecisionError(f"no file {source}")
+    number = claim_number(at.folder, at.namespace)
+    target = at.folder / f"{number}.md"
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    if not args.file:
+        source.unlink()
+    print(f"decision {args.id} is now {number}: {target}")
+    for record in ledger.records:
+        for key in ("replaces", "depends-on", "related", "blocks"):
+            if any(link.ref == args.id for link in record.links(key)):
+                print(f"look at {record.id}: {key} names {args.id}")
+    if at.root:
+        for cite in citations(at.root, ledger):
+            if cite.name == args.id:
+                print(f"look at {cite.where}: {shorten(cite.line, 120)}")
+    return 0
+
+
+# ---------------------------------------------------------------- the command line
+
+
+def _add_answer_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--words", help="the user's own words, verbatim")
+    parser.add_argument("--option", help="the option chosen, or the nearest one with --changed")
+    parser.add_argument("--changed", action="store_true", help="the words change that option (B, but smaller)")
+    parser.add_argument("--effect", help="what it means for the work, in your words")
+    parser.add_argument("--by", choices=WHO, help="who decided (default: the user, when --words is given)")
+    parser.add_argument("--on", metavar="DATE", help="the day, YYYY-MM-DD (default: today)")
+
+
+def _add_front_flags(parser: argparse.ArgumentParser) -> None:
+    link = "ID"
+    parser.add_argument("--topic", help="a kebab-case word that groups records")
+    parser.add_argument("--replaces", action="append", metavar=link, help="'60', or '60 (only the soups)' for a part")
+    parser.add_argument("--depends-on", action="append", metavar=link, help="a decision this one rests on")
+    parser.add_argument("--related", action="append", metavar=link, help="'93 (the same oven)'")
+    parser.add_argument("--blocks", action="append", metavar="REF", help="what waits for it: a plan, an id, words")
+    parser.add_argument("--carried-out", action="append", metavar="REF", help="a page, a file, a commit or a plan")
+    parser.add_argument("--evidence", action="append", metavar="PATH", help="'docs/x.md (the study)'")
+    parser.add_argument("--also", action="append", metavar="NAME", help="another number it was called by")
+    parser.add_argument("--short", help="the question in at most 15 words")
+    parser.add_argument("--undo", metavar="'HOW: WHY'", help=f"how hard to undo: {', '.join(UNDO)}")
+    parser.add_argument("--put-off", metavar="UNTIL", help="still open, not now: a date or what has to happen")
+    parser.add_argument("--other-words", help="8 to 12 words that somebody else might search it by")
+    parser.add_argument("--waiting-for", metavar="WHAT", help="why it cannot be asked yet")
+    parser.add_argument("--acting-on", metavar="OPTION", help="'A since 2026-12-22 by agent': work goes on as if")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="decisions.py", description="The decision ledger.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, func: Callable[[argparse.Namespace, Place], int], summary: str) -> argparse.ArgumentParser:
+        sub = commands.add_parser(name, help=summary, description=summary)
+        sub.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
+        sub.add_argument("--dir", help="the folder of records, instead of the routed one")
+        sub.set_defaults(func=func)
+        return sub
+
+    find = add("find", cmd_find, "what was decided about something: the records and the plans' tags")
+    find.add_argument("words", nargs="+")
+    find.add_argument("--limit", type=int, default=10, help="how many to show (default: 10)")
+    find.add_argument("--records-only", action="store_true", help="leave the plans' [DECISION:] tags out")
+    find.add_argument("--json", action="store_true")
+
+    show = add("show", cmd_show, "whole records, with what replaced them and what rests on them")
+    show.add_argument("id", nargs="+")
+    show.add_argument("--json", action="store_true")
+
+    listing = add("list", cmd_list, "what waits for an answer; --all for every record")
+    listing.add_argument("--all", action="store_true")
+    listing.add_argument("--state", action="append", choices=STATES)
+    listing.add_argument("--topic")
+    listing.add_argument("--json", action="store_true")
+
+    new = add("new", cmd_new, "a question, or a decision just made; takes the next number")
+    new.add_argument("title")
+    new.add_argument("--ask", help="what is asked, in one or two plain sentences")
+    new.add_argument("--context", help="what somebody needs who has read nothing else")
+    new.add_argument("--choice", dest="options", action="append", metavar="'A: NAME | WHAT SETS IT APART'")
+    new.add_argument("--row", action="append", metavar="'LABEL: a | b'", help="what differs, one cell an option")
+    new.add_argument("--recommend", metavar="'A: WHY'")
+    new.add_argument("--sure", choices=SURE, help="how sure the recommendation is; taste: no option is marked")
+    new.add_argument("--otherwise", help="what happens without an answer")
+    new.add_argument("--anyway", action="store_true", help="do not look for near ones")
+    _add_answer_flags(new)
+    _add_front_flags(new)
+
+    answer = add("answer", cmd_answer, "the answer to a question, or a correction of one")
+    answer.add_argument("id")
+    _add_answer_flags(answer)
+    _add_front_flags(answer)
+
+    reply = add("reply", cmd_reply, "the user's pasted answers, '390: yes. 414: B', matched to the options")
+    reply.add_argument("text", nargs="*")
+    reply.add_argument("--file", help="read the message from a file")
+    reply.add_argument("--on", metavar="DATE", help="the day, YYYY-MM-DD (default: today)")
+    reply.add_argument("--apply", action="store_true", help="write what was understood")
+
+    setting = add("set", cmd_set, "links and fields of a record; a list flag adds")
+    setting.add_argument("id")
+    setting.add_argument("--withdrawn", metavar="WHY", help="nobody has to answer it any more")
+    setting.add_argument("--drop", action="append", choices=KEYS, help="remove a field")
+    _add_front_flags(setting)
+
+    check = add("check", cmd_check, "what is broken or stale in the records")
+    check.add_argument("--citations", action="store_true", help="also every 'decision 60' in the repo's files")
+
+    importing = add("import", cmd_import, "records from a file in the --json form; a dry run unless --apply")
+    importing.add_argument("file")
+    importing.add_argument("--apply", action="store_true", help="write them")
+
+    renumber = add("renumber", cmd_renumber, "give one of two records with one number the next free one")
+    renumber.add_argument("id")
+    renumber.add_argument("--file", help="your version of the record, when git left theirs in place")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    run = cast("Callable[[argparse.Namespace, Place], int]", args.func)
+    try:
+        return run(args, place(args))
+    except plans.NeedsDecision as exc:
+        print(f"verdict: needs-decision\n{exc}", file=sys.stderr)
+        return plans.NEEDS_DECISION
+    except plans.PlanError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    raise SystemExit(main())

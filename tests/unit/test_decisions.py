@@ -1,0 +1,419 @@
+"""The decision ledger, `skills/plan-conveyor/scripts/decisions.py`.
+
+The expected values are written by hand. The cases are the shapes that a real log of some 350
+decisions had: an answer corrected later, a part of one replaced, two names for one question, two
+branches that take one number.
+"""
+
+# The script is loaded by path, so every symbol it exposes is Any by construction.
+# pyright: reportAny=false
+
+import importlib.util
+import json
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "plan-conveyor" / "scripts"
+
+
+def _load(name: str):
+    """A script by its path. `decisions.py` imports `plans` by name, so that one is loaded first."""
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_load("plans")
+decisions = _load("decisions")
+
+FULL = """\
+---
+asked: 2026-12-20
+short: Round the times up?
+topic: times
+also: 57a
+undo: 'some work: the cards are printed again'
+replaces: 60, 93 (only the soups, for now)
+carried-out: docs/times.md
+---
+
+# Are baking times rounded?
+
+## Asked
+
+Round every baking time up, or keep the short ones exact?
+
+Eggs are timed in seconds today.
+
+## Options
+
+- **A, Round up**: one rule, a little less exact
+- **B, Keep short ones exact**
+
+|  | A | B |
+| --- | --- | --- |
+| Time lost | 3 percent | none |
+| The bar | ![](bar-a) | ![](bar-b) |
+
+Recommended: A (leaning). It is one rule for every recipe.
+
+Without an answer: the times are rounded up.
+
+## Answered 2026-12-22 by the user: B, changed
+
+> do B, but try eggs in half minutes
+
+Eggs get half minutes; the rest is whole.
+"""
+
+
+def git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True)
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "recipes"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@example.invalid")
+    git(root, "commit", "-q", "--allow-empty", "-m", "start")
+    return root
+
+
+def run(repo: Path, command: str, *args: str) -> int:
+    return decisions.main([command, *args, "--dir", str(repo / "docs/decisions")])
+
+
+def write(repo: Path, number: str, title: str, front: str = "", answered: bool = True) -> None:
+    folder = repo / "docs/decisions"
+    folder.mkdir(parents=True, exist_ok=True)
+    body = "## Answered 2026-12-21 by the user\n\n> yes\n" if answered else "## Asked\n\nWhich?\n"
+    (folder / f"{number}.md").write_text(f"---\n{front}---\n\n# {title}\n\n{body}", encoding="utf-8")
+
+
+def ledger(repo: Path):
+    return decisions.load(repo / "docs/decisions", repo)
+
+
+# ---------------------------------------------------------------- the file
+
+
+def test_a_full_record_reads_as_written():
+    record = decisions.parse(FULL, "151")
+    assert record.ask == "Round every baking time up, or keep the short ones exact?"
+    assert record.context == "Eggs are timed in seconds today."
+    assert [tuple(o) for o in record.options] == [
+        ("A", "Round up", "one rule, a little less exact"),
+        ("B", "Keep short ones exact", ""),
+    ]
+    assert record.sure == "leaning"
+    assert tuple(record.rows[0]) == ("Time lost", ("3 percent", "none"))
+    assert tuple(record.recommended) == ("A", "It is one rule for every recipe.")
+    assert record.otherwise == "the times are rounded up."
+    assert [tuple(link) for link in record.links("replaces")] == [("60", ""), ("93", "only the soups, for now")]
+    answer = record.answers[0]
+    assert (answer.on, answer.by, answer.option, answer.exact) == ("2026-12-22", "user", "B", False)
+    assert answer.words == "do B, but try eggs in half minutes"
+    assert answer.effect == "Eggs get half minutes; the rest is whole."
+
+
+def test_a_record_is_written_as_it_was_read():
+    assert decisions.render(decisions.parse(FULL, "151")) == FULL
+
+
+def test_a_formatter_that_wraps_the_quote_changes_nothing():
+    wrapped = FULL.replace("> do B, but try eggs", "> do B, but try\n> eggs")
+    assert decisions.parse(wrapped, "151") == decisions.parse(FULL, "151")
+
+
+# ---------------------------------------------------------------- what the ledger works out
+
+
+def test_a_whole_replacement_changes_the_state_and_a_part_does_not(repo):
+    write(repo, "60", "The default is 180 degrees")
+    write(repo, "93", "Pans have one size")
+    write(repo, "102", "The default is 200 degrees", "replaces: 60, 93 (only the soups)\n")
+    found = ledger(repo)
+    assert found.state(found.by_id["60"]) == "replaced"
+    assert found.state(found.by_id["93"]) == "decided"
+    assert [tuple(link) for link in found.replaced_by["93"]] == [("102", "only the soups")]
+
+
+def test_a_replacement_that_is_only_asked_replaces_nothing(repo):
+    write(repo, "60", "The default is 180 degrees")
+    write(repo, "102", "A hotter default?", "replaces: 60\n", answered=False)
+    found = ledger(repo)
+    assert found.state(found.by_id["60"]) == "decided"
+
+
+def test_what_rests_on_a_replaced_decision_is_a_fault(repo):
+    write(repo, "60", "The default is 180 degrees")
+    write(repo, "61", "Times follow the default", "depends-on: 60\n")
+    write(repo, "102", "The default is 200 degrees", "replaces: 60\n")
+    assert [tuple(f) for f in ledger(repo).faults] == [("61", "rests on 60, which 102 replaced")]
+
+
+def test_links_to_nothing_circles_and_missing_pages_are_faults(repo):
+    write(repo, "1", "One", "replaces: 2\n")
+    write(repo, "2", "Two", "replaces: 1\n")
+    write(repo, "3", "Three", "depends-on: 9\ncarried-out: docs/gone.md\n")
+    assert [tuple(f) for f in ledger(repo).faults] == [
+        ("1", "replaces itself in a circle"),
+        ("2", "replaces itself in a circle"),
+        ("3", "depends-on 9, which is not there"),
+        ("3", "carried-out docs/gone.md, which is not there"),
+    ]
+
+
+def test_an_old_name_finds_the_record_and_a_shared_one_asks_which(repo, capsys):
+    write(repo, "60", "The oven", "also: 20a\n")
+    assert ledger(repo).get("20a").id == "60"
+    write(repo, "61", "The grill", "also: 20a\n")
+    assert run(repo, "show", "20a") == 1
+    assert "20a is a name of 60, 61: say which" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- numbers
+
+
+def test_two_worktrees_never_get_one_number(repo, tmp_path):
+    write(repo, "416", "The last one")
+    git(repo, "add", "docs")
+    git(repo, "commit", "-q", "-m", "one")
+    other = tmp_path / "other"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(other))
+    folders = [repo / "docs/decisions", other / "docs/decisions"] * 4
+    with ThreadPoolExecutor(8) as pool:
+        numbers = list(pool.map(lambda folder: decisions.claim_number(folder, ""), folders))
+    assert sorted(numbers) == [str(n) for n in range(417, 425)]
+
+
+def test_two_repos_in_one_store_count_apart(repo):
+    (repo / "a").mkdir()
+    (repo / "b").mkdir()
+    assert decisions.claim_number(repo / "a", "x/a") == "1"
+    assert decisions.claim_number(repo / "b", "x/b") == "1"
+    assert decisions.claim_number(repo / "a", "x/a") == "2"
+
+
+def test_renumber_takes_my_version_and_names_what_cites_it(repo, tmp_path, capsys):
+    write(repo, "417", "Theirs")
+    write(repo, "418", "Rests on mine", "depends-on: 417\n")
+    mine = tmp_path / "mine.md"
+    mine.write_text("---\n---\n\n# Mine\n\n## Asked\n\nWhich?\n", encoding="utf-8")
+    assert run(repo, "renumber", "417", "--file", str(mine)) == 0
+    assert "look at 418: depends-on names 417" in capsys.readouterr().out
+    found = ledger(repo)
+    assert (found.by_id["417"].title, found.by_id["419"].title) == ("Theirs", "Mine")
+
+
+# ---------------------------------------------------------------- the commands
+
+
+def test_a_decision_just_made_is_one_command(repo):
+    assert run(repo, "new", "No comments under recipes", "--words", "no comments please") == 0
+    record = ledger(repo).by_id["1"]
+    assert ledger(repo).state(record) == "decided"
+    assert (record.answers[0].by, record.answers[0].words) == ("user", "no comments please")
+
+
+def test_a_question_is_asked_answered_and_corrected(repo, capsys):
+    assert (
+        run(
+            repo,
+            "new",
+            "Round times?",
+            "--ask",
+            "Round them?",
+            "--choice",
+            "A: Yes",
+            "--choice",
+            "B: No",
+            "--row",
+            "Lost: 3 percent | none",
+            "--recommend",
+            "A: one rule",
+            "--acting-on",
+            "A since 2026-12-22",
+        )
+        == 0
+    )
+    assert ledger(repo).state(ledger(repo).by_id["1"]) == "open"
+    assert run(repo, "answer", "1", "--words", "do B", "--option", "B") == 0
+    assert run(repo, "answer", "1", "--words", "i meant eggs only", "--option", "B", "--changed") == 0
+    capsys.readouterr()
+    assert run(repo, "show", "1", "--json") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["schema"] == "decisions/1"
+    record = shown["records"][0]
+    assert [a["words"] for a in record["answers"]] == ["do B", "i meant eggs only"]
+    assert record["answers"][1]["exact"] is False
+    assert record["rows"] == [{"label": "Lost", "kind": "words", "cells": ["3 percent", "none"]}]
+    assert "acting_on" not in record
+
+
+def test_words_are_only_ever_the_users(repo, capsys):
+    assert run(repo, "new", "A size", "--words", "one litre", "--by", "agent") == 1
+    assert "only for" not in capsys.readouterr().out
+    assert not (repo / "docs/decisions/1.md").exists()
+
+
+def test_find_shows_what_replaced_a_hit(repo, capsys):
+    write(repo, "60", "The oven default is 180 degrees")
+    write(repo, "102", "Everything bakes hotter", "replaces: 60\n")
+    write(repo, "7", "Soups have no photo")
+    assert run(repo, "find", "oven", "default") == 0
+    out = capsys.readouterr().out
+    assert "60    [replaced by 102] The oven default is 180 degrees" in out
+    assert "102   [decided 2026-12-21 by the user] Everything bakes hotter" in out
+    assert "Soups" not in out
+
+
+def test_check_names_a_page_that_cites_a_replaced_or_a_missing_decision(repo, capsys):
+    write(repo, "60", "The default is 180 degrees")
+    write(repo, "102", "The default is 200 degrees", "replaces: 60\n")
+    (repo / "page.md").write_text(
+        "By decision 60 the oven is mild.\nDecision 60 was ended by 102.\nSee questions 102 and 77.\n", encoding="utf-8"
+    )
+    git(repo, "add", "page.md")
+    assert run(repo, "check") == 0
+    capsys.readouterr()
+    assert run(repo, "check", "--citations") == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "page.md:1 names decision 60, which 102 replaced",
+        "page.md:3 names decision 77, which is not there",
+    ]
+
+
+def test_show_names_the_commits_that_carry_a_decision_out(repo, capsys):
+    write(repo, "14", "Photos stay square")
+    write(repo, "141", "Cards print in grey")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Photos: crop them\n\nDecision: 14")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Printing follows decisions 139, 140 and 141")
+    assert run(repo, "show", "14", "141", "--json") == 0
+    records = json.loads(capsys.readouterr().out)["records"]
+    assert [[c["why"] for c in r["carried_out"]] for r in records] == [
+        ["Photos: crop them"],
+        ["Printing follows decisions 139, 140 and 141"],
+    ]
+
+
+def test_an_export_comes_back_as_the_same_records(repo, tmp_path, capsys):
+    (repo / "docs/decisions").mkdir(parents=True)
+    (repo / "docs/times.md").write_text("times\n", encoding="utf-8")
+    (repo / "docs/decisions/151.md").write_text(FULL, encoding="utf-8")
+    write(repo, "60", "The oven")
+    write(repo, "93", "The pans")
+    assert run(repo, "list", "--all", "--json") == 0
+    exported = tmp_path / "all.json"
+    exported.write_text(capsys.readouterr().out, encoding="utf-8")
+    other = tmp_path / "other"
+    assert decisions.main(["import", str(exported), "--dir", str(other), "--apply"]) == 0
+    assert (other / "151.md").read_text(encoding="utf-8") == FULL
+
+
+def test_import_is_a_dry_run_and_numbers_only_the_nameless(repo, tmp_path, capsys):
+    write(repo, "60", "The oven")
+    answer = {"on": "2026-12-21", "by": "user", "words": "yes"}
+    source = tmp_path / "old.json"
+    records = [{"id": "60", "title": "Not taken"}, {"id": "70e", "title": "The menu", "answers": [answer]}]
+    records.append({"id": "", "title": "No comments", "answers": [answer]})
+    source.write_text(json.dumps({"schema": "decisions/1", "records": records}), encoding="utf-8")
+    assert run(repo, "import", str(source)) == 0
+    assert "nothing written" in capsys.readouterr().out
+    assert [r.id for r in ledger(repo).records] == ["60"]
+    assert run(repo, "import", str(source), "--apply") == 0
+    assert [(r.id, r.title) for r in ledger(repo).records] == [
+        ("60", "The oven"),
+        ("70e", "The menu"),
+        ("71", "No comments"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "names"),
+    [
+        ("(decision 13c, 2026-12-21; as before)", ["13c"]),
+        ("see questions 139, 140 and 141", ["139", "140", "141"]),
+        ("[DECISION 2026-11-29] no adverts", []),
+        ("Decision 60's reason", ["60"]),
+        ("the decision 3 people made", ["3"]),
+    ],
+)
+def test_a_citation_is_a_number_and_never_a_date(repo, line, names):
+    write(repo, "1", "One")
+    (repo / "page.md").write_text(line + "\n", encoding="utf-8")
+    git(repo, "add", "page.md")
+    assert [cite.name for cite in decisions.citations(repo, ledger(repo))] == names
+
+
+def test_the_number_of_a_group_names_its_questions(repo, capsys):
+    write(repo, "20c", "The tray")
+    write(repo, "60", "The oven", "also: 20a, 20b\n")
+    assert [r.id for r in ledger(repo).named("20")] == ["20c", "60"]
+    assert run(repo, "show", "20") == 1
+    assert "20 is a group of questions: 20c, 60" in capsys.readouterr().err
+
+
+def test_a_pasted_reply_is_matched_and_never_guessed(repo, capsys):
+    ask = ("--ask", "Which?", "--choice", "A: On the front page", "--choice", "B: In the menu")
+    for title in ("Where?", "Where else?", "Where last?", "Where at all?", "Which way?"):
+        assert run(repo, "new", title, *ask, "--recommend", "B: it is tidy", "--anyway") == 0
+    text = '1: on the front page. 2: yes. 3: not now. 4: none of these: "in the footer". 5: B but smaller. 9: A'
+    capsys.readouterr()
+    assert run(repo, "reply", text) == 1
+    assert all(record.answers == () for record in ledger(repo).records)
+    assert run(repo, "reply", text, "--apply", "--on", "2026-12-25") == 1
+    assert "5     NOT UNDERSTOOD: 'B but smaller.' is none of" in capsys.readouterr().out
+    found = ledger(repo)
+    assert [[(a.option, a.words) for a in r.answers] for r in found.records] == [
+        [("A", "on the front page.")],
+        [("B", "yes.")],
+        [],
+        [("", "in the footer")],
+        [],
+    ]
+    assert [found.state(r) for r in found.records] == ["decided", "decided", "open", "decided", "open"]
+    assert found.by_id["3"].front["put-off"] == "asked again, 2026-12-25: not now."
+
+
+def test_a_reply_may_answer_several_numbers_at_once(repo):
+    for title in ("One?", "Two?", "Three?"):
+        assert run(repo, "new", title, "--ask", "Do it?", "--anyway") == 0
+    assert run(repo, "reply", "1 to 3: accept", "--apply") == 0
+    assert [r.answers[0].words for r in ledger(repo).records] == ["accept"] * 3
+
+
+@pytest.mark.parametrize("effect", ["Text\n-", "Text\n---", "Text\n===", "## A heading"])
+def test_text_that_a_formatter_would_turn_into_a_heading_is_refused(repo, capsys, effect):
+    assert run(repo, "new", "Cards are thick", "--words", "thick cards", "--effect", effect) != 0
+    assert "would not read back" in capsys.readouterr().err
+    assert ledger(repo).records == ()
+
+
+def test_a_list_and_a_rule_after_a_blank_line_are_fine(repo):
+    effect = "Text\n\n- one\n- two\n\n---\n\nmore"
+    assert run(repo, "new", "Cards are thick", "--words", "thick cards", "--effect", effect) == 0
+    assert ledger(repo).records[0].answers[0].effect == effect
+
+
+def test_new_confirms_a_replacement_and_asks_only_about_the_others(repo, capsys):
+    write(repo, "60", "The oven default is 180 degrees")
+    assert run(repo, "new", "The oven default is 200 degrees", "--words", "make it hotter", "--replaces", "60") == 0
+    out = capsys.readouterr().out
+    assert "replaces 60, which now says so by itself" in out
+    assert "near:" not in out
+    assert "set " not in out
+    assert run(repo, "new", "The oven default is shown", "--words", "show it") == 0
+    assert "near:  60" in capsys.readouterr().out

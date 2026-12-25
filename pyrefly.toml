@@ -10,6 +10,10 @@ project-includes = ["src*", "tests*", "tasks*", "skills*"]
 # The snippets are examples to copy, written against packages this repo never installs.
 project-excludes = ["skills/*/references/**"]
 
+# `decisions.py` imports `plans.py` beside it, as a script does. Without this the name resolves to the
+# repo's own `plans/` folder. `.` is for `from tests.support import ...`.
+search-path = ["skills/plan-conveyor/scripts", "."]
+
 # The floor from `requires-python`. pyrefly never reads it, so `inv quality.type-check` fails
 # when the two disagree rather than checking against whichever interpreter it finds.
 python-version = "3.11"

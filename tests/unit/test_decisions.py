@@ -584,3 +584,40 @@ def test_an_answer_to_words_that_changed_since_is_reported(repo):
     assert [fault.what for fault in ledger(repo).faults] == [
         "read differently when it was answered: does the answer still fit?"
     ]
+
+
+def test_words_in_a_row_of_pictures_stay_words(repo, tmp_path):
+    rows = [{"label": "Look", "kind": "pictures", "cells": ["stone", "=as today (at 32 a metre): the same"]}]
+    options = [{"key": "A", "name": "Stone"}, {"key": "B", "name": "Steel"}]
+    record = {"id": "7", "title": "The oven", "ask": "Which?", "options": options, "rows": rows}
+    source = tmp_path / "in.json"
+    source.write_text(json.dumps({"schema": "decisions/1", "records": [record]}), encoding="utf-8")
+    assert run(repo, "import", str(source), "--apply") == 0
+    assert "| as today (at 32 a metre): the same |" in (repo / "docs/decisions/7.md").read_text(encoding="utf-8")
+    assert decisions.row_json(ledger(repo).get("7").rows[0]) == rows[0]
+
+
+def test_words_written_as_a_picture_by_an_older_import_are_read_as_words():
+    row = decisions.Row("Look", ("![](stone)", "![](=as today (at 32 a metre): the same)"))
+    assert decisions.row_json(row)["cells"] == ["stone", "=as today (at 32 a metre): the same"]
+
+
+def test_a_new_question_says_what_a_page_would_refuse(repo, capsys):
+    long = "A: Round every single time up to the next full minute | one rule"
+    asked = ["--ask", "Round?", "--short", "Round the times?", "--sure", "leaning", "--undo", "hard: printed"]
+    advice = ["--recommend", "A: one rule. It is simple.", "--will", "Times are rounded.", "--otherwise", "rounded"]
+    assert run(repo, "new", "Times", *asked, *advice, "--choice", long, "--choice", "B: Keep | no loss") == 0
+    said = capsys.readouterr().out
+    assert "option A's label has 10 words, at most 6" in said
+    assert "the reason is more than one sentence" in said
+    assert '"probably yes" on something hard to undo' in said
+
+    assert run(repo, "check") == 0
+    assert "NOTE 1 is not yet fit to be shown: option A's label" in capsys.readouterr().out
+
+
+def test_an_option_takes_a_short_label(repo, capsys):
+    choice = "A: Round every single time up to the next full minute | one rule | Round up"
+    assert run(repo, "new", "Times", "--ask", "Round?", "--choice", choice, "--choice", "B: Keep | no loss") == 0
+    assert ledger(repo).get("1").options[0].label == "Round up"
+    assert "label has" not in capsys.readouterr().out

@@ -254,7 +254,9 @@ class Question:
     def _picture_rows(self) -> list[tuple[str, ...]]:
         """The record's own rows of pictures, a name for each option, "" where it has none."""
         rows = [[PICTURE_RE.fullmatch(cell) for cell in row.cells] for row in self.record.rows]
-        return [tuple(m[2] if m else "" for m in row) for row in rows if any(row)]
+        # `=` begins words in the place of a picture.
+        named = [tuple(m[2] if m and not m[2].startswith("=") else "" for m in row) for row in rows]
+        return [row for row in named if any(row)]
 
     def pictures_in_words(self) -> list[str]:
         """Those that stand in what is asked, `![A loaf](docs/loaf.png)`: the way for a question without options."""
@@ -326,14 +328,21 @@ def _too_long(name: str, text: str, limit: str) -> Iterator[str]:
 
 def refusals(question: Question, pictures: dict[str, Picture]) -> list[str]:
     """Why a question may not be put to somebody; empty when it may."""
-    chosen = () if question.only_look else (*_advice_faults(question), *_undo_faults(question))
-    return [
-        *_question_faults(question),
-        *_option_faults(question),
-        *chosen,
-        *_stake_faults(question),
-        *_picture_faults(question, pictures),
-    ]
+    return [*_word_faults(question), *_picture_faults(question, pictures)]
+
+
+def word_faults(record: decisions.Record) -> list[str]:
+    """What the record alone shows to be wrong: the project's pictures are known only to the desk."""
+    return list(_word_faults(Question(record)))
+
+
+def _word_faults(question: Question) -> Iterator[str]:
+    yield from _question_faults(question)
+    yield from _option_faults(question)
+    if not question.only_look:
+        yield from _advice_faults(question)
+        yield from _undo_faults(question)
+    yield from _stake_faults(question)
 
 
 def _question_faults(question: Question) -> Iterator[str]:

@@ -83,6 +83,12 @@ python3 <path>/decisions.py new "Are baking times rounded?" --ask "Round them, o
   --otherwise "they are rounded up" --blocks plans/2026-12-21-times.md
 ```
 
+A third part of `--choice` is a short label, for an option whose name is long:
+`"A: Round up every time | one rule | Round up"`. **`new` says at once what is not yet fit to be
+shown** ("NOT YET FIT TO BE SHOWN"): too many words, a reason of two sentences, an option that does
+not say what sets it apart, an unsure advice on something hard to undo. Mend it in the file; `check`
+notes what is left. The limits stand in `desk.py` alone.
+
 `list` shows what waits for an answer. The answer goes on the same record:
 
 - `answer 414 --option B --words "do B, but try eggs in half minutes" --changed`: `--changed` says

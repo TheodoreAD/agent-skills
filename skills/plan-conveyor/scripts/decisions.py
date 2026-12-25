@@ -873,10 +873,16 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
     return out
 
 
+# A cell of a row of pictures: the picture, or words in the place of one, `=the same as today`.
+CELL_RE = re.compile(r"!\[[^\]]*\]\((?:(=.*)|([^)\"]+?)(?: \"[^\"]*\")?)\)", re.DOTALL)
+
+
 def row_json(row: Row) -> dict[str, object]:
-    pictures = [re.fullmatch(r"!\[[^\]]*\]\(([^)\"]+?)(?: \"[^\"]*\")?\)", cell) for cell in row.cells]
-    if row.cells and all(m or not cell for m, cell in zip(pictures, row.cells, strict=True)):
-        return {"label": row.label, "kind": "pictures", "cells": [m[1] if m else "" for m in pictures]}
+    """Pictures where any cell is one; words beside them then begin with `=`."""
+    found = [CELL_RE.fullmatch(cell) for cell in row.cells]
+    if any(m and m[2] for m in found):
+        cells = [m[1] or m[2] if m else f"={cell}" if cell else "" for m, cell in zip(found, row.cells, strict=True)]
+        return {"label": row.label, "kind": "pictures", "cells": cells}
     return {"label": row.label, "kind": "words", "cells": list(row.cells)}
 
 
@@ -1038,7 +1044,18 @@ def _report(ledger: Ledger, record: Record, did: str) -> int:
     faults = [f for f in fresh.faults if f.id == record.id]
     for fault in faults:
         print(f"FAULT {fault.id} {fault.what}")
+    for why in _not_to_be_shown(fresh, now):
+        print(f"NOT YET FIT TO BE SHOWN: {why}")
     return 1 if faults else 0
+
+
+def _not_to_be_shown(ledger: Ledger, record: Record) -> list[str]:
+    """What a page would refuse of an open question, in the desk's words: its limits stand there alone."""
+    if ledger.state(record) != OPEN:
+        return []
+    import desk  # noqa: PLC0415 - it imports this module, so not at the top
+
+    return desk.word_faults(record)
 
 
 def cmd_new(args: argparse.Namespace, at: Place) -> int:
@@ -1083,9 +1100,9 @@ def cmd_new(args: argparse.Namespace, at: Place) -> int:
 def _option(value: str) -> Option:
     key, sep, rest = value.partition(":")
     if not sep or not key.strip() or "," in key:
-        raise DecisionError(f"an option is 'A: its name | what sets it apart', not {value!r}")
-    name, _, differs = rest.partition("|")
-    return Option(key.strip(), one_line(name), one_line(differs))
+        raise DecisionError(f"an option is 'A: its name | what sets it apart | a short label', not {value!r}")
+    name, differs, label = (*map(one_line, rest.split("|", 2)), "", "")[:3]
+    return Option(key.strip(), name, differs, label)
 
 
 def cmd_answer(args: argparse.Namespace, at: Place) -> int:
@@ -1349,6 +1366,12 @@ def cmd_check(args: argparse.Namespace, at: Place) -> int:
                 if not any(re.search(rf"\b{n}\b", cite.line) for n in now):
                     faults.append(f"{cite.where} names decision {cite.name}, which {', '.join(now)} replaced")
     print("\n".join(faults) if faults else f"{len(ledger.records)} decision(s), no fault")
+    unfit = {record.id: why for record in ledger.records if (why := _not_to_be_shown(ledger, record))}
+    unwritten = [number for number in unfit if not ledger.by_id[number].front.get("short")]
+    for number in (number for number in unfit if number not in unwritten):
+        print(f"NOTE {number} is not yet fit to be shown: {'; '.join(unfit[number])}")
+    if unwritten:
+        print(f"NOTE no short question yet, so no page can show them: {', '.join(unwritten)}")
     return 1 if faults else 0
 
 
@@ -1414,7 +1437,11 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
 
 def _row_cells(row: dict[str, Any]) -> tuple[str, ...]:
     pictures = row.get("kind") == "pictures"
-    return tuple(f"![]({cell})" if pictures and cell else one_line(cell) for cell in row["cells"])
+    words = [not pictures or not cell or cell.startswith("=") for cell in row["cells"]]
+    return tuple(
+        one_line(cell.removeprefix("=") if pictures else cell) if plain else f"![]({cell})"
+        for plain, cell in zip(words, row["cells"], strict=True)
+    )
 
 
 def _records_in(source: Path, folder: Path) -> list[Record]:
@@ -1552,7 +1579,13 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("title")
     new.add_argument("--ask", help="what is asked, in one or two plain sentences")
     new.add_argument("--context", help="what somebody needs who has read nothing else")
-    new.add_argument("--choice", dest="options", action="append", metavar="'A: NAME | WHAT SETS IT APART'")
+    new.add_argument(
+        "--choice",
+        dest="options",
+        action="append",
+        metavar="'A: NAME | WHAT SETS IT APART | SHORT LABEL'",
+        help="the label is for a long name: what a button says",
+    )
     new.add_argument("--row", action="append", metavar="'LABEL: a | b'", help="what differs, one cell an option")
     new.add_argument("--recommend", metavar="'A: WHY'")
     new.add_argument("--sure", choices=SURE, help="how sure the recommendation is; taste: no option is marked")

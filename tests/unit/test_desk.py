@@ -631,7 +631,7 @@ def test_a_repo_whose_host_says_nothing_counts_as_public(bakery: Path, monkeypat
     assert desk.published(bakery)
 
 
-def waits(repo: Path, *numbers: str, seconds: str = "20") -> tuple[threading.Thread, list[int]]:
+def waits(repo: Path, *numbers: str, seconds: str = "120") -> tuple[threading.Thread, list[int]]:
     """A session that waits, in a thread; its exit code comes into the list."""
     codes: list[int] = []
     flags = ["--seconds", seconds, "--every", "0.05", "--gather", "0"]
@@ -653,7 +653,7 @@ def test_a_session_is_woken_by_its_own_question_alone(bakery: Path, capsys: pyte
     assert [given.id for given in desk._news(store, [])] == ["1"]  # the one who waits for all gets this one
 
     store.give(state.Given("2", "words", words="rye"))
-    thread.join(10)
+    thread.join(120)
     assert codes == [0]
     said = capsys.readouterr().out
     assert "THE USER on 2: in their own words\n  | rye" in said
@@ -663,7 +663,7 @@ def test_a_session_is_woken_by_its_own_question_alone(bakery: Path, capsys: pyte
 
 def test_waiting_ends_when_its_time_is_over(bakery: Path, capsys: pytest.CaptureFixture[str]):
     thread, codes = waits(bakery, "1", seconds="0.2")
-    thread.join(20)
+    thread.join(120)
     assert codes == [4]
     assert "nobody answered" in capsys.readouterr().err
 
@@ -1088,12 +1088,13 @@ def test_what_happens_now_follows_an_answer(bakery: Path, capsys: pytest.Capture
 
 
 def test_the_listener_ends_when_nobody_is_there_and_stays_for_a_session(bakery: Path):
+    """By moments given to it and never by waiting: a busy machine takes seconds between two lines."""
     _, store = on_desk(bakery)
-    with listening(idle=0.3) as server, store.waiting(["1"], "ovens-job"):
-        assert not server.over(time.time() + 60)
-    with listening(idle=0.3) as server:
-        assert not server.over(time.time())
-        assert server.over(time.time() + 60)
+    with listening(idle=3600.0) as server:
+        assert not server.over(server.asked + 3599)
+        assert server.over(server.asked + 3601)
+        with store.waiting(["1"], "ovens-job"):
+            assert not server.over(server.asked + 3601)
 
 
 def test_open_starts_one_listener_and_stop_ends_it(

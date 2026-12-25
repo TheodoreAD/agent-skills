@@ -1410,6 +1410,29 @@ def test_a_member_that_arrives_with_a_later_candidate_reaches_the_release(
     assert "Makes the helper's name say what it returns." in body
 
 
+def test_what_a_hotfix_already_shipped_is_no_member_of_the_next_release(toy: Path):
+    git(toy, "checkout", "-q", "main")
+    write(toy / "font.txt", "new\n")
+    commit(toy, "Draw the font (#4)")
+    git(toy, "checkout", "-q", "feature/rename")
+    write(toy / "other.txt", "x\n")
+    commit(toy, "Draw the font (#4)")
+    write(toy / "third.txt", "x\n")
+    commit(toy, "Say hello (#5)")
+    repo = scribe.Repo("github.com", "acme", "toy")
+    assert scribe.numbers_in_range(repo, "main", "HEAD", toy) == {5}
+
+
+def test_a_release_says_an_impact_in_words_and_names_an_author_once():
+    facts = {"candidates": [], "additions": [], "changes": {"rows": []}}
+    quiet = [{**_items(impact=i, breaking=False)[0], "number": n} for n, i in ((3, "none"), (4, "unknown"))]
+    listed = scribe.release_blocks(facts, quiet, [])["members"]
+    assert "- #3 Rename top_words (nothing for users)" in listed
+    assert "- #4 Rename top_words (impact not declared)" in listed
+    short = MODEL.replace("Claude ", "")
+    assert scribe.description_trailers([short, MODEL, HUMAN], rollup=True) == [MODEL, HUMAN]
+
+
 def test_a_commit_made_on_the_release_branch_counts_by_the_impact_it_declares(
     release: Origin, capsys: pytest.CaptureFixture[str]
 ):

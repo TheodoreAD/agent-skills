@@ -1164,20 +1164,24 @@ def released_numbers(repo: Repo, production: str) -> set[int]:
 def numbers_in_range(repo: Repo, base: str, head: str, cwd: str | Path | None) -> set[int]:
     """The PRs whose squash commit lies in `base..head`: by the merge commit each cached PR page records, and
     by the `(#N)` in a subject, because either alone misses a PR (a commit made before the suffix existed, or
-    a PR that has not been fetched yet)."""
+    a PR that has not been fetched yet). One whose number a commit of `base` also carries was brought there by
+    a hotfix and has shipped, though its first commit lies in the range."""
     in_range = set(git("rev-list", f"{base}..{head}", cwd=cwd).split())
-    found = {
-        int(m.group(1))
-        for s in git("log", "--format=%s", f"{base}..{head}", cwd=cwd).splitlines()
-        if (m := SQUASH_PR_RE.search(s))
-    }
+    found, shipped = (
+        {
+            int(m.group(1))
+            for s in git("log", "--format=%s", span, cwd=cwd).splitlines()
+            if (m := SQUASH_PR_RE.search(s))
+        }
+        for span in (f"{base}..{head}", base)
+    )
     for page in (repo.cache / "prs").glob("*.md"):
         if page.name.endswith(".body.md") or page.name == "index.md":
             continue
         match = re.search(r'^merge_commit: "([0-9a-f]{40})"', page.read_text(encoding="utf-8"), re.MULTILINE)
         if match and match.group(1) in in_range:
             found.add(int(page.stem))
-    return found
+    return found - shipped
 
 
 def host_title(number: int, repo: Repo) -> str:
@@ -1320,7 +1324,8 @@ def release_blocks(facts: dict[str, Any], items: list[dict[str, Any]], direct: l
         breaking += ["", "Dismissed candidates:", "", *dismissed]
     required = [f"- {a} (from #{i['number']})" for i in items for a in i["required"]]
     recommended = [f"- {a} (from #{i['number']})" for i in items for a in i["recommended"]]
-    listing = [f"- #{i['number']} {i['title']} ({i['impact']})" for i in items]
+    says = {"none": "nothing for users", "unknown": "impact not declared"}
+    listing = [f"- #{i['number']} {i['title']} ({says.get(i['impact'], i['impact'])})" for i in items]
     alone = [f"- `{c['sha'][:8]}` {c['title']} ({c['impact']})" for c in direct]
     return {
         "members": "\n".join(
@@ -2085,7 +2090,9 @@ def description_trailers(trailers: list[str], *, rollup: bool, people: bool = Fa
     Rejected and Plan lines stay in that member's commit, where `git log` finds them, instead of a thousand
     words of them in the release description. `people` keeps the same, for a kind code writes whole."""
     kept = ("Co-Authored-By:",) if rollup or people else ("Co-Authored-By:", "Plan:", "Rejected:")
-    return [t for t in trailers if t.startswith(kept)]
+    # `Sonnet 5.5` and `Claude Sonnet 5.5` at one address are one author, written two ways.
+    longer = {f"Co-Authored-By: {t.split(' ', 2)[2]}" for t in trailers if t.startswith("Co-Authored-By: Claude ")}
+    return [t for t in trailers if t.startswith(kept) and t not in longer]
 
 
 def _move_title(move: dict[str, Any]) -> str:

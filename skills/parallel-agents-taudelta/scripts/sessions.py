@@ -306,14 +306,28 @@ def left_items(reply: str) -> list[str] | None:
     return [item for item in items if item and item.strip("*_.").casefold() not in ("nothing", "none")]
 
 
-def was_seen(terminal: dict[str, Any] | None) -> bool:
-    """Whether the person looked at its last finished turn. Herdr's label holds the number of the last one seen."""
+def was_seen(terminal: dict[str, Any] | None, later: int = 0) -> bool:
+    """Whether the person looked at its last finished turn, or at the one that many turns before it. Herdr's
+    label holds the number of the last one seen."""
     if terminal is None:
         return True  # there is no tab left to look at
     try:
-        return int((terminal.get("labels") or {})["herdr.seen"]) >= int(terminal["turn"])
+        return int((terminal.get("labels") or {})["herdr.seen"]) >= int(terminal["turn"]) - later
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def turns_since_the_answer(record: Record, terminal: dict[str, Any] | None) -> int:
+    """How many turns followed the one that answered the person's last words: those were for the session that
+    started it. 0 when Claude Code's count of turns and Herdr's differ, since no turn can be told by its number then."""
+    path = transcript(record["session"])
+    ends = since = 0
+    for row in turns(path) if path else ():
+        if typed(row):
+            since = 0
+        elif row.get("type") == "system" and row.get("subtype") == "turn_duration":
+            ends, since = ends + 1, since + 1
+    return max(since - 1, 0) if terminal and terminal.get("turn") == ends else 0
 
 
 def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
@@ -1263,8 +1277,8 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
             "the person typed into it: see that what they asked is done, then say so with"
             " --answered '<what they asked, and how it ended>'"
         ]
-    if not was_seen(terminal):
-        return ["the person typed into it and has not seen its last reply yet"]
+    if not was_seen(terminal, turns_since_the_answer(record, terminal)):
+        return ["the person typed into it and has not seen the answer yet"]
     if rested(record, terminal, time.time()) < ANSWERED_SECONDS:
         return ["the person typed into it, and its last reply is less than half an hour old"]
     return []
@@ -1377,9 +1391,12 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
     if left_items(reply) is None:
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
-    for_person = record.get("handed_by") or prompts > record["prompts"]
-    if for_person and not was_seen(terminal_of(runner, record)):
-        reasons.append("the person has not seen its last reply yet")
+    terminal = terminal_of(runner, record)
+    if record.get("handed_by"):  # it talks to the person alone, so every turn is theirs to read
+        if not was_seen(terminal):
+            reasons.append("the person has not seen its last reply yet")
+    elif prompts > record["prompts"] and not was_seen(terminal, turns_since_the_answer(record, terminal)):
+        reasons.append("the person typed into it and has not seen the answer yet")
     if any(q["session"] == record["session"] for q in open_questions()):
         reasons.append("a question it asked the person is open")
     return reasons + unsaved_work(runner, record, drop_ignored=False)

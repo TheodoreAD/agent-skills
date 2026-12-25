@@ -268,7 +268,10 @@ None of this is documented by Claude Code, so look again when the count stops fi
 - **When the starter runs and forgot**: a day. Closing too early costs one `reopen`, since the
   conversation stays.
 - **Whether the user has read it** comes from Herdr's `herdr.seen` label, which holds the last
-  finished turn somebody looked at, against the terminal's `turn`.
+  finished turn somebody looked at, against the terminal's `turn`. For a session the user typed
+  into, the turn that answered them counts, not what it said to its starter later (seen 2026-12-25:
+  a session kept open by turns the user had no reason to read). Where Claude Code's count of turns
+  and Herdr's differ, the last turn has to be seen.
 - **No timer and no hook**, which the user ruled out on 2026-11-29. So a tab nobody owns stays until
   any session next runs one of the four commands.
 - **Rejected**: a session that ends itself as its last act, because the user could not read its

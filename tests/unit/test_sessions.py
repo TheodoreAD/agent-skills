@@ -1428,7 +1428,7 @@ def test_the_list_of_what_is_left_is_read_from_the_last_reply(reply: str, items:
 @pytest.mark.parametrize(
     ("seen", "seconds", "reason"),
     [
-        pytest.param(False, HOUR, "not seen", id="unseen"),
+        pytest.param(False, HOUR, "not seen the answer", id="unseen"),
         pytest.param(True, 60, "less than half an hour", id="just-answered"),
         pytest.param(True, HOUR, None, id="seen-and-rested"),
     ],
@@ -1449,6 +1449,34 @@ def test_a_session_the_person_typed_into_is_closed_by_its_starter_after_the_answ
         assert act(machine, *words) == 0
         assert machine.terminals == {}
         assert sessions.records()[0]["answered"] == "install the mods: done"
+
+
+@pytest.mark.parametrize(
+    ("turn", "seen", "closed"),
+    [
+        pytest.param(4, 2, True, id="saw-the-answer-and-not-what-followed"),
+        pytest.param(4, 1, False, id="has-not-seen-the-answer"),
+        pytest.param(9, 7, False, id="the-counts-differ"),
+    ],
+)
+def test_what_a_session_said_to_its_starter_after_the_answer_does_not_wait_for_the_person(
+    machine: Machine, turn: int, seen: int, closed: bool
+):
+    tree = begin(machine)
+    session = str(machine.terminals["t1"]["session"])
+    machine.say(session, "system", "s1", subtype="turn_duration")
+    person_typed(machine, tree)
+    for number in (2, 3, 4):  # the answer, then two turns for the session that started it
+        machine.say(session, "system", f"s{number}", subtype="turn_duration")
+    rests(machine, HOUR, seen=True)
+    machine.terminals["t1"] |= {"turn": turn, "labels": {"worker": session, "herdr.seen": str(seen)}}
+    words = (*CLOSE, "--answered", "install the mods: done")
+
+    if closed:
+        assert act(machine, *words) == 0
+    else:
+        with pytest.raises(sessions.Refused, match="not seen the answer"):
+            act(machine, *words)
 
 
 def test_what_an_ended_session_left_open_is_closed_and_its_open_points_are_kept(
@@ -1499,7 +1527,7 @@ def drives_another(machine: Machine) -> None:
         (no_list, "no list headed LEFT"),
         (has_unsaved_work, "uncommitted"),
         (is_pinned, "pinned"),
-        (typed_and_unseen, "not seen its last reply"),
+        (typed_and_unseen, "not seen the answer"),
         (drives_another, "close what it started first: below"),
     ],
 )

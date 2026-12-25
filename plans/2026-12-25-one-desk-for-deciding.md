@@ -380,10 +380,13 @@ change the page and not the ledger.
   nothing that names a computer or a person, since a pushed ref is public in a public repo. A plain
   clone or fetch does not bring the claims; `git fetch origin 'refs/decisions/*:refs/decisions/*'`
   does.
+- 2026-12-25: step 5 is built ahead of the page: `sessions.py ask --decision`, and tab titles of 24
+  characters. Not seen in the running sidebar yet.
 
 ## Next
 
-Step 1 of the order of work, once `check` as it stands is merged.
+The person's answer on the trial of Plannotator decides step 3. Without it: step 2, `subjects` with
+`desk.json` and `waiting.json` for the sidebar, which is needed either way.
 
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked

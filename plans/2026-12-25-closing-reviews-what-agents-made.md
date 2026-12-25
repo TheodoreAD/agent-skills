@@ -219,8 +219,57 @@ who wrote where. The design holds either way, since it never takes the id as pro
   101 (24.2 GB). 30 have no known owner. The count includes folders by project name, from before
   Claude Code changed its layout, which the 115 above leave out.
 
+**Steps 2 to 5** (2026-12-25), where they differ from the design:
+
+- **The record is JSON**, one file for each session, since `dropped` and a second review read it
+  again. The path is `closings/<date>-<session>.json`.
+- **A third answer, `ask`**: the thing stays where it is, for a person. In a worktree it is refused,
+  because it would go with the worktree.
+- **The limit for the holding folder is 5 MB for each entry.** On the folders measured above a close
+  then holds 0.5 MB in the median and 4 MB in three of four.
+- **Output of background commands needs no answer up to 5 MB**: it is the harness's own copy, and is
+  held like the rest. More than that needs one.
+- **A clone goes unasked only if its remote is another machine**, it has no commit, stash or file of
+  its own, and its settings name no program that git would run.
+- **A list over 25 entries is summed up by kind.** The largest scratchpad had 2,124.
+- **`tidy` closes a session that did not review its files, and leaves them**: nobody is there to ask
+  it, and the tab would stay for good. The record of the session says so.
+- **`sessions.py close` looks at the worktree again after the clean-up**, and keeps it if ignored
+  files could not be taken away.
+- **A running session may write its output to the folder of an old session id.** `old` called one
+  such folder free, and the session living there said so when asked. The transcript has the path in
+  `backgroundOutputPath`; `old` and `apply` go by that now.
+
+[UNVERIFIED: a review in a real close, with its cost in tokens and minutes. `list` and `check` take
+1 to 2 seconds on this repo's own session. Three real closes after the merge give the rest.]
+
+## The old folders (2026-12-25)
+
+All 82 free folders with files in them were looked into, and the answers are in the records on that
+machine. **Nothing was removed; that waits for the user's yes.** 23.6 GB: 22.5 would go at once,
+0.65 would be held for 14 days, 0.45 needs a person. How it was judged:
+
+- 492 notes stood in no repo word for word. About fifteen of them hold findings or research; each
+  was looked up by its subject, and a vault, a doc or a plan has it. The others are briefs, texts of
+  pull requests, old status notes and copied pages, and were judged by name and first lines.
+- No plan or doc points to a file in a scratch folder.
+- 15 clones with commits on no remote hold no file at their tips that no repo has. The others are
+  trials in throwaway repos.
+- Pictures were judged by the folder they lie in, not one by one.
+- The five sessions that name a folder were asked, and need nothing.
+
+After the yes: `closing.py apply --folder <path>` for each. It judges again, and refuses what is in
+use by then.
+
+**The browser profiles** come from Edge, started by hand with `--headless` in sessions of one game
+repo: 156 on 2026-12-12, 5 on 2026-12-22. Without `--user-data-dir`, Edge makes a new profile for
+each start and leaves it. So the cure is that option with one folder in the scratchpad, and a
+declaration for what is there already.
+
 ## Progress
 
 - 2026-12-25: measured, and the design written.
-- 2026-12-25: approved by the driver, with the rulings above. Step 1 built and tested. Next: step 2,
-  `list` and the answers.
+- 2026-12-25: approved by the driver, with the rulings above. Step 1 built and tested.
+- 2026-12-25: steps 2 to 5 built and tested, both skills changed, `harvest.py` fixed for Windows.
+  The old folders reviewed. Next: the user's yes on those; the driver's merge, so that the installed
+  copies have it; three real closes measured; then step 6, the declarations.

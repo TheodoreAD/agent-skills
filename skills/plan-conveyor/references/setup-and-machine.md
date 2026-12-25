@@ -510,7 +510,7 @@ python3 <path> fix --scope family --apply          # do it for real
 
 - **What `fix` converts, and what it reports:** it converts what is mechanical (encoding, line ends,
   a status needing only its case, a URL-shaped `repo:`, an offset `source_moment`). It marks the
-  rest `read` and leaves it alone: an unknown status, a missing key, an unknown key. What those
+  rest `read` and leaves it alone: an unknown status, a missing key, a misspelt key. What those
   should say is a judgement.
 - **What `--apply` may write:** this repo's `plans/`, the stores and `_unscoped`. It commits the
   store files it changed, one commit per store. This repo's plans it leaves for its own gate and

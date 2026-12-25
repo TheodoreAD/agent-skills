@@ -3515,7 +3515,8 @@ def _old_style_plans(ws: Workspace) -> dict[str, Path]:
     }
     paths["bom-crlf"].write_bytes(b"\xef\xbb\xbf" + plan.format(status="idea", extra="").replace("\n", "\r\n").encode())
     paths["cp1252"].write_bytes(plan.format(status="idea", extra="").encode("cp1252"))
-    paths["status"].write_text(plan.format(status="Planned", extra="scheduled: soon\n"), encoding="utf-8")
+    extra = "depend_on: x\ndiscipline: audio\n"
+    paths["status"].write_text(plan.format(status="Planned", extra=extra), encoding="utf-8")
     paths["unknown"].write_text(plan.format(status="ready", extra=""), encoding="utf-8")
     extra = "repo: git@github.com:me/agent-skills.git\nsource_moment: 2026-01-02T03:04:05+02:00\n"
     paths["store"].write_text(plan.format(status="idea", extra=extra), encoding="utf-8")
@@ -3539,13 +3540,30 @@ def test_fix_reports_every_fault_and_writes_nothing_without_apply(ws, capsys, mo
         "CRLF",
         "`Planned` -> `planned`",
         "`ready` is not in the vocabulary",
-        "unknown frontmatter key `scheduled`",
+        "`depend_on` reads as a misspelt `depends_on`",
         "-> `github.com/me/agent-skills`",
         "-> `2026-01-02T01:04:05Z`",
         "dry run",
     ):
         assert expected in out, expected
+    assert "`discipline`" not in out, "a project's own key is no fault"
     assert {name: path.read_bytes() for name, path in paths.items()} == before, "a dry run writes nothing"
+
+
+@pytest.mark.parametrize(
+    ("key", "meant"),
+    [
+        *((key, None) for key in plans.KNOWN_FRONTMATTER_KEYS),
+        *((key, None) for key in ("discipline", "priority", "owner", "title", "tags", "created", "scheduled", "date")),
+        ("Status", "status"),
+        ("depends-on", "depends_on"),
+        ("depends", "depends_on"),
+        ("update", "updated"),
+        ("source-session", "source_session"),
+    ],
+)
+def test_only_a_misspelt_known_key_is_a_fault(key: str, meant: str | None):
+    assert plans.misspelt_key(key) == meant
 
 
 def test_fix_apply_converts_what_it_may_and_commits_the_store(ws, capsys, monkeypatch):

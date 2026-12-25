@@ -11170,11 +11170,13 @@ def dependency_problems(ws: Workspace) -> list[str]:
 # the plan standard, and bringing plans written by older versions up to it
 #
 # What a plan file is, as of 2026-12-09: UTF-8 without a byte-order mark, LF line ends, a closed
-# frontmatter block whose keys are the ones below, a status in the vocabulary, `repo:` an identity
+# frontmatter block, a status in the vocabulary, `repo:` an identity
 # rather than a URL, and `source_moment` an ISO 8601 date or UTC instant. Every writer here produces
 # that; a plan from an older version, another tool or a hand edit may not. `doctor` counts what
 # does not conform, and `fix` converts what can be converted mechanically. It reports the rest,
-# because what a missing status *should* be is a judgement, not a rewrite.
+# because what a missing status *should* be is a judgement, not a rewrite. A project may add keys of
+# its own: only one that reads as a misspelling of a key below is a fault, since that field is then
+# silently not read.
 
 KNOWN_FRONTMATTER_KEYS = (
     "status",
@@ -11256,9 +11258,23 @@ def _field_faults(cfg: Config, fields: dict[str, str]) -> tuple[list[tuple[str, 
         if utc:
             put["source_moment"] = utc
     faults += [
-        ("key", f"unknown frontmatter key `{key}`", False) for key in fields if key not in KNOWN_FRONTMATTER_KEYS
+        ("key", f"frontmatter key `{key}` reads as a misspelt `{meant}`, so nothing reads it", False)
+        for key in fields
+        if (meant := misspelt_key(key))
     ]
     return faults, put
+
+
+def misspelt_key(key: str) -> str | None:
+    """The known key this one is a misspelling of; None for a known key or a project's own.
+
+    Until 2026-12-25 every key outside the list was a fault, and 45 of 502 plans were below the
+    standard, nearly all for one project's `discipline:`, which it groups its plans by.
+    """
+    if key in KNOWN_FRONTMATTER_KEYS:
+        return None
+    plain = key.lower().replace("-", "_").replace(" ", "_")
+    return next(iter(difflib.get_close_matches(plain, KNOWN_FRONTMATTER_KEYS, n=1, cutoff=0.8)), None)
 
 
 def _as_utc_moment(value: str) -> str | None:

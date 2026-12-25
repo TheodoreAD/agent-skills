@@ -1430,7 +1430,7 @@ def test_a_session_that_was_handed_its_job_goes_once_the_person_has_read_the_end
     assert (machine.terminals == {}) is closed
 
 
-def open_their_own(machine: Machine) -> dict[str, object]:
+def open_their_own(machine: Machine) -> None:
     """A session the person started: years old, read, and with the very list that marks a started one as done."""
     machine.terminals["t5"] = {
         "address": "t5",
@@ -1445,13 +1445,13 @@ def open_their_own(machine: Machine) -> dict[str, object]:
     machine.say("theirs", "user", "aaaaaaaa", origin={"kind": "human"})
     machine.say("theirs", "assistant", "bbbbbbbb", text="Done.\n\nLEFT: nothing")
     sessions.os.utime(machine.transcripts / "theirs.jsonl", (0, 0))
-    return machine.terminals["t5"]
 
 
 def test_a_session_the_person_opened_is_never_touched_by_any_command_that_tidies(
     machine: Machine, plan: Path, another: Callable[[], None]
 ):
-    theirs = open_their_own(machine)
+    open_their_own(machine)
+    theirs = machine.terminals["t5"]
 
     begin(machine)
     assert act(machine, *CLOSE) == 0

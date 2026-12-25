@@ -1,0 +1,6 @@
+# Ignored folders and files that a command makes again, so a finished agent's worktree that holds only
+# these is removed without asking. Read by session-harvest's `leftovers.py` from the default branch.
+# Never name `.claude` as a whole: it can hold a settings.local.json, which nothing makes again.
+.agents/skills  # inv agents.install-skills, from skills/
+.claude/skills  # the same command: a link for each skill
+skills-lock.json  # the same command

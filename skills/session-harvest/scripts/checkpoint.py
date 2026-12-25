@@ -1,8 +1,12 @@
-"""Which plans has the work since their last edit made untrue? Read-only, a few seconds, no transcript.
+"""Which plans has the work since their last edit made untrue? A few seconds, no transcript.
 
     python3 checkpoint.py --since <ref>    # after a batch: what the commits after <ref> did
     python3 checkpoint.py                  # now and then: everything since each plan's last edit
     python3 checkpoint.py --json
+    python3 checkpoint.py --keep           # read only: leave merged worktrees where they are
+
+It also cleans up after agents: `leftovers.py` beside it removes this repo's worktrees that are provably
+of no use, and the last line says how many went and how many it kept. That is all it changes.
 
 Every reason but the first is an event later than the plan's own last edit, so correcting a plan
 silences it. One that still holds needs no edit: the next batch's `--since` starts after it. A check
@@ -25,6 +29,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+# A standalone script importing its sibling by bare name: Python puts the script's folder on the path.
+import leftovers  # pyrefly: ignore[missing-import]
 
 # plan-conveyor's words. A status outside them is invisible to every listing that groups by status.
 STATUS_RE = re.compile(r"(?:idea|planned|in-progress|landed|abandoned|blocked on \S.*|superseded by \S.*)")
@@ -309,6 +316,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", type=Path, default=Path(), help="a path inside the repo (default: here)")
     parser.add_argument("--since", metavar="REF", help="only events in the commits after this one")
+    parser.add_argument("--keep", action="store_true", help="remove no worktree")
     parser.add_argument("--json", action="store_true", help="machine-readable, every row")
     args = parser.parse_args(argv)
     try:
@@ -316,10 +324,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CheckpointError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    cleaned = "" if args.keep else leftovers.clean_up(args.repo)
     if args.json:
-        print(json.dumps(payload, indent=1))
+        print(json.dumps({**payload, "cleaned": cleaned}, indent=1))
     else:
         report(payload, findings, retire)
+        if cleaned:
+            print(f"\n{cleaned}")
     return 0
 
 

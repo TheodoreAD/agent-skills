@@ -245,8 +245,14 @@ None of this is documented by Claude Code, so look again when the count stops fi
 - **Worktrees or clones**: a separate clone keeps stashes, config and mistakes to itself, but its
   commits are visible only after a push and a fetch, and it needs its own disk and setup. With one
   session per repo there is seldom a need for either.
-- **Clean-up is asked for**: one project had 78 left behind. Ignored files in a worktree are lost
-  with it and no git check reports them.
+- **Clean-up happens without asking**, since 2026-12-25. Until then a worktree was removed only when
+  the user agreed, and one project had 78 left behind, later 85, all merged and clean. The user,
+  2026-12-25: "we need a way to make sure zombie processes or worktrees that are merged and useless
+  and all these thnings we keep finding out get cleaned up autoamtically through our flows".
+- **What stands in for the question is proof.** Ignored files are lost with a worktree and no git
+  check reports them, so `session-harvest`'s `leftovers.py` keeps one that holds any the repo has
+  not named as rebuildable. Claude Code's own sweep does not look at them, and waits for
+  `cleanupPeriodDays`, which also deletes conversations.
 
 ## Merging
 

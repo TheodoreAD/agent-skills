@@ -37,6 +37,10 @@ serves `.env` to the LAN, a masked exit invalidates a green claim — and the on
 one that produced a fabricated consequence. So when a row's cost is small, say that it is small
 rather than leaving it unsaid: a stated small cost cannot be inflated, and an unstated one can.
 
+- **Worktrees, and processes of ended sessions**: `leftovers.py --apply` has already settled what it
+  could, and says of the rest what speaks against it. Report what it names with that reason, and
+  don't go looking for either by hand. Never remove a worktree it kept with `--force`. The rows
+  below are for what it leaves out: this session's own children, shells that poll, and listeners.
 - **Processes and what they serve.** A backgrounded poll outlives the turn that spawned it —
   confirmed 2026-08-28, four CI-poll loops 36 hours old, still polling, whose exit condition could
   never be true; the harvest was the only thing that would ever have found them. For anything

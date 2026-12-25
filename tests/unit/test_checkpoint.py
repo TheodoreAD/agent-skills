@@ -14,13 +14,13 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "skills" / "session-harvest" / "scripts" / "checkpoint.py"
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "session-harvest" / "scripts"
 EDITED = 1_000
 MERGE = "Merge branch 'worktree-agent-a80b9651'"
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("checkpoint_script", SCRIPT)
+def _load(name: str, file: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -29,7 +29,17 @@ def _load():
     return module
 
 
-checkpoint = _load()
+for sibling in ("harvest", "leftovers"):  # imported by their bare names
+    _load(sibling, f"{sibling}.py")
+checkpoint = _load("checkpoint_script", "checkpoint.py")
+
+
+@pytest.fixture(autouse=True)
+def cleaned(monkeypatch):
+    """The repos asked to be cleaned up. Nothing is, and nothing asks who runs on this machine."""
+    asked: list[Path] = []
+    monkeypatch.setattr(checkpoint.leftovers, "clean_up", lambda repo: asked.append(repo) or "cleaned: 2 worktrees")
+    return asked
 
 
 def plan(text: str = "", status: str = "in-progress", edited: int | None = EDITED):
@@ -203,6 +213,20 @@ def test_from_real_git_a_change_lists_the_plan_and_its_correction_clears_it(repo
     assert run_json(repo, capsys)["ready_to_retire"] == [design.name]
 
 
-def test_outside_a_repository_it_says_so_and_fails(tmp_path, capsys):
+def test_it_cleans_up_after_agents_and_says_so_last(repo, cleaned, capsys):
+    assert checkpoint.main(["--repo", str(repo)]) == 0
+    assert capsys.readouterr().out.endswith("\ncleaned: 2 worktrees\n")
+    assert cleaned == [repo]
+    assert run_json(repo, capsys)["cleaned"] == "cleaned: 2 worktrees"
+
+
+def test_with_keep_it_only_reads(repo, cleaned, capsys):
+    assert checkpoint.main(["--repo", str(repo), "--keep"]) == 0
+    assert "cleaned" not in capsys.readouterr().out
+    assert cleaned == []
+
+
+def test_outside_a_repository_it_says_so_and_fails(tmp_path, cleaned, capsys):
     assert checkpoint.main(["--repo", str(tmp_path)]) == 1
+    assert cleaned == []
     assert "error:" in capsys.readouterr().err

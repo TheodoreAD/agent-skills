@@ -34,6 +34,10 @@ has said something since you read it, the person typed into it, pinned it or is 
 worktree holds work that exists nowhere else. It never forces. The conversation stays on disk. It asks
 what the session leaves undone (--left, once for each, with the file that says so, or --nothing-left).
 
+`close` and `finish` then clear away the worktrees that agents left in the job's repositories, with the
+`leftovers.py` of the session-harvest skill where that is installed beside this one, and print its one line.
+It removes only what is provably of no use, and whatever happens there does not change how they end.
+
 Four choices of model and effort: haiku, sonnet or opus on medium, and opus on xhigh. Opus needs --why.
 Another one, up to xhigh, only when the user named it: --user-choice. `close`
 records whether the choice was enough, so that the choices can be compared later.
@@ -97,6 +101,8 @@ HOSTS = {
     "AO_SESSION_ID": "Agent Orchestrator",
 }
 START_SECONDS = 40
+LEFTOVERS = Path(__file__).resolve().parents[2] / "session-harvest" / "scripts" / "leftovers.py"
+LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and delete
 # How a new worktree gets its environment: the first of these files that it holds decides.
 SETUP = (("repo-tasks.toml", ("uv", "run", "inv", "dev-env.setup")), ("uv.lock", ("uv", "sync")))
 SETUP_SECONDS = 600
@@ -873,6 +879,33 @@ def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], Non
     return "worktree and branch removed"
 
 
+def clear_leftovers(folders: Iterable[str]) -> None:
+    """What agents left in these repositories. A failure here is a line, never a failed `close` or `finish`."""
+    if not LEFTOVERS.is_file():
+        print("not looked for old worktrees: the session-harvest skill is not installed beside this one")
+        return
+    command = [sys.executable, str(LEFTOVERS), "--clean-up"]
+    for folder in dict.fromkeys(folders):
+        command += ["--repo", folder]
+    try:
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=LEFTOVERS_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"cleaning up old worktrees did not finish: {error}")
+        return
+    if done.returncode:
+        print(f"cleaning up old worktrees failed: {(done.stderr.strip() or 'no message').splitlines()[-1]}")
+    elif done.stdout.strip():
+        print(done.stdout.strip())
+
+
 # --- commands ----------------------------------------------------------------------------------------
 
 
@@ -1164,6 +1197,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     ending = {"state": "closed", "closed": now(), "left": left, "verdict": args.verdict, "note": args.note}
     save({**record, **ending, "open_items": args.left or []})
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    clear_leftovers([record["folder"]])
     return 0
 
 
@@ -1263,6 +1297,7 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
             print(f"  left by {record['name']}: {item}")
         if record.get("worktree") and Path(record["worktree"]).is_dir():  # kept then, and still there
             print(f"  left by {record['name']}: {record['left']}")
+    clear_leftovers(record["folder"] for record in job)
     return 0
 
 

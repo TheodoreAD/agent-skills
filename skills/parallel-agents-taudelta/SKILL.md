@@ -58,15 +58,17 @@ and the other way round cannot. See "Handing a job over".
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
-  worktree it makes (`uv run inv dev-env.setup` or `uv sync`), and `git` where the steps below say
-  so.
+  worktree it makes (`uv run inv dev-env.setup` or `uv sync`), the clean-up script of
+  `session-harvest` where that skill is installed beside this one, and `git` where the steps below
+  say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
   starts (who started it, on which model, how that did and what it left undone), the settings it
   starts with, and one record per question for the user (its choices, what it holds up, the answer).
   `start` and `handover` make a worktree and a branch in the repo they are given. `start`,
   `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a session it started,
-  and removes its tab, worktree and branch once its checks pass. Sessions and agents write in their
-  own repos and worktrees.
+  and removes its tab, worktree and branch once its checks pass. `close` and `finish` also have
+  `session-harvest` remove other agents' worktrees in that repo that are provably of no use, which
+  it logs. Sessions and agents write in their own repos and worktrees.
 - **Network**: none of its own; `git fetch` and the setup command use it.
 
 ## One driver at a time
@@ -233,9 +235,13 @@ Pass `isolation: "worktree"` to the Agent tool.
   the brief, or list the files in `.worktreeinclude`.
 - **Stashes, branches, git config and hooks are shared** with the main checkout. One agent's stash
   shows up in another's list, and a branch can be checked out in only one place.
-- **A worktree with commits or changes stays behind** when the agent finishes. After the merges,
-  list them with `git worktree list`. Remove one only when its branch is merged, it is clean and
-  unlocked, and the user agreed. Never with `--force`.
+- **A worktree with commits or changes stays behind** when the agent finishes. **The flows remove
+  it, without asking the user**: `sessions.py close` and `finish`, and the checkpoint of
+  `session-harvest`, take away one that is merged, clean, unlocked, used by nobody and a day old.
+  They name what they keep, with the reason. Settle that, and never go around it with `--force`.
+  Without `session-harvest`, list them with `git worktree list` after the merges and remove by the
+  same rule. **What an agent leaves in an ignored folder can go with it**, so have it commit or
+  report what is worth keeping.
 
 ## Merging what they made
 

@@ -1,7 +1,7 @@
 ---
 name: session-harvest
 description: "Use when invoked as /session-harvest; when the user asks what is worth saving before compacting or ending a session ('harvest this session', 'anything dangling before I stop', 'is it safe to compact'); and in long or unattended work, after each finished batch, as a checkpoint: which plans has the work since made untrue ('checkpoint', 'are the plans still true'), and could a fresh session go on from the active plan alone. The close-out reviews the conversation and routes what a later session needs to plain files every agent reads: plans/*.md (per the plan-conveyor skill), the repo's AGENTS.md or docs, ~/.agents/AGENTS.md; never a harness's own memory store. Then it sweeps live state the conversation can't show: processes left running, unpushed commits, CI on what was pushed, work promised and never verified. Ends with a report, a safe-to-compact verdict and a next-session prompt. Installs no hooks."
-compatibility: Python 3.11+ (stdlib only) and git. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
+compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
 ---
 
 # Session harvest
@@ -45,6 +45,14 @@ python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the comm
 
 Commit the plans. No sweep and no report: a line to the user where one is due anyway.
 
+**The script also cleans up after agents**, and its last line says what went: a worktree under
+`.claude/worktrees` that is merged, clean, unlocked, used by nobody and a day old, with its
+`worktree-*` branch. Don't ask the user first. What it names, `scripts/leftovers.py` explains, each
+with the command that settles it, and among it any process whose session has ended. Most often that
+is an ignored folder git has no copy of: look into it, and if a command makes it again, add it to
+`.worktree-rebuildable` at the repo's root. **An agent's file worth keeping belongs in a commit or a
+plan, never in an ignored folder.**
+
 ## What this skill reads, runs and writes
 
 - **Reads**: Claude Code's transcripts and background-job state under `~/.claude` (read-only,
@@ -58,16 +66,22 @@ Commit the plans. No sweep and no report: a line to the user where one is due an
   private repo's words are never lifted into another repo's plans. Harvest from that project's own
   repo instead. An exported transcript named by path, outside `~/.claude/projects`, is the caller's
   explicit choice and is not filtered.
-- **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`), `gh`
+- **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
+  `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
   and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py`
   read-only: `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public
   repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
   `skills-state` compares the installed copy with its source and reports the difference, and
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
-- **Writes**: **the scripts write nothing.** The procedure writes, through the agent, only inside
-  the set stated under "What a harvest may write" — the session repo, its `plans/`, and the plans
-  store through `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed for a
-  different repo**; evidence for one is filed as a new plan that names it. Never a deployed
+- **Writes**: **`harvest.py` writes nothing.** `checkpoint.py`, unless given `--keep`, and
+  `leftovers.py --apply` delete this repo's finished agents' worktrees with their branches, by the
+  proofs above, and add a line for each to `~/.local/state/session-harvest/leftovers.jsonl`. They
+  read the working directory of every process they may, and from its environment the id of the
+  session that started it, nothing else; on Windows both come out of the process's memory, since
+  Windows offers no other way. They stop no process. The procedure writes, through the agent, only
+  inside the set stated under "What a harvest may write" — the session repo, its `plans/`, and the
+  plans store through `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed
+  for a different repo**; evidence for one is filed as a new plan that names it. Never a deployed
   instructions file, never an installed skill copy, never another repo's tree. Killing an orphaned
   process the sweep found is the one non-file side effect, and it is proposed, not done.
 - **Network**: `git fetch` and `gh` only, to the repos' own remotes. Nothing is sent anywhere; every
@@ -133,9 +147,12 @@ toss-up, a rule that was broken, or a destination being restructured:
 Read those, not a summary of them, and confirm with `transcript --expect` that the transcript is
 yours.
 
-**5. Sweep live state.** `sweep --boundary <instant>`, even when the session felt tidy. Before
-judging a row you are not sure of, read [`references/sweep.md`](references/sweep.md). These hold
-whether or not you do:
+**5. Sweep live state.** First
+`python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'
+worktrees and names what it kept and any process of an ended session, each with the command that
+settles it. Then `sweep --boundary <instant>`, even when the session felt tidy. Before judging a row
+you are not sure of, read [`references/sweep.md`](references/sweep.md). These hold whether or not
+you do:
 
 - A listening server: what it serves and to whom is the finding, not that it runs.
 - Never propose removing an artifact the session did not create.

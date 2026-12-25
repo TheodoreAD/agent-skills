@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""The desk: the open questions of one project, fit to be decided with the least to read.
+
+A question is a record of the decision ledger (`decisions.py`). What only its picture needs comes
+from a JSON file that the project writes, `--extras`: pictures, tables and what stands beside an
+option. The desk starts nothing of the project's.
+
+    desk.py check                          # which open questions can be shown, and why others cannot
+    desk.py check --extras build/desk.json
+
+Exit codes: 0 every open question can be shown, 1 an error or one that cannot, 3 a routing decision
+is needed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, NamedTuple, cast
+
+import decisions
+
+import plans
+
+EXTRAS_SCHEMA = "desk/1"
+BLOCKS, EYE, YES = "blocks", "eye", "yes"
+HEAPS = (BLOCKS, EYE, YES)
+HEAP_TITLES = {BLOCKS: "work stands still", EYE: "for the eye", YES: "probably yes"}
+# Words the person has to read, at most.
+MOST = {
+    "short": 15,
+    "label": 6,
+    "differs": 12,
+    "say": 12,
+    "why": 20,
+    "otherwise": 15,
+    "undo_why": 10,
+    "blocks": 15,
+    "will": 12,
+}
+FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
+# What an answer says that is no option: an option named so could not be told from it.
+RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
+PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")  # a cell of a record that is a picture: an id, or a file
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+# ---------------------------------------------------------------- what a project adds
+
+
+@dataclass(frozen=True)
+class Picture:
+    """`views` is a file for each way to see it: one named "", or one for each screen size."""
+
+    alt: str
+    caption: str = ""
+    views: dict[str, Path] = field(default_factory=dict)
+
+
+class Table(NamedTuple):
+    title: str
+    head: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    note: str = ""
+
+
+class Pair(NamedTuple):
+    """One thing as it is now and as it would be: two picture ids, either may be empty."""
+
+    name: str
+    now: str
+    new: str
+
+
+class Beside(NamedTuple):
+    """What stands with one option: its picture, what to write when choosing it needs words, and the
+    title of a table to read before writing."""
+
+    picture: str = ""
+    say: str = ""
+    opens: str = ""
+
+
+@dataclass(frozen=True)
+class Extra:
+    look: bool = False  # it is about how something looks, so it needs a picture
+    options: dict[str, Beside] = field(default_factory=dict)
+    show: tuple[str, ...] = ()
+    compare: tuple[Pair, ...] = ()
+    figures: tuple[str, ...] = ()
+    tables: tuple[Table, ...] = ()
+
+
+NO_EXTRA = Extra()
+
+
+@dataclass(frozen=True)
+class Extras:
+    title: str = ""
+    questions: dict[str, Extra] = field(default_factory=dict)
+    pictures: dict[str, Picture] = field(default_factory=dict)
+
+
+def read_extras(path: Path, root: Path) -> Extras:
+    """The project's file. Paths in it are relative to `root`, and none may lead out of it."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise decisions.DecisionError(f"cannot read {path}: {exc.strerror}") from exc
+    except ValueError as exc:
+        raise decisions.DecisionError(f"{path} is no JSON: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema") != EXTRAS_SCHEMA:
+        raise decisions.DecisionError(f'{path} does not say "schema": "{EXTRAS_SCHEMA}"')
+    try:
+        return Extras(
+            title=str(data.get("title", "")),
+            questions={str(n): _extra(q) for n, q in data.get("questions", {}).items()},
+            pictures={str(n): _picture(p, root.resolve()) for n, p in data.get("pictures", {}).items()},
+        )
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
+
+
+def _extra(data: dict[str, Any]) -> Extra:
+    return Extra(
+        look=bool(data.get("look")),
+        options={
+            key: Beside(o.get("picture", ""), o.get("say", ""), o.get("opens", ""))
+            for key, o in data.get("options", {}).items()
+        },
+        show=_texts(data.get("show", [])),
+        compare=tuple(Pair(p["name"], p.get("now", ""), p.get("new", "")) for p in data.get("compare", [])),
+        figures=_texts(data.get("figures", [])),
+        tables=tuple(
+            Table(t["title"], _texts(t["head"]), tuple(_texts(row) for row in t["rows"]), t.get("note", ""))
+            for t in data.get("tables", [])
+        ),
+    )
+
+
+def _texts(values: object) -> tuple[str, ...]:
+    # A bare string would come apart into its letters.
+    if not isinstance(values, list):
+        raise TypeError(f"{values!r} is no list")
+    return tuple(str(value) for value in values)
+
+
+def _picture(data: dict[str, Any], root: Path) -> Picture:
+    files = data["views"] if "views" in data else {"": data["file"]}
+    views = {str(view): (root / file).resolve() for view, file in files.items()}
+    for file in views.values():
+        if not file.is_relative_to(root):
+            raise decisions.DecisionError(f"{file} is outside {root}")
+    return Picture(str(data.get("alt", "")), str(data.get("caption", "")), views)
+
+
+# ---------------------------------------------------------------- a question
+
+
+@dataclass(frozen=True)
+class Question:
+    """A record and what the project adds to it."""
+
+    record: decisions.Record
+    extra: Extra = NO_EXTRA
+
+    @property
+    def id(self) -> str:
+        return self.record.id
+
+    def label(self, option: decisions.Option) -> str:
+        return option.label or option.name
+
+    def beside(self, option: decisions.Option) -> Beside:
+        return self.extra.options.get(option.key, Beside())
+
+    def holds_up(self) -> list[str]:
+        """What stands still until it is answered, in words where the record has them."""
+        return [link.note or link.ref for link in self.record.links("blocks")]
+
+    def undo(self) -> tuple[str, str]:
+        how, _, why = self.record.front.get("undo", "").partition(": ")
+        return how, why
+
+    def _picture_rows(self) -> list[tuple[str, ...]]:
+        """The record's own rows of pictures, a name for each option, "" where it has none."""
+        rows = [[PICTURE_RE.fullmatch(cell) for cell in row.cells] for row in self.record.rows]
+        return [tuple(m[2] if m else "" for m in row) for row in rows if any(row)]
+
+    def beside_options(self) -> list[str]:
+        """The picture that stands with each option: the project's choice, else the record's first row."""
+        rows = self._picture_rows()
+        first = dict(zip((o.key for o in self.record.options), rows[0] if rows else (), strict=False))
+        return [self.beside(o).picture or first.get(o.key, "") for o in self.record.options]
+
+    def picture_ids(self) -> list[str]:
+        """Every picture named for it, in the record or in the project's file, each once."""
+        named = [
+            *(beside.picture for beside in self.extra.options.values()),
+            *(name for row in self._picture_rows() for name in row),
+            *self.extra.show,
+            *(name for pair in self.extra.compare for name in (pair.now, pair.new)),
+            *self.extra.figures,
+        ]
+        return list(dict.fromkeys(name for name in named if name))
+
+    def has_picture(self) -> bool:
+        """Whether one is in sight at once: a figure is a step down, so it does not count."""
+        return any([*self.beside_options(), *self.extra.show]) or bool(self.extra.compare)
+
+    @property
+    def heap(self) -> str:
+        """Worked out, never written: it holds work up, else only the person can know, else one
+        option is probably right."""
+        if self.record.links("blocks"):
+            return BLOCKS
+        return EYE if self.record.sure == "taste" else YES
+
+
+def words(text: str) -> int:
+    """Words as a reader counts them: runs between spaces that hold a letter or a digit."""
+    return sum(any(c.isalnum() for c in part) for part in text.split())
+
+
+def _sentences(text: str) -> int:
+    return len([part for part in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", text.strip()) if part])
+
+
+def _too_long(name: str, text: str, limit: str) -> Iterator[str]:
+    if (count := words(text)) > MOST[limit]:
+        yield f"{name} has {count} words, at most {MOST[limit]}"
+
+
+def refusals(question: Question, pictures: dict[str, Picture]) -> list[str]:
+    """Why a question may not be put to somebody; empty when it may."""
+    return [
+        *_question_faults(question),
+        *_option_faults(question),
+        *_advice_faults(question),
+        *_stake_faults(question),
+        *_picture_faults(question, pictures),
+    ]
+
+
+def _question_faults(question: Question) -> Iterator[str]:
+    short = question.record.front.get("short", "")
+    if not short:
+        yield "no short question"
+    yield from _too_long("the question", short, "short")
+    if not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
+        yield f"{len(question.record.options)} options, {FEWEST_OPTIONS} to {MOST_OPTIONS}"
+
+
+def _option_faults(question: Question) -> Iterator[str]:
+    options = question.record.options
+    labels = [question.label(option).casefold() for option in options]
+    if len(set(labels)) != len(labels):
+        yield "two options have the same label"
+    for option in options:
+        name, label, beside = f"option {option.key}", question.label(option), question.beside(option)
+        if not option.differs:
+            yield f"{name} does not say what sets it apart"
+        yield from _too_long(f"what sets {name} apart", option.differs, "differs")
+        yield from _too_long(f"{name}'s label", label, "label")
+        if label.casefold() in RESERVED or '"' in label:
+            yield f"{name}'s label cannot be told from another answer"
+        yield from _too_long(f"what {name} asks to be written", beside.say, "say")
+        if beside.opens and beside.opens not in {table.title for table in question.extra.tables}:
+            yield f"{name} opens a table that is not there"
+    yield from (
+        f"the extras name option {key}, which is not there"
+        for key in question.extra.options
+        if key not in {option.key for option in options}
+    )
+
+
+def _advice_faults(question: Question) -> Iterator[str]:
+    record = question.record
+    why = record.recommended.note
+    if not record.sure:
+        yield "does not say how sure the advice is"
+    elif record.sure != "taste" and not record.recommended.ref:
+        yield f"{record.sure} of no option"
+    if record.sure and not why:
+        yield "advice without a reason"
+    yield from _too_long("the reason", why, "why")
+    if _sentences(why) > 1:
+        yield "the reason is more than one sentence"
+
+
+def _stake_faults(question: Question) -> Iterator[str]:
+    record, (how, why) = question.record, question.undo()
+    if not record.otherwise:
+        yield "does not say what happens without an answer"
+    yield from _too_long("what happens without an answer", record.otherwise, "otherwise")
+    if not how:
+        yield "does not say how hard it is to undo"
+    yield from _too_long("why it can be changed", why, "undo_why")
+    for held in question.holds_up():
+        yield from _too_long("what it holds up", held, "blocks")
+    if question.heap == YES:
+        will = record.front.get("will", "")
+        if how == "hard":
+            yield '"probably yes" on something hard to undo'
+        if not will:
+            yield '"probably yes" without what will happen'
+        yield from _too_long("what will happen", will, "will")
+
+
+def _picture_faults(question: Question, pictures: dict[str, Picture]) -> Iterator[str]:
+    if question.extra.look and not question.has_picture():
+        yield "about a look, with no picture"
+    named = question.picture_ids()
+    if missing := [name for name in named if name not in pictures]:
+        yield f"no such picture, in the extras or as a file of the repo: {', '.join(missing)}"
+    for name in (name for name in named if name in pictures):
+        if not pictures[name].alt:
+            yield f"picture {name!r} has no alt text"
+        yield from (f"{file} is not there" for file in pictures[name].views.values() if not file.is_file())
+
+
+# ---------------------------------------------------------------- the whole desk
+
+
+class Refused(NamedTuple):
+    question: Question
+    why: list[str]
+
+
+@dataclass(frozen=True)
+class Desk:
+    shown: tuple[Question, ...]  # in the order they are put: by heap, then by number
+    refused: tuple[Refused, ...]
+    later: tuple[Question, ...]  # put off, or not to be asked yet
+    faults: tuple[str, ...]  # of the extras alone
+
+
+def _put_off(record: decisions.Record, today: str) -> bool:
+    """Until a day that has not come, or until something happens that no program can see."""
+    until = record.front.get("put-off", "")
+    day = DAY_RE.fullmatch(until.strip())
+    return bool(until) and not (day and until.strip() <= today)
+
+
+def _own_pictures(record: decisions.Record, root: Path | None) -> dict[str, Picture]:
+    """Files that the record itself shows, `![A loaf](docs/loaf.png)`; none may lead out of the repo."""
+    cells = [m for row in record.rows for cell in row.cells if (m := PICTURE_RE.fullmatch(cell))]
+    if root is None:
+        return {}
+    files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells}
+    return {
+        name: Picture(alt, views={"": file})
+        for name, (alt, file) in files.items()
+        if file.is_file() and file.is_relative_to(root.resolve())
+    }
+
+
+def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
+    shown: list[Question] = []
+    refused: list[Refused] = []
+    later: list[Question] = []
+    for record in ledger.records:
+        state = ledger.state(record)
+        if state not in (decisions.OPEN, decisions.WAITING):
+            continue
+        question = Question(record, extras.questions.get(record.id, NO_EXTRA))
+        if state == decisions.WAITING or _put_off(record, today):
+            later.append(question)
+        elif why := refusals(question, _own_pictures(record, ledger.root) | extras.pictures):
+            refused.append(Refused(question, why))
+        else:
+            shown.append(question)
+    shown.sort(key=lambda q: (HEAPS.index(q.heap), decisions.sort_key(q.record)))
+    unknown = (f"the extras name {n}, which has no record" for n in extras.questions if n not in ledger.by_id)
+    return Desk(tuple(shown), tuple(refused), tuple(later), tuple(unknown))
+
+
+# ---------------------------------------------------------------- commands
+
+
+def _read(args: argparse.Namespace, at: decisions.Place) -> Desk:
+    extras = read_extras(Path(args.extras), at.root or Path.cwd()) if args.extras else Extras()
+    return lay_out(decisions.load(at.folder, at.root), extras, plans.today())
+
+
+def cmd_check(args: argparse.Namespace, at: decisions.Place) -> int:
+    desk = _read(args, at)
+    print(json.dumps(as_json(desk), ensure_ascii=False, indent=1) if args.json else "\n".join(_told(desk)))
+    return 1 if desk.refused or desk.faults else 0
+
+
+def as_json(desk: Desk) -> dict[str, object]:
+    return {
+        "shown": [{"id": q.id, "heap": q.heap} for q in desk.shown],
+        "refused": [{"id": r.question.id, "why": r.why} for r in desk.refused],
+        "later": [q.id for q in desk.later],
+        "faults": list(desk.faults),
+    }
+
+
+def _told(desk: Desk) -> Iterable[str]:
+    for question in desk.shown:
+        yield f"{question.id:<5} {HEAP_TITLES[question.heap]}: {question.record.front['short']}"
+    unwritten = [r.question.id for r in desk.refused if "short" not in r.question.record.front]
+    for question, why in desk.refused:
+        if question.id not in unwritten:
+            yield f"{question.id:<5} NOT SHOWN: {'; '.join(why)}"
+    if unwritten:
+        yield f"NOT SHOWN, no short question yet (--json has every reason): {', '.join(unwritten)}"
+    yield from (f"FAULT {fault}" for fault in desk.faults)
+    yield f"{len(desk.shown)} can be shown, {len(desk.refused)} cannot, {len(desk.later)} put off or waiting"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="desk.py", description="The desk: a project's open questions, to decide.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    summary = "which open questions can be shown, and why others cannot"
+    check = commands.add_parser("check", help=summary, description=summary)
+    check.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
+    check.add_argument("--dir", help="the folder of records, instead of the routed one")
+    check.add_argument(
+        "--extras", metavar="FILE", help="the project's JSON file: pictures, tables, what goes with them"
+    )
+    check.add_argument("--json", action="store_true")
+    check.set_defaults(func=cmd_check)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    run = cast("Callable[[argparse.Namespace, decisions.Place], int]", args.func)
+    try:
+        return run(args, decisions.place(args))
+    except plans.NeedsDecision as exc:
+        print(f"verdict: needs-decision\n{exc}", file=sys.stderr)
+        return plans.NEEDS_DECISION
+    except plans.PlanError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    raise SystemExit(main())

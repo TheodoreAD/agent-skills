@@ -434,6 +434,18 @@ def test_a_link_among_the_worktrees_is_named_and_not_entered(place: Place):
     assert (found.verdict, found.why[0].text, found.size) == ("named", "it is a link", 0)
 
 
+def test_what_stands_for_something_unknown_counts_as_leading_out(place: Place, monkeypatch: pytest.MonkeyPatch):
+    """Windows has entries that are neither a file nor a link it can read, such as a link made in WSL (met
+    in a scratch folder, 2026-12-25)."""
+
+    def unreadable(_: Path) -> Path:
+        raise ValueError("not a symbolic link")
+
+    _linked(place)
+    monkeypatch.setattr(Path, "readlink", unreadable)
+    assert "links lead out of it: scratch/elsewhere" in [why.text for why in place.judge().why]
+
+
 def test_the_folder_on_the_way_to_a_worktree_is_no_leftover(place: Place):
     git(place.main, "worktree", "add", "-q", "--detach", str(place.main / ".claude/worktrees/group/one"))
     found, _ = leftovers.judge(leftovers.open_repo(place.main), place.world)

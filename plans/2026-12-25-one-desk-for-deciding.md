@@ -93,6 +93,13 @@ fetching through its command. Three things decide it, on real questions: the wor
 and to the right number; a subject can be picked and put off as a whole; the person likes reading
 and writing there. One no, and we build.
 
+**Where the trial runs**: in WSL, on a distribution that can be thrown away, so that its start
+reaches no agent's settings on the computer itself. Ping, usage totals and update check off. The
+person is asked first; nothing is downloaded before their answer. What it has to say besides the
+three points: whether it stays quick to read at 14 px with a picture in each option, whether a click
+in a sidebar can open it at a subject, and how much of "What the two studies add" we would build
+around it anyway. If that is more than half, our own page is the smaller thing to maintain.
+
 ## Recommended direction
 
 ### The parts
@@ -293,6 +300,12 @@ the page from the ledger whenever that has changed, and it writes in the state f
   `--moot` its `withdrawn`.
 - Without a ledger all three work as before.
 
+Agreed with the session that changes `close` and `finish` first: both, and its new `still_needed`,
+read questions through `open_questions()` only, and that function closes a pointer by looking at the
+record. So a question put off no longer keeps a session open. The shorter limit is for the tab's
+title alone and is checked in `start` and `handover`: older, longer titles are still found, reopened
+and closed, with a test for it.
+
 ## Open questions
 
 - The sidebar shows a pointer as open until the next run of `sessions.py`. If that is noticed, its
@@ -301,6 +314,19 @@ the page from the ledger whenever that has changed, and it writes in the state f
   before it changes.
 - The name, the colours and the look are the person's choice. Until then: "Desk", and the first
   pages' style.
+
+### Later: numbers claimed between computers
+
+[DEFERRED: claims pushed to the remote, so that two computers cannot take one number. Reopen it when
+a second computer asks questions in the same repo.] Until then git shows the conflict, since the
+file is named by the number, and `renumber` settles it. The test that shows why today's claims would
+not do is under "Progress". How to build it:
+
+- `new` makes the claim with random contents and pushes that one ref. Refused means the number is
+  taken: it fetches the claims and takes the next.
+- With no network, no remote or no right to push, the number holds on this computer only, and `new`
+  says so.
+- Off until a repo turns it on, because it makes `new` push.
 
 ## Order of work
 
@@ -314,8 +340,9 @@ the page from the ledger whenever that has changed, and it writes in the state f
 4. `ask`, `take` and `say`, with the tests named under "Rules for an answer".
 5. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
    With it the names of sessions: 24 characters for a tab instead of 48, 32 for a question as now.
-   Two or three words, some 16 letters; the thing first, then what is special about it; no project,
-   article or verb. In the help of `start` and `handover`, and in the skill.
+   Two or three words, 14 letters if possible (what fits in Herdr, measured there); the thing first,
+   then what is special about it; no project, article or verb. In the help of `start` and
+   `handover`, and in the skill.
 6. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
    the description.
 7. Close-out: what lasts moves to `references/`, and this plan retires.
@@ -343,6 +370,16 @@ change the page and not the ledger.
 
 - 2026-12-25: five existing tools compared before building a page. Plannotator could carry it, so
   the page waits for a trial and the person's yes to installing it.
+- 2026-12-25: step 1 of the order of work is built: `check` by subjects, `asked-by`, putting off
+  until the question changes. Beside it, for links between plans and decisions:
+  `decisions.py list --plan`, `list --week`, and the plans that name a decision in `show`.
+- 2026-12-25: tested in two throw-away clones with a bare remote: **a pushed claim protects nothing
+  today.** Every claim holds the same empty blob, so git answers the second clone "up to date" with
+  exit 0, also with `--force-with-lease=<ref>:`. With contents of its own for each claim the second
+  push is refused (exit 1), with and without the lease. So a claim has to hold something random, and
+  nothing that names a computer or a person, since a pushed ref is public in a public repo. A plain
+  clone or fetch does not bring the claims; `git fetch origin 'refs/decisions/*:refs/decisions/*'`
+  does.
 
 ## Next
 

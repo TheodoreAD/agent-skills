@@ -324,6 +324,21 @@ def test_a_feature_that_calls_itself_a_patch_is_asked_about(head: str, asked: bo
     assert any("declares `patch`" in w for w in found.warnings) is asked
 
 
+def test_a_merge_commit_seeds_nothing_and_a_long_title_is_said_at_once(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "-b", "side", "main")
+    write(toy / "side.md", "x\n")
+    commit(toy, f"Side\n\nFrom the side.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "feature/rename")
+    git(toy, "merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side")
+    text = describe(toy, title="T" * 73, extra=["--from-commits"])
+    assert "From the side." in text
+    assert "Merge branch" not in text
+    assert "`check` will refuse this: the title is 73 characters" in capsys.readouterr().err
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)

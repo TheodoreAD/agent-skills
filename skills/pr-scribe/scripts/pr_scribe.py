@@ -2123,7 +2123,7 @@ def kind_title(facts: dict[str, Any], cwd: str | Path | None) -> str:
 
 def commit_seed(ch: dict[str, Any], cwd: str | Path | None) -> str:
     """The summary a change's own commits make: their bodies, without their trailers."""
-    records = git("log", "--reverse", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
+    records = git("log", "--reverse", "--no-merges", "--format=%s%x1f%b%x00", f"{ch['base']}..{ch['head']}", cwd=cwd).split("\0")
     kept = []
     for record in (r for r in records if r.strip()):
         subject, _, body = record.strip().partition("\x1f")
@@ -2188,6 +2188,11 @@ def cmd_describe(args: argparse.Namespace) -> int:
         print(f"wrote {args.out}: {todo}")
     else:
         print(text)
+    refused = Findings()
+    if args.title:
+        _check_title(title, kind, refused)
+    for problem in refused.errors:
+        print(f"`check` will refuse this: {problem}", file=sys.stderr)
     floor = impact_floor(ch["rows"], set(), facts["additions"])
     print(
         f"\ncandidates: {len(facts['candidates'])}; impact floor: {floor}; "

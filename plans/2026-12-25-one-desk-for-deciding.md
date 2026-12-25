@@ -77,9 +77,36 @@ agent's configuration.
 | **whitel1ght/decisions** | MIT                     | Rust, a terminal             | Nothing, unless Telegram is set up                                       | No                        | To the end of the pile  | Markdown files, MCP                    | Not supported                                                    |
 | **hanafusay's board**    | MIT                     | Python alone                 | Nothing                                                                  | On the card, not a choice | No                      | A file                                 | Untested by its author; uses a Unix signal at start. In Japanese |
 
-**Only Plannotator can carry the page.** It also has what we would still have to build: a
-recommendation with its reason, "Holds up", "Stakes", "Decided" lines, a ranked list, text size,
-drafts, messages the person starts.
+**Three more, read the same day.** Each has one place where agents ask and go on working, and none
+is fit to carry the page:
+
+- **Readyroom** (`therebelrobot/readyroom`; "Unlicense" in its package file, no licence file; 22
+  commits in two days of October, nothing since). One local page for every agent, grouped by who
+  asked; `ask_human` returns at once and `wait_for_answer` fetches. Sends nothing out unless it is
+  put on Cloudflare. **A question runs out after a day at most**, and then the agent's own default
+  holds: that is the opposite of putting off. Options are plain text, pictures belong to the
+  question.
+- **ukagai** (`Asugawara/ukagai`, MIT, one author, a release every one to two weeks). The nearest to
+  our page: every session in one list, reasons, a diagram, two drafts side by side, an answer that
+  reaches an idle session as a message. No address outside the computer in its code. **Not for
+  Windows.** It writes hooks into the agents' settings, holds back each first question until the
+  agent has explained it, and takes only questions of the agent's own dialog. Typing in that
+  session's terminal cancels its open question, so nothing lasts for days. No subjects.
+- **Agentdesk** (`Inndy/agentdesk`, MIT, five commits on one afternoon, no release). One program,
+  also for Windows, with SQLite, "Defer", and a lease so that one session takes an answer. A service
+  for each project, not one place for all; no pictures.
+
+**Worth taking from them**, whichever page it becomes:
+
+- An answer is marked as the person's, and a default that was applied as a default (Readyroom).
+- "None of these" with its reason: an option is missing, the premise is wrong, more evidence, later
+  (ukagai).
+- The asking session ends its turn, and the answer wakes it as a message (ukagai).
+- A comment on a place in a picture, sent with a marked copy (Readyroom and ukagai).
+- An answer can be taken back for five minutes (Readyroom).
+- The advice is shown and never selected beforehand (Agentdesk). **Only Plannotator can carry the
+  page.** It also has what we would still have to build: a recommendation with its reason, "Holds
+  up", "Stakes", "Decided" lines, a ranked list, text size, drafts, messages the person starts.
 
 **What it lacks for us**, from its source: a subject with a way back in, putting off until the
 question changes, "if you say nothing" as a field, a receipt point by point, and a client's project

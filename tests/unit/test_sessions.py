@@ -145,6 +145,10 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.chdir(repo)
     for name in (*sessions.HOSTS, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"):
         monkeypatch.delenv(name, raising=False)
+    # Stands in for session-harvest's clean-up, which would ask the real machine who runs on it.
+    stand_in = tmp_path / "leftovers.py"
+    stand_in.write_text("import sys\nprint('cleaned:', *sys.argv[1:])\n", encoding="utf-8")
+    monkeypatch.setattr(sessions, "LEFTOVERS", stand_in)
     return Machine(repo, tmp_path / "claude" / "projects" / "app")
 
 
@@ -385,6 +389,45 @@ def test_a_terminal_address_used_again_is_not_killed(machine: Machine):
 
     assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left") == 0
     assert "t1" in machine.terminals
+
+
+CLOSE = ("close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+
+def test_closing_and_finishing_clear_away_what_agents_left(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    line = f"cleaned: --clean-up --repo {machine.repo}"
+    assert act(machine, *CLOSE) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == line
+    assert act(machine, "finish") == 0
+    assert capsys.readouterr().out.splitlines()[-1] == line
+
+
+@pytest.mark.parametrize(
+    ("script", "said"),
+    [
+        (None, "not looked for old worktrees"),
+        ("raise SystemExit('no git here')", "cleaning up old worktrees failed: no git here"),
+        ("import time; time.sleep(60)", "cleaning up old worktrees did not finish"),
+    ],
+    ids=["not-installed", "fails", "hangs"],
+)
+def test_a_clean_up_that_goes_wrong_is_said_and_changes_nothing(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    script: str | None,
+    said: str,
+):
+    begin(machine)
+    monkeypatch.setattr(sessions, "LEFTOVERS_SECONDS", 3)
+    if script is None:
+        sessions.LEFTOVERS.unlink()
+    else:
+        sessions.LEFTOVERS.write_text(script, encoding="utf-8")
+    assert act(machine, *CLOSE) == 0
+    assert said in capsys.readouterr().out
+    assert sessions.pick("job", "closed")["verdict"] == "enough"
 
 
 def test_another_running_sessions_worker_is_not_ours_to_close(machine: Machine, monkeypatch: pytest.MonkeyPatch):

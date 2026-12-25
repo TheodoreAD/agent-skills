@@ -105,8 +105,9 @@ commit at the end.
 
 ## Prior art (step 1, 2026-12-25)
 
-Read: Claude Code 2.1.358's documentation and changelog, and the source of Orca, Gas Town and Claude
-Squad.
+Read: Claude Code's documentation (code.claude.com/docs/en/worktrees, "Clean up subagent and
+background-session worktrees", and /claude-directory, "Cleaned up automatically") and changelog, for
+2.1.358, and the source of Orca, Gas Town and Claude Squad.
 
 **Claude Code does part of this, and on this machine that part never runs.** A periodic sweep
 removes the worktrees it made for subagents and background sessions, once they are older than
@@ -180,12 +181,46 @@ worktrees, in 40 seconds, nearly all of it for walking 90 old ones.
   12 KB. Naming that one too is the owner's to decide.
 - The 60 pictures are found: they are named in two of the five forgotten folders.
 
+## As built (2026-12-25)
+
+`skills/session-harvest/scripts/leftovers.py`; `--apply` for a person or a driver, `--clean-up` for
+a program that wants one line. It differs from the design in five places:
+
+- **Our own deletion, not `git worktree remove`.** A real clean-up of 83 worktrees that day, with a
+  repo's own command, showed why: git failed on 8 with "Filename too long" at 293 to 299 characters
+  and had already dropped them from its list, which is how forgotten folders come about. A ninth was
+  reported removed and still stood: three junctions to its own inside, whose targets were gone. Ours
+  renames the folder, deletes it at any length with links taken away and never followed, looks
+  whether it is really gone, and only then has git drop its record. Both cases are tests.
+- **Stricter**: content counts as held by git only when a branch or tag reaches it; files hidden
+  from `git status` count as changes; a worktree with another inside it, or one that `sessions.py`
+  keeps for a session, is named; everything is judged again right before.
+- **"In use" and "not a day old" wait** and are not named, since they settle themselves.
+- **Processes are named, never stopped** ("Prior art"), and the sweep keeps its own rows, which
+  catch what this leaves out: shells that poll, and this session's own children.
+- **A flow stops starting removals after 60 seconds** and leaves the rest to the next run. That
+  clean-up of 83 took 12 minutes.
+
+**What that repo's own command does that this does not**, for when it is retired there: it removes
+at once after the merge, where this waits a day; it removes worktrees whose ignored files nobody has
+named, where this keeps them; it can measure against another branch than the default one; and it
+leaves the branches. The second matters most: that repo needs a `.worktree-rebuildable` first, or
+this will name nearly every worktree.
+
+**What it does not see**: on Linux, a process of the user's own that hides its folder from them. On
+a Mac nothing of this was tried, and no process folder can be read there, only commands. Python has
+to be 64-bit on Windows.
+
 ## Open
 
-- [NEEDS CLARIFICATION: the 85 worktrees and five folders of the repo above wait for the user's one
-  yes, because of the scratch and the 60 pictures (asked as question 418 there). They are the first
-  real run.]
-- [UNVERIFIED: Linux. The process part differs most.]
+- [NEEDS CLARIFICATION: which ignored folders each repo can make again is for its owner to say, in a
+  `.worktree-rebuildable`. Without one, a worktree with a single ignored config file stays. The
+  driver knows the repo concerned.]
+- [UNVERIFIED: a removal in a real repo. All were in temporary folders, one of them through
+  `checkpoint.py` with the machine's real sessions and processes. The first real run waits for the
+  driver's review.]
+- [DEFERRED: branches `worktree-*` that are merged and whose worktree went another way. Only the
+  branch of a worktree removed here goes with it.]
 - [DEFERRED: moving agents' worktrees out of the repo's folder, so that nothing that walks the repo
   meets them. The harness puts them there; look at whether its setting allows another place.]
 
@@ -196,3 +231,8 @@ worktrees, in 40 seconds, nearly all of it for walking 90 old ones.
   Next: step 2, `skills/session-harvest/scripts/leftovers.py`, dry.
 - 2026-12-25: steps 2 and 3 done, dry only. Tests pass on Windows and in WSL. Next: step 4,
   `--apply`, the log and the checkpoint's line.
+- 2026-12-25: steps 4 to 6 done; the full gate and the tests in WSL pass. Each check was broken once
+  and a test failed for it, but one: that a kept thing is skipped before the second judgement, which
+  would keep it anyway. Next: the driver reviews, merges and pushes; then step 7, about 2027-01-08:
+  read `~/.local/state/session-harvest/leftovers.jsonl` and count what was removed, named and
+  missed.

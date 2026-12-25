@@ -3,16 +3,41 @@
 How the commands that reach the network behave, and the check to run before handing over anything
 that cites URLs.
 
-**Fetching many URLs obeys robots.txt; one URL a person named is fetched anyway, with a note.**
-Every command that reads more than one URL on its own (`svn`, `asset` with several URLs,
-`update --pages`, `cite-check`, `manifest --capture-page`, `wiki`, `page --from-list`) reads each
-host's robots.txt once per run and skips what it disallows (RFC 9309: a 4xx means no rules, a 5xx or
-no answer means disallow; `*` and `$` wildcards, the most specific rule winning, and two groups for
-one agent merged, all read by protego since 2026-12-10, after the stdlib parser got each of those
-wrong on hosts the library uses), asks robots.txt again before following a redirect, waits at least
-a second between requests to one host (longer when its `Crawl-delay` says so), and waits out a 429
-or 503's `Retry-After` up to two minutes. `page` and `api` on a URL you named print the robots.txt
-note and fetch it. The User-Agent says which kind of fetch it is:
+**A page its site closes to robots is skipped.** A command that names one URL (`page`, `api`,
+`asset`, `discover`, a one-entry `update --pages`) fetches nothing but robots.txt, says
+`closed to robots: <url>` and exits **4**: not a failure, and not a missing page. Then:
+
+1. **Look for another source, with some effort**, before anything else: two other searches worded
+   differently, the publisher's or author's own copy, an archive (`page --archive` reads the Wayback
+   Machine's and asks the closed site for nothing), a preprint or an accepted manuscript.
+2. **If none serves, weigh the risk.** Where reading on could get the user's address blocked, or the
+   site's terms forbid it, ask the user (in a session with a driver: the driver) and **do not use
+   the flag before the answer**.
+3. **Then** rerun with `--despite-robots "<what else was tried>"`. The words are required, and go
+   into the entry's SOURCE.md as `despite-robots:`.
+
+A page the user names themselves is read: pass the flag and say so
+(`--despite-robots "the user named this page"`).
+
+A redirect into a closed page is refused the same way. A closed figure or Markdown alternate beside
+an open page is left out, and the entry names closed figures as `images-closed:`. When robots.txt
+itself cannot be read (a 5xx, no answer), the one named page is still asked for.
+
+**An API its site documents for programs is not a closed page**: it has terms and limits of its own,
+and those are kept to. The list is `DOCUMENTED_APIS` in `scripts/library.py`, each with the address
+of its documentation: arXiv's query API (one request every three seconds), English Wikipedia's and
+PCGamingWiki's `api.php`. Anything not listed stays under robots.txt, another wiki's API included,
+and `wiki` and `wiki-info`, which mirror a whole site, do not use the list.
+
+**Fetching many URLs obeys robots.txt, with no override.** Every command that reads more than one
+URL on its own (`svn`, `asset` with several URLs, `update --pages`, `cite-check`,
+`manifest --capture-page`, `wiki`, `page --from-list`) reads each host's robots.txt once per run and
+skips what it disallows (RFC 9309: a 4xx means no rules, a 5xx or no answer means disallow; `*` and
+`$` wildcards, the most specific rule winning, and two groups for one agent merged, all read by
+protego since 2026-12-10, after the stdlib parser got each of those wrong on hosts the library
+uses), asks robots.txt again before following a redirect, waits at least a second between requests
+to one host (longer when its `Crawl-delay` says so), and waits out a 429 or 503's `Retry-After` up
+to two minutes. The User-Agent says which kind of fetch it is:
 `research-library/1 (User-Specified; ...)` for a URL a person named, `(Autonomous; ...)` for a
 crawl, a refresh or a cite-check. A skipped URL is reported as skipped, never as missing.
 

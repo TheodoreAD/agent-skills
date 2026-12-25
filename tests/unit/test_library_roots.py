@@ -8,6 +8,7 @@ import argparse
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,32 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, dict[str, 
     code = library.main([*argv, "--json"])
     out = capsys.readouterr().out
     return code, json.loads(out) if out.strip().startswith(("{", "[")) else {}
+
+
+def test_a_drive_that_never_answers_is_unknown_and_holds_nothing_up(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    never = threading.Event()
+    asked: list[str] = []
+
+    def label(drive: Path) -> str | None:
+        letter = str(drive)[0]
+        asked.append(letter)
+        if letter == "Z":
+            never.wait()
+        return "Freighter" if letter == "D" else None
+
+    monkeypatch.setattr(library, "WINDOWS", True)
+    monkeypatch.setattr(library, "DRIVE_ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(library, "_SILENT_DRIVES", set())
+    monkeypatch.setattr(library, "_drive_label", label)
+    try:
+        assert list(library.volume_labels()) == ["Freighter"]
+        assert list(library.volume_labels()) == ["Freighter"]
+    finally:
+        never.set()
+    assert asked.count("Z") == 1, "a silent drive is not asked again in the same run"
+    assert capsys.readouterr().err.count("drive Z: did not answer") == 1
 
 
 def test_no_config_is_the_one_default_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -114,18 +114,8 @@ kept out of sight (a second data folder may do that). Its risks: it is before 1.
 release candidates on one day; its store is large and its own; a change of theirs can break an
 adapter.
 
-**Advice**: do not build a page yet. Keep the records, `check`, the subjects and `take`, and try
-Plannotator as the page: a thread for a subject, a card for a question, `desk.py` sending and
-fetching through its command. Three things decide it, on real questions: the words come back exactly
-and to the right number; a subject can be picked and put off as a whole; the person likes reading
-and writing there. One no, and we build.
-
-**Where the trial runs**: in WSL, on a distribution that can be thrown away, so that its start
-reaches no agent's settings on the computer itself. Ping, usage totals and update check off. The
-person is asked first; nothing is downloaded before their answer. What it has to say besides the
-three points: whether it stays quick to read at 14 px with a picture in each option, whether a click
-in a sidebar can open it at a subject, and how much of "What the two studies add" we would build
-around it anyway. If that is more than half, our own page is the smaller thing to maintain.
+**Decided 2026-12-25: we build our own**, since it has to fit one person, and take from the others
+what is useful. No trial of Plannotator.
 
 ## Recommended direction
 
@@ -137,6 +127,36 @@ around it anyway. If that is more than half, our own page is the smaller thing t
 - What it keeps itself, under `~/.local/state/plan-conveyor/desk/<repo>/`: answers clicked and not
   yet sent, the inbox of what was sent, how far the agent has read, and "read, doing, done". None of
   it is needed once an answer is in the ledger.
+
+### The accepted design
+
+This holds where a later section says otherwise.
+
+- **Files in git stay the store of what was decided.** Tried against databases and trackers: 451
+  records are read in 0.5 s, 4,500 in 2 s. One fault was found: an answer merges without a conflict
+  with a question that was reworded on another branch. So an answer carries a mark of the text it
+  was given to, and `check` reports one whose question reads differently now.
+- **One core, several fronts.** `screens.json` holds each question ready to draw and `desk.py give`
+  takes an answer, so a page or a sidebar only draws and has no rules of its own.
+- **Each session waits for its own questions**: `desk.py wait <number>`, in the background, ends
+  with the answer. `desk.py take <number>` writes it into the record in that session's checkout. Any
+  session of the project may take one whose asker is gone. This replaces `ask` for one driver.
+- **An answer is in one place at any time**: in the state folder until its record is written and
+  reads back equal, then in the record. A stop at any moment loses nothing and writes nothing twice.
+- **Writing is the main way to answer**, a click the second. Long words keep their paragraphs.
+- **What a person asks for beyond the choice is a list of wishes in the record**, each open until it
+  names a plan, a commit or a no with its reason. `check` names those that go nowhere.
+- **Silence is never an answer.** What is asked is waited for while the agents do something else;
+  what is cheap to undo they decide themselves and list. So `dear-from` is not built.
+- **A thing to look at with nothing asked** is a kind of its own (`desk.py show`): "fine", or
+  "something is wrong" with words. It holds nothing up.
+- **One listener and one start page for a person's own projects.** A client's project has a listener
+  of its own and is not listed.
+- **Pictures of a question stay out of git.** 5,000 decisions with every picture would be about 600
+  MB in each clone for good, against 15 MB of words. They lie in one folder outside every repo,
+  named by content; the record holds what the picture shows, its name and how to make it again. Two
+  weeks after the answer those of what was not chosen can go. If the folder is lost, decided
+  questions lose only their pictures, and an open one cannot be shown until they are made again.
 
 ### Subjects
 
@@ -215,8 +235,7 @@ an answer. The driver answers with what it understood, point by point, and puts 
 - **A subject opens with a way back in**: what it is about, what the person last said on it, what
   has happened since. The last two are worked out from its records: the newest answer, and the
   `carried-out` and new questions after it.
-- **Silence is "later" and never a yes.** An agent says so before the cheap moment passes:
-  `dear-from` on the record, a day or an event, puts the question first in its subject.
+- **Silence is "later" and never a yes.**
 - **"Wrong question" and a question back** are answers of their own. Neither settles the record.
 - **"Decided for you"** is a list of records answered `by agent`, each with one click to reverse.
   The click makes a further answer by the person.
@@ -357,26 +376,17 @@ not do is under "Progress". How to build it:
 
 ## Order of work
 
-1. `check` with subjects, putting off, questions without options, and what is old. `asked-by` and
-   the fingerprint in `decisions.py`.
-2. `subjects`, and `desk.json`: what the sidebar needs first.
-3. The page. First the trial of Plannotator, if the person agrees to install it. Only if that fails:
-   our own page and listener (`open`), tried in a headless browser on a port and a state folder of
-   their own, on a copy of the game project's records and on this repo's own questions, which have
-   no pictures.
-4. `ask`, `take` and `say`, with the tests named under "Rules for an answer".
-5. `ask --decision` in `sessions.py`, after the other change to `finish` that is under way there.
-   With it the names of sessions: 24 characters for a tab instead of 48, 32 for a question as now.
-   Two or three words, 14 letters if possible (what fits in Herdr, measured there); the thing first,
-   then what is special about it; no project, article or verb. In the help of `start` and
-   `handover`, and in the skill.
-6. The guide: how to put a decision to somebody with the least to read. Then README, disclosure and
-   the description.
-7. Close-out: what lasts moves to `references/`, and this plan retires.
-
-The first pages are still changing. Step 3 takes over their second round once it is merged. Two
-studies are under way, on how others do this and on how the person really works: what they find may
-change the page and not the ledger.
+1. Done: `check` by subjects, `asked-by`, putting off until the question changes; `subjects` and its
+   files; `sessions.py ask --decision`.
+2. Done: the core, `give`, `wait`, `take`, `say`, `show`, `screens.json`, and the store for
+   pictures.
+3. The page and its listener, taken over from the game project's. Tried beside the present page on a
+   copy, on a port and a state folder of its own. The present page stays in use until then.
+4. The start page, and the window in the terminal app where the person wants one.
+5. The guide: how to put a decision to somebody with the least to read, and how a session waits.
+   Only with the page, since before it nobody could answer. Then README and the measured
+   description.
+6. Close-out: what lasts moves to `references/`, and this plan retires.
 
 ## Progress
 
@@ -414,12 +424,13 @@ change the page and not the ledger.
   since two clones of one project hold a ledger each. No desk exists until `subjects` has run once
   in a repo.
 
+- 2026-12-25: the core is built, with tests for an answer while nobody waits, two sessions at once,
+  a stop between writing and marking, and a question reworded meanwhile. On 451 records: bringing
+  the desk up to date 0.9 s, `give` 0.3 s, `take` 1.8 s. Not tried on Linux.
+
 ## Next
 
-The person's answer on the trial of Plannotator decides step 3, the page. Until then `desk.py` has
-no `open`, and the sidebar offers no click. `take`, with which the session that asked writes its own
-answer down, waits for it too: an answer is stored the way the page stores it, so `take` built first
-would guess. Nothing else on this list can be built before that answer.
+The page: step 3.
 
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked

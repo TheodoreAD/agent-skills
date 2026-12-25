@@ -273,3 +273,15 @@ declaration for what is there already.
 - 2026-12-25: steps 2 to 5 built and tested, both skills changed, `harvest.py` fixed for Windows.
   The old folders reviewed. Next: the user's yes on those; the driver's merge, so that the installed
   copies have it; three real closes measured; then step 6, the declarations.
+- 2026-12-25: paused by the driver. **Done and committed**: steps 1 to 5, on the branch
+  `worktree-closing`, not merged and not pushed. **Half done**: nothing in the code. **Waits**: the
+  user has not been asked yet about the old folders, the empty ones, the browser profiles and the
+  four cases to judge (two folders of private documents and disk copies, six unpushed commits for
+  somebody else's repo, Claude Code's own `bundled-skills`), so none of them may be removed. The
+  driver has the page with the numbers; the answers are in the records under
+  `~/.local/state/session-harvest/closings/`. **Next step, exactly**: when the driver writes, ask
+  whether step 6 comes before or after the merge. Then build the declarations: read
+  `references/leaves-behind.toml` of the installed skills and `.leaves-behind.toml` from a repo's
+  default branch in `closing.py`, as data only, with the profiles of the headless Edge as the first
+  one. After the merge: one real close each of three sessions, measured in tokens and minutes; this
+  session can be the first, its answers are written.

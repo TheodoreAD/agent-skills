@@ -1355,7 +1355,7 @@ def changelog_line(row: dict[str, Any], at: str = "@") -> str:
     if row["type"] == "internal":
         return line  # listed, never described
     reach = row["reach"]
-    facts = [row["impact"], ", ".join(reach) if reach else "development only" if reach == [] else ""]
+    facts = [row["impact"].replace("none", ""), ", ".join(reach) if reach else "development only" if reach == [] else ""]
     said = "; ".join(f for f in facts if f)
     return f"{line}: {said}" if said else line
 
@@ -1771,6 +1771,28 @@ def _range_dict(rng: Range) -> dict[str, Any]:
     }
 
 
+SQUASH_NUMBER_RE = re.compile(r"\(#(\d+)\)\s*$")
+
+
+def leave_out_shipped(gh: Gh, repo: Repo, rng: Range, built: dict[str, Any]) -> None:
+    """A change a hotfix brought into the previous release still lies in this range, by its first commit. The two
+    commits share only the `(#N)` of their subjects. One page of the previous release's history is read: a hotfix
+    is young."""
+    if rng.delta == "initial":
+        return
+    path = f"repos/{repo.slug}/commits?sha={rng.previous_sha}&per_page=100&page=1"
+    subjects = [_split_message(str(c["commit"]["message"]))[0] for c in gh.api(repo.host, path, missing_ok=True) or []]
+    shipped = {int(m.group(1)) for x in subjects if (m := SQUASH_NUMBER_RE.search(x))}
+
+    def number(item: dict[str, Any]) -> int | None:
+        found = SQUASH_NUMBER_RE.search(item["title"])
+        return item.get("number") or item.get("pr") or (int(found.group(1)) if found else None)
+
+    again = [i for i in built["items"] if number(i) in shipped]
+    built["items"] = [i for i in built["items"] if i not in again]
+    built["excluded"] += [_excluded(i, f"already in {rng.previous}") for i in again]
+
+
 def _setup_is_stale(gh: Gh, repo: Repo, config: RepoConfig) -> bool:
     """The workflows changed since the artifact answer was confirmed, so it may no longer be true."""
     recorded = config.data.get("workflow_digest")
@@ -1830,6 +1852,7 @@ def collect(
     pulls = resolve_repo(gh, pulls_repo) if pulls_repo else repo
     rng, commits = resolve_range(gh, repo, flow, tag, previous, branch)
     built = build_items(gh, repo, flow, config, rng, commits, source or config.source, pulls)
+    leave_out_shipped(gh, repo, rng, built)
     version = parse_version(tag)
     cache = repo_cache_dir(repo)
     paths = {

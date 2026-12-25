@@ -219,6 +219,13 @@ to be 64-bit on Windows.
 - [UNVERIFIED: a removal in a real repo. All were in temporary folders, one of them through
   `checkpoint.py` with the machine's real sessions and processes. The first real run waits for the
   driver's review.]
+- [NEEDS CLARIFICATION: whether agents' scratch may go some time after the merge, or is only listed.
+  The driver has put it to the user (its question 428). Build nothing before the answer. The file
+  can take it as it is: a line such as `.cache after 7d` names no folder for today's version, which
+  then keeps the worktree, so an older copy of the script errs on the safe side (tried 2026-12-25).
+  Only a folder really called that would be misread.]
+- **Accepted by the driver, 2026-12-25**: commits an agent made and then reset away live only in
+  that worktree's reflog, and go with it.
 - [DEFERRED: branches `worktree-*` that are merged and whose worktree went another way. Only the
   branch of a worktree removed here goes with it.]
 - [DEFERRED: moving agents' worktrees out of the repo's folder, so that nothing that walks the repo
@@ -236,3 +243,8 @@ to be 64-bit on Windows.
   would keep it anyway. Next: the driver reviews, merges and pushes; then step 7, about 2027-01-08:
   read `~/.local/state/session-harvest/leftovers.jsonl` and count what was removed, named and
   missed.
+- 2026-12-25: the driver read the code and accepted it; it merges, pushes and installs. The first
+  real removal comes with the next checkpoint in the repo where this began, with the driver looking.
+  The driver writes that repo's `.worktree-rebuildable`. Next: that removal, the answer on scratch,
+  then the merged `worktree-*` branches without a worktree (98 in that repo, worth doing), then
+  step 7.

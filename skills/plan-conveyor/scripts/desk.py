@@ -9,6 +9,11 @@ what stands beside an option. The desk starts nothing of the project's.
 
     desk.py check                          # which open questions can be shown, and why others cannot
     desk.py check --extras build/desk.json
+    desk.py subjects                       # what waits, by subject; --json for other programs
+    desk.py subjects --all --json          # over every project that has a desk
+
+`subjects` also writes `desk.json` and `waiting.json` in the project's folder under
+`~/.local/state/plan-conveyor/desk/`, for a sidebar that cannot start a program every few seconds.
 
 Exit codes: 0 every open question can be shown, 1 an error or one that cannot, 3 a routing decision
 is needed.
@@ -17,15 +22,17 @@ is needed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
 import re
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
@@ -56,6 +63,8 @@ PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")  # a cell of a record that 
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
+WAITING_SCHEMA = "desk-waiting/1"
+TITLE_LETTERS = 24  # of a subject, for a list beside other things
 # How long a question takes, until the page has measured it: reading speed, a look, making up one's mind.
 WORDS_A_MINUTE, PICTURE_SECONDS, CHOICE_SECONDS = 200, 8, 15
 
@@ -513,7 +522,196 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
     )
 
 
+# ---------------------------------------------------------------- every checkout of the project
+
+
+def gather(at: decisions.Place) -> decisions.Ledger:
+    """The ledger as the person should see it, whichever checkout asks.
+
+    The main checkout's records hold. A question that was asked in another worktree and is not merged yet
+    is added, and so is an answer given there. Every number taken is a git ref that all worktrees see, so
+    only the numbers the main checkout lacks are looked for.
+    """
+    if at.root is None or not at.folder.is_relative_to(at.root):
+        return decisions.load(at.folder, at.root)  # no git, or records in a store, which has one checkout
+    rel = at.folder.relative_to(at.root)
+    main, *others = _checkouts(at.root)
+    ledger = decisions.load(main / rel, main)
+    others = [checkout / rel for checkout in others if (checkout / rel).is_dir()]
+    records = [_ended_elsewhere(ledger, record, others) for record in ledger.records]
+    for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
+        paths = (folder / f"{number}.md" for folder in others)
+        records += [_parsed(path) for path in paths if path.is_file()][:1]
+    return decisions.Ledger(tuple(sorted(records, key=decisions.sort_key)), ledger.folder, main)
+
+
+def _checkouts(root: Path) -> list[Path]:
+    """Every worktree of the repo, the main one first."""
+    listed = plans.git(["worktree", "list", "--porcelain"], root) or ""
+    found = [Path(line.removeprefix("worktree ")) for line in listed.splitlines() if line.startswith("worktree ")]
+    return found or [root]
+
+
+def _claimed(root: Path) -> set[str]:
+    listed = plans.git(["for-each-ref", "--format=%(refname)", "refs/decisions/id/"], root) or ""
+    return {name.rsplit("/", 1)[1] for name in listed.split()}
+
+
+def _parsed(path: Path) -> decisions.Record:
+    return decisions.parse(path.read_text(encoding="utf-8"), path.stem, path)
+
+
+def _ended_elsewhere(ledger: decisions.Ledger, record: decisions.Record, others: Sequence[Path]) -> decisions.Record:
+    """An open record as another worktree ended it. One of the same size there is taken as the same."""
+    if record.path is None or ledger.state(record) not in (decisions.OPEN, decisions.WAITING):
+        return record
+    size = record.path.stat().st_size
+    for path in (folder / record.path.name for folder in others):
+        if path.is_file() and path.stat().st_size != size:
+            other = _parsed(path)
+            if other.own_state in (decisions.DECIDED, decisions.WITHDRAWN):
+                return other
+    return record
+
+
+# ---------------------------------------------------------------- what a sidebar reads
+
+
+def desks_home() -> Path:
+    return plans.state_home() / "desk"
+
+
+@dataclass(frozen=True)
+class Project:
+    """A project that has a desk. `private`: under a client's root, or one nobody has classified, so its
+    very name must not stand beside others."""
+
+    repo: Path
+    home: Path
+    private: bool
+
+
+def project_of(path: Path) -> Project:
+    space = plans.Workspace(path)
+    routing = space.require_routable()
+    if routing.repo_root is None:
+        raise decisions.DecisionError(f"{path} is in no repo")
+    main = _checkouts(routing.repo_root)[0]
+    # By its place, not its identity: two clones of one project have one identity and a ledger each.
+    own = hashlib.sha256(str(main).encode("utf-8")).hexdigest()[:6]
+    folder = f"{re.sub(r'[^A-Za-z0-9._-]+', '-', main.name)}-{own}"
+    root = (routing.rel or "").split("/")[0]
+    return Project(main, desks_home() / folder, root not in space.config.public_root_names())
+
+
+def _shorter(title: str) -> str:
+    if len(title) <= TITLE_LETTERS:
+        return title
+    kept = title[:TITLE_LETTERS].rsplit(" ", 1)[0]
+    return f"{kept[: TITLE_LETTERS - 1].rstrip(' ,;:')}…"
+
+
+def waiting(desk: Desk, project: Project, title: str) -> dict[str, object]:
+    """What waits for the person, as `waiting.json` and `subjects --json` say it."""
+    return {
+        "schema": WAITING_SCHEMA,
+        "written": datetime.now(UTC).isoformat(timespec="seconds"),
+        "repo": str(project.repo),
+        "title": title,
+        "private": project.private,
+        "subjects": [_subject_json(subject) for subject in desk.subjects],
+        "not_shown": len(desk.refused),
+    }
+
+
+def _subject_json(subject: Subject) -> dict[str, object]:
+    asked = (question.record.front.get("asked-by") for question in subject.questions)
+    return {
+        "topic": subject.topic,
+        "title": _shorter(subject.title),
+        "questions": len(subject.questions),
+        "blocking": len(subject.blocking()),
+        "holds_up": [held for question in subject.blocking() for held in question.holds_up()],
+        "minutes": subject.minutes(),
+        "put_off": len(subject.later),
+        "sessions": list(dict.fromkeys(name for name in asked if name)),
+    }
+
+
+def _write(path: Path, data: dict[str, object]) -> None:
+    """Whole or not at all: a reader never sees half a file."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]}.part")
+    part.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    for _ in range(50):  # Windows refuses while somebody reads the old one
+        try:
+            part.replace(path)
+        except PermissionError:
+            time.sleep(0.02)
+        else:
+            return
+    part.unlink(missing_ok=True)
+    raise decisions.DecisionError(f"{path} is held by another program")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+
+
+def refresh(path: Path, extras: str | None = None) -> dict[str, object]:
+    """Works out what waits in the project at `path` and writes both files."""
+    project = project_of(path)
+    at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
+    before = _read_json(project.home / "desk.json")
+    # Remembered, so that whoever refreshes later counts the questions whose pictures it names.
+    file = str(Path(extras).resolve()) if extras else before.get("extras")
+    given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
+    title = given.title or project.repo.name
+    now = waiting(lay_out(gather(at), given, plans.today()), project, title)
+    about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
+    _write(
+        project.home / "desk.json", {**about, "extras": file, "run": [sys.executable, str(Path(__file__).resolve())]}
+    )
+    _write(project.home / "waiting.json", now)
+    return now
+
+
+def refresh_if_any(path: Path) -> None:
+    """For `decisions.py`, after it changed a record: only where there is a desk, and never a reason to fail."""
+    try:
+        if (project_of(path).home / "desk.json").is_file():
+            refresh(path)
+    except (plans.PlanError, OSError) as exc:
+        print(f"the desk's list was not brought up to date: {exc}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- commands
+
+
+def cmd_subjects(args: argparse.Namespace) -> int:
+    if args.all:
+        found = [Path(str(_read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
+        listed = sorted(
+            (refresh(repo) for repo in found if repo.is_dir()), key=lambda desk: str(desk["title"]).casefold()
+        )
+    else:
+        listed = [refresh(args.path, args.extras)]
+    if args.json:
+        print(json.dumps({"desks": listed} if args.all else listed[0], ensure_ascii=False, indent=1))
+        return 0
+    for desk in listed:
+        print(f"{desk['title']}:")
+        for subject in cast("list[dict[str, Any]]", desk["subjects"]):
+            stands = f", {subject['blocking']} hold work up" if subject["blocking"] else ""
+            later = f", {subject['put_off']} put off" if subject["put_off"] else ""
+            print(f"  {subject['title']}: {subject['questions']}, about {subject['minutes']} min{stands}{later}")
+        if desk["not_shown"]:
+            print(f"  {desk['not_shown']} open ones cannot be shown yet: desk.py check says why")
+    return 0
 
 
 def _read(args: argparse.Namespace, at: decisions.Place) -> Desk:
@@ -573,15 +771,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--extras", metavar="FILE", help="the project's JSON file: pictures, tables, what goes with them"
     )
     check.add_argument("--json", action="store_true")
-    check.set_defaults(func=cmd_check)
+    check.set_defaults(func=lambda args: cmd_check(args, decisions.place(args)))
+
+    summary = "what waits for the person, by subject"
+    subjects = commands.add_parser("subjects", help=summary, description=summary)
+    subjects.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
+    subjects.add_argument("--all", action="store_true", help="every project that has a desk on this computer")
+    subjects.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
+    subjects.add_argument("--json", action="store_true")
+    subjects.set_defaults(func=cmd_subjects)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    run = cast("Callable[[argparse.Namespace, decisions.Place], int]", args.func)
+    run = cast("Callable[[argparse.Namespace], int]", args.func)
     try:
-        return run(args, decisions.place(args))
+        return run(args)
     except plans.NeedsDecision as exc:
         print(f"verdict: needs-decision\n{exc}", file=sys.stderr)
         return plans.NEEDS_DECISION

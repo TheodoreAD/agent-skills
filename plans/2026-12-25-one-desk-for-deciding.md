@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-12-25
 ---
 
@@ -72,7 +72,8 @@ a change in a tool belongs to the tool's repo.
 
 ### What goes where in a record
 
-- **An option or own words**: an answer, with the words exact.
+- **An option**: an answer. **Own words**: an answer once the agent has read them, exact where rule
+  3 allows it.
 - **A correction after sending**: a further answer on the same record.
 - **An answer taken back**: that answer is removed, if nothing was recorded after it; otherwise the
   agent is told.
@@ -83,11 +84,31 @@ a change in a tool belongs to the tool's repo.
 - **A question of the agent's about an answer**: stays with that answer, and the reply is a further
   answer. It gets no number.
 
+### Rules for an answer
+
+From the first eight real answers, and from reading the design against a crash and a public repo:
+
+1. **Nothing is lost while no agent waits.** The listener keeps every answer on disk the moment it
+   is given. `ask` turns what is there into records, at its start too. An answer leaves the state
+   folder only when its record is written and reads back equal.
+2. **An option without words is written by the command. An answer with words is not:** they may take
+   the option back ("I need to know more first"), so the words win. The record stays open until the
+   agent has read them and says what it understood, or says on the page that the question is still
+   open.
+3. **In a published repo the record gets the effect and "by user", never the words.** Those stay in
+   the state folder, and the agent is told. A repo whose visibility is unknown counts as published.
+   The page says where the words go.
+4. **"Understood" can be a short list**, each point with its own state: one real answer held about
+   ten wishes.
+5. **The next set is offered right after Done.**
+
+Tests for 1: two quick Dones, a correction during the write, `ask` killed halfway.
+
 ### The commands
 
 - `desk.py ask`: checks, builds, starts the listener if none runs, opens the page once and waits. It
-  ends when something was sent: it writes the answers down, prints them, and so wakes the agent. The
-  next `ask` goes on. The driver commits the records.
+  ends when something was sent: it writes down what rule 2 lets it, prints everything, and so wakes
+  the agent. The next `ask` goes on. The driver commits the records.
 - `desk.py check`: why an open question is not shown. The limits are those of the first pages
   (question 15 words, what sets an option apart 12, and so on).
 - `desk.py say <number>`: understood, doing, done, or a question back.
@@ -146,3 +167,19 @@ The first pages are still changing. Steps 2 and 4 take over their second round o
 
 - 2026-12-25: the design, from reading the first pages' code, their findings, the ledger,
   `sessions.py` and the sidebar's reader. Nothing built.
+- 2026-12-25: agreed with the driver of the game project, with the rules for an answer above added.
+  The change to `finish` in `sessions.py` that goes first is on the branch `worktree-leftovers`.
+- 2026-12-25: `desk.py check` is built (`tests/unit/test_desk.py`). Tried on a copy of the game
+  project's records: 106 are open, 9 of them put off or waiting. All eight questions already written
+  for its own pages pass every rule about words. Four of them lack only pictures, which its file has
+  to bring; 89 have no short question yet. This repo has no records, so it still needs a trial with
+  questions of its own.
+
+## Next
+
+1. `desk.py build`: the page as files, from `check`'s desk. Take the style and scripts from the
+   first pages once their second round is merged.
+2. Then the listener, `ask` and `say`, by "Rules for an answer". `plans.py` cannot say whether a
+   repo is published: it classifies whole roots, and one root holds public and private repos. So a
+   repo with no remote is not published, for any other the host is asked (`gh`), and no answer
+   counts as published.

@@ -608,6 +608,11 @@ def _loose_wishes(ledger: decisions.Ledger, today: str) -> Iterator[str]:
             yield f"{record.id} has {len(loose)} wish(es) that name no plan and no commit: {loose[0].text}"
 
 
+def _day(at: str) -> str:
+    """The person's own day: shortly after midnight the one in UTC is still yesterday."""
+    return datetime.fromisoformat(at).astimezone().date().isoformat()
+
+
 def _days(since: str, today: str) -> int:
     try:
         return (date.fromisoformat(today) - date.fromisoformat(since)).days
@@ -1326,7 +1331,7 @@ def _with_answer(
         raise decisions.DecisionError(
             f"read it, then give --understood, or --still-open when it settles nothing.{moved} Nothing is written yet"
         )
-    said = f'The user, {given.at[:10]}: "{decisions.one_line(words)}"' if words and keep_words else ""
+    said = f'The user, {_day(given.at)}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
         noted = " ".join(part for part in (said, args.understood.strip()) if part)
         return replace(record, context=f"{record.context}\n\n{noted}".strip())
@@ -1335,7 +1340,7 @@ def _with_answer(
     wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
     effect = "\n\n".join(part for part in ((args.understood or "").strip(), wishes) if part)
     answer = decisions.Answer(
-        given.at[:10],
+        _day(given.at),
         "user",
         # What is added to an answer leaves its option standing, unless the agent names another one.
         args.option or given.option or (record.answers[-1].option if added else ""),
@@ -1382,7 +1387,8 @@ def cmd_say(args: argparse.Namespace) -> int:
         raise decisions.DecisionError("; ".join(faults))
     if args.point:
         _end_point(args)
-    changes: dict[str, Any] = {**dict(texts[:4]), "state": args.state, "choices": tuple(args.choice or ())}
+    state = args.state or ("doing" if args.doing else None)
+    changes: dict[str, Any] = {**dict(texts[:4]), "state": state, "choices": tuple(args.choice or ())}
     if args.show:
         changes["show"] = store.keep_file(f"{args.id}-shown", _file(args.show))
     if any(changes.values()):

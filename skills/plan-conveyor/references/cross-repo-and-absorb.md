@@ -27,6 +27,17 @@ a one-line fragment edit is exactly the case that feels too small to file and is
 change that cannot be described faster than it can be done jointly, and that one wants its own
 session in the owning repo rather than a relay.
 
+**What happens next depends on whether your own work needs the change.** If it does, or the user
+asked for it, get a session in that repo to take the plan up now: reuse or start one, where the
+machine has a way to (the `parallel-agents-taudelta` skill for Claude Code), and go on with what
+does not wait. "I filed a plan for `<repo>` and started a session there with it" is the report; "I
+filed a plan for a repo I can't touch" and stopping is the one the user asked to be rid of on
+2026-12-25. An idea or a bug found in passing stays filed. Where no session can be started, say what
+waits and for whom.
+
+**The user can still ask for an edit in another repo**, and then it is made, by that repo's rules.
+It takes their own request; an agent does not propose it.
+
 Reading another repo stays fine, and is how a filed plan gets written accurately enough to act on.
 The prohibition is on writing.
 
@@ -198,6 +209,11 @@ store for the removals. `--apply` prints the store's commit with its paths fille
 your message rather than assembling the paths, and note that `commit` resolves a path where it
 points and never by basename — a store-relative path committed an absorption's removal as an empty
 commit in the wrong repo until 2026-09-13. Then carry on with whatever the session was for.
+
+**A session that was started for one filed plan takes that plan without asking**:
+`absorb --apply --only <file>`, then the gate and the two commits as above. The request that led to
+the session was the yes, for that plan only. It neither offers the others nor raises the retirement
+prompt below: nobody is there to answer, and the next session the user opens does both.
 
 Once per session, not once per command. The script is stateless and cannot tell a first call from a
 fifth; you can, so the rule lives here. `list` also prints a one-line footer when plans are waiting,

@@ -92,9 +92,13 @@ command takes `--json`. `<command> --help` gives each one's flags.
    message; [`references/store-links.md`](references/store-links.md) is its background.
 3. **Never write to another repo's working tree.** File it with `new <topic> --for <repo>`, which
    lands in that repo's store folder, and commit it at once with `commit`. The next session there is
-   offered it by `absorb`. Never `cd` into another repo to work.
+   offered it by `absorb`. Never `cd` into another repo to work. **Filing is not where the work
+   stops**: when what you are doing needs that change, a session in that repo takes the plan up now
+   (`guide cross-repo`).
 4. **Run `absorb` first in a session.** If it offers plans filed for this repo, put them to the user
-   as one question before taking them.
+   as one question before taking them. **Unless you were started for one of them**: take that one
+   without asking, `absorb --apply --only <file>`, and leave the rest, old plans included, to a
+   session the user opened.
 5. **Commit plans through `commit`**, which takes the named files alone through a private index, so
    another session's staged work never rides along. It derives the subject; give the why with
    `--body`. Run the repo's quality gate first. Rename with `rename`, never `git mv`.

@@ -30,6 +30,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -707,6 +708,7 @@ def tag_entries(folder: Path, root: Path) -> list[Entry]:
 # A number in a sentence, never the year of a date: "decision 13c, 2026-12-21" names one decision.
 CITED = r"\d{1,4}[a-z]?(?![\w-]*\d)\b"
 CITE_RE = re.compile(rf"\b(?:decisions?|questions?)\s+({CITED}(?:(?:, | and | or | to ){CITED})*)", re.IGNORECASE)
+PLAN_LINKS = ("blocks", "carried-out", "evidence")  # what a record can say of a plan
 TEXT_SUFFIXES = (".md", ".py", ".js", ".ts", ".yaml", ".yml", ".toml", ".txt", ".rs", ".go")
 
 
@@ -723,10 +725,53 @@ def citations(root: Path, ledger: Ledger) -> Iterator[Citation]:
         path = root / rel
         if path.suffix not in TEXT_SUFFIXES or path.is_relative_to(ledger.folder) or not path.is_file():
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            for match in CITE_RE.finditer(line):
-                for name in re.findall(r"\d+[a-z]?", match[1]):
-                    yield Citation(f"{rel}:{number}", name, line)
+        yield from _cited_in(path, rel)
+
+
+def _cited_in(path: Path, shown: str) -> Iterator[Citation]:
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        for match in CITE_RE.finditer(line):
+            for name in re.findall(r"\d+[a-z]?", match[1]):
+                yield Citation(f"{shown}:{number}", name, line)
+
+
+def plans_naming(folder: Path | None, ledger: Ledger, record: Record) -> list[str]:
+    """The plans that say "decision 417", worked out on reading: nobody keeps this end of the link."""
+    files = sorted(folder.glob("*.md")) if folder and folder.is_dir() else []
+    return [path.name for path in files if any(record in ledger.named(c.name) for c in _cited_in(path, path.name))]
+
+
+def of_plan(folder: Path | None, ledger: Ledger, plan: str) -> list[Record]:
+    """The decisions of a plan: those that link to it, and those it names. A plan that was retired and is
+    gone still has the first kind, so its name is enough."""
+    name = Path(plan).name.removesuffix(".md")
+    files = sorted(folder.glob("*.md")) if folder and folder.is_dir() else []
+    stems = {path.stem for path in files} | {
+        Path(link.ref).stem for r in ledger.records for key in PLAN_LINKS for link in r.links(key) if "/" in link.ref
+    }
+    found = sorted(stem for stem in stems if stem == name) or sorted(stem for stem in stems if name in stem)
+    if len(found) != 1:
+        which = f"is part of {', '.join(found)}: say which" if found else "is no plan here, and no decision links to it"
+        raise DecisionError(f"{plan} {which}")
+    cited = [c for path in files if path.stem == found[0] for c in _cited_in(path, path.name)]
+    named = {record.id for c in cited for record in ledger.named(c.name)}
+    linked = {
+        r.id for r in ledger.records for key in PLAN_LINKS for ln in r.links(key) if Path(ln.ref).stem == found[0]
+    }
+    return [record for record in ledger.records if record.id in named | linked]
+
+
+def in_week(record: Record, week: str) -> bool:
+    """Whether it was asked or answered in that ISO week, `2026-W52`."""
+    return week in {_week(record.front.get("asked", "")), *(_week(answer.on) for answer in record.answers)}
+
+
+def _week(day: str) -> str:
+    try:
+        year, number, _ = date.fromisoformat(day).isocalendar()
+    except ValueError:  # not written down, or not a day
+        return ""
+    return f"{year}-W{number:02}"
 
 
 def commits_naming(root: Path, number: str) -> list[tuple[str, str]]:
@@ -1175,6 +1220,8 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
             named = commits_naming(cast("Path", at.root), str(shown["id"]))
             held = {link["ref"] for link in shown["carried_out"]}
             shown["carried_out"] += [{"kind": "commit", "ref": s, "why": w} for s, w in named if s not in held]
+        for shown, record in zip(cast("list[dict[str, object]]", payload["records"]), chosen, strict=True):
+            shown["cited_by"] = plans_naming(at.plans, ledger, record)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
     for record in chosen:
@@ -1187,6 +1234,8 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
             print(f"      {link.ref} rests on it")
         for sha, subject in commits_naming(at.root, record.id) if at.root else ():
             print(f"      {sha} {shorten(subject, 100)}")
+        for plan in plans_naming(at.plans, ledger, record):
+            print(f"      named in {plan}")
         print()
         print(record.path.read_text(encoding="utf-8") if record.path else "")
     return 0
@@ -1194,8 +1243,12 @@ def cmd_show(args: argparse.Namespace, at: Place) -> int:
 
 def cmd_list(args: argparse.Namespace, at: Place) -> int:
     ledger = load(at.folder, at.root)
-    wanted = args.state or [OPEN, WAITING]
-    chosen = [r for r in ledger.records if args.all or ledger.state(r) in wanted]
+    if args.week and not re.fullmatch(r"\d{4}-W\d{2}", args.week):
+        raise DecisionError(f"{args.week} is no week: write it as 2026-W52")
+    # Who names a plan or a week wants what was decided too.
+    wanted = args.state or (STATES if args.all or args.plan or args.week else (OPEN, WAITING))
+    chosen = of_plan(at.plans, ledger, args.plan) if args.plan else list(ledger.records)
+    chosen = [r for r in chosen if ledger.state(r) in wanted and (not args.week or in_week(r, args.week))]
     if args.topic:
         chosen = [r for r in chosen if r.front.get("topic") == args.topic]
     if args.json:
@@ -1207,8 +1260,9 @@ def cmd_list(args: argparse.Namespace, at: Place) -> int:
             print(f"      waits for {record.front['waiting-for']}")
         if record.front.get("blocks") and ledger.state(record) in (OPEN, WAITING):
             print(f"      holds up {record.front['blocks']}")
-    tally = Counter(ledger.state(r) for r in ledger.records)
-    print(f"{len(ledger.records)} decision(s): " + ", ".join(f"{tally[s]} {s}" for s in STATES if tally[s]))
+    counted = chosen if args.plan or args.week else ledger.records
+    tally = Counter(ledger.state(r) for r in counted)
+    print(f"{len(counted)} decision(s): " + ", ".join(f"{tally[s]} {s}" for s in STATES if tally[s]))
     return 0
 
 
@@ -1457,6 +1511,8 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--all", action="store_true")
     listing.add_argument("--state", action="append", choices=STATES)
     listing.add_argument("--topic")
+    listing.add_argument("--plan", help="those that link to this plan or are named in it, in every state")
+    listing.add_argument("--week", metavar="2026-W52", help="those asked or answered in this week, in every state")
     listing.add_argument("--json", action="store_true")
 
     new = add("new", cmd_new, "a question, or a decision just made; takes the next number")

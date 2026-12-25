@@ -424,6 +424,47 @@ def test_a_question_without_options_keeps_what_happens_without_an_answer(repo):
     assert decisions.parse(decisions.render(record), record.id, record.path) == record
 
 
+def test_a_plan_and_its_decisions_find_each_other(repo, capsys):
+    (repo / "plans").mkdir()
+    (repo / "plans/2026-12-20-ovens.md").write_text("# Ovens\n\nBy decision 2 and decision 4a.\n", encoding="utf-8")
+    (repo / "plans/2026-12-21-oven-doors.md").write_text("# Doors\n", encoding="utf-8")
+    write(repo, "1", "Stone or steel", "blocks: plans/2026-12-20-ovens.md\n", answered=False)
+    write(repo, "2", "How hot")
+    write(repo, "3", "Flour", "evidence: plans/2026-11-01-flour.md (retired since)\n")
+    write(repo, "4a", "Doors")
+
+    def of(plan: str) -> list[str]:
+        assert run(repo, "list", "--plan", plan, "--json") == 0
+        return [record["id"] for record in json.loads(capsys.readouterr().out)["records"]]
+
+    assert of("plans/2026-12-20-ovens.md") == ["1", "2", "4a"]
+    assert of("2026-12-20-ovens") == ["1", "2", "4a"]
+    assert of("flour") == ["3"]
+    assert run(repo, "list", "--plan", "oven") == 1
+    assert "2026-12-20-ovens, 2026-12-21-oven-doors: say which" in capsys.readouterr().err
+    assert run(repo, "list", "--plan", "yeast") == 1
+    capsys.readouterr()
+    assert run(repo, "show", "2") == 0
+    assert "      named in 2026-12-20-ovens.md" in capsys.readouterr().out.splitlines()
+    assert run(repo, "show", "2", "1", "--json") == 0
+    shown = json.loads(capsys.readouterr().out)["records"]
+    assert [record["cited_by"] for record in shown] == [["2026-12-20-ovens.md"], []]
+
+
+def test_a_week_holds_what_was_asked_or_answered_in_it(repo, capsys):
+    write(repo, "1", "Asked before, answered in it", "asked: 2026-12-20\n")  # answered on Monday 21 December
+    write(repo, "2", "Asked in it", "asked: 2026-12-27\n", answered=False)
+    write(repo, "3", "Asked after", "asked: 2026-12-28\n", answered=False)
+    write(repo, "4", "No day known", answered=False)
+    assert run(repo, "list", "--week", "2026-W52") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in out if line[0].isdigit()][:2] == ["1", "2"]
+    assert out[-1] == "2 decision(s): 1 open, 1 decided"
+    assert run(repo, "list", "--week", "2026-W51", "--json") == 0
+    assert [r["id"] for r in json.loads(capsys.readouterr().out)["records"]] == ["1"]
+    assert run(repo, "list", "--week", "52") == 1
+
+
 def test_a_question_says_which_session_asked(repo, tmp_path):
     assert run(repo, "new", "The oven?", "--ask", "Which?", "--asked-by", "ovens") == 0
     found = ledger(repo)

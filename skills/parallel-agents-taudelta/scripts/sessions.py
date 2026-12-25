@@ -1046,10 +1046,12 @@ def clear_scratch(record: Record) -> str:
     """Takes away what an ended session answered for. Returns one line, and never fails a `close`."""
     code, said = closing_script("apply", record)
     rows = said.splitlines()
-    trouble = [row for row in rows if not row.startswith(("held until", "gone", "stays"))] if code else []
+    known = ("held until", "gone", "stays", "in all: ")
+    trouble = [row for row in rows if not row.startswith(known)] if code else []
     judge = [row for row in rows if row.startswith("stays")]
-    line = f"scratch: {sum(row.startswith(('held until', 'gone:')) for row in rows)} things taken away"
-    return "; ".join([line, *judge, *trouble])
+    count = f"{sum(row.startswith(('held until', 'gone:')) for row in rows)} things taken away"  # an older script
+    done = next((row.removeprefix("in all: ") for row in rows if row.startswith("in all: ")), count)
+    return "; ".join([f"scratch: {done}", *judge, *trouble])
 
 
 def clear_leftovers(folders: Iterable[str]) -> None:

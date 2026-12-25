@@ -1747,14 +1747,15 @@ def test_what_was_answered_for_goes_after_the_session_and_before_its_worktree(
 ):
     tree = begin(machine)
     (tree / ".env").write_text("only here", encoding="utf-8")
-    closing_says(apply='(tree / ".env").unlink(); print("gone: .env"); print("stays: odd.bin (who made it?)")')
+    rows = "gone: .env\nstays: odd.bin (who made it?)\nin all: 1 gone, 9 B"
+    closing_says(apply=f'(tree / ".env").unlink(); print({rows!r})')
 
     assert act(machine, *CLOSE) == 0
 
     assert not tree.exists()
     assert not machine.running.get("job")
     said = capsys.readouterr().out
-    assert "scratch: 1 things taken away; stays: odd.bin (who made it?)" in said
+    assert "scratch: 1 gone, 9 B; stays: odd.bin (who made it?)" in said
 
 
 def test_a_worktree_whose_files_could_not_be_taken_away_stays(machine: Machine):

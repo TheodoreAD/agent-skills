@@ -115,8 +115,10 @@ class Answer:
     by: str
     option: str = ""
     exact: bool = True
-    words: str = ""
+    words: str = ""  # a paragraph for each line that the user wrote
     effect: str = ""
+    to: str = ""  # `text_mark` of the question as it was shown
+    given: str = ""  # which answer of the desk's this is, so that none is written twice
 
 
 @dataclass(frozen=True)
@@ -171,8 +173,17 @@ OPTION_RE = re.compile(r"^- \*\*([^,*]+), (.+?)\*\*(?: \(([^)]+)\))?(?:: (.+?))?
 ADVICE_RE = re.compile(rf"^Recommended: ([^\s.(]+)(?: \(({'|'.join(SURE)})\))?\.?\s*(.*)$", re.DOTALL)
 
 
+MARK_RE = re.compile(r"^<!-- to (\w*)(?: given (\S+))? -->$")
+
+
 def one_line(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def spoken(text: str) -> str:
+    """The user's words as a record keeps them: every line of theirs is a paragraph, since a formatter
+    joins lines that stand together."""
+    return "\n\n".join(line for line in map(one_line, text.splitlines()) if line)
 
 
 def _paragraphs(lines: Sequence[str]) -> list[str]:
@@ -203,16 +214,19 @@ def parse(text: str, number: str, path: Path | None = None) -> Record:
     answers: list[Answer] = []
     for heading, lines in sections:
         if match := ANSWER_RE.match(heading):
-            words = [one_line(ln.lstrip("> ")) for ln in lines if ln.startswith(">")]
-            rest = [ln for ln in lines if not ln.startswith(">")]
+            words = [ln[1:].strip() for ln in lines if ln.startswith(">")]
+            mark = next((m for ln in lines if (m := MARK_RE.match(ln.strip()))), None)
+            rest = [ln for ln in lines if not ln.startswith(">") and not MARK_RE.match(ln.strip())]
             answers.append(
                 Answer(
                     match[1],
                     match[2],
                     match[3] or "",
                     not match[4],
-                    one_line(" ".join(words)),
+                    "\n\n".join(map(one_line, _paragraphs(words))),
                     "\n\n".join(_paragraphs(rest)),
+                    mark[1] if mark else "",
+                    (mark[2] or "") if mark else "",
                 )
             )
         elif heading == "## Options":
@@ -269,7 +283,9 @@ def render(record: Record) -> str:
         by = "the user" if answer.by == "user" else answer.by
         choice = f": {answer.option}{'' if answer.exact else ', changed'}" if answer.option else ""
         out += [f"## Answered {answer.on} by {by}{choice}", ""]
-        out += [f"> {answer.words}", ""] if answer.words else []
+        if answer.to or answer.given:
+            out += [f"<!-- to {answer.to}{f' given {answer.given}' if answer.given else ''} -->", ""]
+        out += [*(f"> {line}".rstrip() for line in answer.words.split("\n")), ""] if answer.words else []
         out += [answer.effect, ""] if answer.effect else []
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -428,6 +444,9 @@ def content_faults(record: Record) -> Iterator[str]:
             yield f"row {row.label!r} has {len(row.cells)} cells for {len(keys)} options"
     for answer in record.answers:
         yield from _answer_faults(answer, keys)
+    # Two branches, one with the answer and one with other words for the question, merge without a conflict.
+    if record.answers and (seen := record.answers[-1].to) and seen != text_mark(record):
+        yield "read differently when it was answered: does the answer still fit?"
     if record.sure == "taste" and record.recommended.ref:
         yield "is a matter of taste and recommends an option"
     if (undo := record.front.get("undo")) and not undo.startswith(UNDO):
@@ -463,6 +482,15 @@ def load(folder: Path, root: Path | None = None) -> Ledger:
 
 
 # ---------------------------------------------------------------- putting off
+
+
+def text_mark(record: Record) -> str:
+    """What somebody reads and chooses between, and nothing else: an answer is given to this."""
+    said = [
+        record.front.get("short") or record.ask,
+        *(f"{o.key}|{o.label or o.name}|{o.differs}" for o in record.options),
+    ]
+    return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
 
 
 def fingerprint(ledger: Ledger, record: Record) -> str:
@@ -809,7 +837,7 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
         "ask": record.ask,
         "context": record.context,
         "options": [option._asdict() for option in record.options],
-        "rows": [_row_json(row) for row in record.rows],
+        "rows": [row_json(row) for row in record.rows],
         "recommendation": {
             "option": record.recommended.ref,
             "why": record.recommended.note,
@@ -845,7 +873,7 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
     return out
 
 
-def _row_json(row: Row) -> dict[str, object]:
+def row_json(row: Row) -> dict[str, object]:
     pictures = [re.fullmatch(r"!\[[^\]]*\]\(([^)]+)\)", cell) for cell in row.cells]
     if row.cells and all(m or not cell for m, cell in zip(pictures, row.cells, strict=True)):
         return {"label": row.label, "kind": "pictures", "cells": [m[1] if m else "" for m in pictures]}
@@ -859,6 +887,8 @@ def _answer_json(answer: Answer) -> dict[str, object]:
         "option": answer.option,
         "words": answer.words,
         "effect": answer.effect,
+        **({"to": answer.to} if answer.to else {}),
+        **({"given": answer.given} if answer.given else {}),
     }
     return out if answer.exact else {**out, "exact": False}
 
@@ -954,7 +984,7 @@ def reads_back(record: Record) -> bool:
     return parse(render(record), record.id, record.path) == record
 
 
-def _save(record: Record) -> None:
+def save(record: Record) -> None:
     if record.path is None:
         raise DecisionError(f"decision {record.id} has no file")
     if not reads_back(record):
@@ -995,7 +1025,7 @@ def _answer_from(args: argparse.Namespace) -> Answer | None:
         by,
         args.option or "",
         not args.changed,
-        one_line(args.words or ""),
+        spoken(args.words or ""),
         (args.effect or "").strip(),
     )
 
@@ -1036,7 +1066,7 @@ def cmd_new(args: argparse.Namespace, at: Place) -> int:
         (answer,) if answer else (),
         front,
     )
-    _save(record)
+    save(record)
     code = _report(ledger, record, "wrote")
     replaced = split_links(front.get("replaces", ""))
     for link in replaced:
@@ -1066,7 +1096,7 @@ def cmd_answer(args: argparse.Namespace, at: Place) -> int:
         raise DecisionError("an answer needs --words, --option or --effect")
     front = {k: v for k, v in _front_from(args, record.front).items() if k not in ANSWER_ENDS}
     changed = replace(record, answers=(*record.answers, answer), front=front)
-    _save(changed)
+    save(changed)
     return _report(ledger, changed, "answered")
 
 
@@ -1152,7 +1182,7 @@ def _choice(record: Record, words: str, said: str, own: str) -> Reply:
 
 def _unquoted(text: str) -> str:
     try:
-        return one_line(str(json.loads(text)))
+        return spoken(str(json.loads(text)))
     except json.JSONDecodeError:  # typed by hand, with a backslash that means itself
         return one_line(text[1:-1])
 
@@ -1179,7 +1209,7 @@ def cmd_reply(args: argparse.Namespace, at: Place) -> int:
         meant = "put off" if reply.put_off else f"option {reply.option}" if reply.option else "their own words"
         print(f"{reply.id:<5} {meant}: {reply.words!r}")
         if args.apply:
-            _save(_with_reply(ledger, ledger.get(reply.id), reply, args.on or plans.today()))
+            save(_with_reply(ledger, ledger.get(reply.id), reply, args.on or plans.today()))
     wrong = sum(bool(reply.problem) for reply in replies)
     print(
         f"{len(replies) - wrong} understood, {wrong} not" + ("" if args.apply else "; nothing written without --apply")
@@ -1208,7 +1238,7 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
         front["put-off"] = f"{UNCHANGED} {fingerprint(ledger, changed)}"
     if changed == record:
         raise DecisionError("nothing to set: see decisions.py set --help")
-    _save(changed)
+    save(changed)
     return _report(ledger, changed, "set")
 
 
@@ -1371,8 +1401,10 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
                 a["by"],
                 a.get("option") or "",
                 a.get("exact", True),
-                one_line(a.get("words") or ""),
+                spoken(a.get("words") or ""),
                 a.get("effect") or "",
+                a.get("to") or "",
+                a.get("given") or "",
             )
             for a in data.get("answers") or ()
         ),
@@ -1426,7 +1458,7 @@ def _write_all(records: Sequence[Record], at: Place) -> None:
     """The numbered ones first, so that a new number is higher than any of theirs."""
     for record in sorted(records, key=lambda r: not r.id):
         number = record.id or claim_number(at.folder, at.namespace)
-        _save(replace(record, id=number, path=at.folder / f"{number}.md"))
+        save(replace(record, id=number, path=at.folder / f"{number}.md"))
 
 
 def cmd_renumber(args: argparse.Namespace, at: Place) -> int:

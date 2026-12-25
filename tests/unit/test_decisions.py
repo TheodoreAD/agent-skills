@@ -8,6 +8,7 @@ branches that take one number.
 # The script is loaded by path, so every symbol it exposes is Any by construction.
 # pyright: reportAny=false
 
+import dataclasses
 import importlib.util
 import json
 import subprocess
@@ -551,3 +552,35 @@ def test_a_label_that_would_not_read_back_is_refused(repo, tmp_path):
     source.write_text(json.dumps({"schema": "decisions/1", "records": [record]}), encoding="utf-8")
     assert run(repo, "import", str(source), "--apply") == 1
     assert ledger(repo).records == ()
+
+
+def test_long_words_keep_their_paragraphs(repo):
+    said = "Both ovens, please.\n\n- the stone one for bread\n- the steel one for cake\n> and no third\n## never"
+    assert run(repo, "new", "The ovens", "--ask", "Which oven?") == 0
+    assert run(repo, "answer", "1", "--words", said) == 0
+    text = (repo / "docs/decisions/1.md").read_text(encoding="utf-8")
+    assert "> Both ovens, please.\n>\n> - the stone one for bread\n>\n" in text
+    [answer] = ledger(repo).get("1").answers
+    assert answer.words.split("\n\n") == [line for line in said.split("\n") if line]
+
+
+def test_words_that_a_formatter_wrapped_are_one_paragraph():
+    text = "# A\n\n## Asked\n\nWhat?\n\n## Answered 2026-12-25 by the user\n\n> one long\n> line\n>\n> another\n"
+    assert decisions.parse(text, "1").answers[0].words == "one long line\n\nanother"
+
+
+def test_an_answer_to_words_that_changed_since_is_reported(repo):
+    assert run(repo, "new", "The oven", "--ask", "Which oven?", "--short", "Which oven?") == 0
+    record = ledger(repo).get("1")
+    answer = decisions.Answer("2026-12-25", "user", words="stone", to=decisions.text_mark(record), given="17-1")
+    path = repo / "docs/decisions/1.md"
+    text = decisions.render(dataclasses.replace(record, answers=(answer,)))
+    path.write_text(text, encoding="utf-8")
+
+    assert "<!-- to " in text
+    assert ledger(repo).get("1").answers == (answer,)
+    assert ledger(repo).faults == []
+    path.write_text(text.replace("short: Which oven?", "short: Which bakery?"), encoding="utf-8")
+    assert [fault.what for fault in ledger(repo).faults] == [
+        "read differently when it was answered: does the answer still fit?"
+    ]

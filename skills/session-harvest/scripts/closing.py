@@ -253,9 +253,12 @@ class Sessions:
     running: Mapping[str, tuple[str, str]] | None
 
     def silent(self) -> list[str]:
-        """The running sessions of which nobody knows the scratch folder."""
+        """The running sessions of which nobody knows the scratch folder. One without a transcript has not begun,
+        and has made nothing; but when none has one, they are kept in a place unknown to this script."""
         told = {owner.session for owners in self.owners.values() for owner in owners}
-        return [name for session, (name, _) in (self.running or {}).items() if session not in told]
+        running = self.running or {}
+        begun = [session for session in running if session in self.by_id] or list(running)
+        return [running[session][0] for session in begun if session not in told]
 
 
 def sessions_of(projects: Path, running: Mapping[str, tuple[str, str]] | None) -> Sessions:

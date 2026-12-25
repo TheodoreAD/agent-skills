@@ -176,6 +176,20 @@ def test_a_running_session_that_does_not_say_its_folder_keeps_those_without_an_o
     assert "does not say which is its own: silent" in found.why
 
 
+def test_an_open_tab_in_which_nothing_was_said_keeps_no_folder(machine: Machine):
+    unknown = machine.folder("s/222222222")
+    machine.session(OWNER, machine.folder("s/111111111"))
+    machine.running = {OWNER: ("docs", "/elsewhere"), OTHER: ("empty tab", "/elsewhere")}
+    assert machine.look(unknown).status == "free"
+
+
+def test_running_sessions_without_any_transcript_keep_the_folders_without_an_owner(machine: Machine):
+    """Then the transcripts lie somewhere else than this script looks."""
+    unknown = machine.folder()
+    machine.running = {OWNER: ("docs", "/elsewhere"), OTHER: ("site", "/elsewhere")}
+    assert machine.look(unknown).status == "in use"
+
+
 def test_only_what_claude_code_said_makes_a_session_the_owner(machine: Machine):
     folder = machine.folder()
     words = f'Scratchpad directory: {folder / "scratchpad"} — in a message with "environment" in it'

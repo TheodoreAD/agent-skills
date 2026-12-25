@@ -299,6 +299,21 @@ def test_a_commit_body_and_a_wrapped_action_arrive_whole(toy: Path, monkeypatch:
     assert scribe.parse_data(text)["actions"]["required"] == ["Restart the app once"]
 
 
+def test_the_empty_half_of_a_section_is_hidden_and_still_counts_as_said(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**")
+    text = sealed(toy, monkeypatch, text.replace("Required:\n- None", "Required:\n- Restart it"))
+    shown = re.sub(r"(?s)<!--.*?-->", "", text)
+    assert "nothing to skip" not in shown
+    assert "Recommended:" not in shown
+    assert "Look at first:" in shown
+    assert findings(toy, monkeypatch, text)[0] == []
+    assert scribe.parse_groups(scribe.parse_sections(text)["review"], ("Safe to skip:",)) == {
+        "Safe to skip:": ["nothing to skip"]
+    }, "a program still reads that the author answered"
+    assert sealed(toy, monkeypatch, text) == text, "sealing again changes nothing"
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)

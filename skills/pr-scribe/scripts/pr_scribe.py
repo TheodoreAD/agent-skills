@@ -634,6 +634,24 @@ ONE_LINE_RE = re.compile(r"\*\*[^*\n]+\*\*: none\.(?: Semver impact: \*\*(\w+)\*
 AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1 -->", re.DOTALL)
 
 
+EMPTY_HALF_RE = re.compile(
+    r"(?m)\n*^(Required|Recommended|Look at first|Safe to skip):\n+- (?:None|nothing to skip)\.?$(?!\n+- )"
+)
+HIDDEN_HALF_RE = re.compile(r"<!-- prs:none ([\w ]+) -->")
+
+
+def hide_empty_halves(text: str) -> str:
+    """One half of a section says something and the other nothing: the empty one becomes a hidden mark, since
+    "Safe to skip: nothing to skip" is a line to read that skips nothing."""
+    return EMPTY_HALF_RE.sub(lambda m: f"\n<!-- prs:none {m.group(1)} -->", text)
+
+
+def show_empty_halves(text: str) -> str:
+    return HIDDEN_HALF_RE.sub(
+        lambda m: f"\n{m.group(1)}:\n- {'nothing to skip' if m.group(1) == 'Safe to skip' else 'None'}", text
+    )
+
+
 def _unmarked(body: str) -> tuple[str, str]:
     """A section's text and the name of the computed part, when that part is all of it."""
     whole = AUTO_WHOLE_RE.fullmatch(body.strip())
@@ -657,7 +675,8 @@ def _one_line(sid: str, body: str) -> str | None:
 
 
 def _open_body(sid: str, body: str) -> str:
-    """The full form of a section written as one line; any other text as it is."""
+    """The full form of a section written as one line or with a hidden half; any other text as it is."""
+    body = show_empty_halves(body)
     text, auto = _unmarked(body)
     line = ONE_LINE_RE.fullmatch(text) if sid in FOLDABLE else None
     if not line:
@@ -684,6 +703,7 @@ def _take_sections(text: str, sids: tuple[str, ...]) -> tuple[str, dict[str, str
 
 def unfold(text: str) -> str:
     """Every section open and in the format's own order."""
+    text = show_empty_halves(text)
     if not FOLD_RE.search(text) or OPEN_RE.findall(text).count("changes") != 1:
         return text
     text, bodies = _take_sections(text, FOLDABLE)
@@ -704,7 +724,7 @@ def fold(text: str) -> str:
     lines = {sid: _one_line(sid, body) for sid, body in parse_sections(text).items() if sid in FOLDABLE}
     empty = {sid: lines[sid] for sid in FOLDABLE if lines.get(sid)}
     if not empty:
-        return text
+        return hide_empty_halves(text)
     impact = parse_breaking(parse_sections(text)["breaking"])["impact"] if "breaking" in empty else ""
     says = {
         "breaking": f"no breaking change (semver impact {impact})",
@@ -724,6 +744,7 @@ def fold(text: str) -> str:
         "",
         "",
     ]
+    text = hide_empty_halves(text)
     return text.replace("<!-- prs:section changes -->", "\n".join(block) + "<!-- prs:section changes -->", 1)
 
 

@@ -41,6 +41,7 @@ short: Round the times up?
 topic: times
 also: 57a
 undo: 'some work: the cards are printed again'
+will: Every time is rounded up.
 replaces: 60, 93 (only the soups, for now)
 carried-out: docs/times.md
 ---
@@ -56,7 +57,7 @@ Eggs are timed in seconds today.
 ## Options
 
 - **A, Round up**: one rule, a little less exact
-- **B, Keep short ones exact**
+- **B, Keep short ones exact, to the half minute** (Keep short ones)
 
 |  | A | B |
 | --- | --- | --- |
@@ -114,8 +115,8 @@ def test_a_full_record_reads_as_written():
     assert record.ask == "Round every baking time up, or keep the short ones exact?"
     assert record.context == "Eggs are timed in seconds today."
     assert [tuple(o) for o in record.options] == [
-        ("A", "Round up", "one rule, a little less exact"),
-        ("B", "Keep short ones exact", ""),
+        ("A", "Round up", "one rule, a little less exact", ""),
+        ("B", "Keep short ones exact, to the half minute", "", "Keep short ones"),
     ]
     assert record.sure == "leaning"
     assert tuple(record.rows[0]) == ("Time lost", ("3 percent", "none"))
@@ -422,3 +423,52 @@ def test_new_confirms_a_replacement_and_asks_only_about_the_others(repo, capsys)
     assert "set " not in out
     assert run(repo, "new", "The oven default is shown", "--words", "show it") == 0
     assert "near:  60" in capsys.readouterr().out
+
+
+def test_a_page_s_message_is_read_with_the_words_in_quotes_left_whole(repo, tmp_path, capsys):
+    long = [
+        {"key": "A", "name": "All five, one by one, now", "label": "Judge them now"},
+        {"key": "B", "name": "Later on"},
+    ]
+    records = [{"id": str(n), "title": f"Question {n}", "ask": "Which?", "options": long} for n in range(1, 8)]
+    source = tmp_path / "asked.json"
+    source.write_text(json.dumps({"schema": "decisions/1", "records": records}), encoding="utf-8")
+    assert run(repo, "import", str(source), "--apply") == 0
+    message = tmp_path / "message.txt"
+    message.write_text(
+        "My decisions\n"
+        '1: Judge them now: "1: agree, 2 to 4: disagree, see 6: no"\n'
+        "2: show me more\n"
+        '3: in my words: "the \\"back\\" page"\n'
+        "4: Judge them now\n"
+        '5: none of these: "7: is better"\n'
+        "6: Later on\n6: Judge them now\n",
+        encoding="utf-8",
+    )
+    assert run(repo, "reply", "--file", str(message), "--apply") == 1
+    out = capsys.readouterr().out
+    assert "2     NOT UNDERSTOOD: 'show me more' asks to see more before it is answered" in out
+    assert "6     NOT UNDERSTOOD: '' is answered twice, differently" in out
+    answers = [[(a.option, a.exact, a.words) for a in r.answers] for r in ledger(repo).records]
+    assert answers == [
+        [("A", False, "1: agree, 2 to 4: disagree, see 6: no")],
+        [],
+        [("", True, 'the "back" page')],
+        [("A", True, "Judge them now")],
+        [("", True, "7: is better")],
+        [],
+        [],
+    ]
+
+
+def test_a_label_that_would_not_read_back_is_refused(repo, tmp_path):
+    record = {
+        "id": "1",
+        "title": "One",
+        "ask": "Which?",
+        "options": [{"key": "A", "name": "Yes", "label": "Yes (now)"}],
+    }
+    source = tmp_path / "asked.json"
+    source.write_text(json.dumps({"schema": "decisions/1", "records": [record]}), encoding="utf-8")
+    assert run(repo, "import", str(source), "--apply") == 1
+    assert ledger(repo).records == ()

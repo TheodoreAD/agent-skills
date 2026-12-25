@@ -54,6 +54,7 @@ KEYS = (
     "waiting-for",
     "put-off",
     "undo",
+    "will",
     "acting-on",
     "replaces",
     "depends-on",
@@ -92,6 +93,7 @@ class Option(NamedTuple):
     key: str
     name: str
     differs: str = ""  # the one thing that sets it apart
+    label: str = ""  # its name in a few words, where `name` is long: what a page's button and a reply say
 
 
 class Row(NamedTuple):
@@ -159,7 +161,7 @@ def split_links(value: str) -> list[Link]:
 
 
 ANSWER_RE = re.compile(r"^## Answered (\S+) by (?:the )?(\w+)(?:: (\S+?)(, changed)?)?\s*$")
-OPTION_RE = re.compile(r"^- \*\*([^,*]+), (.+?)\*\*(?:: (.+?))?\s*$")
+OPTION_RE = re.compile(r"^- \*\*([^,*]+), (.+?)\*\*(?: \(([^)]+)\))?(?:: (.+?))?\s*$")
 ADVICE_RE = re.compile(rf"^Recommended: ([^\s.(]+)(?: \(({'|'.join(SURE)})\))?\.?\s*(.*)$", re.DOTALL)
 
 
@@ -231,7 +233,9 @@ def _with_options(record: Record, lines: Sequence[str]) -> Record:
             rows = [Row(c[0], c[1:]) for c in map(_cells, paragraph.splitlines()[2:]) if c]
         else:
             joined = re.sub(r"\n\s+", " ", paragraph)
-            options += [Option(m[1], m[2], m[3] or "") for ln in joined.splitlines() if (m := OPTION_RE.match(ln))]
+            options += [
+                Option(m[1], m[2], m[4] or "", m[3] or "") for ln in joined.splitlines() if (m := OPTION_RE.match(ln))
+            ]
     return replace(
         record, options=tuple(options), rows=tuple(rows), recommended=recommended, sure=sure, otherwise=otherwise
     )
@@ -246,7 +250,7 @@ def render(record: Record) -> str:
         out += [part for text in (record.ask, record.context) if text for part in (text, "")]
     if record.options:
         out += ["## Options", ""]
-        out += [f"- **{o.key}, {o.name}**{f': {o.differs}' if o.differs else ''}" for o in record.options] + [""]
+        out += [_option_line(option) for option in record.options] + [""]
         if record.rows:
             out += [_table_line(["", *(o.key for o in record.options)]), "|" + " --- |" * (len(record.options) + 1)]
             out += [_table_line([row.label, *row.cells]) for row in record.rows] + [""]
@@ -262,6 +266,11 @@ def render(record: Record) -> str:
         out += [f"> {answer.words}", ""] if answer.words else []
         out += [answer.effect, ""] if answer.effect else []
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _option_line(option: Option) -> str:
+    label = f" ({option.label})" if option.label else ""
+    return f"- **{option.key}, {option.name}**{label}{f': {option.differs}' if option.differs else ''}"
 
 
 def _table_line(cells: Iterable[str]) -> str:
@@ -748,6 +757,8 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
     if undo := front.get("undo"):
         how, _, why = undo.partition(": ")
         out["undo"] = {"how": how, "why": why}
+    if will := front.get("will"):
+        out["will"] = will
     if put_off := front.get("put-off"):
         out["put_off"] = {"until": put_off}
     if front.get("withdrawn"):
@@ -980,8 +991,11 @@ def cmd_answer(args: argparse.Namespace, at: Place) -> int:
 
 
 REPLY_RE = re.compile(r"(?:^|(?<=[\s.;,]))(\d{1,4}[a-z]?(?:(?:, | and | to )\d{1,4}[a-z]?)*)\s*:\s*")
+QUOTED = r'"(?:\\.|[^"\\])*"'  # the user's own words, as a page writes them (JSON)
 NOT_NOW = ("not now", "later", "skip")
 NONE_OF = "none of these"
+OWN_WORDS = "in my words"
+SHOW_MORE = "show me more"
 
 
 class Reply(NamedTuple):
@@ -992,11 +1006,15 @@ class Reply(NamedTuple):
     option: str = ""
     put_off: bool = False
     problem: str = ""
+    changed: bool = False  # an option with words of their own: the words hold
 
 
 def read_reply(text: str, ledger: Ledger) -> list[Reply]:
-    """`390: on the front page. 414: yes. 392: not now.` as answers, matched and never guessed."""
-    marks = list(REPLY_RE.finditer(text))
+    """`390: on the front page. 414: yes. 392: not now.` as answers, matched and never guessed.
+
+    A number inside quotes is the user's own text and starts no answer.
+    """
+    marks = list(REPLY_RE.finditer(re.sub(QUOTED, lambda quoted: "_" * len(quoted[0]), text)))
     out: list[Reply] = []
     for i, mark in enumerate(marks):
         words = one_line(text[mark.end() : marks[i + 1].start() if i + 1 < len(marks) else None])
@@ -1004,7 +1022,12 @@ def read_reply(text: str, ledger: Ledger) -> list[Reply]:
         for first, last in re.findall(r"(\d+) to (\d+)", mark[1]):
             names += [str(n) for n in range(int(first) + 1, int(last))]
         out += [_match(name, words, ledger) for name in sorted(names, key=lambda n: (len(n), n))]
-    return out
+    given: dict[str, set[Reply]] = {}
+    for reply in out:
+        given.setdefault(reply.id, set()).add(reply)
+    once = {number: replies.pop() for number, replies in given.items() if len(replies) == 1}
+    twice = [Reply(number, "", problem="is answered twice, differently") for number in given if number not in once]
+    return [*once.values(), *twice]
 
 
 def _match(name: str, words: str, ledger: Ledger) -> Reply:
@@ -1014,24 +1037,48 @@ def _match(name: str, words: str, ledger: Ledger) -> Reply:
         return Reply(name, words, problem=str(exc))
     if ledger.state(record) not in (OPEN, WAITING):
         return Reply(record.id, words, problem=f"is {ledger.state(record)} already: use `answer` to correct it")
-    plain = _plain(words)
-    if not plain:
+    said, own = words, ""
+    if quoted := re.fullmatch(rf"(.*?)\s*:?\s*({QUOTED})[.,;]?", words):
+        said, own = quoted[1], _unquoted(quoted[2])
+    if not _plain(said) and not own:
         return Reply(record.id, words, problem="has no answer after its number")
+    return _phrase(record, words, said, own) or _choice(record, words, said, own)
+
+
+def _phrase(record: Record, words: str, said: str, own: str) -> Reply | None:
+    """An answer that is no option: not now, show me more, none of these, in my words."""
+    plain = _plain(said)
     if plain in NOT_NOW:
         return Reply(record.id, words, put_off=True)
-    if plain.startswith(NONE_OF):
-        said = words[len(NONE_OF) :].lstrip(" :")
-        said = quoted[1] if (quoted := re.fullmatch(r'"(.*)"[.,;]?', said)) else said
-        return Reply(record.id, said, problem="" if said else "says none of these, and not what instead")
-    if not record.options:
-        return Reply(record.id, words)
-    options = [o for o in record.options if plain in (_plain(o.key), _plain(o.name), _plain(f"{o.key} {o.name}"))]
+    if plain == SHOW_MORE:
+        return Reply(record.id, words, problem="asks to see more before it is answered")
+    for phrase in (NONE_OF, OWN_WORDS):
+        if plain.startswith(phrase):
+            own = own or said[len(phrase) :].lstrip(" :")
+            return Reply(record.id, own, problem="" if own else f"says {phrase}, and not what")
+    return None if record.options and plain else Reply(record.id, own or words)
+
+
+def _choice(record: Record, words: str, said: str, own: str) -> Reply:
+    plain = _plain(said)
+    options = [o for o in record.options if plain in _names_of(o)]
     if not options and plain in ("yes", "ok", "accept", "as you recommend") and record.recommended.ref:
         options = [o for o in record.options if o.key == record.recommended.ref]
     if len(options) == 1:
-        return Reply(record.id, words, options[0].key)
-    known = "; ".join(f"{o.key}, {o.name}" for o in record.options)
+        return Reply(record.id, own or words, options[0].key, changed=bool(own))
+    known = "; ".join(f"{o.key}, {o.label or o.name}" for o in record.options)
     return Reply(record.id, words, problem=f"is none of: {known}")
+
+
+def _unquoted(text: str) -> str:
+    try:
+        return one_line(str(json.loads(text)))
+    except json.JSONDecodeError:  # typed by hand, with a backslash that means itself
+        return one_line(text[1:-1])
+
+
+def _names_of(option: Option) -> set[str]:
+    return {_plain(name) for name in (option.key, option.name, f"{option.key} {option.name}", option.label)} - {""}
 
 
 def _plain(text: str) -> str:
@@ -1064,7 +1111,8 @@ def _with_reply(record: Record, reply: Reply, on: str) -> Record:
     if reply.put_off:
         return replace(record, front={**record.front, "put-off": f"asked again, {on}: {reply.words}"})
     front = {k: v for k, v in record.front.items() if k not in ANSWER_ENDS}
-    return replace(record, answers=(*record.answers, Answer(on, "user", reply.option, words=reply.words)), front=front)
+    answer = Answer(on, "user", reply.option, exact=not reply.changed, words=reply.words)
+    return replace(record, answers=(*record.answers, answer), front=front)
 
 
 def cmd_set(args: argparse.Namespace, at: Place) -> int:
@@ -1203,6 +1251,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
         "carried-out": refs("carried_out", "ref", "why"),
         "evidence": refs("evidence", "ref", "label"),
         "withdrawn": data.get("withdrawn"),
+        "will": data.get("will"),
     }
     undo = data.get("undo") or {}
     front["undo"] = ": ".join(part for part in (undo.get("how"), undo.get("why")) if part)
@@ -1216,8 +1265,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
         one_line(data.get("ask") or ""),
         (data.get("context") or "").strip(),
         tuple(
-            Option(str(o["key"]), one_line(o["name"]), one_line(o.get("differs") or ""))
-            for o in data.get("options") or ()
+            Option(*(one_line(str(o.get(name) or "")) for name in Option._fields)) for o in data.get("options") or ()
         ),
         tuple(Row(one_line(r["label"]), _row_cells(r)) for r in data.get("rows") or ()),
         Link(advice.get("option") or "", one_line(advice.get("why") or "")),
@@ -1333,6 +1381,7 @@ def _add_front_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--also", action="append", metavar="NAME", help="another number it was called by")
     parser.add_argument("--short", help="the question in at most 15 words")
     parser.add_argument("--undo", metavar="'HOW: WHY'", help=f"how hard to undo: {', '.join(UNDO)}")
+    parser.add_argument("--will", metavar="WHAT", help="what will happen if the recommended option is taken")
     parser.add_argument("--put-off", metavar="UNTIL", help="still open, not now: a date or what has to happen")
     parser.add_argument("--other-words", help="8 to 12 words that somebody else might search it by")
     parser.add_argument("--waiting-for", metavar="WHAT", help="why it cannot be asked yet")

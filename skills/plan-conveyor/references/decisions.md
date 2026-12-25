@@ -84,6 +84,8 @@ python3 <path>/decisions.py new "Are baking times rounded?" --ask "Round them, o
 - `reply "414: yes. 390: on the front page. 392: not now."` reads a whole pasted message. It matches
   each answer to an option's letter or name, takes "yes" for the recommended one, and names what it
   did not understand instead of guessing. A dry run until `--apply`.
+- Words in quotes after an option (`414: B: "but in green"`) go with it, and the words hold. A
+  number inside quotes starts no answer.
 - A correction is a second `answer`. The last one holds and the first stays readable.
 - `set 414 --acting-on "A since 2026-12-22 by agent"` while work goes on by a default and the
   question is still open. `--put-off "the photos are in"` when the answer was "not now".

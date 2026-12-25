@@ -254,6 +254,26 @@ None of this is documented by Claude Code, so look again when the count stops fi
   not named as rebuildable. Claude Code's own sweep does not look at them, and waits for
   `cleanupPeriodDays`, which also deletes conversations.
 
+## Closing what an agent opened
+
+- **The rule is the user's**, 2026-12-25: agents may start sessions in other repos, on the condition
+  that the agent that started one also closes it. The user is not to clean up what they never
+  opened, and what they opened themselves stays until they are done with it.
+- **What was wrong before**: a session became the user's to close as soon as they typed one line
+  into it, a handed-over one was theirs from the start, and what an ended or crashed session left
+  open was listed for nobody.
+- **When the starter is gone**: a compacted one keeps its session id, and so its list. An ended,
+  crashed or cleared one does not run under that id any more, which is the sign `tidy` goes by. It
+  waits an hour, in case the conversation is resumed.
+- **When the starter runs and forgot**: a day. Closing too early costs one `reopen`, since the
+  conversation stays.
+- **Whether the user has read it** comes from Herdr's `herdr.seen` label, which holds the last
+  finished turn somebody looked at, against the terminal's `turn`.
+- **No timer and no hook**, which the user ruled out on 2026-11-29. So a tab nobody owns stays until
+  any session next runs one of the four commands.
+- **Rejected**: a session that ends itself as its last act, because the user could not read its
+  report then; and closing one that did not say it is done, because nobody would know what it left.
+
 ## Merging
 
 - `git merge-tree --write-tree` was tried in the same scratch repo: exit 1 with the file named, and

@@ -6,6 +6,7 @@
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
+    sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
@@ -20,7 +21,8 @@ Each session is an ordinary Claude Code session in its own tab, in the space of 
 in, with this session recorded as its parent. The person's view never moves.
 
 `handover` starts one that owns its job from then on. Nobody drives it: it asks the person, `list` and `finish`
-of this session leave it alone, and `close` wants the person's word (--user-asked). The handover is a file that
+of this session leave it alone, and `close` wants the person's word (--user-asked). It goes by `tidy` once its
+job is done and the person has read its last reply. The handover is a file that
 git holds, so that it outlives this session. --take gives it a session this one started.
 
 Both get the new session ready first. With --worktree the script makes the worktree from --base, runs the
@@ -33,6 +35,16 @@ Neither crosses the border of a client root, as plan-conveyor's config names the
 has said something since you read it, the person typed into it, pinned it or is looking at it, or its
 worktree holds work that exists nowhere else. It never forces. The conversation stays on disk. It asks
 what the session leaves undone (--left, once for each, with the file that says so, or --nothing-left).
+
+Typing into a session does not make it the person's to clean up. Once what they asked there is done, they have
+seen the answer (Herdr's `herdr.seen` label) and half an hour has passed, --answered closes it.
+
+`tidy` closes what an agent started and nobody else will: the session that started it has ended, or finished its
+job with --later, or has not come back to it for a day; and a session that was handed its job and is done with it.
+The same checks hold as for `close`, and it must have ended its last reply with a list headed LEFT, which goes
+into its record. What the person may still want to read there waits until they have seen it. `start`, `handover`,
+`close` and `finish` do this too, so nothing has to run on a timer. A session the person opened is never touched:
+only those recorded here are.
 
 `close` and `finish` then clear away the worktrees that agents left in the job's repositories, with the
 `leftovers.py` of the session-harvest skill where that is installed beside this one, and print its one line.
@@ -109,6 +121,10 @@ SETUP_SECONDS = 600
 LOCK = "sessions.py: {}"  # why a worktree made here is locked
 TAB_TITLE_LENGTH = 48
 RESTING = ("idle", "done")
+# How long a session has rested before it is closed: after an answer to the person, when nobody is left to close
+# it, and when the one that started it still runs but may have forgotten it.
+ANSWERED_SECONDS, ABANDONED_SECONDS, FORGOTTEN_SECONDS = 30 * 60, 60 * 60, 24 * 60 * 60
+LEFT = re.compile(r"^[ \t#*_]*LEFT\b[*_ \t]*:?[*_ \t]*(.*)$", re.MULTILINE)
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
 REGENERATED = {
     ".venv",
@@ -270,6 +286,34 @@ def reading(path: Path | None) -> tuple[str, str, int]:
             text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             reply = text or reply
     return mark, reply, prompts
+
+
+def left_items(reply: str) -> list[str] | None:
+    """What a last reply lists under LEFT. None without such a list: then nobody knows that it is done."""
+    heads = list(LEFT.finditer(reply))
+    if not heads:
+        return None
+    lines = [heads[-1].group(1), *reply[heads[-1].end() :].splitlines()]
+    items = [line.strip().lstrip("-*0123456789. ").strip() for line in lines]
+    return [item for item in items if item and item.strip("*_.").casefold() not in ("nothing", "none")]
+
+
+def was_seen(terminal: dict[str, Any] | None) -> bool:
+    """Whether the person looked at its last finished turn. Herdr's label holds the number of the last one seen."""
+    if terminal is None:
+        return True  # there is no tab left to look at
+    try:
+        return int((terminal.get("labels") or {})["herdr.seen"]) >= int(terminal["turn"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
+    """Seconds since it last did something."""
+    if terminal and terminal.get("status_ms"):
+        return at - terminal["status_ms"] / 1000
+    path = transcript(record["session"])
+    return at - path.stat().st_mtime if path else 0
 
 
 # --- who else drives agents here ---------------------------------------------------------------------
@@ -937,7 +981,8 @@ def closing_words(answer_to: str) -> str:
         "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
         " if it is installed. Anything unfinished, untested or undecided goes into a plan. End that message with"
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
-        " it, or LEFT: nothing."
+        " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
+        " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
     )
 
 
@@ -966,7 +1011,7 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
 def handover_words(handover: Path, answer_to: str | None, before: Path | None, taken: Sequence[str]) -> str:
     """The first message of a session that owns its job."""
     words = (
-        "Take over this job. It is yours from here: you report to the user, and nobody drives you or closes you."
+        "Take over this job. It is yours from here: you report to the user, and nobody drives you."
         f"\n\nRead the handover first, all of it: {handover}\n\n"
         f'The session "{answer_to or "before you"}" handed it over. It does not wait for you and does not check on you.'
     )
@@ -988,7 +1033,8 @@ def handover_words(handover: Path, answer_to: str | None, before: Path | None, t
         "\n- Keep your progress in the plan the handover names, or in the handover itself, so that a fresh session"
         " could go on from it alone."
         "\n- When the job is done, run the session-harvest skill if it is installed, put what is open into a plan, and"
-        " end with a list headed LEFT. Then say that your tab can be closed."
+        " end with a list headed LEFT, or LEFT: nothing. Write that list only then: your tab closes by itself some time"
+        " after the user has read it, and `sessions.py reopen` brings it back."
     )
 
 
@@ -1018,6 +1064,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if unreachable(record["driver_name"]):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
+    tidy_up(runner, sleep)
     return 0
 
 
@@ -1039,6 +1086,7 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     for record in taken:
         save({**record, "driver": new["session"], "driver_name": new["name"]})
     print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
+    tidy_up(runner, sleep)
     return 0
 
 
@@ -1143,8 +1191,35 @@ def terminal_reasons(runner: Runner, terminal: dict[str, Any]) -> list[str]:
     return reasons
 
 
+def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: bool) -> list[str]:
+    """The person typed into it. It stays the starter's to close, after what they asked and they have seen the end."""
+    if not answered:
+        return [
+            "the person typed into it: see that what they asked is done, then say so with"
+            " --answered '<what they asked, and how it ended>'"
+        ]
+    if not was_seen(terminal):
+        return ["the person typed into it and has not seen its last reply yet"]
+    if rested(record, terminal, time.time()) < ANSWERED_SECONDS:
+        return ["the person typed into it, and its last reply is less than half an hour old"]
+    return []
+
+
+def reply_reasons(path: Path | None, mark: str, read: str | None) -> list[str]:
+    if path is None:
+        return ["its transcript was not found"]
+    if read is None:
+        return ["you have not said which reply you read; `read` prints the mark"]
+    return ["it has said more since you read it; `read` it again"] if read != mark else []
+
+
 def reasons_to_keep(
-    runner: Runner, record: Record, read: str | None, running: dict[str, dict[str, Any]], user_asked: bool = False
+    runner: Runner,
+    record: Record,
+    read: str | None,
+    running: dict[str, dict[str, Any]],
+    user_asked: bool = False,
+    answered: bool = False,
 ) -> list[str]:
     """What speaks against ending a session. Something that cannot be known counts against it."""
     reasons: list[str] = []
@@ -1152,6 +1227,8 @@ def reasons_to_keep(
         reasons.append("it was handed over, so it is the person's: --user-asked once they told you to close it")
     if record["driver"] != this_session() and record["driver"] in running:
         reasons.append("another session that is still running started it")
+    if below := [r["name"] for r in records() if r["state"] == "open" and r["driver"] == record["session"]]:
+        reasons.append(f"it has to close what it started first: {', '.join(below)}")
     terminal = terminal_of(runner, record)
     if terminal is None:
         if record["session"] in running:
@@ -1160,14 +1237,9 @@ def reasons_to_keep(
         reasons += terminal_reasons(runner, terminal)
     path = transcript(record["session"])
     mark, _, prompts = reading(path)
-    if path is None:
-        reasons.append("its transcript was not found")
-    elif read is None:
-        reasons.append("you have not said which reply you read; `read` prints the mark")
-    elif read != mark:
-        reasons.append("it has said more since you read it; `read` it again")
+    reasons += reply_reasons(path, mark, read)
     if prompts > record["prompts"] and not user_asked:
-        reasons.append("the person typed into it, so it is theirs to close: --user-asked once they told you to")
+        reasons += typed_reasons(record, terminal, answered)
     return reasons
 
 
@@ -1175,7 +1247,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     record = pick(args.name, "open")
     if args.clone:
         record["clone"] = full(args.clone)
-    reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner), args.user_asked)
+    reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner), args.user_asked, bool(args.answered))
     checked = {**record, "worktree": None} if args.keep_worktree else record
     reasons += unsaved_work(runner, checked, args.drop_ignored)
     if reasons:
@@ -1183,6 +1255,20 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if args.dry_run:
         print(f"would close {record['name']}: nothing speaks against it")
         return 0
+    ending = {"verdict": args.verdict, "note": args.note, "open_items": args.left or []}
+    if args.answered:
+        ending["answered"] = args.answered
+    left = end(runner, record, ending, sleep, args.keep_worktree)
+    print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    tidy_up(runner, sleep)
+    clear_leftovers([record["folder"]])
+    return 0
+
+
+def end(
+    runner: Runner, record: Record, ending: Record, sleep: Callable[[float], None], keep_worktree: bool = False
+) -> str:
+    """Ends a checked session: its program, its tab, its worktree. Says what became of the worktree."""
     if terminal_of(runner, record) is not None:
         runner(["hc", "kill", record["terminal"], "--json"])
         for _ in range(10):
@@ -1193,11 +1279,79 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
             raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
-    left = "worktree kept" if args.keep_worktree else remove_worktree(runner, record, sleep)
-    ending = {"state": "closed", "closed": now(), "left": left, "verdict": args.verdict, "note": args.note}
-    save({**record, **ending, "open_items": args.left or []})
-    print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
-    clear_leftovers([record["folder"]])
+    left = "worktree kept" if keep_worktree else remove_worktree(runner, record, sleep)
+    save({**record, "state": "closed", "closed": now(), "left": left, **ending})
+    return left
+
+
+# --- what nobody closes any more ---------------------------------------------------------------------
+
+
+def nobody_closes(record: Record, running: dict[str, dict[str, Any]]) -> tuple[str, int] | None:
+    """Why the session that started it will not close it, and how long it rests first. None: it is in good hands."""
+    if record["session"] == this_session() or record.get("kept_for"):
+        return None
+    if record.get("handed_by"):
+        return "it was handed its job", ABANDONED_SECONDS
+    if record.get("finished"):
+        return "that job is over", ABANDONED_SECONDS
+    if record["driver"] not in running:
+        return "the session that started it is gone", ABANDONED_SECONDS
+    if record["driver"] == this_session():
+        return None
+    return (
+        f"{record.get('driver_name') or 'the session that started it'} has not closed it for a day",
+        FORGOTTEN_SECONDS,
+    )
+
+
+def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
+    """What speaks against closing a session whose result nobody is going to read."""
+    mark, reply, prompts = reading(transcript(record["session"]))
+    # Its owner is out of it, so that one does not count here, and the person's part is asked below.
+    reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
+    if left_items(reply) is None:
+        reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
+    for_person = record.get("handed_by") or prompts > record["prompts"]
+    if for_person and not was_seen(terminal_of(runner, record)):
+        reasons.append("the person has not seen its last reply yet")
+    if any(q["session"] == record["session"] for q in open_questions()):
+        reasons.append("a question it asked the person is open")
+    return reasons + unsaved_work(runner, record, drop_ignored=False)
+
+
+def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Closes what nobody will close any more and says what it could not. Never fails the command it is part of."""
+    lines = 0
+    try:
+        running = claude_sessions(runner)
+        for record in [r for r in records() if r["state"] == "open"]:
+            why, wait = nobody_closes(record, running) or ("", 0)
+            if not why or rested(record, terminal_of(runner, record), time.time()) < wait:
+                continue
+            reply = reading(transcript(record["session"]))[1]
+            items = left_items(reply)
+            if record.get("handed_by") and items is None:
+                continue  # still at its job, which is its own affair
+            lines += 1
+            if reasons := still_needed(runner, record, running):
+                print(f"still open: {record['name']} ({why}): {'; '.join(reasons)}")
+                continue
+            ending = {"verdict": None, "note": f"closed by tidy: {why}", "open_items": items}
+            # With something left it stays in `tree`, since nobody has reported it to the person.
+            left = end(runner, record, {**ending, "finished": None if items else now()}, sleep)
+            print(f"tidied: {record['name']} ({why}): {left}; `reopen {record['name']}` brings it back")
+            for item in items or []:
+                print(f"  left by {record['name']}: {item}")
+    except (Unavailable, Refused, OSError) as error:
+        print(f"could not look for sessions nobody closes: {error}", file=sys.stderr)
+    return lines
+
+
+def tidy(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    del args
+    if not tidy_up(runner, sleep):
+        print("nothing to tidy")
     return 0
 
 
@@ -1213,7 +1367,7 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     if not record["worktree"] or not Path(record["worktree"]).is_dir():
         record = {**record, "worktree": None, "branch": None}
     claude += ["--settings", str(settings_for(record))]
-    record = {**record, "state": "open", "prompts": reading(path)[2], "finished": None}
+    record = {**record, "state": "open", "prompts": reading(path)[2], "finished": None, "kept_for": None}
     if not record.get("handed_by"):  # that one stays its own
         driver = this_session()
         record["driver"] = driver
@@ -1267,18 +1421,25 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
 
 def finish(args: argparse.Namespace, runner: Runner = run) -> int:
     """Ends the job of this session. What it prints is the end of the report to the user."""
-    del runner
     driver = this_session()
     job = [r for r in records() if driver and r["driver"] == driver and not r.get("finished")]
     if not job:
         raise Refused("this session has no unfinished job")
     leave = dict(pair.partition("=")[::2] for pair in args.leave)
-    still_open = {r["name"] for r in job if r["state"] == "open"}
-    problems = [f"{name} is not an open session of this job" for name in leave if name not in still_open]
+    still_open = {r["name"]: r for r in job if r["state"] == "open"}
+    problems = [
+        f"{name} is not an open session of this job" for name in (*leave, *args.later) if name not in still_open
+    ]
+    problems += [
+        f"the person typed nothing into {name}, so nothing has to wait: `close` it"
+        for name in args.later
+        if name in still_open and reading(transcript(still_open[name]["session"]))[2] <= still_open[name]["prompts"]
+    ]
     problems += [f"say why {name} stays: --leave {name}='<why>'" for name, why in leave.items() if not why.strip()]
     problems += [
-        f"{name} is still open: `close` it, or --leave {name}='<why the user keeps it>'"
-        for name in sorted(still_open - set(leave))
+        f"{name} is still open: `close` it. If the user asked to keep it: --leave {name}='<their words>'. If they typed"
+        f" into it and have yet to see the answer: --later {name}"
+        for name in sorted(set(still_open) - set(leave) - set(args.later))
     ]
     problems += [
         f"question {q['id']} is open: {q['question']} (`settle` it: --answer, --filed or --moot)"
@@ -1289,14 +1450,17 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
         raise Refused(*problems)
     for record in job:
         save({**record, "finished": now(), "kept_for": leave.get(record["name"])})
-    print(f"finished: {len(job)} session(s), {len(leave)} left open")
+    print(f"finished: {len(job)} session(s), {len(leave) + len(set(args.later))} left open")
     for record in job:
         if record["name"] in leave:
             print(f"  open: {record['name']}: {leave[record['name']]}")
+        if record["name"] in args.later:
+            print(f"  open: {record['name']}: closes by itself once the user has seen its last reply")
         for item in record.get("open_items") or []:
             print(f"  left by {record['name']}: {item}")
-        if record.get("worktree") and Path(record["worktree"]).is_dir():  # kept then, and still there
+        if record["state"] == "closed" and record.get("worktree") and Path(record["worktree"]).is_dir():
             print(f"  left by {record['name']}: {record['left']}")
+    tidy_up(runner)
     clear_leftovers(record["folder"] for record in job)
     return 0
 
@@ -1535,12 +1699,23 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
     end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
     end.add_argument("--user-asked", action="store_true", help="the user told you to close it, though it is theirs")
+    end.add_argument("--answered", metavar="WORDS", help="what the user asked it directly, and how that ended")
     end.add_argument("--dry-run", action="store_true", help="only say whether it would close")
     end.set_defaults(act=close)
 
     over = commands.add_parser("finish", help="end this session's job and print what it leaves")
-    over.add_argument("--leave", action="append", default=[], metavar="NAME=WHY", help="a session the user keeps")
+    over.add_argument("--leave", action="append", default=[], metavar="NAME=WORDS", help="one the user asked to keep")
+    over.add_argument(
+        "--later",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="the user typed into it: `tidy` closes it when seen",
+    )
     over.set_defaults(act=finish)
+
+    stale = commands.add_parser("tidy", help="close what agents started and nobody will close any more")
+    stale.set_defaults(act=tidy)
 
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")

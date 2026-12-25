@@ -40,10 +40,10 @@ whether you may:
 
 ## Two ways to use another session
 
-| Way              | Command    | Who owns the job              | Who asks the user          | Who closes it |
-| ---------------- | ---------- | ----------------------------- | -------------------------- | ------------- |
-| **Drive it**     | `start`    | You: you wait for its result  | You, for all your sessions | You           |
-| **Hand it over** | `handover` | The new session, from then on | The new session            | The user      |
+| Way              | Command    | Who owns the job              | Who asks the user          | Who closes it                                         |
+| ---------------- | ---------- | ----------------------------- | -------------------------- | ----------------------------------------------------- |
+| **Drive it**     | `start`    | You: you wait for its result  | You, for all your sessions | You                                                   |
+| **Hand it over** | `handover` | The new session, from then on | The new session            | `tidy`, once it is done and the user has read its end |
 
 "Hand this over", "let it take over", "offload this to a session" mean the second, unless the user
 wants the result back from you. If their words fit both, take the first: it can be handed over later
@@ -66,9 +66,11 @@ and the other way round cannot. See "Handing a job over".
   starts with, and one record per question for the user (its choices, what it holds up, the answer).
   `start` and `handover` make a worktree and a branch in the repo they are given. `start`,
   `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a session it started,
-  and removes its tab, worktree and branch once its checks pass. `close` and `finish` also have
-  `session-harvest` remove other agents' worktrees in that repo that are provably of no use, which
-  it logs. Sessions and agents write in their own repos and worktrees.
+  and removes its tab, worktree and branch once its checks pass. `tidy`, which `start`, `handover`,
+  `close` and `finish` run too, does the same to sessions that another one started with this script
+  and nobody closes any more. `close` and `finish` also have `session-harvest` remove other agents'
+  worktrees in that repo that are provably of no use, which it logs. Sessions and agents write in
+  their own repos and worktrees.
 - **Network**: none of its own; `git fetch` and the setup command use it.
 
 ## One driver at a time
@@ -316,7 +318,9 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 
 The user watches their sessions in Herdr. Three things are true of every session you start: they can
 see it from its first second, it is gone from their list once you have what you need, and what it
-left undone is written down where somebody will find it. **Cleaning up is your job, not theirs.**
+left undone is written down where somebody will find it. **Cleaning up is your job, not theirs: the
+user never closes what they did not open.** What they opened themselves stays until they are done
+with it, and no command here touches it.
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
 
@@ -347,13 +351,24 @@ left undone is written down where somebody will find it. **Cleaning up is your j
    - It refuses, and says why, while the session works, has said more, holds work that is nowhere
      else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
      go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
-   - A session the user typed into is theirs. Leave it open and say so.
+   - **The user typed into it? It is still yours to close.** Read what they asked, and see that it
+     is done. Once they have seen the answer and half an hour has passed, close it with
+     `--answered "<what they asked, and how it ended>"`. Leave it open only when they say so.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
-   or `--leave <name>="<why the user keeps it>"`. It prints everything the job leaves: put that in
-   the report, what the user must decide first. Then run `session-harvest` on yourself if the job
+   or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
+   they typed into it and have yet to see the answer. It prints everything the job leaves: put that
+   in the report, what the user must decide first. Then run `session-harvest` on yourself if the job
    was long, and say whether your own tab can be closed.
-6. **`tree`** shows who started whom in every job that is not finished, from any session, with what
+6. **What nobody closes closes itself.** `start`, `handover`, `close` and `finish` also look at what
+   other sessions started, and `tidy` does only that. They close a session whose starter has ended,
+   finished with `--later`, or not come back for a day, and one that was handed its job and is done.
+   The checks are those of `close`, its last reply must end with the LEFT list, and what the user
+   may want to read there waits until they have seen it.
+   - **"tidied" lines go into your report**, with what was left: nobody else has told the user.
+   - **"still open" lines**: settle the reason if you can do it from here: `read` it, save its work
+     through a session in that repo, `close` it. Otherwise report it.
+7. **`tree`** shows who started whom in every job that is not finished, from any session, with what
    each one left. Use it when the user asks what is still running or what a job came to.
 
 ### Handing a job over
@@ -376,7 +391,9 @@ left undone is written down where somebody will find it. **Cleaning up is your j
    It isn't in your `list` or `finish`. `tree` shows it as "handed over" while it runs.
 
 The new session gets the path of this conversation too, to search when the handover leaves something
-out. `close --user-asked` closes it, once the user says so.
+out. **It ends its last reply with the LEFT list only when the whole job is done**: `tidy` then
+closes it, an hour or more after that and once the user has read it. `close --user-asked` closes it
+sooner, on their word.
 
 **Close or clear?** A session you started is closed, never cleared: its conversation can be
 reopened, and a cleared one is an empty tab that still has to be closed. `/clear` is for the user's

@@ -54,8 +54,9 @@ and the other way round cannot. See "Handing a job over".
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
   terminals, the transcripts of this session and of those it started, the headers of the installed
   skills, the small records of this project's subagents, and those of every running session with the
-  last line of each transcript. For a question that points to a decision record, that record. Its
-  limits and the folders a started session may write to come from
+  last line of each transcript, and what this machine's status line wrote to
+  `~/.cache/claude-status/` about usage and contexts, where it does. For a question that points to a
+  decision record, that record. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
@@ -126,10 +127,8 @@ it, use no agent.
 - **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
   odds a little and makes nothing safe: before a step that cannot be undone, have a fresh agent on
   Opus on medium check the work too.
-- **Use nothing else on your own.** Sonnet on high is fair value and left out only to keep the list
-  short, Opus on high is hardly different from medium, and the rest gains too little for its price.
-  If the user names another choice, theirs wins (`start --user-choice`). `max`, `ultra` and
-  `ultracode` are never used.
+- **Use nothing else on your own.** If the user names another choice, theirs wins
+  (`start --user-choice`). `max`, `ultra` and `ultracode` are never used.
 - **A subagent: leave `model` and `effort` out of the call** for the default. This author's is
   Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` in the
   `env` of `~/.claude/settings.json`. Where neither is set, a subagent inherits the session's model,
@@ -207,8 +206,13 @@ Paste the limits that apply:
 - **Run `sessions.py room` before you start expensive ones.** It counts what really runs, in every
   session on the machine, says whose it is and how many more may start, and exits 1 when none may.
   Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
-  limit. If it cannot tell (exit 3), go by your own four. The user's word changes the limits, and
-  the config file keeps them.
+  limit. The user's word changes the limits, and the config file keeps them.
+- **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
+  next step in its plan, stop) **and wake them after the reset. Have a session save its plan at 85%
+  of its context**, yourself at 90%. `room` shows both; `sessions.py watch`, in the background, ends
+  when a mark is reached and says which (`--reset`: only at the reset). Both read
+  `~/.cache/claude-status/<session_id>.json`, which a status line command has to write: the JSON it
+  gets on standard input.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file
@@ -300,8 +304,7 @@ From one job over four repos, finished and reviewed on 2026-12-22.
      its plan and `git log`; if they don't say, leave the files alone and report them.
    - It edits in its own worktree. Name the base where it is not the default branch
      (`--base origin/develop`).
-   - Don't check on it. An idle notice (`notify_when_idle`) comes at every pause, also while it
-     waits for its own tests, so it is only a safety net for a session that never writes.
+   - Don't check on it: `watch` names one that stopped without a word.
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
    interface builds against a fake. The provider still merges first, starting with the piece the
    joint check needs first.
@@ -319,11 +322,10 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 
 ## Sessions you start
 
-The user watches their sessions in Herdr. Three things are true of every session you start: they can
-see it from its first second, it is gone from their list once you have what you need, and what it
-left undone is written down where somebody will find it. **Cleaning up is your job, not theirs: the
-user never closes what they did not open.** What they opened themselves stays until they are done
-with it, and no command here touches it.
+The user, 2026-12-26: "i don't want to close the sessions myself. i want whichever session
+orchestrator started it to make sure [...] nothing is lost and close the subordinate session after
+the latter delivered all its proceeds". **So you talk to it, take in what it made, and close it.**
+What the user opened themselves stays, and no command here touches it.
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
 
@@ -348,9 +350,8 @@ with it, and no command here touches it.
    or `--nothing-left`. It ends the session and removes the tab, the worktree and the branch. The
    conversation stays on disk. The verdict is on its model and effort: be honest, the choices above
    are revised from it.
-   - **The session closes itself out first**, because only it knows what it skipped, and nobody asks
-     it later. `start` tells it to: run `session-harvest`, put what is open into a plan, and end
-     with a list headed LEFT. No such list in its last reply? Ask for it before you close.
+   - **The session closes itself out first**, as `start` tells it: `session-harvest`, what is open
+     into a plan, and a list headed LEFT at the end. No such list? Ask for it before you close.
    - **It reviews what it made outside its repo** (scratch files, ignored files): keep or drop, with
      a reason, by the `closing.py` of `session-harvest`. `close` refuses before that, and then takes
      away what was answered for. A session that cannot answer any more: `--unreviewed "<why>"`,
@@ -368,6 +369,9 @@ with it, and no command here touches it.
    - **The user typed into it? It is still yours to close.** Read what they asked, and see that it
      is done. Once they have seen the answer and half an hour has passed, close it with
      `--answered "<what they asked, and how it ended>"`. Leave it open only when they say so.
+   - **"not settled" in `room`, `list` or `watch`** names one that delivered and is still open, or
+     stopped without a word. Talk to it or close it now. Does it wait for the user or another repo?
+     `rest <name> --for "<what>"`.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
@@ -375,15 +379,15 @@ with it, and no command here touches it.
    in the report, what the user must decide first. Then run `session-harvest` on yourself if the job
    was long, and say whether your own tab can be closed.
 6. **What nobody closes closes itself.** `start`, `handover`, `close` and `finish` also look at what
-   other sessions started, and `tidy` does only that. They close a session whose starter has ended,
-   finished with `--later`, or not come back for a day, and one that was handed its job and is done.
-   The checks are those of `close`, its last reply must end with the LEFT list, and what the user
-   may want to read there waits until they have seen it.
+   other sessions started, and `tidy` does only that. They close one that ended with the LEFT list
+   and whose starter is gone or forgot it for a day, by the checks of `close`, once the user has
+   seen what is there for them.
    - **"tidied" lines go into your report**, with what was left: nobody else has told the user.
-   - **"still open" lines**: settle the reason if you can do it from here: `read` it, save its work
-     through a session in that repo, `close` it. Otherwise report it.
+   - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
+     are its starter from here. Settle the reason with it and `close` it, before `finish`. Never
+     pass it to the user: only a decision that is really theirs goes to them, as a question.
 7. **`tree`** shows who started whom in every job that is not finished, from any session, with what
-   each one left. Use it when the user asks what is still running or what a job came to.
+   each one left.
 
 ### Handing a job over
 
@@ -410,8 +414,7 @@ closes it, an hour or more after that and once the user has read it. `close --us
 sooner, on their word.
 
 **Close or clear?** A session you started is closed, never cleared: its conversation can be
-reopened, and a cleared one is an empty tab that still has to be closed. `/clear` is for the user's
-own tab, when they go on with something else in the same repo.
+reopened, and a cleared one is an empty tab that still has to be closed.
 
 Tell the user in one line what you started, on which model, and what you closed.
 
@@ -447,7 +450,7 @@ first, so that it has one text and one answer. `ask --decision <record>` then pu
 the list, with `--title` and `--blocks` as above. It leaves the list by itself once the record is
 answered, put off or withdrawn, so there is nothing to `settle`.
 
-With no session at work, `AskUserQuestion` is the better way: it is loud, and nothing else waits.
+With no session at work, use `AskUserQuestion`.
 
 **`questions`** lists what waits for the user over every session, also from sessions that have
 ended. Any session can `settle` those.

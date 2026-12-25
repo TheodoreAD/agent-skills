@@ -211,6 +211,19 @@ or other skills/systems that drive orchestration, so that it doesn't clash with 
   unusable and crashed test workers with memory errors.
 - **Plans, not chat**: the user, 2026-12-12: "use the plan conveyor for inter-agent communication".
 
+### The usage window and the contexts
+
+The user, 2026-12-25: "do you have a way to monitor how much of the window we have?" and "make sure
+to also check your compaction windows from time to time and save plans before auto compaction". The
+marks 75, 95 and 85 are the driver's choice of that day, not measured.
+
+- **Within a 5-hour window the highest number of any session is the true one**: use only grows, and
+  a session's file keeps the number of its own last answer.
+- **Right after a reset only the old window's numbers exist**, so `watch` waits for the new ones
+  before it compares with a mark, and takes the reset itself from the clock.
+- **The week can go back before its end**: 96% on 2026-12-23 and 5% on 2026-12-25, with the same
+  end. So `room` counts it only from sessions that were answered in the newest 5-hour window.
+
 ### How `room` counts
 
 Read and tried on 2026-12-23 with Claude Code 2.1.355 and 2.1.356, on 709 subagents of one machine.

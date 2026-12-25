@@ -190,9 +190,11 @@ and `apply` take `--folder <path>` for a folder and `--declared` for the rest.
 **Then sweep live state.** First
 `python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'
 worktrees and names what it kept and any process of an ended session, each with the command that
-settles it. Then `sweep --boundary <instant>`, even when the session felt tidy. Before judging a row
-you are not sure of, read [`references/sweep.md`](references/sweep.md). These hold whether or not
-you do:
+settles it. Where `parallel-agents-taudelta` is installed, run its `sessions.py tidy` too: it closes
+sessions that another one started and nobody will close any more. What it names as still open goes
+to the next session that starts one in that repo, not to the user. Then
+`sweep --boundary <instant>`, even when the session felt tidy. Before judging a row you are not sure
+of, read [`references/sweep.md`](references/sweep.md). These hold whether or not you do:
 
 - A listening server: what it serves and to whom is the finding, not that it runs.
 - Never propose removing an artifact the session did not create.

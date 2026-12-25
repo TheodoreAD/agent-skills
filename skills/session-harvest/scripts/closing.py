@@ -1123,6 +1123,16 @@ def empty_held() -> None:
             print(f"gone after {HELD_DAYS} days: {folder}" + (f"; {len(kept)} files stay" if kept else ""))
 
 
+def in_all(entries: Sequence[Entry], folder: Path) -> str:
+    """What one `apply` did, in the line that `sessions.py close` shows."""
+    gone, held = ([entry for entry in entries if entry.state == state] for state in (GONE, HELD))
+    parts = [f"{len(gone)} gone, {leftovers.readable_size(sum(entry.size for entry in gone))}"] if gone else []
+    if held:
+        size = leftovers.readable_size(sum(entry.size for entry in held))
+        parts.append(f"{len(held)} held until {held[0].until}, {size}, in {folder}")
+    return f"in all: {'; '.join(parts)}" if parts else ""
+
+
 def apply(args: argparse.Namespace) -> int:
     scope = scope_of(args)
     record = with_answers(scope)
@@ -1134,7 +1144,8 @@ def apply(args: argparse.Namespace) -> int:
     mine = scope.key == os.environ.get(leftovers.SESSION, "")
     save(record)
     failed = 0
-    for entry in [entry for entry in record.entries if not entry.state]:
+    waiting = [entry for entry in record.entries if not entry.state]
+    for entry in waiting:
         # What lies beside the scratchpad belongs to the harness while the session runs.
         if entry.answer == ASK or (mine and "/" not in entry.name):
             print(f"stays: {entry.path}" + (f" ({entry.why})" if entry.why else ""))
@@ -1153,6 +1164,8 @@ def apply(args: argparse.Namespace) -> int:
             if folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
     empty_held()
+    if line := in_all(waiting, state_folder("held") / f"{today().isoformat()}-{record.key}"):
+        print(line)
     return 1 if failed else 0
 
 

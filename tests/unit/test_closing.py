@@ -455,6 +455,21 @@ def test_what_is_large_is_gone_at_once(close: Close, monkeypatch: pytest.MonkeyP
     assert "(a download): gone" in close.dropped("big")
 
 
+def test_the_last_line_says_how_much_went_and_where_the_rest_is_until_when(
+    close: Close, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(closing, "SMALL", 10)
+    close.make("big.txt", "x" * 11)
+    close.make("small.txt")
+    close.run("answer", "drop *: tries")
+    until = closing.today() + closing.timedelta(days=closing.HELD_DAYS)
+    [folder] = [closing.state_folder("held") / f"{closing.today()}-{OWNER}"]
+    said = close.run("apply")[1].splitlines()[-1]
+    assert said == f"in all: 1 gone, 11 B; 1 held until {until}, 5 B, in {folder}"
+    assert (folder / "scratchpad" / "small.txt").is_file()
+    assert "in all" not in close.run("apply")[1]
+
+
 def test_what_was_held_for_its_time_goes_with_the_next_apply_and_nothing_else(close: Close):
     late, still = (closing.state_folder("held") / f"{closing.today() - closing.timedelta(days=n)}-x" for n in (15, 14))
     for folder in (late, still):

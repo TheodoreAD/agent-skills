@@ -5,6 +5,7 @@
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
+    sessions.py rest docs-fix --for "the user's answer on the port"     # it waits, so it is not named again
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
@@ -15,6 +16,7 @@
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
     sessions.py rivals                    # is something else already driving agents here?
     sessions.py room                      # how many agents run now, and whether one more expensive one may start
+    sessions.py watch                     # ends when the usage window or a session's context is nearly full
     sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -47,6 +49,8 @@ seen the answer (Herdr's `herdr.seen` label) and half an hour has passed, --answ
 
 `tidy` closes what an agent started and nobody else will: the session that started it has ended, or finished its
 job with --later, or has not come back to it for a day; and a session that was handed its job and is done with it.
+What it may not close, it names. Where the starter is gone, the next session that starts or closes one in that
+repository becomes its starter, and has to settle it before `finish`.
 The same checks hold as for `close`, and it must have ended its last reply with a list headed LEFT, which goes
 into its record. What the person may still want to read there waits until they have seen it. `start`, `handover`,
 `close` and `finish` do this too, so nothing has to run on a timer. A session the person opened is never touched:
@@ -69,6 +73,20 @@ model above the cheapest, and any agent with a worktree of its own, because it e
 are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_CONFIG_HOME honoured):
 expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
 start. It holds no place: two sessions that ask in the same second may both go ahead.
+
+`room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
+session and of each it started is, where 100 % is the point of compaction. `watch` waits, in the background, and
+ends with one line when the 5-hour window passes --window (95) or has reset, or a context passes --context (85,
+this session's own 90; `--context <name>=93` for one session). With --reset it waits for the reset alone. Exit
+1: nothing happened in --hours (6). Both read what Claude Code gives to a status line command, which only a
+status line can write down: the whole JSON from its standard input, as <session id>.json in
+~/.cache/claude-status ($XDG_CACHE_HOME honoured). Without these files `room` leaves the lines out and `watch`
+has only the sessions to look at.
+
+`room`, `list` and `watch` name a session of this job that nobody has settled, ten minutes after its last word:
+it ended its reply with the list headed LEFT and is not closed, it stopped without that list and without writing
+to anybody, or its process is gone. One that waits for its own background command or for an answer to a message
+is given two hours. `rest --for` says that it waits for something, until it delivers again or `rest --over`.
 
 Runs `hc`, `herdr-app`, `claude agents`, `git` and a new worktree's setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
@@ -506,6 +524,79 @@ def limits() -> Limits:
     return Limits(**chosen)
 
 
+UNNOTICED_SECONDS, STUCK_SECONDS = 10 * 60, 2 * 60 * 60
+TASK_ENDED = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!</task-notification>).)*?<status>", re.DOTALL)
+
+
+def has_a_reason_to_wait(path: Path) -> bool:
+    """Whether it has written to another session since its last prompt, or a background command of its own runs.
+    To which session cannot be told: an address is a pipe or a name."""
+    wrote, tasks, ended = False, set[str](), set[str]()
+    for row in turns(path):
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        kinds = {block.get("type") for block in blocks}
+        if row.get("type") == "user" and "tool_result" not in kinds:
+            wrote = False
+        for call in (b for b in blocks if b.get("type") == "tool_use"):
+            wrote |= call.get("name") == "SendMessage"
+            if call.get("name") == "TaskStop":
+                ended.add(str((call.get("input") or {}).get("task_id")))
+        result = row.get("toolUseResult")
+        if isinstance(result, dict) and result.get("backgroundTaskId"):
+            tasks.add(result["backgroundTaskId"])
+        if "<task-id>" in (text := json.dumps(row)):  # a check-in on a running one has no status
+            ended |= set(TASK_ENDED.findall(text))
+    return wrote or bool(tasks - ended)
+
+
+def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
+    """Why the session that started this one has to look at it now; "" when it need not."""
+    live, path = running.get(record["session"]), transcript(record["session"])
+    if record.get("handed_by") or record.get("finished") or (live or {}).get("status") == "busy":
+        return ""
+    if path is None:
+        waited = at - datetime.fromisoformat(record["started"]).timestamp()
+        never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
+        return never if waited >= UNNOTICED_SECONDS and not record.get("resting") else ""
+    quiet = at - path.stat().st_mtime
+    if quiet < UNNOTICED_SECONDS:
+        return ""
+    delivered = left_items(reading(path)[1]) is not None
+    # Its answer to being told to wait ends with that list too, so only a later one counts.
+    if (rest := record.get("resting")) and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
+        return ""
+    ago = f"{quiet / 60:.0f} minutes ago" if quiet < STUCK_SECONDS else f"{quiet / 3600:.0f} hours ago"
+    if live is None:
+        return f"its process is gone, its last word was {ago}, and it is not closed"
+    if delivered:
+        return f"delivered {ago}, not closed"
+    if has_a_reason_to_wait(path):
+        return "" if quiet < STUCK_SECONDS else f"waits since {ago} for an answer or a command of its own"
+    return f"stopped {ago}, says nothing"
+
+
+def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
+    mine = [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
+    return [f"{record['name']}: {why}" for record in mine if (why := unsettled(record, running, at))]
+
+
+def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
+    del runner
+    record = pick(args.name, "open")
+    if record.get("handed_by") or record["driver"] != this_session():
+        raise Refused(f"this session does not drive {record['name']}")
+    if args.over:
+        save({**record, "resting": None})
+        print(f"{record['name']} is named again when nobody settles it")
+        return 0
+    if not args.what.strip():
+        raise Refused("say what it waits for")
+    save({**record, "resting": {"for": args.what.strip(), "since": time.time()}})
+    print(f"{record['name']} rests: waits for {args.what.strip()}")
+    return 0
+
+
 def interrupted(log: Path) -> bool:
     """Whether a subagent's transcript ends with the line Claude Code writes when somebody stops it."""
     with log.open("rb") as lines:
@@ -603,8 +694,169 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         print(f"{name}{' (this session)' if driver and driver == this_session() else ''}")
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
+    say_usage(running, clock())
+    for line in unsettled_here(running, clock()):
+        print(f"not settled: {line}")
     print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
     return 0 if left else 1
+
+
+# --- the usage window and the contexts ----------------------------------------------------------------
+
+
+class Window(NamedTuple):
+    """A usage window. The later one wins a comparison, and within one the higher number: use only grows."""
+
+    resets: float
+    used: float
+
+
+class Status(NamedTuple):
+    """What Claude Code last told a session's status line."""
+
+    five_hour: Window | None
+    week: Window | None
+    context: float | None  # per cent of what fits before a compaction
+
+
+def status_folder() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-status"
+
+
+def number(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def window_in(row: dict[str, Any] | None) -> Window | None:
+    resets, used = number((row or {}).get("resets_at")), number((row or {}).get("used_percentage"))
+    return None if resets is None or used is None else Window(resets, used)
+
+
+def statuses() -> dict[str, Status]:
+    """By session. A file that is being written, or has another form, is left out."""
+    found: dict[str, Status] = {}
+    for path in status_folder().glob("*.json"):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(said, dict):
+            continue
+        spent, context = said.get("rate_limits") or {}, said.get("context_window") or {}
+        five, week = window_in(spent.get("five_hour")), window_in(spent.get("seven_day"))
+        found[path.stem] = Status(five, week, number(context.get("used_percentage")))
+    return found
+
+
+def latest(windows: Iterable[Window | None]) -> Window | None:
+    return max((window for window in windows if window), default=None)
+
+
+def of_this_job() -> dict[str, str]:
+    """This session and those it started and has not closed: id to name."""
+    mine = this_session()
+    names = {mine: "this session"} if mine else {}
+    return names | {r["session"]: r["name"] for r in records() if mine and r["state"] == "open" and r["driver"] == mine}
+
+
+def clock_time(at: float, form: str = "%H:%M") -> str:
+    return datetime.fromtimestamp(at).astimezone().strftime(form)
+
+
+def say_usage(running: Iterable[str], at: float) -> None:
+    seen = statuses()
+    five = latest(status.five_hour for status in seen.values())
+    # The week can be set back before its end: one went from 96% to 1% between 2026-12-23 and 25 with the same end,
+    # and old files still say 96. So only sessions that had an answer in the newest 5-hour window count.
+    now_known = [s for s in seen.values() if five and s.five_hour and s.five_hour.resets == five.resets]
+    week = latest(status.week for status in now_known)
+    said: list[str] = []
+    if five and five.resets > at:
+        said.append(f"{five.used:.0f}% of the 5-hour window, which resets at {clock_time(five.resets)}")
+    elif five:  # only the old window's numbers exist until a session has had an answer in the new one
+        said.append(f"the 5-hour window reset at {clock_time(five.resets)}, and nothing is known of a new one")
+    if week and week.resets > at:
+        said.append(f"{week.used:.0f}% of the week, which ends {clock_time(week.resets, '%Y-%m-%d %H:%M')}")
+    if said:
+        print(f"usage: {'; '.join(said)}")
+    alive = set(running)
+    full = {name: seen[session].context for session, name in of_this_job().items() if session in seen.keys() & alive}
+    if rows := [f"{name} {used:.0f}%" for name, used in full.items() if used is not None]:
+        print(f"context, compacted at 100%: {', '.join(rows)}")
+
+
+def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float]:
+    """The mark for each session, from `85` for all and `docs=93` for one."""
+    general, own = 85.0, dict[str, float]()
+    for text in given:
+        name, _, mark = text.rpartition("=")
+        try:
+            value = float(mark)
+        except ValueError:
+            raise Refused(f"--context takes a number, or a session's name and one (docs=93), not {text}") from None
+        if name:
+            own[name] = value
+        else:
+            general = value
+    if unknown := own.keys() - set(names):
+        raise Refused(f"no open session of this job is called {', '.join(sorted(unknown))}")
+    marks = dict.fromkeys(names, general)
+    if "this session" in marks:  # the driver has the least to save: its job is in the plan already
+        marks["this session"] = max(general, 90)
+    return marks | own
+
+
+def unsettled_now(runner: Runner, at: float) -> list[str]:
+    try:
+        return unsettled_here(claude_sessions(runner), at)
+    except Unavailable:  # it is asked again in a minute
+        return []
+
+
+def watch(
+    args: argparse.Namespace,
+    runner: Runner = run,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Waits for something the driver has to act on, says what, and ends."""
+    context_marks(args.context, of_this_job().values())
+    began = clock()
+    seen = statuses()
+    known = latest(status.five_hour for status in seen.values())
+    if (not seen and len(of_this_job()) < 2) or (args.reset and not known):
+        raise Refused(f"nothing to watch: no status line writes to {status_folder()} (--help says what it takes)")
+    # Without a running window, what is known is the old one, and it has reset already.
+    window = known if known and (args.reset or known.resets > began) else None
+    looked = 0.0
+    while clock() < began + args.hours * 3600:
+        seen = statuses()
+        newest = latest(status.five_hour for status in seen.values())
+        # A minute later, so that whoever is woken by this finds the new window.
+        if window and (clock() > window.resets + 60 or (newest and newest.resets > window.resets)):
+            print(f"RESET: the 5-hour window ended at {clock_time(window.resets)}")
+            return 0
+        if newest and newest.resets > clock():
+            window = newest
+        if not args.reset:
+            if window and window.used >= args.window:
+                print(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+                return 0
+            job = of_this_job()  # looked up again: sessions start and close meanwhile
+            marks = context_marks([c for c in args.context if "=" not in c], job.values())
+            marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
+            used = {name: seen[session].context or 0 for session, name in job.items() if session in seen}
+            if full := [f"{name} {share:.0f}%" for name, share in used.items() if share >= marks[name]]:
+                print(f"CONTEXT: near compaction: {', '.join(full)}")
+                return 0
+            if clock() >= looked + 60:  # asking who runs and reading transcripts costs more than the files above
+                looked = clock()
+                if lines := unsettled_now(runner, looked):
+                    print("\n".join(f"SESSION: {line}" for line in lines))
+                    return 0
+        sleep(20)
+    print(f"nothing in {args.hours:g} hours")
+    return 1
 
 
 # --- terminals and spaces ----------------------------------------------------------------------------
@@ -1046,10 +1298,12 @@ def clear_scratch(record: Record) -> str:
     """Takes away what an ended session answered for. Returns one line, and never fails a `close`."""
     code, said = closing_script("apply", record)
     rows = said.splitlines()
-    trouble = [row for row in rows if not row.startswith(("held until", "gone", "stays"))] if code else []
+    known = ("held until", "gone", "stays", "in all: ")
+    trouble = [row for row in rows if not row.startswith(known)] if code else []
     judge = [row for row in rows if row.startswith("stays")]
-    line = f"scratch: {sum(row.startswith(('held until', 'gone:')) for row in rows)} things taken away"
-    return "; ".join([line, *judge, *trouble])
+    count = f"{sum(row.startswith(('held until', 'gone:')) for row in rows)} things taken away"  # an older script
+    done = next((row.removeprefix("in all: ") for row in rows if row.startswith("in all: ")), count)
+    return "; ".join([f"scratch: {done}", *judge, *trouble])
 
 
 def clear_leftovers(folders: Iterable[str]) -> None:
@@ -1110,7 +1364,8 @@ def closing_words(answer_to: str) -> str:
         "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
         " if it is installed. Say of what you made outside the repo, scratch files included, what is worth keeping and"
         " why the rest may go (its `closing.py list` and `answer`): you cannot be closed before that. Leave the files"
-        " where they are. Anything unfinished, untested or undecided goes into a plan. End that message with"
+        " where they are. Anything unfinished, untested or undecided goes into a plan. Send that last message to it"
+        " with SendMessage as well: a report that is only your reply is found by chance. End it with"
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
@@ -1134,7 +1389,7 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
     )
     words.append(
         "Where your task names a plan filed for this repo, take that one in without asking (`plans.py absorb --apply"
-        " --only <file>`), and leave the other filed plans and old plans to the user."
+        " --only <file>`), and leave the other filed plans to the session that merges, and old plans to the user."
     )
     return " ".join(words)
 
@@ -1195,7 +1450,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if unreachable(record["driver_name"]):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
-    tidy_up(runner, sleep)
+    tidy_up(runner, sleep, record["folder"])
     return 0
 
 
@@ -1396,7 +1651,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         ending["unreviewed"] = args.unreviewed
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
-    tidy_up(runner, sleep)
+    tidy_up(runner, sleep, record["folder"])
     clear_leftovers([record["folder"]])
     return 0
 
@@ -1445,7 +1700,7 @@ def nobody_closes(record: Record, running: dict[str, dict[str, Any]]) -> tuple[s
         return "that job is over", ABANDONED_SECONDS
     if record["driver"] not in running:
         return "the session that started it is gone", ABANDONED_SECONDS
-    if record["driver"] == this_session():
+    if record["driver"] == this_session() or record.get("resting"):
         return None
     return (
         f"{record.get('driver_name') or 'the session that started it'} has not closed it for a day",
@@ -1460,6 +1715,8 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
     if left_items(reply) is None:
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
+    if rest := record.get("resting"):
+        reasons.append(f"it waits for {rest['for']}")
     terminal = terminal_of(runner, record)
     if record.get("handed_by"):  # it talks to the person alone, so every turn is theirs to read
         if not was_seen(terminal):
@@ -1472,8 +1729,22 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     return reasons + unsaved_work(runner, record, drop_ignored=CLOSING.is_file() and not unreviewed(record))
 
 
-def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep) -> int:
-    """Closes what nobody will close any more and says what it could not. Never fails the command it is part of."""
+def take_over(record: Record, running: dict[str, dict[str, Any]], drives_in: str | None) -> bool:
+    """Makes this session the starter of one whose own is gone, when it drives in the same repository. What a
+    person has to read or was handed is nobody's to take."""
+    mine = this_session()
+    if not mine or not drives_in or parts(record["folder"]) != parts(drives_in):
+        return False
+    if record["driver"] in running or record.get("finished"):
+        return False
+    name = running.get(mine, {}).get("name")
+    save({**record, "driver": mine, "driver_name": name, "taken_from": record["driver"]})
+    return True
+
+
+def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep, drives_in: str | None = None) -> int:
+    """Closes what nobody will close any more. What it may not close, it gives to this session if that drives in
+    `drives_in`, the same repository, and names otherwise. Never fails the command it is part of."""
     lines = 0
     try:
         running = claude_sessions(runner)
@@ -1487,7 +1758,11 @@ def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep) -> int:
                 continue  # still at its job, which is its own affair
             lines += 1
             if reasons := still_needed(runner, record, running):
-                print(f"still open: {record['name']} ({why}): {'; '.join(reasons)}")
+                said = f"{record['name']} ({why}): {'; '.join(reasons)}"
+                if not record.get("handed_by") and take_over(record, running, drives_in):
+                    print(f"yours now: {said}. Settle that with it, then `close` it")
+                else:
+                    print(f"still open: {said}")
                 continue
             ending = {"verdict": None, "note": f"closed by tidy: {why}", "open_items": items}
             # With something left it stays in `tree`, since nobody has reported it to the person.
@@ -1522,7 +1797,14 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     if not record["worktree"] or not Path(record["worktree"]).is_dir():
         record = {**record, "worktree": None, "branch": None}
     claude += ["--settings", str(settings_for(record))]
-    record = {**record, "state": "open", "prompts": reading(path)[2], "finished": None, "kept_for": None}
+    record = {
+        **record,
+        "state": "open",
+        "prompts": reading(path)[2],
+        "finished": None,
+        "kept_for": None,
+        "resting": None,
+    }
     if not record.get("handed_by"):  # that one stays its own
         driver = this_session()
         record["driver"] = driver
@@ -1544,6 +1826,10 @@ def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
+def waiting_words(record: Record) -> str:
+    return f"rests: waits for {record['resting']['for']}" if record.get("resting") else ""
+
+
 def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     running = claude_sessions(runner)
     known = [r for r in records() if args.all or not r.get("handed_by")]
@@ -1557,6 +1843,8 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
         status = running.get(record["session"], {}).get("status") or "not running"
         owner = "  (the session that started it is gone)" if record in orphans else ""
         print(f"{line}  {status}{owner}")
+        for said in filter(None, (unsettled(record, running, time.time()), waiting_words(record))):
+            print(f"    {said}")
         mark = reading(transcript(record["session"]))[0]
         for reason in [
             *reasons_to_keep(runner, record, mark, running),
@@ -1628,7 +1916,8 @@ def standing(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
     if record["state"] == "open":
         kept = record.get("kept_for")
         status = running.get(record["session"], {}).get("status") or "not running"
-        return [f"{line}  open, {status}", *([f"  left to the user: {kept}"] if kept else [])]
+        said = [f"left to the user: {kept}" if kept else "", waiting_words(record)]
+        return [f"{line}  open, {status}", *(f"  {words}" for words in said if words)]
     items = record.get("open_items")
     said = ["  nobody said what it leaves"] if items is None else [f"  left: {item}" for item in items]
     return [f"{line}  closed, {record.get('verdict') or 'no verdict'}", *said]
@@ -1988,6 +2277,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     space = commands.add_parser("room", help="how many agents run now; exits 1 when no more expensive one may start")
     space.set_defaults(act=room)
+
+    quiet = commands.add_parser("rest", help="a session of this job waits for something: do not name it meanwhile")
+    quiet.add_argument("name")
+    until = quiet.add_mutually_exclusive_group(required=True)
+    until.add_argument("--for", dest="what", metavar="WHAT", help="what it waits for")
+    until.add_argument("--over", action="store_true", help="it waits no longer")
+    quiet.set_defaults(act=let_rest)
+
+    waits = commands.add_parser(
+        "watch", help="ends when a limit is near, the window reset, or a session is not settled"
+    )
+    waits.add_argument("--window", type=float, default=95, metavar="PERCENT", help="of the 5-hour window (95)")
+    waits.add_argument(
+        "--context", action="append", default=[], metavar="[NAME=]PERCENT", help="of a session's context (85)"
+    )
+    waits.add_argument("--reset", action="store_true", help="wait for the reset of the 5-hour window alone")
+    waits.add_argument("--hours", type=float, default=6, help="give up after so many (6)")
+    waits.set_defaults(act=watch)
 
     spent = commands.add_parser("usage", help="which models and efforts this project's agents got, and the verdicts")
     spent.add_argument("--days", type=int, default=7)

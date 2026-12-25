@@ -326,3 +326,7 @@ it leaves none. Chrome leaves none on Windows (one start) or on Linux (two).
   unclear and are mended: the refusal of `ask` in a worktree says where to move the file, and `list`
   shows a large or mixed folder one level deeper. Two more real closes to come, and what `apply`
   says.
+- 2026-12-26: three real closes, all under the two minutes the driver set. The first: 5 calls for
+  the review, 8 things taken away, the whole close within two minutes. The second: 50 seconds, 29
+  things. The third: 36 seconds and 3 calls of the driver's, 153 things, its review complete before
+  anybody asked. **Next**: the old folders after the user's yes, then step 7.

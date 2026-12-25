@@ -390,8 +390,9 @@ change the page and not the ledger.
 ## Next
 
 The person's answer on the trial of Plannotator decides step 3, the page. Until then `desk.py` has
-no `open`, and the sidebar offers no click. What is needed either way: `take`, so that the session
-that asked writes its own answer down.
+no `open`, and the sidebar offers no click. `take`, with which the session that asked writes its own
+answer down, waits for it too: an answer is stored the way the page stores it, so `take` built first
+would guess. Nothing else on this list can be built before that answer.
 
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked

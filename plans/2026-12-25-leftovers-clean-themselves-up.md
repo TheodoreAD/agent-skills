@@ -1,0 +1,162 @@
+---
+status: in-progress
+updated: 2026-12-25
+source_repo: # a private repo, not named here
+source_session: dfdd6449-a4f3-4f4d-aeee-d966b59813dc.jsonl
+source_moment: 2026-12-25T14:38:00Z
+source_plan: # the filing repo's plan that owns this decision, or blank if it reports a fact
+---
+
+# Leftovers clean themselves up
+
+One command finds what agents leave behind on a machine (worktrees, processes, half-deleted
+folders), removes what is provably of no use, and names the rest. The flows run it, so nobody has to
+remember.
+
+## Context
+
+The user, 2026-12-25, after a check turned out to walk through 90 old copies of a repo: "we need a
+way to make sure zombie processes or worktrees that are merged and useless and all these thnings we
+keep finding out get cleaned up autoamtically through our flows. we were already doing some plan for
+overhaulings session harvest i think."
+
+So this is a part of 2026-12-23-session-harvest-complete-review and of
+2026-12-23-the-flow-of-long-unattended-work, whose fourth step says that at the end only "processes,
+unpushed work, promises" are left for the sweep. The sweep reports a leftover process and proposes;
+nothing removes anything, and `parallel-agents-taudelta` says of a worktree "remove one only when
+... the user agreed". That was right for one worktree and wrong for ninety.
+
+[DECISION: worktrees that are merged and of no use, and processes nobody owns any more, are cleaned
+up by our flows without asking each time. The user, 2026-12-25, in the words above.]
+
+## Evidence (one Windows machine, one repo, 2026-12-25)
+
+- **85 agent worktrees, all 85 merged and clean.** The repo had a command to remove them and a rule
+  to run it only when told, so it was never run. 23.7 GB lie in their ignored folders alone, 19 of
+  it old builds.
+- **5 more folders that git no longer knows**: half-deleted by one removal on one evening. In three
+  the rest is a `.venv` with paths too long for Windows. No command lists them, since
+  `git worktree list` does not.
+- **What it cost**: a lint that walks the repo took 25 s and crashed the full test run; 2 s without
+  the copies. `git status --ignored` complains about the long paths.
+- **What a blind removal would have lost**: 60 generated pictures, in ignored folders of two of the
+  five. In the 85, about 4 GB of agents' scratch (`.cache/`), of use to nobody known, and not looked
+  at one by one.
+- **No orphaned process was found** on the day. A server that waits for the user's answers had run
+  for two hours: old and quiet, and in use. **Age is no proof.**
+
+## The design
+
+**Three answers for each thing found, never a guess:**
+
+1. **Removed**: every proof below holds. One line in the output, with its size.
+2. **Named**: something speaks against it. One line that says what, and the command that settles it.
+3. **Not ours**: counted, not listed.
+
+| **Thing**                        | **Removed when all of this holds**                                                                                                                                                                                                                                                                                                       | **Else**                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| **Agent worktree**               | under `.claude/worktrees`; HEAD is in the default branch, local or remote; no changed or new file; not locked; no running process has its folder as working directory or in its command; no session or agent of a running session owns it; last written over a day ago; its ignored folders hold only what the repo names as rebuildable | named                                         |
+| **Folder git does not know**     | under `.claude/worktrees`; every file's content is in git's object store, or in an ignored folder named as rebuildable                                                                                                                                                                                                                   | named, with the files that exist nowhere else |
+| **Branch of a removed worktree** | merged; made for an agent (`worktree-*`)                                                                                                                                                                                                                                                                                                 | named                                         |
+| **Process**                      | its parent is gone; it was started by a session of ours that has ended (from the transcript or the harness's job records, by pid **and** start time); it is a tool we start (python, node, uv, headless browser), never the user's own program                                                                                           | named                                         |
+
+- **A day of grace** for worktrees: a finished agent is often sent back to work in the same one, and
+  the driver reads its pictures after the merge.
+- **Scratch is said before it goes.** A repo lists what is rebuildable in its own config; anything
+  else in an ignored folder makes the worktree named, once, with its size. An agent that leaves
+  something worth keeping says so in its plan, which is a rule for briefs already.
+- **Links are never followed** when deleting, and a worktree with a link leading out of it is named.
+  Long Windows paths are handled (`\\?\`), or the next half-deleted folder is made by this very
+  tool.
+- **Dry by default for a person, `--apply` in the flows.** A log of what was removed, with the HEAD
+  of each worktree, under `~/.local/state/`, so that a branch can be brought back.
+- **Never by force**: no `git worktree remove --force`, no kill of what does not meet the row above.
+
+**When it runs**, so that nobody has to think of it:
+
+1. In **the checkpoint** after each batch: `checkpoint.py` calls it and prints one line ("cleaned: 3
+   worktrees, 1.2 GB; 1 named").
+2. In **`sessions.py close` and `finish`**, for what that session and its agents left.
+3. In **the close-out sweep**, in place of its rows on leftover processes.
+
+No hook and no timer: the user wants neither (2026-11-29, "on demand only, no hooks").
+
+**Where**: a script in `session-harvest` (the checkpoint calls it and the sweep has the process
+reading already), which `sessions.py` runs when the skill is installed beside it. A repo's own
+command stays where it knows more. The session `repo-bound-agents` is at work in
+`parallel-agents-taudelta`: agree with it before touching `sessions.py`, or leave step 2 as its own
+commit at the end.
+
+## Steps
+
+1. **Prior art first**: how do others clean up agents' worktrees and processes (Claude Code's own
+   `cleanupPeriodDays` and worktree sweep, Orca, Gas Town, git's `worktree prune`, `git-trim`,
+   reapers for dev servers)? Read the source of two or three; half a page here. If the harness does
+   part of it, use that.
+2. The command with worktrees and unknown folders, dry; tests with real git repos, one for each
+   reason to keep, and one for a path of more than 260 characters.
+3. Run it dry on every repo of this machine that has agent worktrees, compare its verdicts with a
+   check by hand, and put the counts here.
+4. `--apply`, the log, the checkpoint's line.
+5. Processes, with the pid and start time from the records. If the ownership cannot be proven from
+   what the harness writes, stop at naming them.
+6. `sessions.py`, the sweep, and the rule in `parallel-agents-taudelta` that says to ask each time.
+7. Two weeks later: how many things were removed, how many named, was anything missed.
+
+## Prior art (step 1, 2026-12-25)
+
+Read: Claude Code 2.1.358's documentation and changelog, and the source of Orca, Gas Town and Claude
+Squad.
+
+**Claude Code does part of this, and on this machine that part never runs.** A periodic sweep
+removes the worktrees it made for subagents and background sessions, once they are older than
+`cleanupPeriodDays`, hold no changed or untracked file and no unpushed commit, and are not locked.
+It also releases its own lock when the process that took it is gone. But:
+
+- **The age is the one that also deletes conversations.** There is no second setting. This machine
+  keeps 365 days of transcripts on purpose, so a merged worktree would wait a year. That is why 85
+  were there.
+- **Ignored files do not count for it**: the 60 pictures would have gone without a word.
+- It knows neither folders that git has forgotten nor processes. What happens to a background
+  command of a session that ended is not documented. The setting for another place is a
+  `WorktreeCreate` hook only.
+
+So the harness's sweep stays as it is, and ours does what it does not: sooner, with a look at
+ignored files. **What is used of the harness**: `claude agents --json` for the running sessions, the
+subagents' `.meta.json` for who owns a worktree, and its lock, which is respected and never released
+here.
+
+**Taken from others:**
+
+- **Orca** renames the folder first and deletes afterwards, so a removal that is cut short leaves a
+  folder that is known as such, and it proves that a folder git has forgotten was this repo's by the
+  `gitdir:` line in its `.git` file. It refuses a folder that holds another registered worktree. On
+  Windows the rename is also the best proof that nobody uses the folder: it fails while any process
+  has its working directory or an open file in it.
+- **Gas Town** checks a process's parent, age and working directory again right before each signal,
+  protects everything below a live terminal, and does nothing at all on Windows. When it cannot read
+  the working directory, it keeps the process.
+- **Claude Squad** is the example of what not to do: `worktree remove -f`, `branch -D` by a part of
+  the name, and `RemoveAll` on every folder it finds.
+
+**Processes: only named, never stopped.** The design wanted ownership by pid and start time from the
+harness's records. There is no such record: in 40 transcripts with 184 background commands none has
+a pid, and the job records have none either (counted 2026-12-25). What does exist is
+`CLAUDE_CODE_SESSION_ID` in the environment that a process inherits. It says who started it, not
+that nobody uses it, and an agent's server that waits for the user looks just the same. Step 5
+therefore stops at naming, as it says it should.
+
+## Open
+
+- [NEEDS CLARIFICATION: the 85 worktrees and five folders of the repo above wait for the user's one
+  yes, because of the scratch and the 60 pictures (asked as question 418 there). They are the first
+  real run.]
+- [UNVERIFIED: Linux. The process part differs most.]
+- [DEFERRED: moving agents' worktrees out of the repo's folder, so that nothing that walks the repo
+  meets them. The harness puts them there; look at whether its setting allows another place.]
+
+## Progress
+
+- 2026-12-25: filed by the driver session of the repo where it was found.
+- 2026-12-25: absorbed here, on the branch `worktree-leftovers`. Step 1 done: "Prior art" above.
+  Next: step 2, `skills/session-harvest/scripts/leftovers.py`, dry.

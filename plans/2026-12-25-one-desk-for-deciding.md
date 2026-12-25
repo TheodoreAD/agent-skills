@@ -382,11 +382,17 @@ change the page and not the ledger.
   does.
 - 2026-12-25: step 5 is built ahead of the page: `sessions.py ask --decision`, and tab titles of 24
   characters. Not seen in the running sidebar yet.
+- 2026-12-25: step 2 is built: `desk.py subjects` with `desk.json` and `waiting.json`, also over
+  other worktrees. About a second on 425 records. A desk's folder is named by its place on disk,
+  since two clones of one project hold a ledger each. No desk exists until `subjects` has run once
+  in a repo.
 
 ## Next
 
-The person's answer on the trial of Plannotator decides step 3. Without it: step 2, `subjects` with
-`desk.json` and `waiting.json` for the sidebar, which is needed either way.
+The person's answer on the trial of Plannotator decides step 3, the page. Until then `desk.py` has
+no `open`, and the sidebar offers no click. `take`, with which the session that asked writes its own
+answer down, waits for it too: an answer is stored the way the page stores it, so `take` built first
+would guess. Nothing else on this list can be built before that answer.
 
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked

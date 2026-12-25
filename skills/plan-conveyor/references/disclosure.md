@@ -71,6 +71,11 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `list` and `check`, and `reply` and `import` without `--apply`, write nothing.
 - **`scripts/desk.py check`** reads the same records, the JSON file named with `--extras`, and
   whether the pictures both name exist inside the repo. It writes nothing and uses no network.
+- **`scripts/desk.py subjects`** reads the same, in every worktree of the repo, and with `--all` in
+  every project that has a desk on this computer. It writes `desk.json` and `waiting.json` in
+  `~/.local/state/plan-conveyor/desk/<project>/`: the repo's path, what waits by subject, and how to
+  call the script. They hold the subjects' titles and what the questions hold up, in words. Once
+  they are there, each `decisions.py` command that changes a record brings them up to date.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).

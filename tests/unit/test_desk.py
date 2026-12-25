@@ -5,6 +5,7 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -283,3 +284,136 @@ def test_check_says_it_and_exits_1_while_one_cannot_be_shown(shop, capsys):
         "NOTE without a subject: 7, 8, 9",
         "1 can be shown, 2 cannot, 0 put off or waiting",
     ]
+
+
+# ---------------------------------------------------------------- what a sidebar reads
+
+
+def git(folder: Path, *args: str) -> None:
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True)
+
+
+@pytest.fixture
+def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repo under a personal root, on a computer of its own: state, config and projects are all in `tmp_path`."""
+    projects = tmp_path / "projects"
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f'projects_root = "{projects.as_posix()}"\nstore = "{(tmp_path / "plans").as_posix()}"\n'
+        'activities = ["public", "contractor"]\n\n[activity]\nmine = "public"\nclient = "contractor"\n\n'
+        '[roots]\nmine = "repo"\nclient = "repo"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return _new_repo(projects / "mine" / "bakery")
+
+
+def _new_repo(repo: Path) -> Path:
+    (repo / "docs" / "decisions").mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "docs" / "decisions" / "1.md").write_text(about("ovens", asked_by="ovens-job"), encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "start")
+    return repo
+
+
+def files_of(repo: Path) -> tuple[dict[str, object], dict[str, object]]:
+    home = desk.project_of(repo).home
+    return tuple(json.loads((home / name).read_text(encoding="utf-8")) for name in ("desk.json", "waiting.json"))
+
+
+def test_subjects_says_what_waits_and_writes_it_down(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    blocked = about("ovens", blocks="work (No bread is baked until then.)")
+    (bakery / "docs/decisions/2.md").write_text(blocked, encoding="utf-8")
+    assert desk.main(["subjects", "--path", str(bakery), "--json"]) == 0
+
+    about_it, waits = files_of(bakery)
+    assert json.loads(capsys.readouterr().out) == waits
+    assert (about_it["repo"], about_it["title"], about_it["private"]) == (str(bakery), "bakery", False)
+    assert about_it["run"] == [sys.executable, str(SCRIPTS / "desk.py")]
+    assert waits["subjects"] == [
+        {
+            "topic": "ovens",
+            "title": "Ovens",
+            "questions": 2,
+            "blocking": 1,
+            "holds_up": ["No bread is baked until then."],
+            "minutes": 1,
+            "put_off": 0,
+            "sessions": ["ovens-job"],
+        }
+    ]
+
+
+def test_a_long_title_is_cut_at_a_word():
+    assert desk._shorter("Ovens") == "Ovens"
+    assert desk._shorter("Which ovens the new bakery gets") == "Which ovens the new…"
+    assert len(desk._shorter("x" * 60)) == 24
+
+
+def test_a_clients_project_is_marked(bakery: Path):
+    client = _new_repo(bakery.parents[1] / "client" / "shop")
+    assert desk.project_of(client).private
+    assert not desk.project_of(bakery).private
+
+
+def test_a_changed_record_is_in_the_list_at_once_where_there_is_a_desk(bakery: Path):
+    answer = ["answer", "1", "--words", "stone", "--option", "A", "--path", str(bakery)]
+    assert decisions.main([*answer[:-2], "--dir", str(bakery / "docs/decisions")]) == 0
+    assert not desk.desks_home().exists()
+
+    git(bakery, "checkout", "-q", "--", ".")
+    desk.refresh(bakery)
+    assert decisions.main(answer) == 0
+    assert files_of(bakery)[1]["subjects"] == []
+
+
+def test_the_list_that_cannot_be_written_stops_no_decision(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    desk.refresh(bakery)
+
+    def full(*_args: object) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(desk, "_write", full)
+    assert decisions.main(["set", "1", "--topic", "bread", "--path", str(bakery)]) == 0
+    assert "was not brought up to date: no space left" in capsys.readouterr().err
+
+
+def test_a_question_asked_in_a_worktree_waits_before_it_is_merged(bakery: Path, tmp_path: Path):
+    other = bakery.parent / "other"
+    git(bakery, "worktree", "add", "-q", "-b", "other", str(other))
+    asked = ["--ask", "Which flour?", "--topic", "flour", "--anyway", "--path", str(other)]
+    assert decisions.main(["new", "The flour", *asked]) == 0
+    (other / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+
+    for place in (bakery, other):
+        assert [s["topic"] for s in desk.refresh(place)["subjects"]] == ["flour", "ovens"]
+
+    assert decisions.main(["answer", "1", "--words", "stone", "--option", "A", "--path", str(other)]) == 0
+    assert [s["topic"] for s in desk.refresh(bakery)["subjects"]] == ["flour"]
+
+
+def test_every_desk_at_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    second = bakery.parent / "dairy"
+    git(bakery, "clone", "-q", str(bakery), str(second))  # a clone is the same project, and a desk of its own
+    for repo in (bakery, second):
+        desk.refresh(repo)
+    gone = desk.desks_home() / "gone"
+    gone.mkdir()
+    (gone / "desk.json").write_text(json.dumps({"repo": str(bakery.parent / "gone")}), encoding="utf-8")
+    capsys.readouterr()
+    assert desk.main(["subjects", "--all", "--json"]) == 0
+    assert [d["title"] for d in json.loads(capsys.readouterr().out)["desks"]] == ["bakery", "dairy"]
+
+
+def test_the_projects_file_is_remembered(bakery: Path):
+    extras = {"schema": "desk/1", "title": "The bakery", "questions": {"1": {"look": True}}}
+    file = bakery / "desk-extras.json"
+    file.write_text(json.dumps(extras), encoding="utf-8")
+    assert desk.refresh(bakery, str(file))["not_shown"] == 1
+    again = desk.refresh(bakery)
+    assert (again["title"], again["not_shown"]) == ("The bakery", 1)

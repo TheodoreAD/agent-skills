@@ -69,6 +69,7 @@ KEYS = (
 )
 UNCHANGED = "unchanged"  # `put-off: unchanged 3f9c21ab07`: until the question is another one
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+CHANGES = ("new", "answer", "reply", "set", "import", "renumber")  # the commands that can change a record
 # What an answer settles, so that it leaves the record with it.
 ANSWER_ENDS = ("acting-on", "waiting-for", "put-off")
 LISTS = ("also", "replaces", "depends-on", "related", "blocks", "carried-out", "evidence")
@@ -1562,13 +1563,19 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     run = cast("Callable[[argparse.Namespace, Place], int]", args.func)
     try:
-        return run(args, place(args))
+        code = run(args, place(args))
+        if args.command in CHANGES and not args.dir:
+            import desk  # noqa: PLC0415 - it imports this module, so not at the top
+
+            desk.refresh_if_any(args.path)
     except plans.NeedsDecision as exc:
         print(f"verdict: needs-decision\n{exc}", file=sys.stderr)
         return plans.NEEDS_DECISION
     except plans.PlanError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    else:
+        return code
 
 
 if __name__ == "__main__":

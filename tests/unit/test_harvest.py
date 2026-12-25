@@ -1011,6 +1011,7 @@ def test_naming_a_default_skill_does_not_report_it_twice(tmp_path):
         # The 2026-09-09 rows: a session scratchpad, this session's or another's.
         ("tmp/claude-1000/-home-u-proj/0b1c/scratchpad/upgrade-probe/probe.sh", True),
         ("tmp/claude-1000/-home-u-proj/other-session/scratchpad/x.py", True),
+        ("tmp/claude/s/123456789/scratchpad/x.py", True),  # on Windows
         # The 2026-09-13 row: a background job's own tmp/.
         ("home/.claude/jobs/519cf236/tmp/live-attach.sh", True),
         # /tmp written directly has neither a recovery path nor the session's cleanup: still a row.

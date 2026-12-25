@@ -2978,6 +2978,9 @@ def cmd_open(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
     text = Path(args.file).read_text(encoding="utf-8")
     head = args.head or current_branch(cwd)
+    described = bare_ref(((parse_data(text) or {}).get("changes") or {}).get("head_ref") or head)
+    if described != head:
+        raise ToolError(f"this describes `{described}` and would open `{head}`: run `seal {args.file} --head {head}`")
     must_pass(text, cwd)
     repo = resolve_repo(args.repo, cwd)
     if not args.no_push:
@@ -3111,6 +3114,15 @@ def workflows_exist(repo: Repo, ref: str) -> bool:
     return isinstance(listing, list) and bool(listing)
 
 
+def all_disabled(repo: Repo) -> int:
+    """How many workflows the host knows when every one of them is switched off there, else 0."""
+    try:
+        found = json.loads(gh("workflow", "list", "-R", repo.slug, "--all", "--json", "name,state", check=False))
+    except json.JSONDecodeError:
+        return 0
+    return len(found) if all(str(w["state"]).startswith("disabled") for w in found) else 0
+
+
 def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait: int, *, ci_none: bool) -> None:
     """Return when every check on `head` has passed; raise on a failure, on a deadline, or on a branch that moved.
 
@@ -3128,6 +3140,11 @@ def wait_for_checks(repo: Repo, pr: dict[str, Any], number: int, head: str, wait
         if not pending and not unreported:
             break
         waiting_on = ", ".join(pending) if pending else "workflows that have not reported yet"
+        if unreported and (off := all_disabled(repo)):
+            raise ToolError(
+                f"no check will report on {head[:8]}: {_count(off, 'workflow')}, all disabled on {repo.host}; "
+                "pass --ci none to merge without"
+            )
         if time.monotonic() >= deadline:
             raise ToolError(
                 f"checks still pending on {head[:8]} after {wait}s: {waiting_on}"

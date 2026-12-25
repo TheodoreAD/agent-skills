@@ -1301,6 +1301,25 @@ def opened(origin: Origin, monkeypatch: pytest.MonkeyPatch) -> Origin:
     return origin
 
 
+@pytest.mark.parametrize(
+    ("states", "says"),
+    [(["disabled_manually"] * 2, "2 workflows, all disabled"), (["active", "disabled_manually"], "still pending")],
+)
+def test_a_merge_says_when_no_check_can_ever_report(monkeypatch: pytest.MonkeyPatch, states: list[str], says: str):
+    monkeypatch.setattr(scribe, "workflows_exist", lambda *_a: True)
+    monkeypatch.setattr(scribe, "gh", lambda *_a, **_k: json.dumps([{"name": "ci", "state": s} for s in states]))
+    with pytest.raises(scribe.ToolError, match=says):
+        scribe.wait_for_checks(scribe.Repo("github.com", "acme", "toy"), pr_json(7), 7, "a" * 40, 0, ci_none=False)
+
+
+def test_open_refuses_a_description_of_another_branch(opened: Origin, tmp_path: Path):
+    body = tmp_path / "body.md"
+    body.write_text(opened.gh.prs[7]["body"], encoding="utf-8", newline="\n")
+    git(opened.repo, "checkout", "-q", "-b", "pr/rename")
+    assert scribe.main(["open", str(body), "--base", "main"]) == 2
+    assert not any(c[1:3] == ["pr", "create"] for c in opened.gh.calls)
+
+
 def test_refresh_follows_the_branch_and_keeps_the_words(opened: Origin, capsys: pytest.CaptureFixture[str]):
     before = opened.gh.prs[7]["body"]
     write(opened.repo / "docs" / "guide.md", "one\ntwo\n")

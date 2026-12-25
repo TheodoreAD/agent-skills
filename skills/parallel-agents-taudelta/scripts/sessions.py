@@ -1136,7 +1136,7 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
     )
     words.append(
         "Where your task names a plan filed for this repo, take that one in without asking (`plans.py absorb --apply"
-        " --only <file>`), and leave the other filed plans and old plans to the user."
+        " --only <file>`), and leave the other filed plans to the session that merges, and old plans to the user."
     )
     return " ".join(words)
 

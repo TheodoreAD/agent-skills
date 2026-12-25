@@ -791,6 +791,33 @@ def test_a_missing_claude_is_no_empty_list_of_sessions(monkeypatch: pytest.Monke
 
 def test_both_skills_agree_on_what_a_setup_makes_again():
     assert leftovers.BUILT_IN == sessions.REGENERATED
+    assert leftovers.REBUILDABLE_FILE == sessions.REBUILDABLE_FILE
+
+
+def test_both_skills_agree_on_what_a_repo_makes_again(place: Place):
+    write(place.main / ".worktree-rebuildable", "# built\n/site/\n.cache # by the docs\nbuild/*/out\n*\n**/\n")
+    git(place.main, "add", ".")
+    git(place.main, "commit", "-qm", "name it")
+    git(place.main, "push", "-q", "origin", "main")
+
+    patterns = leftovers.rebuildable(place.main, leftovers.default_refs(place.main))
+
+    assert sessions.rebuildable(sessions.run, str(place.main)) == patterns
+    paths = (
+        "site",
+        "a/site",
+        ".cache",
+        "a/.cache",
+        "build",
+        "build/x/out",
+        "build/out",
+        "a/build/x/out",
+        "notes",
+        ".venv",
+    )
+    answers = [leftovers.can_be_made_again(path, patterns) for path in paths]
+    assert answers == [sessions.can_be_made_again(path, patterns) for path in paths]
+    assert answers == [True, True, True, True, False, True, False, False, False, True]
 
 
 # --- the command -----------------------------------------------------------------------------------

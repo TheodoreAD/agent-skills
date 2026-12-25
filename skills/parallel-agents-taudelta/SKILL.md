@@ -175,9 +175,9 @@ Paste the limits that apply:
 - "Scratch files go in `<scratch folder>/<your own subfolder>`. Give every script a timeout and a
   cap on size."
 - "Delete nothing you did not create, and stop no process you did not start."
-- For the built-in Explore, Plan and web-fetch agents, which load no instructions: "Read files with
-  Read, Grep and Glob, not through the shell. One command per call, no change of directory, and no
-  cutting output short with `head` or `tail`."
+- For the built-in Explore, Plan and web-fetch agents, which load no instructions, and for
+  claude-code-guide: "Read files with Read, Grep and Glob, not through the shell. One command per
+  call, no change of directory, and no cutting output short with `head` or `tail`."
 - For research: "clone sources and search them locally; fetch a page only where there is no
   repository" (the `research-library` skill, where installed).
 
@@ -355,6 +355,10 @@ with it, and no command here touches it.
    - It refuses, and says why, while the session works, has said more, holds work that is nowhere
      else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
      go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
+   - **Ignored files hold it open too**, unless the main checkout has the same one or a command
+     makes it again. Name such a folder in `.worktree-rebuildable` at the root of that repo, on its
+     default branch, once you know what writes it (`site`, `.cache`). Never name one that can hold
+     notes, settings or a key.
    - **The user typed into it? It is still yours to close.** Read what they asked, and see that it
      is done. Once they have seen the answer and half an hour has passed, close it with
      `--answered "<what they asked, and how it ended>"`. Leave it open only when they say so.

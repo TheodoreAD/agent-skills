@@ -371,6 +371,46 @@ def test_a_session_somebody_still_needs_is_left_as_it_is(
     assert tree.exists()
 
 
+def test_ignored_files_that_are_copies_or_can_be_made_again_do_not_keep_a_worktree(machine: Machine):
+    (machine.repo / ".gitignore").write_text(".claude/\n.venv/\n.env\nsite/\nscratch/\n", encoding="utf-8")
+    (machine.repo / ".worktree-rebuildable").write_text("site  # the docs build\n", encoding="utf-8")
+    git(machine.repo, "add", ".")
+    git(machine.repo, "commit", "-q", "-m", "name what is built")
+    git(machine.repo, "push", "-q")
+    tree = begin(machine)
+    for top in (machine.repo, tree):
+        (top / ".env").write_text("PORT=1", encoding="utf-8")
+        (top / ".claude").mkdir(exist_ok=True)
+        (top / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    (tree / "site").mkdir()
+    (tree / "site" / "index.html").write_text("built", encoding="utf-8")
+    (tree / "scratch").mkdir()
+    (tree / "scratch" / "notes.md").write_text("mine", encoding="utf-8")
+    (tree / ".claude" / "settings.local.json").write_text("[]", encoding="utf-8")  # as long, and changed
+
+    with pytest.raises(sessions.Refused) as refusal:
+        act(machine, *CLOSE)
+    [only] = refusal.value.args
+    assert ": .claude/settings.local.json, scratch/notes.md. Look" in only
+
+    (tree / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    (tree / "scratch" / "notes.md").unlink()
+    assert act(machine, *CLOSE) == 0
+    assert not tree.exists()
+
+
+def test_what_an_agent_names_on_its_own_branch_does_not_count(machine: Machine):
+    tree = begin(machine)
+    (tree / ".worktree-rebuildable").write_text(".env\n", encoding="utf-8")
+    git(tree, "add", ".")
+    git(tree, "commit", "-q", "-m", "let me")
+    git(tree, "push", "-q", "origin", "HEAD:side")
+    (tree / ".env").write_text("KEY=1", encoding="utf-8")
+
+    with pytest.raises(sessions.Refused, match=r"ignored files.*\.env"):
+        act(machine, *CLOSE)
+
+
 def test_closing_needs_the_mark_of_the_reply_that_was_read(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
     with pytest.raises(sessions.Refused, match="which reply you read"):

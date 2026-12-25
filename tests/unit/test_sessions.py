@@ -177,6 +177,37 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
 
 
 @pytest.mark.parametrize(
+    ("words", "shown"),
+    [
+        pytest.param(("--title", "Decision  ledger design"), "Decision ledger design", id="given"),
+        pytest.param((), "job", id="its-name"),
+    ],
+)
+def test_its_tab_shows_a_title_and_again_after_reopening(machine: Machine, words: tuple[str, ...], shown: str):
+    begin(machine, *words)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    act(machine, "reopen", "job")
+
+    tabs = [next(w for w in command if w.startswith("herdr.tab=")).partition("=")[2] for command in machine.started]
+    assert machine.opened == [["herdr-app", "do", "tab.rename", "--id", tab, "--name", shown] for tab in tabs]
+
+
+def test_a_name_becomes_words_and_a_long_title_is_refused():
+    assert sessions.title_of(None, "tab-takes_title") == "tab takes title"
+    with pytest.raises(sessions.Refused, match="this one has 49"):
+        sessions.title_of("x" * 49, "job")
+
+
+def test_a_tab_that_cannot_be_named_does_not_stop_the_start(capsys: pytest.CaptureFixture[str]):
+    def no_window(_command: Sequence[str]) -> str:
+        raise sessions.Unavailable("no window is open")
+
+    sessions.name_tab(no_window, {"tab": "job-1", "name": "job"}, lambda _seconds: None)
+
+    assert "the tab has no title: no window is open" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     ("model", "effort", "why"),
     [
         pytest.param("claude-opus-5-6", "medium", None, id="opus-without-a-reason"),

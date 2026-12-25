@@ -85,6 +85,7 @@ HOSTS = {
     "AO_SESSION_ID": "Agent Orchestrator",
 }
 START_SECONDS = 40
+TAB_TITLE_LENGTH = 48
 RESTING = ("idle", "done")
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
 REGENERATED = {
@@ -539,16 +540,39 @@ def looked_at(runner: Runner, address: str) -> bool:
     return any(t["terminal"] == address and t.get("pane") == focused for t in panes)
 
 
-def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> str:
-    """Runs claude in a tab of its own and returns the terminal's address.
+def title_of(words: str | None, name: str) -> str:
+    """What the tab is called. The name is an address; without a title its hyphens become spaces."""
+    title = " ".join((words or name.replace("-", " ").replace("_", " ")).split())
+    if not 0 < len(title) <= TAB_TITLE_LENGTH:
+        raise Refused(f"--title is a few plain words, at most {TAB_TITLE_LENGTH} characters; this one has {len(title)}")
+    return title
+
+
+def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
+    """Puts the title on the tab, which shows its number until somebody names it. A failure costs only the title."""
+    title = record.get("title") or title_of(None, record["name"])
+    for attempt in range(5):
+        try:
+            runner(["herdr-app", "do", "tab.rename", "--id", record["tab"], "--name", title])
+        except Unavailable as error:
+            if attempt == 4:
+                print(f"the tab has no title: {error}", file=sys.stderr)
+            sleep(1)  # the window learns of a new terminal a moment after `hc run` returns
+        else:
+            return
+
+
+def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> Record:
+    """Runs claude in a tab of its own and returns the terminal's address and the tab's id, for the record.
 
     A space id Herdr does not know becomes a new space in the terminal's folder. --outlive-parent keeps a
     session working when the one that started it ends; without it both end together.
     """
     space = space_for(record["folder"], spaces(runner))
+    tab = f"{record['name']}-{uuid.uuid4().hex[:6]}"
     labels = {
         "herdr.space": space["id"] if space else f"space-{record['session'][:8]}",
-        "herdr.tab": f"{record['name']}-{uuid.uuid4().hex[:6]}",
+        "herdr.tab": tab,
         "worker": record["session"],
     }
     answer = ask(
@@ -560,7 +584,7 @@ def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> str:
         "claude",
         *claude,
     )
-    return answer["address"]
+    return {"terminal": answer["address"], "tab": tab}
 
 
 def await_start(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
@@ -724,6 +748,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     record: Record = {
         "session": session,
         "name": args.name,
+        "title": title_of(args.title, args.name),
         "state": "open",
         "driver": driver,
         "folder": folder,
@@ -749,8 +774,9 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     if args.worktree:
         claude += ["--worktree", args.name]
-    record["terminal"] = open_tab(runner, record, [*claude, "--", task])
+    record |= open_tab(runner, record, [*claude, "--", task])
     save(record)
+    name_tab(runner, record, sleep)
     await_start(runner, record, sleep)
     first = f'\nwrite to it first: nobody can message a session called "{answer_to}" before it has written to them'
     where = f"{record['worktree'] or folder}{first if unreachable(answer_to) else ''}"
@@ -841,8 +867,9 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     driver = this_session()
     record = {**record, "state": "open", "driver": driver, "prompts": reading(path)[2], "finished": None}
     record["driver_name"] = claude_sessions(runner).get(driver or "", {}).get("name")
-    record["terminal"] = open_tab(runner, record, claude)
+    record |= open_tab(runner, record, claude)
     save(record)
+    name_tab(runner, record, sleep)
     await_start(runner, record, sleep)
     print(f"reopened {record['name']} in {record['worktree'] or record['folder']}")
     return 0
@@ -1093,6 +1120,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     one = commands.add_parser("start", help="start a session in its own tab")
     one.add_argument("name", help="its name, and its worktree's: 1 to 32 of a-z 0-9 - _")
+    one.add_argument(
+        "--title",
+        metavar="WORDS",
+        help=f"what its tab is called, in plain words, at most {TAB_TITLE_LENGTH} characters (default: the name)",
+    )
     one.add_argument("--folder", required=True, help="the repository it works in")
     one.add_argument("--model", required=True, help="haiku, sonnet or opus, or a full id of one")
     one.add_argument("--effort", required=True, help="medium, or xhigh for opus")

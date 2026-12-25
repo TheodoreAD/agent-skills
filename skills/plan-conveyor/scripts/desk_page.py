@@ -193,17 +193,19 @@ def _options(drawn: Json, question: Json) -> str:
         f"<kbd>{i}</kbd> Choose<span class=sr>: {esc(option['label'])}</span></button></article>"
         for i, option in enumerate(options, 1)
     )
-    above, columns = _compare(drawn, question), len(options)
-    for name in reversed(question["show"]):
-        if pictured:
-            heading = drawn["pictures"].get(name, {}).get("heading") or "Today"
-            cards = (
-                f"<article class=ref><h2>{inline(heading)}</h2>{picture(drawn, name, switch)}"
-                f"<span></span><span></span></article>{cards}"
-            )
-            columns += 1
-        else:
-            above += f"<div class=today>{picture(drawn, name, switch, caption=True)}</div>"
+    shown = question["show"]
+    if not pictured:
+        above = "".join(f"<div class=today>{picture(drawn, n, switch, caption=True)}</div>" for n in shown)
+        beside = ""
+    else:
+        above = ""
+        beside = "".join(
+            f"<article class=ref><h2>{inline(drawn['pictures'].get(n, {}).get('heading') or 'Today')}</h2>"
+            f"{picture(drawn, n, switch)}<span></span><span></span></article>"
+            for n in shown
+        )
+    above = _compare(drawn, question) + above
+    cards, columns = beside + cards, len(options) + (len(shown) if pictured else 0)
     return f"{above}<div class=options style='--n:{columns}'>{cards}</div>" if cards else above
 
 

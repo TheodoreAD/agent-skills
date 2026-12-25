@@ -129,6 +129,7 @@ class Listener(http.server.ThreadingHTTPServer):
         self.who = who(only)
         self.asked = time.time()
         self.looked: dict[str, float] = {}
+        self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
         super().__init__(("127.0.0.1", at), Handler)
 
@@ -156,7 +157,9 @@ class Listener(http.server.ThreadingHTTPServer):
             with contextlib.suppress(plans.PlanError, StateError, OSError, ValueError):
                 desk.refresh(repo)
 
-        threading.Thread(target=look, daemon=True).start()
+        thread = threading.Thread(target=look, daemon=True)
+        thread.start()
+        self.looking = [*(one for one in self.looking if one.is_alive()), thread]
 
     def over(self, now: float) -> bool:
         waits = any(Store(home).waiters() for home in self.desks().values())
@@ -175,6 +178,8 @@ class Listener(http.server.ThreadingHTTPServer):
         with self:
             threading.Thread(target=watch, daemon=True).start()
             self.serve_forever(poll_interval=min(every, 0.2))
+        for thread in self.looking:  # each writes the desk's files, and is not cut off in the middle
+            thread.join(30)
 
     def status(self, name: str, home: Path) -> dict[str, object]:
         drawn, store = read_json(home / "screens.json"), Store(home)
@@ -371,7 +376,7 @@ def stop(at: int) -> bool:
     if not ask_who(at):
         return False
     _stop_file(at).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _stop_file(at).write_text("", encoding="utf-8")
+    _stop_file(at).touch()
     _until(lambda: ask_who(at) is None, f"the listener on port {at} did not end")
     return True
 
@@ -395,13 +400,18 @@ def _start(only: str, at: int) -> None:
     quiet: dict[str, Any] = {"cwd": HERE, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
     quiet["stderr"] = subprocess.DEVNULL
     if sys.platform != "win32":
-        subprocess.Popen(command, start_new_session=True, **quiet)
+        _let_go(subprocess.Popen(command, start_new_session=True, **quiet))
         return
     flags = NEW_GROUP | NO_WINDOW
     try:  # out of the caller's job, where its owner allows that
-        subprocess.Popen(command, creationflags=flags | OUT_OF_JOB, **quiet)
+        _let_go(subprocess.Popen(command, creationflags=flags | OUT_OF_JOB, **quiet))
     except PermissionError:
-        subprocess.Popen(command, creationflags=flags, **quiet)
+        _let_go(subprocess.Popen(command, creationflags=flags, **quiet))
+
+
+def _let_go(process: subprocess.Popen[bytes]) -> None:
+    """It is meant to go on without us, so Python shall not warn that nobody waited for it."""
+    process.returncode = 0
 
 
 def main() -> int:

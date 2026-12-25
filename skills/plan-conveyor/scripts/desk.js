@@ -382,7 +382,8 @@ function run(heard, drafts) {
     if (box.dataset.drawn === key) return;
     box.dataset.drawn = key;
     const focused = box.contains(document.activeElement);
-    const parts = sets.map((one, index) => {
+    // The next one and a few more: all of them stand on the first screen.
+    const parts = sets.slice(0, 4).map((one, index) => {
       const count = one.ids.length;
       const go = button(index ? "go" : "go first", index ? `${one.title} (${count})` : `Next questions: ${count} on ${one.title}`);
       go.dataset.go = one.ids[0];

@@ -179,6 +179,7 @@ class Extras:
     questions: dict[str, Extra] = field(default_factory=dict)
     pictures: dict[str, Picture] = field(default_factory=dict)
     kept: Path | None = None  # where the pictures lie that records name with `pic:`
+    subjects: dict[str, tuple[str, str]] = field(default_factory=dict)  # title and intro, by topic
 
 
 def read_extras(path: Path, root: Path) -> Extras:
@@ -196,6 +197,7 @@ def read_extras(path: Path, root: Path) -> Extras:
             title=str(data.get("title", "")),
             questions={str(n): _extra(q) for n, q in data.get("questions", {}).items()},
             pictures={str(n): _picture(p, root.resolve()) for n, p in data.get("pictures", {}).items()},
+            subjects={str(t): (s["title"], s.get("intro", "")) for t, s in data.get("subjects", {}).items()},
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
@@ -539,13 +541,18 @@ def _page_of(folder: Path, topic: str) -> tuple[str, str]:
     return title, "\n".join(line for line in lines if not line.startswith("# ")).strip()
 
 
-def _subjects(folder: Path, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
+def _subjects(folder: Path, extras: Extras, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
     def of(questions: Sequence[Question], topic: str) -> list[Question]:
         return [question for question in questions if question.record.front.get("topic", "") == topic]
 
     topics = dict.fromkeys(question.record.front.get("topic", "") for question in (*shown, *later))
     made = [
-        Subject(topic, *_page_of(folder, topic), tuple(in_order(of(shown, topic))), tuple(of(later, topic)))
+        Subject(
+            topic,
+            *(extras.subjects.get(topic) or _page_of(folder, topic)),
+            tuple(in_order(of(shown, topic))),
+            tuple(of(later, topic)),
+        )
         for topic in topics
     ]
     return sorted(made, key=lambda s: (not s.blocking(), not s.topic, s.title.casefold()))
@@ -628,7 +635,7 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
     unknown = (f"the extras name {n}, which has no record" for n in extras.questions if n not in ledger.by_id)
     still_open = [*shown, *(r.question for r in refused)]
     return Desk(
-        tuple(_subjects(ledger.folder, shown, later)),
+        tuple(_subjects(ledger.folder, extras, shown, later)),
         tuple(refused),
         tuple(unknown),
         (*_notes(ledger, still_open, today), *_loose_wishes(ledger, today)),

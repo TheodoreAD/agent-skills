@@ -3,12 +3,16 @@
 # The script is loaded by path, so every symbol it exposes is Any by construction.
 # pyright: reportAny=false
 
+import http.client
 import importlib.util
 import json
+import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
+import time
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -33,6 +37,8 @@ _load("plans")
 decisions = _load("decisions")
 state = _load("desk_state")
 desk = _load("desk")
+desk_page = _load("desk_page")
+desk_listen = _load("desk_listen")
 
 GOOD = """\
 ---
@@ -877,3 +883,209 @@ def test_what_was_given_says_in_words_what_was_asked_and_chosen(bakery: Path, ca
     label = on_desk(bakery)[1].taken("1").said
     assert given.said == label != ""
     assert given.short != ""
+
+
+# ---------------------------------------------------------------- the page and its listener
+
+
+@contextmanager
+def listening(only: str = "", idle: float = 3600.0) -> Generator[desk_listen.Listener, None, None]:
+    """A listener on a port that is free, in a thread."""
+    server = desk_listen.Listener(only, 0, idle)
+    thread = threading.Thread(target=lambda: server.run(every=0.05), daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        thread.join(40)
+        assert not thread.is_alive()
+
+
+def ask(server, path: str, sent: object = None, **headers: str) -> tuple[int, bytes, Mapping[str, str]]:
+    """A request as the page makes it, unless a header says otherwise."""
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    given = {"Host": server.address}
+    if sent is not None:
+        given |= {"Origin": f"http://{server.address}", "Content-Type": "application/json"}
+    body = None if sent is None else json.dumps(sent).encode("utf-8")
+    given |= {name.replace("_", "-"): value for name, value in headers.items()}
+    connection.request("GET" if sent is None else "POST", path, body=body, headers=given)
+    answer = connection.getresponse()
+    read = answer.read()
+    connection.close()
+    return answer.status, read, dict(answer.getheaders())
+
+
+def test_an_answer_over_the_page_is_kept_and_a_stale_one_is_not(bakery: Path):
+    drawn, store = on_desk(bakery)
+    home = f"/{desk.project_of(bakery).home.name}/"
+    with listening() as server:
+        code, page, headers = ask(server, home)
+        assert code == 200
+        assert b'id="q1"' in page
+        assert "script-src 'self'" in headers["Content-Security-Policy"]
+        stale = {"id": "1", "kind": "option", "option": "A", "to": "0000000000"}
+        code, said, _ = ask(server, f"{home}give", stale)
+        assert (code, json.loads(said)) == (409, {"to": drawn["questions"]["1"]["to"]})
+        assert ask(server, f"{home}give", {**stale, "to": drawn["questions"]["1"]["to"], "option": "Z"})[0] == 400
+        assert store.untaken() == {}
+        assert ask(server, f"{home}give", {**stale, "to": drawn["questions"]["1"]["to"]})[0] == 200
+        status = json.loads(ask(server, f"{home}status")[1])
+    assert store.untaken()["1"].front == "page"
+    assert list(status["given"]) == ["1"]
+    assert [entry["state"] for entry in status["after"]] == ["sent"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "desk.example:80"},
+        {"Origin": "https://elsewhere.example"},
+        {"Origin": "null"},
+        {"Content_Type": "text/plain"},
+    ],
+)
+def test_another_website_can_give_nothing(bakery: Path, headers: dict[str, str]):
+    drawn, store = on_desk(bakery)
+    sent = {"id": "1", "kind": "option", "option": "A", "to": drawn["questions"]["1"]["to"]}
+    with listening() as server:
+        assert ask(server, f"/{desk.project_of(bakery).home.name}/give", sent, **headers)[0] == 403
+    assert store.untaken() == {}
+
+
+def test_only_what_the_desk_names_is_given_out(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    with_pictures(bakery, capsys)
+    drawn, _ = on_desk(bakery)
+    home = f"/{desk.project_of(bakery).home.name}/"
+    picture = drawn["questions"]["1"]["options"][0]["picture"]
+    secret = bakery / "secret.txt"
+    secret.write_text("not for a page", encoding="utf-8")
+    with listening() as server:
+        code, body, headers = ask(server, f"{home}picture?name={picture}&view=")
+        assert (code, body, headers["Content-Type"]) == (200, b"A", "image/png")
+        for path in (
+            f"{home}picture?name={secret.as_posix()}&view=",
+            f"{home}result?id=../../secret",
+            f"{home}sight?id=s-000000&n=0",
+            f"{home}desk.json",
+            f"{home}../desk.json",
+            "/../desk.py",
+            "/desk.py",
+            "/nobody/",
+        ):
+            assert ask(server, path)[0] == 404, path
+
+
+def test_a_clients_project_is_served_alone_and_on_no_list(bakery: Path):
+    ours = desk.project_of(bakery).home.name
+    theirs = _new_repo(bakery.parents[1] / "client" / "granary")
+    desk.refresh(bakery)
+    desk.refresh(theirs)
+    name = desk.project_of(theirs).home.name
+    with listening() as server:
+        listed = ask(server, "/")[1].decode("utf-8")
+        assert ours in listed
+        assert "granary" not in listed
+        assert ask(server, f"/{name}/")[0] == 404
+    with listening(only=name) as server:
+        page = ask(server, f"/{name}/")
+        assert page[0] == 200
+        assert b"All projects" not in page[1]
+        assert ask(server, "/")[0] == 404
+        assert ask(server, f"/{ours}/")[0] == 404
+    assert desk_listen.port_for(name) != desk_listen.port_for("") != 8791
+
+
+def test_what_a_record_says_is_text_and_never_a_part_of_the_page(bakery: Path):
+    path = bakery / "docs/decisions/1.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("short: ", "short: <script>alert(1)</script> "), encoding="utf-8")
+    page = desk_page.project_page(on_desk(bakery)[0])
+    assert "<script>alert" not in page
+    assert "&lt;script&gt;alert(1)" in page
+
+
+def test_a_crop_shows_its_part_alone():
+    views = {"": {"file": "x.png", "width": 400, "height": 200}}
+    picture = {"alt": "An oven", "caption": "", "heading": "", "crop": [0.5, 0.0, 1.0, 0.5], "views": views}
+    out = desk_page.picture({"pictures": {"oven": picture}}, "oven")
+    assert "aspect-ratio:200.00/100.00" in out
+    assert "width:200.000%;left:-100.000%;top:-0.000%" in out
+
+
+def test_what_happens_now_follows_an_answer(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    def now(later: float = 0.0) -> list[tuple[str, bool]]:
+        entries = desk_listen.after(on_desk(bakery)[1], time.time() + later)
+        return [(entry["state"], entry["heard"]) for entry in entries]
+
+    path = str(bakery)
+    give(bakery, "1", capsys, kind="option", option="A", words="stone")
+    assert now() == [("sent", False)]
+    assert take(bakery, "--understood", "Stone.") == 0
+    assert now() == [("read", True)]
+    assert desk.main(["say", "1", "--path", path, "--ask", "Red?"]) == 0
+    assert now() == [("question", True)]
+    give(bakery, "1", capsys, kind="reply", words="yes")
+    assert now() == [("sent", False)]
+    assert take(bakery, "--understood", "Red.") == 0
+    assert desk.main(["say", "1", "--path", path, "--state", "done"]) == 0
+    assert now() == [("done", True)]
+    assert now(later=2 * 24 * 3600.0) == []
+
+
+def test_the_listener_ends_when_nobody_is_there_and_stays_for_a_session(bakery: Path):
+    _, store = on_desk(bakery)
+    with listening(idle=0.3) as server, store.waiting(["1"], "ovens-job"):
+        assert not server.over(time.time() + 60)
+    with listening(idle=0.3) as server:
+        assert not server.over(time.time())
+        assert server.over(time.time() + 60)
+
+
+def test_open_starts_one_listener_and_stop_ends_it(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    monkeypatch.setenv("PLAN_CONVEYOR_DESK_PORT", str(port))
+    call = ["open", "--path", str(bakery)]
+    try:
+        assert desk.main([*call, "1", "--no-browser"]) == 0
+        address = f"http://127.0.0.1:{port}/{desk.project_of(bakery).home.name}/#q1"
+        assert capsys.readouterr().out.strip() == address
+        first = desk_listen.ask_who(port)
+        assert first == desk_listen.who("")
+        assert desk.main([*call, "--no-browser"]) == 0
+    finally:
+        assert desk.main([*call, "--stop"]) == 0
+    assert desk_listen.ask_who(port) is None
+
+
+def test_pictures_stand_in_the_order_given(bakery: Path):
+    names = ("dawn", "noon", "dusk")
+    for name in names:
+        (bakery / f"{name}.png").write_bytes(b"not looked into")
+    pictures = {name: {"alt": name, "heading": name, "file": f"{name}.png"} for name in names}
+    file = bakery / "extras.json"
+
+    def seen(question: Mapping[str, object]) -> list[str]:
+        extras = {"schema": "desk/1", "pictures": pictures, "questions": {"1": {"show": list(names), **question}}}
+        file.write_text(json.dumps(extras), encoding="utf-8")
+        desk.refresh(bakery, str(file))
+        page = desk_page.project_page(on_desk(bakery)[0])
+        screen = page[page.index('id="q1"') :]
+        return sorted(names, key=lambda name: screen.index(f'alt="{name}"'))
+
+    assert seen({}) == list(names)
+    assert seen({"show": ["dawn", "noon"], "options": {"A": {"picture": "dusk"}}}) == list(names)
+
+
+def test_a_project_can_name_its_subjects(bakery: Path):
+    file = bakery / "extras.json"
+    subjects = {"ovens": {"title": "The two ovens", "intro": "Both are warm."}}
+    file.write_text(json.dumps({"schema": "desk/1", "subjects": subjects}), encoding="utf-8")
+    desk.refresh(bakery, str(file))
+    [subject] = on_desk(bakery)[0]["subjects"]
+    assert (subject["title"], subject["intro"]) == ("The two ovens", "Both are warm.")

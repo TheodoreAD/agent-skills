@@ -422,6 +422,21 @@ def test_a_long_list_is_summed_up_by_kind_and_says_how_much_is_open(close: Close
     assert close.run("check")[1].splitlines()[-1] == "and 6 more (`list` sums them up)"
 
 
+def test_a_mixed_folder_is_shown_one_level_deeper_until_it_is_answered_for(close: Close):
+    close.make("tries/runs/a.log")
+    close.make("tries/map.png")
+    close.make("tries/one.py")
+    close.make("tries/two.py")
+    close.make("plain/three.py")
+    said = close.run("list")[1]
+    assert "\n    5 B  runs/  output 1 (5 B)\n" in said
+    assert "\n    5 B  1 pictures: map.png\n" in said
+    assert "\n    10 B  2 scripts: one.py, two.py\n" in said
+    assert "three.py" not in said
+    close.run("answer", "drop *: tries")
+    assert "map.png" not in close.run("list")[1]
+
+
 def test_a_small_thing_is_held_and_can_be_brought_back(close: Close):
     close.make("probe.py", "print(1)\n")
     close.run("answer", "drop *: wrong")
@@ -652,7 +667,7 @@ def test_ignored_files_of_the_worktree_are_reviewed_too(close: Close, monkeypatc
         "no answer: worktree/.cache/rooms",
     ]
     done, said = close.run("answer", "ask worktree/.cache/maps: odd", "drop worktree/.cache/*: tries")
-    assert (done, "it cannot wait there: move worktree/.cache/maps" in said) == (1, True)
+    assert (done, "worktree/.cache/maps goes with its worktree: move it" in said) == (1, True)
     close.run("answer", "drop worktree/.cache/*: tries")
     assert close.run("apply")[0] == 0
     assert list((tree / ".cache").iterdir()) == []

@@ -289,6 +289,61 @@ def test_new_in_a_repo_route_omits_the_repo_field(ws, capsys, monkeypatch):
     assert "repo:" not in created.read_text(encoding="utf-8")
 
 
+def made(capsys) -> str:
+    return Path(capsys.readouterr().out.splitlines()[0].split(": ", 1)[1]).read_text(encoding="utf-8")
+
+
+def test_new_with_a_body_writes_the_finished_plan(ws, capsys):
+    write_config(ws, 'default = "store"\n')
+    body = '# Retry on a timeout\r\n\r\n## Context\r\n\r\nIt costs $5 and says "no".\r\n'
+    assert plans.main(["new", "retry", "--status", "In-Progress", "--body", body, "--path", str(ws.client)]) == 0
+    text = made(capsys)
+    assert plans.parse_frontmatter(text)["status"] == "in-progress"
+    assert text.endswith('---\n\n# Retry on a timeout\n\n## Context\n\nIt costs $5 and says "no".\n')
+
+
+def test_a_body_without_a_title_gets_the_topics(ws, capsys):
+    write_config(ws, 'default = "store"\n')
+    assert plans.main(["new", "retry-on-timeout", "--body", "It gives up.", "--path", str(ws.client)]) == 0
+    assert made(capsys).endswith("---\n\n# Retry on timeout\n\nIt gives up.\n")
+
+
+def test_a_filed_plan_with_a_body_keeps_its_provenance_and_asks_for_no_evidence(ws, capsys, monkeypatch):
+    write_config(ws, 'default = "store"\n')
+    monkeypatch.chdir(ws.personal)
+    assert plans.main(["new", "retry", "--for", str(ws.client), "--body", "## Evidence\n\nTried twice."]) == 0
+    out = capsys.readouterr().out
+    text = Path(out.splitlines()[0].split(": ", 1)[1]).read_text(encoding="utf-8")
+    assert "source_moment:" in text
+    assert text.count("## Evidence") == 1
+    assert "write the plan" not in out
+
+
+@pytest.mark.parametrize(
+    ("flags", "why"),
+    [
+        (["--body", " \n"], "empty"),
+        (["--body", "---\nstatus: idea\n---\n\n# A"], "frontmatter"),
+        (["--status", "planned", "--body", "[NEEDS CLARIFICATION: which?]"], "which?"),
+        (["--status", "queued"], "is not a status"),
+    ],
+)
+def test_new_refuses_before_it_writes(ws, capsys, flags, why):
+    write_config(ws, 'default = "store"\n')
+    assert plans.main(["new", "retry", *flags, "--path", str(ws.client)]) == 1
+    assert why in capsys.readouterr().err
+    assert not list(ws.home.rglob("*-retry.md"))
+
+
+def test_a_body_that_replaces_a_plan_says_so_under_its_title(ws, capsys):
+    write_config(ws, 'default = "store"\n')
+    assert plans.main(["new", "first", "--path", str(ws.client)]) == 0
+    capsys.readouterr()
+    body = "The other way."
+    assert plans.main(["new", "second", "--supersedes", "first", "--body", body, "--path", str(ws.client)]) == 0
+    assert f"# Second\n\nSupersedes `{plans.today()}-first.md`.\n\nThe other way.\n" in made(capsys)
+
+
 def test_new_refuses_a_second_file_for_the_same_topic(ws):
     write_config(ws, 'default = "store"\n')
     assert plans.main(["new", "store-routing", "--path", str(ws.client)]) == 0

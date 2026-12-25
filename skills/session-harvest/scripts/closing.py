@@ -94,6 +94,7 @@ import leftovers  # pyrefly: ignore[missing-import]
 KEEP, DROP, ASK = "keep", "drop", "ask"
 HELD, GONE = "held", "gone"
 LISTED = 25  # so many entries get a line of their own; the rest is summed up by kind
+DEEPER = 8  # so many folders inside an entry get a line
 SMALL = 5_000_000  # what is dropped and no larger is held; three of four closes then hold 4 MB or less
 HELD_DAYS = 14
 ANSWER = re.compile(r"(keep|drop|ask)\s+(.+?)(?:\s+->\s+(.+?))?:\s+(.+)", re.DOTALL)
@@ -936,7 +937,8 @@ def still_open(record: Record) -> list[str]:
         if not (entry.answer or entry.proof)
     ]
     found += [
-        f"goes with its worktree, so it cannot wait there: move {entry.name} to the scratch folder, or answer otherwise"
+        f"`ask` leaves a thing where it is, and {entry.name} goes with its worktree: move it to the scratch folder"
+        " first, and `ask` it there"
         for entry in waiting
         if entry.answer == ASK and entry.name.startswith("worktree/")
     ]
@@ -952,6 +954,34 @@ def say(waits: Sequence[str]) -> None:
         print(f"and {len(waits) - LISTED} more (`list` sums them up)")
 
 
+def one_level_deeper(entry: Entry) -> list[str]:
+    """What lies in a folder that is large or mixed, where one line would hide the thing worth keeping: each
+    folder in it, and the loose files by kind."""
+    path = Path(entry.path)
+    mixed = "," in entry.kinds
+    if entry.answer or entry.proof or not path.is_dir() or not (mixed or entry.size > SMALL):
+        return []
+    if entry.kinds.startswith((CLONE, PROFILE)) and not mixed:
+        return []
+    folders: list[tuple[int, str]] = []
+    loose: dict[str, list[tuple[str, int]]] = {}
+    for inner in sorted(path.iterdir()):
+        looked = one_entry(inner)
+        if inner.is_dir() or leftovers.is_link(inner.lstat()):
+            words = f"{inner.name}/  {in_words(looked.kinds, 3)}"
+            folders.append((looked.size, words))
+        else:
+            loose.setdefault(kind_of(inner.name, set(), set()), []).append((inner.name, looked.size))
+    folders.sort(key=lambda row: -row[0])
+    lines = [f"    {leftovers.readable_size(size)}  {words}" for size, words in folders[:DEEPER]]
+    if len(folders) > DEEPER:
+        lines.append(f"    and {len(folders) - DEEPER} more folders")
+    for kind, rows in loose.items():
+        size = leftovers.readable_size(sum(size for _, size in rows))
+        lines.append(f"    {size}  {len(rows)} {kind}: {leftovers.shown([name for name, _ in rows])}")
+    return lines
+
+
 def show_list(args: argparse.Namespace) -> int:
     scope = scope_of(args)
     record = with_answers(scope)
@@ -963,6 +993,8 @@ def show_list(args: argparse.Namespace) -> int:
         said += f"; {entry.said}" if entry.said else ""
         size = leftovers.readable_size(entry.size)
         print(f"{size}  {day(entry.newest)}  {entry.name}  {entry.kinds}  [{said}]")
+        for line in one_level_deeper(entry):
+            print(line)
     by_kind: dict[str, list[Entry]] = {}
     for entry in waiting[LISTED:]:
         kind = entry.kinds.split(" (")[0].rsplit(" ", 1)[0] if not (entry.answer or entry.proof) else "settled"

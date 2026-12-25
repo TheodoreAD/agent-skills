@@ -202,22 +202,28 @@ edit to it (a `set-status`, a note, a fold-in) stops it being reported. Added 20
 correction filed for a store-routed repo sat unread through two `absorb` runs 17 days apart.
 
 It is silent when the store holds nothing for this repo and nothing is owed retirement, so it costs
-nothing on the sessions where it does not apply. When it does print filed plans, **put the set to
-the user with `AskUserQuestion` before applying** — one question for the set, not one per plan —
-then apply, run the repo's quality gate, and commit **twice**: this repo for the additions, the
-store for the removals. `--apply` prints the store's commit with its paths filled in; run it with
-your message rather than assembling the paths, and note that `commit` resolves a path where it
-points and never by basename — a store-relative path committed an absorption's removal as an empty
-commit in the wrong repo until 2026-09-13. Then carry on with whatever the session was for.
+nothing on the sessions where it does not apply.
 
-**A session that was started for one filed plan takes that plan without asking**:
-`absorb --apply --only <file>`, then the gate and the two commits as above. The request that led to
-the session was the yes, for that plan only. It neither offers the others nor raises the retirement
-prompt below: nobody is there to answer, and the next session the user opens does both.
+**What it prints is taken in at the end of a batch, by the session that merges and pushes, without
+asking.** It runs `absorb --apply` in the main checkout, and its report names the plans it took.
+Then the repo's quality gate, and **two** commits: this repo for the additions, the store for the
+removals. `--apply` prints the store's commit with its paths filled in; run it with your message
+rather than assembling the paths, and note that `commit` resolves a path where it points and never
+by basename — a store-relative path committed an absorption's removal as an empty commit in the
+wrong repo until 2026-09-13. Then carry on with whatever the session was for.
+
+**A session in a worktree takes only the plan it was started for**: `absorb --apply --only <file>`,
+then the gate and the two commits as above. What it takes leaves the store at once and reaches the
+default branch only with its merge, so anything else it took would be out of sight until then. Nor
+does it raise the retirement prompt below: nobody is there to answer.
+
+Until 2026-12-25 the set was put to the user first. In 23 such offers no refusal is on record, and
+since most sessions are started by another one, and could not ask, 45 of the 75 plans filed after
+2026-12-09 still lay in the store.
 
 Once per session, not once per command. The script is stateless and cannot tell a first call from a
 fifth; you can, so the rule lives here. `list` also prints a one-line footer when plans are waiting,
-for a session that skipped the proposal.
+for a session that skipped it.
 
 **Committing to both repositories here is not the cross-repo commit this section forbids.** You are
 the session working in this repo: the additions go to your own tree, and the store only loses the

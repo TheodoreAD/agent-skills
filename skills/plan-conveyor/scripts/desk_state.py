@@ -63,6 +63,18 @@ def _move(source: Path, target: Path) -> None:
     raise StateError(f"{target} is held by another program")
 
 
+def _remove(path: Path) -> None:
+    """Gone, or left lying when somebody keeps it open for a second: nothing here is wrong for being old, and
+    a session that has its answer must not fail over it."""
+    for _ in range(50):
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:
+            time.sleep(0.02)
+        else:
+            return
+
+
 def read_json(path: Path) -> dict[str, Any]:
     """Its contents, or nothing when it is not there or no object."""
     try:
@@ -184,7 +196,7 @@ class Store:
     def draft(self, number: str, data: dict[str, str] | None) -> None:
         path = self.home / "drafts" / f"{number}.json"
         if data is None:
-            path.unlink(missing_ok=True)
+            _remove(path)
         else:
             write_json(path, data)
 
@@ -201,7 +213,7 @@ class Store:
         try:
             yield path
         finally:
-            path.unlink(missing_ok=True)
+            _remove(path)
 
     def waiters(self) -> list[dict[str, Any]]:
         """Everybody who waits now; a file whose process is gone is only old."""
@@ -267,5 +279,5 @@ class Store:
 
     def drop_sight(self, number: str) -> None:
         for path in (self.home / "files").glob(f"{number}-*"):
-            path.unlink(missing_ok=True)
-        (self.home / "sights" / f"{number}.json").unlink(missing_ok=True)
+            _remove(path)
+        _remove(self.home / "sights" / f"{number}.json")

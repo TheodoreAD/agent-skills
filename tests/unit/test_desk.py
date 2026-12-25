@@ -1143,3 +1143,22 @@ def test_a_project_can_name_its_subjects(bakery: Path):
     desk.refresh(bakery, str(file))
     [subject] = on_desk(bakery)[0]["subjects"]
     assert (subject["title"], subject["intro"]) == ("The two ovens", "Both are warm.")
+
+
+@pytest.mark.parametrize("refusals", [2, 1000])
+def test_a_waiting_session_ends_well_while_its_file_is_being_read(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, refusals: int
+):
+    _, store = on_desk(bakery)
+    left = [refusals]
+    unlink = Path.unlink
+
+    def held(self: Path, missing_ok: bool = False) -> None:
+        if left[0]:
+            left[0] -= 1
+            raise PermissionError(32, "used by another process")
+        unlink(self, missing_ok=missing_ok)
+
+    with store.waiting(["1"], "ovens-job") as file:
+        monkeypatch.setattr(Path, "unlink", held)
+    assert file.exists() == (refusals > 50)

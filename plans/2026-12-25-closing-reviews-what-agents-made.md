@@ -262,9 +262,41 @@ After the yes: `closing.py apply --folder <path>` for each. It judges again, and
 use by then.
 
 **The browser profiles** come from Edge, started by hand with `--headless` in sessions of one game
-repo: 156 on 2026-12-12, 5 on 2026-12-22. Without `--user-data-dir`, Edge makes a new profile for
-each start and leaves it. So the cure is that option with one folder in the scratchpad, and a
-declaration for what is there already.
+repo: 156 on 2026-12-12, 5 on 2026-12-22. After the yes:
+`closing.py answer --declared "drop
+temp/HeadlessEdge*: <the user's words>"`, then
+`apply --declared`.
+
+## Step 6, the declarations, as built (2026-12-25)
+
+**Where the profiles come from**, tried on Windows with four starts each way: Edge with `--headless`
+and no `--user-data-dir` leaves one `HeadlessEdge<digits>` folder for each start. With that option
+it leaves none. Chrome leaves none on Windows (one start) or on Linux (two).
+
+- **No script or skill of ours starts Edge that way.** The code that starts a browser goes through
+  Playwright or names a folder. The commands were typed by sessions, most of them for pictures of
+  the game repo's catalog pages. Since 2026-12-23 every one found in the transcripts names a folder,
+  in the scratchpad or `.cache`, which the review covers.
+- **The cure stands where a session meets it**: in the declaration's text, which `list` and `old`
+  print, and in a plan filed for the game repo, for its page on the catalog. No rule for every
+  session: it would cost each of them, for a habit that has already changed.
+
+**How it differs from the design:**
+
+- **The declaration only puts things on the list. It never answers for them.** So `remove` is gone:
+  with it, a cloned repo's file could have had things deleted that nobody looked at. The one thing
+  that goes unasked is a profile with Edge's own name for it. A browser profile with another name
+  may hold somebody's logins.
+- **`where` takes one name in the temp folder, no state or cache folder.** Nothing was measured
+  there. The name begins with four plain characters, and never fits the harness's scratch folders.
+- **Younger than the session does not prove that the session made it**, since others run at the same
+  time. So `drop *` leaves declared things out, and one in use stays without failing the close.
+- **On Linux, what was written to within the hour stays**: only Windows refuses to move an open
+  file.
+- **Older ones are never the session's own.** `old` counts them, and `--declared` is for them, after
+  the user's yes. There each needs an answer, Edge's profiles too.
+
+[UNVERIFIED: macOS, for the profiles and for the script.]
 
 ## Progress
 
@@ -285,3 +317,7 @@ declaration for what is there already.
   default branch in `closing.py`, as data only, with the profiles of the headless Edge as the first
   one. After the merge: one real close each of three sessions, measured in tokens and minutes; this
   session can be the first, its answers are written.
+- 2026-12-25: merged, pushed and installed by the driver, full gate green. The user is asked about
+  the old folders and the profiles; the answer comes through the driver. Step 6 built. **Next**: the
+  driver's merge of it; the old folders after the yes; three real closes, whose cost the driver
+  reports; then step 7.

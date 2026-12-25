@@ -3438,7 +3438,8 @@ def _sweep_loose_files(runner: Runner, entries: Sequence[dict[str, Any]], have_t
 def _harness_scratch(path: Path) -> bool:
     """Whether a file sits where the harness told a session to put throwaway files.
 
-    Two such places: a session scratchpad, `<tmp>/claude-<uid>/<project>/<session>/scratchpad/`,
+    Two such places: a session scratchpad, `<tmp>/claude-<uid>/<project>/<session>/scratchpad/` or on
+    Windows `<tmp>/claude/s/<number>/scratchpad/`,
     and a background job's `~/.claude/jobs/<id>/tmp/`, which the job's own instructions name and
     say is deleted with it. A file there is ephemeral by design, and the outside-every-repo list is
     where those rows landed: 9 of 9 on one 2026-09-09 harvest, the only row of a 2026-09-13 one.
@@ -3458,7 +3459,7 @@ def _harness_scratch(path: Path) -> bool:
     temp = Path(tempfile.gettempdir()).resolve()
     if resolved.is_relative_to(temp):
         parts = resolved.relative_to(temp).parts
-        return bool(parts) and parts[0].startswith("claude-") and "scratchpad" in parts[:-1]
+        return bool(parts) and (parts[0] == "claude" or parts[0].startswith("claude-")) and "scratchpad" in parts[:-1]
     jobs = (Path.home() / ".claude" / "jobs").resolve()
     if resolved.is_relative_to(jobs):
         parts = resolved.relative_to(jobs).parts

@@ -241,6 +241,11 @@ repo: <origin URL> # store-held plans only — location no longer names the repo
 Body: `## Context` → `## Open questions` (each unresolved point marked with an inline
 `[NEEDS CLARIFICATION: ...]` tag) → `## Recommended direction` (rough, non-prescriptive).
 
+**The first sentence under `## Context` says what the plan is for**, in words somebody would search
+for: `list --gist`, `search --gist` and `about` show it, and an agent choosing a plan for a piece of
+work chose right from it as often as from a summary written for the purpose (2026-12-23). Dates, a
+status, or whom it came from go after it.
+
 **This applies to anything turned up incidentally, not only to deliberate design requests.** A bug
 worth fixing later, an idea worth brainstorming, a risk worth mitigating — each gets its own file.
 Never leave it as future-work prose in `README.md`, `AGENTS.md`, a docs page, or a code comment:

@@ -5438,7 +5438,7 @@ def cmd_list(args: argparse.Namespace, ws: Workspace) -> int:
         _print_retirements_owed(all_entries, args)
         return 0
 
-    elided = _print_rows(entries, show_repo=scope != "repo", limit=_idea_limit(args, cfg), stale=args.stale)
+    elided = _print_rows(entries, show_repo=scope != "repo", limit=_idea_limit(args, cfg), args=args)
     if scope == "repo":
         _print_absorbable(routing)
         _print_inbound_dependencies(ws, routing)
@@ -5554,6 +5554,8 @@ def cmd_search(args: argparse.Namespace, ws: Workspace) -> int:
         print(f"{rel}  {plan.path.name}  [{plan.status}]")
         if plan.title:
             print(f"  {_clip(plan.title, TITLE_WIDTH)}")
+        if args.gist and (gist := gist_of(plan.text)):
+            print(f"  {_clip(gist, GIST_WIDTH)}")
         for number, text in lines[: args.lines]:
             print(f"    {number}: {_clip(text, TITLE_WIDTH)}")
         if len(lines) > args.lines:
@@ -5646,11 +5648,7 @@ def cmd_about(args: argparse.Namespace, ws: Workspace) -> int:
         payload = [
             {
                 "file": file,
-                "plans": [
-                    _plan_payload(hit.entry)
-                    | {"gist": gist_of(hit.entry.plan.text), "lines": hit.lines, "commits": hit.commits}
-                    for hit in found
-                ],
+                "plans": [_plan_payload(hit.entry) | {"lines": hit.lines, "commits": hit.commits} for hit in found],
                 "closed": closed,
             }
             for file, found, closed in answers
@@ -5801,6 +5799,7 @@ def _plan_payload(entry: ScopedPlan) -> dict[str, object]:
         "repo": rel,
         "path": str(plan.path),
         "title": plan.title,
+        "gist": gist_of(plan.text),
         "where": plan.where,
         "status": plan.status,
         "updated": plan.updated,
@@ -5810,7 +5809,7 @@ def _plan_payload(entry: ScopedPlan) -> dict[str, object]:
     }
 
 
-def _print_rows(entries: list[ScopedPlan], *, show_repo: bool, limit: int, stale: int | None) -> int:
+def _print_rows(entries: list[ScopedPlan], *, show_repo: bool, limit: int, args: argparse.Namespace) -> int:
     """Render the grouped index, capping the `idea` tier only. Returns how many rows were elided.
 
     Only `idea` is capped. The live tiers are bounded by how much work can actually be in flight —
@@ -5845,13 +5844,15 @@ def _print_rows(entries: list[ScopedPlan], *, show_repo: bool, limit: int, stale
             line = f"{prefix}{plan.where:<8} {plan.path.name.ljust(name_width)}"
             age = age_in_days(plan.updated)
             stamp = f"updated {plan.updated or '?'}"
-            if stale is not None:
+            if args.stale is not None:
                 stamp += f" ({age}d)" if age is not None else " (no stamp)"
             print(f"{line}  {stamp}{'  ' + tags if tags else ''}")
             if plan.title:
                 # On its own indented line: appended to a row it pushed the tags off the screen, and
                 # the title is what the row is for when the slug alone does not say.
                 print(f"{' ' * len(prefix)}  {_clip(plan.title, TITLE_WIDTH)}")
+            if args.gist and (gist := gist_of(plan.text)):
+                print(f"{' ' * len(prefix)}  {_clip(gist, GIST_WIDTH)}")
     return elided
 
 
@@ -12620,6 +12621,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD", help="only plans updated on or after this")
     listing.add_argument("--limit", type=int, help="cap the idea tier (0 = no cap; default: config)")
     listing.add_argument("--all", action="store_true", help="include landed, abandoned and superseded")
+    listing.add_argument("--gist", action="store_true", help="each plan's first sentence, under its title")
     listing.add_argument("--count", action="store_true", help="only how many, by status — no rows")
     listing.add_argument(
         "--ready",
@@ -12633,6 +12635,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("words", nargs="+", help="words, all of which must appear (case-insensitive)")
     search.add_argument("--scope", choices=("auto", "repo", "family"), default="auto", help="breadth (default: auto)")
     search.add_argument("--all", action="store_true", help="include landed, abandoned and superseded")
+    search.add_argument("--gist", action="store_true", help="each plan's first sentence, under its title")
     search.add_argument("--limit", type=int, default=20, help="plans to show (0 = all; default: 20)")
     search.add_argument("--lines", type=int, default=3, help="matching lines per plan (default: 3)")
     search.add_argument("--json", action="store_true")

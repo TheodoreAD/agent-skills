@@ -690,6 +690,16 @@ def test_the_gist_is_the_first_sentence_of_prose(body: str, gist: str):
     assert plans.gist_of(f"---\nstatus: idea\n---\n\n{body}") == gist
 
 
+@pytest.mark.parametrize("command", [["list"], ["search", "retries"]])
+def test_a_listing_shows_the_gist_when_asked(about_repo, capsys, command):
+    assert plans.main([*command, "--path", str(about_repo)]) == 0
+    assert "Retries are wrong." not in capsys.readouterr().out.replace("Retries are wrong. A second", "")
+    assert plans.main([*command, "--gist", "--path", str(about_repo)]) == 0
+    assert "Retries are wrong.\n" in capsys.readouterr().out
+    assert plans.main([*command, "--json", "--path", str(about_repo)]) == 0
+    assert "Retries are wrong." in [row["gist"] for row in json.loads(capsys.readouterr().out)]
+
+
 def test_refs_sees_a_citation_in_an_uncommitted_file(ws, capsys):
     """The successor plan written during a retirement is untracked when `refs` runs on the plan it
     replaces — which is the normal shape of a retirement, not an edge case.

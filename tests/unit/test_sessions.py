@@ -154,6 +154,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> 
     config.write_text(text.replace("REMOTE", (tmp_path / "remote.git").as_posix()), encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
     monkeypatch.setenv("PLANS_HOME", str(tmp_path / "plans"))
@@ -1783,3 +1784,138 @@ def test_a_kept_worktree_is_not_reviewed_with_the_scratch(machine: Machine):
 def test_a_started_session_is_told_to_review_what_it_made(machine: Machine):
     begin(machine)
     assert "`closing.py list`" in machine.started[0][-1]
+
+
+# --- the usage window and the contexts ----------------------------------------------------------------
+
+HOUR = 3600
+
+
+def status(
+    session: str, used: float | None = None, resets: float = 0, context: float | None = None, week: float = 25
+) -> None:
+    """What the status line of a session wrote. `resets` is in seconds from NOW."""
+    folder = sessions.status_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    five = {"used_percentage": used, "resets_at": int(NOW + resets)}
+    seven = {"used_percentage": week, "resets_at": int(NOW + 48 * HOUR)}
+    limits = {} if used is None else {"five_hour": five, "seven_day": seven}
+    said = {"rate_limits": limits, "context_window": {"used_percentage": context}}
+    (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def job_session() -> str:
+    [record] = sessions.records()
+    return record["session"]
+
+
+def watched(*words: str, then: Callable[[float], None] = lambda _passed: None) -> tuple[int, float]:
+    """Runs `watch` on a clock that only its own waiting moves. Returns its exit code and the seconds it took."""
+    passed = [0.0]
+
+    def sleep(seconds: float) -> None:
+        passed[0] += seconds
+        then(passed[0])
+
+    args = sessions.build_parser().parse_args(["watch", *words])
+    return sessions.watch(args, clock=lambda: NOW + passed[0], sleep=sleep), passed[0]
+
+
+def test_room_says_the_highest_number_of_the_newest_window_and_each_context(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    status("driver", 16, HOUR, context=56)
+    status(job_session(), 22, HOUR, context=88.4)
+    status("a-stranger", 97, -HOUR, context=99)
+
+    out = room(machine, capsys)[1]
+
+    assert "usage: 22% of the 5-hour window, which resets at " in out
+    assert "context, compacted at 100%: this session 56%, job 88%" in out
+
+
+def test_the_week_counts_only_from_sessions_that_were_answered_in_this_window(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    """It was set back before its end once, and files from before kept the higher number."""
+    status("driver", 16, HOUR, week=25)
+    status("from-before", 40, -48 * HOUR, week=96)
+    assert "; 25% of the week, which ends " in room(machine, capsys)[1]
+
+
+def test_room_says_nothing_of_usage_without_a_status_line_that_writes_it(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    assert "usage:" not in room(machine, capsys)[1]
+    status("driver")
+    (sessions.status_folder() / "half.json").write_text('{"rate_', encoding="utf-8")
+    (sessions.status_folder() / "other.json").write_text("[]", encoding="utf-8")
+    out = room(machine, capsys)[1]
+    assert "usage:" not in out
+    assert "context" not in out
+
+
+def test_room_does_not_take_the_old_windows_number_for_the_new_one(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    status("driver", 97, -60)
+    out = room(machine, capsys)[1]
+    assert "97%" not in out
+    assert "nothing is known of a new one" in out
+
+
+def test_watch_ends_when_the_window_passes_the_mark(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    status("driver", 80, HOUR)
+    assert watched(then=lambda passed: status("another", 95 if passed >= 60 else 90, HOUR)) == (0, 60)
+    assert "WINDOW: 95% used" in capsys.readouterr().out
+
+
+def test_watch_ends_at_the_reset_though_nobody_reports_a_new_window(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    status("driver", 96, 600)
+    code, took = watched("--reset")
+    assert (code, 660 < took <= 680) == (0, True)
+    assert "RESET:" in capsys.readouterr().out
+
+
+def test_watch_started_after_a_reset_waits_for_the_new_windows_numbers(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    """Only the old window's exist then, and its 97% is no reason to stop."""
+    status("driver", 97, -HOUR)
+    assert watched(then=lambda passed: status("driver", 96, 4 * HOUR) if passed >= 100 else None) == (0, 100)
+    assert "WINDOW: 96% used" in capsys.readouterr().out
+
+
+def test_waiting_for_a_reset_that_has_been_ends_at_once(machine: Machine):
+    status("driver", 97, -HOUR)
+    assert watched("--reset") == (0, 0)
+
+
+def test_watch_names_the_session_that_nears_its_compaction_and_no_stranger(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    status("driver", 5, HOUR, context=90)
+    status("a-stranger", 5, HOUR, context=99)
+    job = job_session()
+    marks = ("--context", "this session=93")
+    assert watched(*marks, then=lambda passed: status(job, 5, HOUR, context=80 + passed / 20)) == (0, 100)
+    assert "CONTEXT: near compaction: job 85%" in capsys.readouterr().out
+
+
+def test_watch_gives_up_after_its_hours(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    status("driver", 5, 9 * HOUR)
+    assert watched("--hours", "1") == (1, HOUR)
+    assert "nothing in 1 hours" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("words", "why"),
+    [((), "nothing to watch"), (("--context", "lots"), "takes a number"), (("--context", "jbo=90"), "is called jbo")],
+)
+def test_watch_refuses_what_could_never_end_it(machine: Machine, words: tuple[str, ...], why: str):
+    with pytest.raises(sessions.Refused, match=why):
+        watched(*words)

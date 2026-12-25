@@ -54,8 +54,9 @@ and the other way round cannot. See "Handing a job over".
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
   terminals, the transcripts of this session and of those it started, the headers of the installed
   skills, the small records of this project's subagents, and those of every running session with the
-  last line of each transcript. For a question that points to a decision record, that record. Its
-  limits and the folders a started session may write to come from
+  last line of each transcript, and what this machine's status line wrote to
+  `~/.cache/claude-status/` about usage and contexts, where it does. For a question that points to a
+  decision record, that record. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. Otherwise only what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
@@ -126,10 +127,8 @@ it, use no agent.
 - **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
   odds a little and makes nothing safe: before a step that cannot be undone, have a fresh agent on
   Opus on medium check the work too.
-- **Use nothing else on your own.** Sonnet on high is fair value and left out only to keep the list
-  short, Opus on high is hardly different from medium, and the rest gains too little for its price.
-  If the user names another choice, theirs wins (`start --user-choice`). `max`, `ultra` and
-  `ultracode` are never used.
+- **Use nothing else on your own.** If the user names another choice, theirs wins
+  (`start --user-choice`). `max`, `ultra` and `ultracode` are never used.
 - **A subagent: leave `model` and `effort` out of the call** for the default. This author's is
   Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` in the
   `env` of `~/.claude/settings.json`. Where neither is set, a subagent inherits the session's model,
@@ -209,6 +208,12 @@ Paste the limits that apply:
   Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
   limit. If it cannot tell (exit 3), go by your own four. The user's word changes the limits, and
   the config file keeps them.
+- **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
+  next step in its plan, stop) **and wake them after the reset. Have a session save its plan at 85%
+  of its context**, yourself included. `room` shows both; `sessions.py watch`, in the background,
+  ends when a mark is reached and says which (`--reset`: only at the reset). Both read
+  `~/.cache/claude-status/<session_id>.json`, which a status line command has to write: the JSON it
+  gets on standard input.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file

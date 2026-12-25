@@ -15,6 +15,7 @@
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
     sessions.py rivals                    # is something else already driving agents here?
     sessions.py room                      # how many agents run now, and whether one more expensive one may start
+    sessions.py watch                     # ends when the usage window or a session's context is nearly full
     sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -69,6 +70,14 @@ model above the cheapest, and any agent with a worktree of its own, because it e
 are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_CONFIG_HOME honoured):
 expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
 start. It holds no place: two sessions that ask in the same second may both go ahead.
+
+`room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
+session and of each it started is, where 100 % is the point of compaction. `watch` waits, in the background, and
+ends with one line when the 5-hour window passes --window (95) or has reset, or a context passes --context (85;
+`--context <name>=93` for one session). With --reset it waits for the reset alone. Exit 1: nothing happened in
+--hours (6). Both read what Claude Code gives to a status line command, which only a status line can write down:
+the whole JSON from its standard input, as <session id>.json in ~/.cache/claude-status ($XDG_CACHE_HOME
+honoured). Without these files `room` leaves the lines out and `watch` refuses.
 
 Runs `hc`, `herdr-app`, `claude agents`, `git` and a new worktree's setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
@@ -603,8 +612,152 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         print(f"{name}{' (this session)' if driver and driver == this_session() else ''}")
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
+    say_usage(running, clock())
     print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
     return 0 if left else 1
+
+
+# --- the usage window and the contexts ----------------------------------------------------------------
+
+
+class Window(NamedTuple):
+    """A usage window. The later one wins a comparison, and within one the higher number: use only grows."""
+
+    resets: float
+    used: float
+
+
+class Status(NamedTuple):
+    """What Claude Code last told a session's status line."""
+
+    five_hour: Window | None
+    week: Window | None
+    context: float | None  # per cent of what fits before a compaction
+
+
+def status_folder() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-status"
+
+
+def number(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def window_in(row: dict[str, Any] | None) -> Window | None:
+    resets, used = number((row or {}).get("resets_at")), number((row or {}).get("used_percentage"))
+    return None if resets is None or used is None else Window(resets, used)
+
+
+def statuses() -> dict[str, Status]:
+    """By session. A file that is being written, or has another form, is left out."""
+    found: dict[str, Status] = {}
+    for path in status_folder().glob("*.json"):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(said, dict):
+            continue
+        spent, context = said.get("rate_limits") or {}, said.get("context_window") or {}
+        five, week = window_in(spent.get("five_hour")), window_in(spent.get("seven_day"))
+        found[path.stem] = Status(five, week, number(context.get("used_percentage")))
+    return found
+
+
+def latest(windows: Iterable[Window | None]) -> Window | None:
+    return max((window for window in windows if window), default=None)
+
+
+def of_this_job() -> dict[str, str]:
+    """This session and those it started and has not closed: id to name."""
+    mine = this_session()
+    names = {mine: "this session"} if mine else {}
+    return names | {r["session"]: r["name"] for r in records() if mine and r["state"] == "open" and r["driver"] == mine}
+
+
+def clock_time(at: float, form: str = "%H:%M") -> str:
+    return datetime.fromtimestamp(at).astimezone().strftime(form)
+
+
+def say_usage(running: Iterable[str], at: float) -> None:
+    seen = statuses()
+    five = latest(status.five_hour for status in seen.values())
+    # The week can be set back before its end: one went from 96% to 1% between 2026-12-23 and 25 with the same end,
+    # and old files still say 96. So only sessions that had an answer in the newest 5-hour window count.
+    now_known = [s for s in seen.values() if five and s.five_hour and s.five_hour.resets == five.resets]
+    week = latest(status.week for status in now_known)
+    said: list[str] = []
+    if five and five.resets > at:
+        said.append(f"{five.used:.0f}% of the 5-hour window, which resets at {clock_time(five.resets)}")
+    elif five:  # only the old window's numbers exist until a session has had an answer in the new one
+        said.append(f"the 5-hour window reset at {clock_time(five.resets)}, and nothing is known of a new one")
+    if week and week.resets > at:
+        said.append(f"{week.used:.0f}% of the week, which ends {clock_time(week.resets, '%Y-%m-%d %H:%M')}")
+    if said:
+        print(f"usage: {'; '.join(said)}")
+    alive = set(running)
+    full = {name: seen[session].context for session, name in of_this_job().items() if session in seen.keys() & alive}
+    if rows := [f"{name} {used:.0f}%" for name, used in full.items() if used is not None]:
+        print(f"context, compacted at 100%: {', '.join(rows)}")
+
+
+def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float]:
+    """The mark for each session, from `85` for all and `docs=93` for one."""
+    general, own = 85.0, dict[str, float]()
+    for text in given:
+        name, _, mark = text.rpartition("=")
+        try:
+            value = float(mark)
+        except ValueError:
+            raise Refused(f"--context takes a number, or a session's name and one (docs=93), not {text}") from None
+        if name:
+            own[name] = value
+        else:
+            general = value
+    if unknown := own.keys() - set(names):
+        raise Refused(f"no open session of this job is called {', '.join(sorted(unknown))}")
+    return dict.fromkeys(names, general) | own
+
+
+def watch(
+    args: argparse.Namespace,
+    runner: Runner = run,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Waits for something the driver has to act on, says what, and ends."""
+    del runner
+    context_marks(args.context, of_this_job().values())
+    began = clock()
+    seen = statuses()
+    known = latest(status.five_hour for status in seen.values())
+    if not seen or (args.reset and not known):
+        raise Refused(f"nothing to watch: no status line writes to {status_folder()} (--help says what it takes)")
+    # Without a running window, what is known is the old one, and it has reset already.
+    window = known if known and (args.reset or known.resets > began) else None
+    while clock() < began + args.hours * 3600:
+        seen = statuses()
+        newest = latest(status.five_hour for status in seen.values())
+        # A minute later, so that whoever is woken by this finds the new window.
+        if window and (clock() > window.resets + 60 or (newest and newest.resets > window.resets)):
+            print(f"RESET: the 5-hour window ended at {clock_time(window.resets)}")
+            return 0
+        if newest and newest.resets > clock():
+            window = newest
+        if not args.reset:
+            if window and window.used >= args.window:
+                print(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+                return 0
+            job = of_this_job()  # looked up again: sessions start and close meanwhile
+            marks = context_marks([c for c in args.context if "=" not in c], job.values())
+            marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
+            used = {name: seen[session].context or 0 for session, name in job.items() if session in seen}
+            if full := [f"{name} {share:.0f}%" for name, share in used.items() if share >= marks[name]]:
+                print(f"CONTEXT: near compaction: {', '.join(full)}")
+                return 0
+        sleep(20)
+    print(f"nothing in {args.hours:g} hours")
+    return 1
 
 
 # --- terminals and spaces ----------------------------------------------------------------------------
@@ -1990,6 +2143,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     space = commands.add_parser("room", help="how many agents run now; exits 1 when no more expensive one may start")
     space.set_defaults(act=room)
+
+    waits = commands.add_parser("watch", help="ends when the usage window or a context is nearly full, or it reset")
+    waits.add_argument("--window", type=float, default=95, metavar="PERCENT", help="of the 5-hour window (95)")
+    waits.add_argument(
+        "--context", action="append", default=[], metavar="[NAME=]PERCENT", help="of a session's context (85)"
+    )
+    waits.add_argument("--reset", action="store_true", help="wait for the reset of the 5-hour window alone")
+    waits.add_argument("--hours", type=float, default=6, help="give up after so many (6)")
+    waits.set_defaults(act=watch)
 
     spent = commands.add_parser("usage", help="which models and efforts this project's agents got, and the verdicts")
     spent.add_argument("--days", type=int, default=7)

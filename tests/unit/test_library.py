@@ -2609,7 +2609,7 @@ def test_robots_txt_status_follows_rfc_9309(answer, allowed):
 
 def test_a_named_url_that_is_closed_is_refused_until_the_caller_says_what_was_tried():
     robots = Robots({"https://a.example.org": (200, ROBOTS)})
-    with pytest.raises(library.RobotsClosed, match="--despite-robots"):
+    with pytest.raises(library.RobotsClosed, match="closed to robots"):
         library.Politeness(enforce=False, robots=robots).admit("https://a.example.org/private/x")
 
     notes: list[str] = []
@@ -2671,6 +2671,52 @@ def test_page_reads_a_closed_url_when_told_what_was_tried_and_records_it(tmp_pat
     assert CLOSED in site.asked
 
 
+SHUT = Robots({"https://": (200, "User-agent: *\nDisallow: /\n")})
+
+
+@pytest.mark.parametrize("api", sorted(library.DOCUMENTED_APIS))
+def test_a_documented_api_is_open_and_nothing_beside_it_is(api):
+    documentation, pause = library.DOCUMENTED_APIS[api]
+    assert documentation.startswith("https://")
+    clock = Clock()
+    policy = library.Politeness(enforce=True, robots=SHUT, clock=clock, sleep=clock.sleep)
+    url = f"https://{api}?q=1"
+    policy.admit(url)
+    policy.wait(url)
+    policy.wait(url)
+    assert clock.slept == [pause], "the pause its own terms ask for"
+    for other in (f"https://{api}/more", f"https://other.{api}", f"https://{api.split('/')[0]}/wiki/X"):
+        with pytest.raises(library.RobotsDisallowed):
+            policy.admit(other)
+
+
+def test_mirroring_a_whole_site_does_not_use_the_documented_apis():
+    policy = library.polite_fetcher(batch=True, documented=False).policy
+    assert policy is not None
+    policy.robots_txt = SHUT
+    with pytest.raises(library.RobotsDisallowed):
+        policy.admit("https://en.wikipedia.org/w/api.php?action=query")
+
+
+def test_figures_robots_txt_keeps_out_are_named_in_the_entry(tmp_path, capsys):
+    html = '<main><p>Words.</p><img src="/private/a.png" alt="a"></main>'
+    asked: list[str] = []
+
+    def opener(request: urllib.request.Request, timeout: float):
+        asked.append(request.full_url)
+        return CannedResponse((ROBOTS if request.full_url.endswith("/robots.txt") else html).encode())
+
+    policy = library.Politeness(enforce=False, delay=0, sleep=lambda _: None)
+    fetch = library.LiveFetcher(opener=opener, policy=policy).get
+    store = make_store(tmp_path)
+    args = library.build_parser().parse_args(["page", "https://a.example.org/post", "--root", str(store)])
+    library.cmd_page(args, FakeGit(), fetch=fetch)
+    capsys.readouterr()
+    record = (store / "pages" / "a.example.org--post" / "SOURCE.md").read_text(encoding="utf-8")
+    assert "images-closed: https://a.example.org/private/a.png" in record
+    assert "https://a.example.org/private/a.png" not in asked
+
+
 def test_one_entry_refreshed_despite_robots_records_why(tmp_path, capsys):
     store, site = make_store(tmp_path), Site()
     library.cmd_page(closed_args(store, "--no-images", "--despite-robots", "first"), FakeGit(), site.fetch("first").get)
@@ -2709,7 +2755,9 @@ def test_a_closed_url_has_its_own_exit_code_and_text(tmp_path, capsys, monkeypat
     monkeypatch.setattr(library.LiveFetcher, "robots_txt", closed_to_everyone)
     store = make_store(tmp_path)
     assert library.main([*argv, "--root", str(store)], FakeGit()) == library.ROBOTS_CLOSED
-    assert capsys.readouterr().err.startswith("closed to robots: https://")
+    err = capsys.readouterr().err
+    assert err.startswith("closed to robots: https://")
+    assert "--despite-robots" in err
     assert len(asked) == 1
     assert not [*store.glob("pages/*"), *store.glob("assets/*")]
 

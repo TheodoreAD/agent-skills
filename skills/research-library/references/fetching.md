@@ -19,10 +19,15 @@ that cites URLs.
 A page the user names themselves is read: pass the flag and say so
 (`--despite-robots "the user named this page"`).
 
-A redirect into a closed page is refused the same way, and a closed image, Markdown alternate or
-wiki API beside an open page is left out (Wikipedia closes `/w/`, so its articles come as served
-HTML, with no wikitext). `api arxiv` needs the flag: arXiv's robots.txt closes its API's path. When
-robots.txt itself cannot be read (a 5xx, no answer), the one named page is still asked for.
+A redirect into a closed page is refused the same way. A closed figure or Markdown alternate beside
+an open page is left out, and the entry names closed figures as `images-closed:`. When robots.txt
+itself cannot be read (a 5xx, no answer), the one named page is still asked for.
+
+**An API its site documents for programs is not a closed page**: it has terms and limits of its own,
+and those are kept to. The list is `DOCUMENTED_APIS` in `scripts/library.py`, each with the address
+of its documentation: arXiv's query API (one request every three seconds), English Wikipedia's and
+PCGamingWiki's `api.php`. Anything not listed stays under robots.txt, another wiki's API included,
+and `wiki` and `wiki-info`, which mirror a whole site, do not use the list.
 
 **Fetching many URLs obeys robots.txt, with no override.** Every command that reads more than one
 URL on its own (`svn`, `asset` with several URLs, `update --pages`, `cite-check`,

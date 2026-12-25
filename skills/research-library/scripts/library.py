@@ -2446,6 +2446,33 @@ MIN_DELAY = 1.0  # seconds between two requests to one host, unless its robots.t
 MAX_RETRY_WAIT = 120.0  # a Retry-After past this is a "come back later", not a pause to sit through
 
 
+# APIs their own sites document for programs. robots.txt speaks to crawlers of pages; these have
+# terms and limits of their own, which the tool keeps to (decided 2026-12-25). Named one by one, by
+# host and path: anything not listed stays under robots.txt. `wiki` and `wiki-info`, which mirror a
+# whole site, do not use the list.
+DOCUMENTED_APIS: dict[str, tuple[str, float]] = {
+    # host/path: (where it is documented, the seconds between requests its terms ask for)
+    "export.arxiv.org/api/query": ("https://info.arxiv.org/help/api/tou.html", 3.0),
+    "en.wikipedia.org/w/api.php": ("https://www.mediawiki.org/wiki/API:Etiquette", MIN_DELAY),
+    "www.pcgamingwiki.com/w/api.php": ("https://www.pcgamingwiki.com/wiki/PCGamingWiki:API", MIN_DELAY),
+}
+
+
+def documented_api(url: str) -> tuple[str, float] | None:
+    parts = urllib.parse.urlsplit(url)
+    return DOCUMENTED_APIS.get(parts.netloc.lower() + parts.path)
+
+
+ROBOTS_ADVICE = (
+    "  The site's robots.txt closes this page to automated clients, so it was not fetched.\n"
+    "  Look for another source first: other searches, the publisher's own copy, an archive\n"
+    "  (`page --archive` reads the Wayback Machine's), a preprint. If none serves and reading on\n"
+    "  could get the user's address blocked, or the site's terms forbid it, ask the user and\n"
+    "  wait. A page the user named is read. Then rerun page, api, asset, discover or\n"
+    '  update --pages <entry> with --despite-robots "<what else was tried>"'
+)
+
+
 class RobotsDisallowed(OSError):
     """robots.txt asks automated clients not to fetch this URL, and this run obeys it."""
 
@@ -2454,15 +2481,8 @@ class RobotsClosed(RobotsDisallowed):
     """The one page a command named is closed to robots, and nothing said to read it all the same."""
 
     def __init__(self, url: str) -> None:
-        super().__init__(
-            f"{url}\n"
-            "  The site's robots.txt closes this page to automated clients, so it was not fetched.\n"
-            "  Look for another source first: other searches, the publisher's own copy, an archive\n"
-            "  (`page --archive` reads the Wayback Machine's), a preprint. If none serves and reading on\n"
-            "  could get the user's address blocked, or the site's terms forbid it, ask the user and\n"
-            "  wait. A page the user named is read. Then rerun page, api, asset, discover or\n"
-            '  update --pages <entry> with --despite-robots "<what else was tried>"'
-        )
+        super().__init__(f"{url}: closed to robots")
+        self.url: str = url
 
 
 class Politeness:
@@ -2480,8 +2500,10 @@ class Politeness:
         robots: Any = None,
         warn: Any = None,
         tried: str = "",
+        documented: bool = True,
     ) -> None:
         self.enforce: bool = enforce
+        self.documented: bool = documented  # whether `DOCUMENTED_APIS` are open to this run
         self.tried: str = tried  # what else was tried, the caller's words: `--despite-robots`
         self.overridden: bool = False  # whether `tried` was needed, so the entry records it
         self.delay: float = delay
@@ -2522,7 +2544,7 @@ class Politeness:
 
     def refusal(self, url: str) -> str:
         """Why robots.txt refuses this URL, or "" when it allows it."""
-        if urllib.parse.urlsplit(url).path == "/robots.txt":
+        if urllib.parse.urlsplit(url).path == "/robots.txt" or (self.documented and documented_api(url)):
             return ""
         rules = self.rules(url)
         if isinstance(rules, str):
@@ -2552,7 +2574,8 @@ class Politeness:
         host = urllib.parse.urlsplit(url).netloc.lower()
         rules = self.rules(url)
         crawl = rules.crawl_delay(ROBOTS_AGENT) if not isinstance(rules, str) else None
-        delay = max(self.delay, float(crawl or 0))
+        api = documented_api(url)
+        delay = max(self.delay, float(crawl or 0), api[1] if api else 0.0)
         with self._lock:
             now = self.clock()
             start = max(now, self._next.get(host, now))
@@ -2594,14 +2617,20 @@ class PoliteRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def polite_fetcher(
-    *, batch: bool, autonomous: bool = False, attempts: int = 3, pause: float = 2.0, tried: str = ""
+    *,
+    batch: bool,
+    autonomous: bool = False,
+    attempts: int = 3,
+    pause: float = 2.0,
+    tried: str = "",
+    documented: bool = True,
 ) -> LiveFetcher:
     """The fetcher a command uses: for one named URL a closed page raises `RobotsClosed` unless
     `tried`, for a batch or a crawl it is skipped, and the User-Agent says which kind of fetch it is."""
     return LiveFetcher(
         attempts=attempts,
         pause=pause,
-        policy=Politeness(enforce=batch, tried=tried),
+        policy=Politeness(enforce=batch, tried=tried, documented=documented),
         user_agent=AUTONOMOUS_AGENT if autonomous else USER_AGENT,
     )
 
@@ -3586,7 +3615,7 @@ def _wiki_rules(args: argparse.Namespace) -> WikiFileRules:
 
 def cmd_wiki_info(args: argparse.Namespace, _runner: Runner, fetch: PageFetcher | None = None) -> dict[str, Any]:
     """A MediaWiki site's size and licence, before anything is downloaded. Reads only."""
-    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0).get
+    fetch = fetch or polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0, documented=False).get
     api = _wiki_api_for(fetch, args.url)
     site = _wiki_site(fetch, api)
     site["entry"] = wiki_entry_name(api)
@@ -3618,7 +3647,7 @@ def cmd_wiki(  # noqa: C901 — one command, pages and files
     """Mirror a MediaWiki site into one `docs/` entry: wikitext, and with `--images` its files."""
     root = store_root(args.root)
     if fetch is None:
-        live = polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0)
+        live = polite_fetcher(batch=True, autonomous=True, attempts=6, pause=2.0, documented=False)
         fetch, fetch_bytes = live.get, fetch_bytes or live
     if fetch_bytes is None:
         page_fetch = fetch
@@ -4113,6 +4142,11 @@ def _image_file_name(url: str, content_type: str, taken: set[str]) -> str:
     return name
 
 
+def closed_images(left_out: list[str]) -> str:
+    """The figures robots.txt kept out, as the entry records them."""
+    return " ".join(line.removesuffix(CLOSED_SUFFIX) for line in left_out if line.endswith(CLOSED_SUFFIX))
+
+
 def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) -> tuple[Any, int, list[str]]:
     """The image step of `page`: `(the copy with `images:` recorded, how many, what was left out)`.
 
@@ -4126,6 +4160,8 @@ def _page_images(target: Path, copy: Any, args: argparse.Namespace, fetch: Any) 
     images, left_out = save_images(target, copy.html, copy.url or args.url, fetch)
     if images:
         copy = replace(copy, extra=(*copy.extra, (FIGURES_FIELD, str(images))))
+    if closed := closed_images(left_out):
+        copy = replace(copy, extra=(*copy.extra, (CLOSED_IMAGES_FIELD, closed)))
     return copy, images, left_out
 
 
@@ -4144,6 +4180,9 @@ def save_images(target: Path, html: str, base: str, fetch: Any) -> tuple[int, li
     for url, alt in found:
         try:
             got = fetch_page(fetch, url)
+        except RobotsDisallowed:
+            skipped.append(url + CLOSED_SUFFIX)
+            continue
         except (OSError, LibraryError) as error:
             skipped.append(f"{url}: {error}")
             continue
@@ -4854,6 +4893,8 @@ CHECKED_FIELD = "checked"
 REFRESH_FIELD = "refresh"
 # What was tried before a page its site closes to robots was read all the same.
 ROBOTS_FIELD = "despite-robots"
+CLOSED_IMAGES_FIELD = "images-closed"  # the URLs of figures robots.txt kept out
+CLOSED_SUFFIX = ": closed to robots"
 # How many of a page's own images sit in images/. Not `images:`, which is a clone's yes/no flag.
 FIGURES_FIELD = "figures"
 
@@ -5507,6 +5548,7 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
     if had_figures and copy.html:
         figures, left_out = save_images(entry, copy.html, copy.url or fields["url"], fetch)
         attempts.extend(f"image left out: {line}" for line in left_out)
+        copy = replace(copy, extra=(*copy.extra, (CLOSED_IMAGES_FIELD, closed_images(left_out))))
     extractor = fields.get("extracted-by", "")
     if extractor in EXTRACTORS:
         # page.md was the old page's; extracted again from the new one, or the record stops claiming it.
@@ -5528,7 +5570,7 @@ def refresh_page(root: Path, entry: Path, fetch: Any, runner: Runner, *, dry_run
     }
     keys = (
         *(ETAG_FIELD, MODIFIED_FIELD, "revision", "title", "fetched", "ref", SHA_FIELD, CHECKED_FIELD, "extracted-by"),
-        *(FIGURES_FIELD, "pdf-url"),
+        *(FIGURES_FIELD, CLOSED_IMAGES_FIELD, "pdf-url"),
     )
     _set_fields(entry, values, keys)
     return record | {"action": f"changed: the old text kept as {kept}", "attempts": attempts}
@@ -8803,7 +8845,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     try:
         payload = dispatch(args, runner or LiveRunner())
     except RobotsClosed as error:
-        print(f"closed to robots: {error}", file=sys.stderr)
+        print(f"closed to robots: {error.url}\n{ROBOTS_ADVICE}", file=sys.stderr)
         return ROBOTS_CLOSED
     except LibraryError as error:
         print(f"error: {error}", file=sys.stderr)

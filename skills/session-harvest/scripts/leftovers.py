@@ -1,4 +1,4 @@
-"""What did agents leave behind here: worktrees that are merged and done with, and folders git has forgotten?
+"""What did agents leave behind here: worktrees that are done with, folders git has forgotten, processes?
 
     python3 leftovers.py                   # this repo: what would be removed, and what is kept and why
     python3 leftovers.py --apply           # remove it, and say so
@@ -23,6 +23,10 @@ drops git's record and the branch, if that is merged and named `worktree-*`. A f
 not let it rename is in use and stays whole. Every removal is written to
 ~/.local/state/session-harvest/leftovers.jsonl ($XDG_STATE_HOME honoured) before it happens, with the
 commit, so `git branch <name> <head>` brings a branch back.
+
+A process is only ever named: a python, node, bun, uv or headless browser whose parent is gone and which a
+session started that has ended, by the session id in its environment. That says whose it was and not that
+nobody uses it. The whole machine is looked at, whatever the repo.
 
 Reads git, `claude agents --json`, the records of Claude Code's subagents and the process table; skips
 the repos under a client's root with --all.
@@ -79,6 +83,12 @@ WORKERS = 6
 MANY = 12  # from here on, starting processes to walk the folders costs less than it saves
 SHOWN = 3
 FRESH = 10  # seconds a look at what runs is good for while things are being removed
+# What agents start and leave: runtimes, and browsers without a window. A program of the user's is neither.
+RUNTIME = re.compile(r"(python[\d.]*w?|node|bun|uvx?)(\.exe)?", re.IGNORECASE)
+BROWSER = re.compile(
+    r"(chrome|chromium|msedge|firefox|headless_shell|chrome-headless-shell)[\w-]*(\.exe)?", re.IGNORECASE
+)
+SESSION = "CLAUDE_CODE_SESSION_ID"
 GOING = ".going-"  # what a folder is called while it is deleted
 
 
@@ -95,7 +105,7 @@ class Why(NamedTuple):
 class Finding:
     repo: str
     path: str
-    kind: str  # "worktree" or "folder"
+    kind: str  # "worktree", "folder" or "process"
     verdict: str
     why: list[Why] = field(default_factory=list)
     size: int = 0
@@ -338,6 +348,10 @@ class Process(NamedTuple):
     pid: int
     cwd: str  # folded; "" when it cannot be read
     command: str  # with forward slashes, folded like a path
+    parent: int = 0
+    started: float = 0
+    session: str = ""  # of Claude Code, from its environment
+    args: str = ""  # the command as it is
 
 
 class Agent(NamedTuple):
@@ -358,6 +372,7 @@ class World:
     processes: Sequence[Process] | None
     agents: Mapping[str, Sequence[Agent]]  # by the folded path of the worktree
     projects: Path  # Claude Code's transcripts
+    kept: Mapping[str, str] = field(default_factory=dict)  # folded worktree to the session it is kept for
 
 
 def running_sessions() -> dict[str, tuple[str, str]] | None:
@@ -388,6 +403,21 @@ def agents_with_a_worktree(projects: Path) -> dict[str, list[Agent]]:
     return found
 
 
+def kept_for_a_session() -> dict[str, str]:
+    """The worktrees of sessions that `sessions.py` of parallel-agents-taudelta started and has not closed.
+    One that was handed over is the user's, and is opened again in its folder also when nothing runs."""
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    found: dict[str, str] = {}
+    for path in (base / "parallel-agents-taudelta" / "sessions").glob("*.json"):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if said.get("state") == "open" and said.get("worktree"):
+            found[fold(said["worktree"])] = said.get("name") or path.stem
+    return found
+
+
 def waits_for_its_own(log: Path) -> bool:
     """Whether a background command of a finished agent has not reported back. It wakes the agent."""
     started: set[str] = set()
@@ -402,14 +432,15 @@ def waits_for_its_own(log: Path) -> bool:
     return bool(started - ended)
 
 
-def windows_folder(pid: int) -> str:
-    """The working directory of a process, out of its own memory: Windows tells it no other way."""
+def windows_facts(pid: int) -> tuple[str, str]:
+    """The working directory of a process and its environment, NUL between the entries, out of its own
+    memory: Windows tells them no other way."""
     if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
         kernel, native = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
         kernel.OpenProcess.restype = ctypes.c_void_p
         handle = ctypes.c_void_p(kernel.OpenProcess(0x1000 | 0x0010, False, pid))  # limited information, read memory
         if not handle:
-            return ""
+            return "", ""
 
         def read(at: int, size: int) -> bytes:
             into, got = ctypes.create_string_buffer(size), ctypes.c_size_t()
@@ -423,23 +454,33 @@ def windows_folder(pid: int) -> str:
         try:
             basic = (ctypes.c_void_p * 6)()
             if native.NtQueryInformationProcess(handle, 0, basic, ctypes.sizeof(basic), None):
-                return ""
-            # PEB.ProcessParameters, then CurrentDirectory: a length in bytes and a pointer to UTF-16.
+                return "", ""
+            # PEB.ProcessParameters. In it CurrentDirectory, a length in bytes and a pointer to UTF-16, and
+            # Environment with its EnvironmentSize.
             parameters = number((basic[1] or 0) + 0x20)
-            size, at = number(parameters + 0x38, 2), number(parameters + 0x40)
-            return read(at, size).decode("utf-16-le", "replace") if parameters and size and at else ""
+            if not parameters:
+                return "", ""
+            cwd = read(number(parameters + 0x40), number(parameters + 0x38, 2))
+            environment = read(number(parameters + 0x80), min(number(parameters + 0x3F0), 1 << 20))
+            return cwd.decode("utf-16-le", "replace"), environment.decode("utf-16-le", "replace")
         finally:
             kernel.CloseHandle(handle)
-    return ""
+    return "", ""
 
 
-def folder_of(pid: int) -> str:
+def facts_of(pid: int) -> tuple[str, str]:
+    """The working directory of a process and the session it was started in; "" for what cannot be read."""
     if WINDOWS:
-        return windows_folder(pid)
-    try:
-        return str(Path(f"/proc/{pid}/cwd").readlink()).removesuffix(" (deleted)")
-    except OSError:
-        return ""
+        cwd, environment = windows_facts(pid)
+    else:
+        try:
+            cwd = str(Path(f"/proc/{pid}/cwd").readlink()).removesuffix(" (deleted)")
+            environment = Path(f"/proc/{pid}/environ").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            return "", ""
+    # Nothing else of the environment is looked at or kept: it may hold secrets.
+    session = next((row for row in environment.split("\0") if row.startswith(f"{SESSION}=")), "")
+    return cwd, session.partition("=")[2]
 
 
 def as_written(command: str) -> str:
@@ -450,14 +491,20 @@ def as_written(command: str) -> str:
 def running_processes() -> list[Process] | None:
     table = harvest.process_table(harvest.LiveRunner())
     # This process counts by its folder alone: its command names the repo it was asked about.
-    mine = os.getpid()
-    found = [(pid, folder_of(pid), as_written(proc.args) if pid != mine else "") for pid, proc in table.items()]
-    return [Process(pid, fold(cwd) if cwd else "", command) for pid, cwd, command in found] or None
+    mine, now = os.getpid(), time.time()
+    found: list[Process] = []
+    for pid, proc in table.items():
+        cwd, session = facts_of(pid)
+        command = as_written(proc.args) if pid != mine else ""
+        row = Process(pid, fold(cwd) if cwd else "", command, proc.ppid, now - proc.etimes, session, proc.args)
+        found.append(row)
+    return found or None
 
 
 def look() -> World:
     projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
-    return World(time.time(), running_sessions(), running_processes(), agents_with_a_worktree(projects), projects)
+    agents = agents_with_a_worktree(projects)
+    return World(time.time(), running_sessions(), running_processes(), agents, projects, kept_for_a_session())
 
 
 def agent_at_work(here: str, world: World) -> tuple[str, list[Why]]:
@@ -500,6 +547,57 @@ def last_word(folder: Path, world: World) -> float:
     logs = [agent.log for agent in world.agents.get(fold(folder), ())]
     logs += (world.projects / harvest.project_slug(folder)).glob("*.jsonl")
     return max((log.stat().st_mtime for log in logs if log.is_file()), default=0.0)
+
+
+# --- processes -----------------------------------------------------------------------------------
+
+
+def program(args: str) -> str:
+    first = args[1:].split('"', 1)[0] if args.startswith('"') else args.split(" ", 1)[0]
+    return re.split(r"[\\/]", first)[-1]
+
+
+def is_ours_by_kind(process: Process) -> bool:
+    name = program(process.args)
+    return bool(RUNTIME.fullmatch(name) or (BROWSER.fullmatch(name) and "--headless" in process.args))
+
+
+def has_lost_its_parent(process: Process, by_pid: Mapping[int, Process]) -> bool:
+    parent = by_pid.get(process.parent)
+    if parent is None or process.parent <= 1:
+        return True
+    if parent.started > process.started + 2:  # another program has the number now; ages are in whole seconds
+        return True
+    return bool(harvest.REPARENTED_RE.search(program(parent.args)))
+
+
+def listening() -> dict[int, list[str]]:
+    said = harvest.sockets(harvest.LiveRunner(), {})
+    found: dict[int, list[str]] = {}
+    for listener in said.get("listeners", ()):
+        for process in listener["processes"]:
+            found.setdefault(process["pid"], []).append(listener["local"])
+    return found
+
+
+def orphans(world: World) -> tuple[list[Finding], int]:
+    """The processes that a session left behind, and how many others of their kind have no parent."""
+    by_pid = {process.pid: process for process in world.processes or ()}
+    alone = [p for p in by_pid.values() if is_ours_by_kind(p) and has_lost_its_parent(p, by_pid)]
+    ours = [p for p in alone if p.session and p.session not in (world.sessions or {})]
+    ports = listening() if ours else {}
+    found: list[Finding] = []
+    for process in ours:
+        started = datetime.fromtimestamp(process.started).astimezone().strftime("%Y-%m-%d %H:%M")
+        ended = "has ended" if world.sessions is not None else "may still run: the sessions could not be listed"
+        serves = f", listens on {shown(ports[process.pid])}" if process.pid in ports else ""
+        text = (
+            f"process {process.pid}, started {started}{serves}; its parent is gone, session {process.session} {ended}"
+        )
+        stop = f"Stop-Process -Id {process.pid}" if WINDOWS else f"kill {process.pid}"
+        why = Why(text, f"{stop}, if nobody uses it")
+        found.append(Finding("", process.args[:200], "process", NAMED, [why]))
+    return found, sum(not process.session for process in alone)
 
 
 # --- judging -------------------------------------------------------------------------------------
@@ -571,6 +669,11 @@ def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) ->
         if tree.locked is not None:
             unlock = f"git -C {repo.main} worktree unlock {tree.path}"
             found.why.append(Why(f"locked: {tree.locked or 'no reason given'}", unlock))
+        if name := world.kept.get(fold(tree.path)):
+            found.why.append(Why(f"the session {name} may be opened again in it", f"sessions.py close {name}"))
+        here = fold(tree.path)
+        if inner := [t.path.name for t in repo.trees if t != tree and inside(fold(t.path), here)]:
+            found.why.append(Why(f"other worktrees lie in it: {shown(inner)}"))
         into = merged_into(repo.main, tree.head, repo.refs)
         if not repo.refs:
             found.why.append(Why("no default branch is known", f"git -C {repo.main} remote set-head origin --auto"))
@@ -825,7 +928,7 @@ def clean_up(folder: Path) -> str:
     """Removes what is useless in one repo, and says it in one line. For the flows; "" when there is nothing."""
     try:
         repo, world = open_repo(folder), look()
-        findings = clean(repo, judge(repo, world, brief=True)[0], world, look)
+        findings = clean(repo, judge(repo, world, brief=True)[0], world, look) + orphans(world)[0]
     except (LeftoversError, OSError) as error:
         return f"cleaned: nothing, {error}"
     if not findings:
@@ -898,7 +1001,7 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
         folders, skipped = repos_on_this_machine()
     look_again = (lambda: world) if world else look
     world = world or look()
-    findings: list[Finding] = []
+    findings, strangers = orphans(world)
     others = failed = 0
     for folder in folders:
         try:
@@ -915,14 +1018,24 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
     counted = tally(findings)
     if args.json:
         rows: list[dict[str, Any]] = [{**vars(f), "why": [why._asdict() for why in f.why]} for f in findings]
-        print(json.dumps({"findings": rows, "worktrees_elsewhere": others, "repos_skipped": skipped}, indent=1))
+        print(
+            json.dumps(
+                {
+                    "findings": rows,
+                    "worktrees_elsewhere": others,
+                    "processes_not_ours": strangers,
+                    "repos_skipped": skipped,
+                },
+                indent=1,
+            )
+        )
         return 1 if failed else 0
     for line in report(findings):
         print(line)
     useless, waits, named = (counted[verdict] for verdict in (REMOVED if args.apply else USELESS, WAITS, NAMED))
     print(
         f"{useless[0]} {'removed' if args.apply else 'to remove'} ({readable_size(useless[1])}), {waits[0]} wait,"
-        f" {named[0]} named; not ours: {others} worktrees elsewhere"
+        f" {named[0]} named; not ours: {others} worktrees elsewhere, {strangers} processes"
         + (f"; {skipped} repos under a client's root not looked at" if skipped else "")
     )
     return 1 if failed else 0

@@ -124,6 +124,8 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def place(template: Path, tmp_path: Path) -> Place:
     main = tmp_path / "repo"
     shutil.copytree(template / "main", main)
+    shutil.copytree(template / "origin.git", tmp_path / "origin.git")  # its own, since some tests push
+    git(main, "remote", "set-url", "origin", str(tmp_path / "origin.git"))
     tree = main / ".claude" / "worktrees" / "agent-a1"
     git(main, "worktree", "add", "-q", "-b", "worktree-agent-a1", str(tree))
     write(tree / ".venv" / "lib" / "module.py")
@@ -180,6 +182,15 @@ def _linked(place: Place) -> None:
     link_folder(place.tree / "scratch" / "elsewhere", place.outside)
 
 
+def _with_another_inside(place: Place) -> None:
+    """Even where the repo says that `.claude` can be made again."""
+    write(place.main / ".worktree-rebuildable", ".claude\n")
+    git(place.main, "add", ".")
+    git(place.main, "commit", "-qm", "name it")
+    git(place.main, "push", "-q", "origin", "main")
+    git(place.tree, "worktree", "add", "-q", "--detach", ".claude/worktrees/inner")
+
+
 def _broken(place: Place) -> None:
     (place.tree / ".git").unlink()  # hidden on Windows, where a hidden file cannot be written over
     write(place.tree / ".git", "gitdir: nowhere\n")
@@ -217,6 +228,8 @@ def _agent_without_a_transcript(place: Place) -> None:
         (_named_as_rebuildable_only_here, "ignored files that git has no copy of"),
         (_environment_git_does_not_ignore, "changed or new: node_modules/mine.js"),
         (_linked, "links lead out of it: scratch/elsewhere"),
+        (_with_another_inside, "other worktrees lie in it: inner"),
+        (lambda p: p.change(kept={leftovers.fold(p.tree): "docs"}), "the session docs may be opened again in it"),
         (_broken, "could not be checked"),
         (_half_deleted, "its .git file is gone"),
         (_without_a_default_branch, "no default branch is known"),
@@ -634,6 +647,71 @@ def test_a_real_process_is_seen_in_its_folder(tmp_path: Path):
     assert any(row.cwd == leftovers.fold(tmp_path) and "python" in row.command.lower() for row in rows)
 
 
+def _left(**facts: object):
+    row = {"pid": 7, "cwd": "", "command": "", "parent": 3, "started": 1_700_000_000.0, "session": "s-ended"}
+    return leftovers.Process(**(row | {"args": '"C:\\\\py\\\\python.exe" -m http.server'} | facts))
+
+
+def _machine(*processes: object, sessions: dict[str, tuple[str, str]] | None = None):
+    return leftovers.World(1_700_009_000.0, sessions, processes, {}, Path())
+
+
+def test_what_a_session_left_running_is_named_with_what_it_takes_to_decide(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(leftovers, "listening", lambda: {7: ["127.0.0.1:8000"]})
+    (found,), others = leftovers.orphans(_machine(_left(), sessions={}))
+    assert (found.kind, found.verdict, others) == ("process", "named", 0)
+    assert "http.server" in found.path
+    ((text, settle),) = found.why
+    assert "process 7, started 2023-11-1" in text
+    assert "listens on 127.0.0.1:8000" in text
+    assert "session s-ended has ended" in text
+    assert settle.endswith("7, if nobody uses it")
+
+
+PARENT = {"pid": 3, "parent": 1, "session": "", "args": "/bin/zsh"}
+
+
+@pytest.mark.parametrize(
+    ("processes", "named", "others"),
+    [
+        ([_left(session="s-runs")], 0, 0),
+        ([_left(session="")], 0, 1),
+        ([_left(args="/usr/bin/gimp")], 0, 0),
+        ([_left(args="/opt/chrome --profile x")], 0, 0),
+        ([_left(args="/opt/chrome --headless=new")], 1, 0),
+        ([_left(), _left(**PARENT)], 0, 0),
+        ([_left(), _left(**PARENT, started=1_700_000_500.0)], 1, 0),
+        ([_left(), _left(**(PARENT | {"args": "/usr/lib/systemd/systemd --user"}))], 1, 0),
+    ],
+    ids=[
+        "of a running session",
+        "of nobody known",
+        "the user's program",
+        "the user's browser",
+        "a headless browser",
+        "with a parent",
+        "whose parent's number went to another",
+        "taken over by systemd",
+    ],
+)
+def test_only_a_known_kind_without_its_parent_and_session_is_named(
+    monkeypatch: pytest.MonkeyPatch, processes: list[object], named: int, others: int
+):
+    monkeypatch.setattr(leftovers, "listening", dict)
+    found, strangers = leftovers.orphans(_machine(*processes, sessions={"s-runs": ("driver", "/x")}))
+    assert (len(found), strangers) == (named, others)
+
+
+def test_a_real_process_tells_its_session(tmp_path: Path):
+    waiting = [sys.executable, "-c", "import sys; print('up', flush=True); sys.stdin.read()"]
+    env = os.environ | {"CLAUDE_CODE_SESSION_ID": "s-of-this-test"}
+    with subprocess.Popen(waiting, cwd=tmp_path, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
+        process.stdout.readline()
+        assert leftovers.facts_of(process.pid)[1] == "s-of-this-test"
+        process.communicate()
+
+
 def test_agents_are_read_from_claude_codes_own_records(tmp_path: Path):
     records = tmp_path / "project" / "session-1" / "subagents"
     write(records / "agent-a1.meta.json", json.dumps({"worktreePath": str(tmp_path / "x"), "finished": True}))
@@ -644,6 +722,16 @@ def test_agents_are_read_from_claude_codes_own_records(tmp_path: Path):
     assert list(found) == [leftovers.fold(tmp_path / "x")]
     rows = sorted((a.session, a.name, a.finished) for a in found[leftovers.fold(tmp_path / "x")])
     assert rows == [("session-1", "agent-a1", True), ("session-1", "agent-a2", False)]
+
+
+def test_only_a_session_that_is_not_closed_keeps_its_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    records = tmp_path / "parallel-agents-taudelta" / "sessions"
+    for name, state in (("docs", "open"), ("old", "closed")):
+        said = {"name": name, "state": state, "driver": None, "worktree": str(tmp_path / name)}
+        write(records / f"{name}.json", json.dumps(said))
+    write(records / "none.json", json.dumps({"name": "none", "state": "open", "worktree": None}))
+    assert leftovers.kept_for_a_session() == {leftovers.fold(tmp_path / "docs"): "docs"}
 
 
 def test_a_missing_claude_is_no_empty_list_of_sessions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

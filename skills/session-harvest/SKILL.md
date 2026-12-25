@@ -48,9 +48,10 @@ Commit the plans. No sweep and no report: a line to the user where one is due an
 **The script also cleans up after agents**, and its last line says what went: a worktree under
 `.claude/worktrees` that is merged, clean, unlocked, used by nobody and a day old, with its
 `worktree-*` branch. Don't ask the user first. What it names, `scripts/leftovers.py` explains, each
-with the command that settles it. Most often that is an ignored folder git has no copy of: look into
-it, and if a command makes it again, add it to `.worktree-rebuildable` at the repo's root. **An
-agent's file worth keeping belongs in a commit or a plan, never in an ignored folder.**
+with the command that settles it, and among it any process whose session has ended. Most often that
+is an ignored folder git has no copy of: look into it, and if a command makes it again, add it to
+`.worktree-rebuildable` at the repo's root. **An agent's file worth keeping belongs in a commit or a
+plan, never in an ignored folder.**
 
 ## What this skill reads, runs and writes
 
@@ -74,14 +75,15 @@ agent's file worth keeping belongs in a commit or a plan, never in an ignored fo
   deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
 - **Writes**: **`harvest.py` writes nothing.** `checkpoint.py`, unless given `--keep`, and
   `leftovers.py --apply` delete this repo's finished agents' worktrees with their branches, by the
-  proofs above, and add a line for each to `~/.local/state/session-harvest/leftovers.jsonl`. On
-  Windows they read other processes' working directories out of their memory, since Windows offers
-  no other way. The procedure writes, through the agent, only inside the set stated under "What a
-  harvest may write" — the session repo, its `plans/`, and the plans store through `plan-conveyor`.
-  **It never edits, moves or deletes a plan somebody else filed for a different repo**; evidence for
-  one is filed as a new plan that names it. Never a deployed instructions file, never an installed
-  skill copy, never another repo's tree. Killing an orphaned process the sweep found is the one
-  non-file side effect, and it is proposed, not done.
+  proofs above, and add a line for each to `~/.local/state/session-harvest/leftovers.jsonl`. They
+  read the working directory of every process they may, and from its environment the id of the
+  session that started it, nothing else; on Windows both come out of the process's memory, since
+  Windows offers no other way. They stop no process. The procedure writes, through the agent, only
+  inside the set stated under "What a harvest may write" — the session repo, its `plans/`, and the
+  plans store through `plan-conveyor`. **It never edits, moves or deletes a plan somebody else filed
+  for a different repo**; evidence for one is filed as a new plan that names it. Never a deployed
+  instructions file, never an installed skill copy, never another repo's tree. Killing an orphaned
+  process the sweep found is the one non-file side effect, and it is proposed, not done.
 - **Network**: `git fetch` and `gh` only, to the repos' own remotes. Nothing is sent anywhere; every
   report goes to stdout.
 

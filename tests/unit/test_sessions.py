@@ -110,11 +110,7 @@ class Machine:
             "session": session,
         }
         self.running[session] = {"sessionId": session, "pid": 2, "status": "idle"}
-        if "--worktree" in command and not resumed:
-            name = option(command, "--worktree")
-            tree = self.repo / ".claude" / "worktrees" / name
-            git(self.repo, "worktree", "add", "-q", "-b", f"worktree-{name}", str(tree), "origin/main")
-            git(self.repo, "worktree", "lock", "--reason", f"claude session {name} (pid 2)", str(tree))
+        assert Path(option(command, "--cwd")).is_dir()
         if not resumed:
             self.say(session, "user", "aaaaaaaa", origin={"kind": "human"})
             self.say(session, "assistant", "bbbbbbbb", text="all done")
@@ -143,6 +139,8 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
+    monkeypatch.setenv("PLANS_HOME", str(tmp_path / "plans"))
+    monkeypatch.delenv("PLAN_CONVEYOR_CONFIG", raising=False)
     # Nothing else drives agents here, whatever the machine that runs the tests has.
     monkeypatch.chdir(repo)
     for name in (*sessions.HOSTS, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"):
@@ -152,7 +150,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
 
 def act(machine: Machine, *words: str) -> int:
     args = sessions.build_parser().parse_args(words)
-    if args.command in ("start", "close", "reopen"):
+    if args.command in ("start", "handover", "close", "reopen"):
         return args.act(args, machine, lambda _seconds: None)
     return args.act(args, machine)
 
@@ -927,3 +925,257 @@ def test_a_driver_nobody_can_message_first_is_told_to_write_first(machine: Machi
 
     assert "it writes to you" in machine.started[0][-1]
     assert "write to it first" in capsys.readouterr().out
+
+
+# --- handing over --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def plan(machine: Machine) -> Path:
+    path = machine.repo / "plans" / "job.md"
+    path.parent.mkdir()
+    path.write_text("# The job\n", encoding="utf-8")
+    git(machine.repo, "add", "plans")
+    git(machine.repo, "commit", "-q", "-m", "the plan")
+    return path
+
+
+def hand_over(machine: Machine, plan: Path, *more: str) -> int:
+    where = ("--folder", str(machine.repo), "--model", "sonnet", "--effort", "medium", "--file", str(plan))
+    return act(machine, "handover", "heir", *where, *more)
+
+
+def test_a_session_that_was_handed_the_job_is_told_so_and_nobody_drives_it(machine: Machine, plan: Path):
+    machine.say("driver", "user", "cccccccc", text="hello")
+
+    assert hand_over(machine, plan) == 0
+
+    message = machine.started[0][-1]
+    assert str(plan) in message
+    assert str(machine.transcripts / "driver.jsonl") in message
+    assert "nobody drives you" in message
+    assert "do not use AskUserQuestion" not in message
+    [record] = sessions.records()
+    assert (record["driver"], record["handed_by"]) == (None, "driver")
+
+
+def test_the_old_session_is_out_of_it_and_the_tree_still_shows_it(
+    machine: Machine, plan: Path, capsys: pytest.CaptureFixture[str]
+):
+    hand_over(machine, plan)
+    capsys.readouterr()
+
+    act(machine, "list")
+    assert "no sessions" in capsys.readouterr().out
+    with pytest.raises(sessions.Refused, match="no unfinished job"):
+        act(machine, "finish")
+
+    act(machine, "tree")
+    assert "handed over, the user's own  open, idle" in capsys.readouterr().out
+    machine.running.pop(sessions.records()[0]["session"])
+    act(machine, "tree")
+    assert "no unfinished job" in capsys.readouterr().out
+
+
+def test_closing_what_was_handed_over_takes_the_persons_word(machine: Machine, plan: Path):
+    hand_over(machine, plan)
+    machine.say(sessions.records()[0]["session"], "user", "dddddddd", origin={"kind": "human"})
+    words = ("close", "heir", "--read", "dddddddd", "--verdict", "enough", "--nothing-left")
+
+    with pytest.raises(sessions.Refused) as refused:
+        act(machine, *words)
+    assert len(refused.value.args) == 2  # it was handed over, and the person typed into it
+
+    assert act(machine, *words, "--user-asked") == 0
+
+
+def test_a_handover_that_would_be_lost_is_refused(machine: Machine, plan: Path, tmp_path: Path):
+    outside = tmp_path / "note.md"
+    outside.write_text("# Note\n", encoding="utf-8")
+    with pytest.raises(sessions.Refused, match="in no git repository"):
+        hand_over(machine, outside)
+
+    plan.write_text("# Changed\n", encoding="utf-8")
+    with pytest.raises(sessions.Refused, match="not committed"):
+        hand_over(machine, plan)
+
+    assert machine.started == []
+
+
+def test_a_session_of_the_job_goes_along_and_a_strangers_does_not(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    hand_over(machine, plan, "--take", "job")
+
+    job, heir = (next(r for r in sessions.records() if r["name"] == name) for name in ("job", "heir"))
+    assert job["driver"] == heir["session"]
+    assert "you drive them now: job" in machine.started[-1][-1]
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody")
+    with pytest.raises(sessions.Refused, match="does not drive job"):
+        hand_over(machine, plan, "--take", "job")
+
+
+# --- a place that is ready ----------------------------------------------------------------------------
+
+
+def settings_given(machine: Machine) -> dict[str, dict[str, object]]:
+    return json.loads(Path(option(machine.started[-1], "--settings")).read_text(encoding="utf-8"))
+
+
+def test_the_worktree_is_set_up_and_its_environment_active_before_the_session_starts(
+    machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    scripts = Path(".venv") / ("Scripts" if sys.platform == "win32" else "bin")
+    shims, old = tmp_path / "venv-shims", tmp_path / "other" / scripts
+    usual = [entry for entry in sessions.plain_path() if Path(entry).name != "venv-shims"]
+    monkeypatch.setenv("PATH", sessions.os.pathsep.join([str(old), *usual, str(shims)]))
+    make = f"import os; os.makedirs({str(scripts)!r})"
+    monkeypatch.setattr(sessions, "SETUP", ((".gitignore", (sys.executable, "-c", make)),))
+
+    tree = begin(machine)
+
+    given = settings_given(machine)["env"]
+    entries = str(given["PATH"]).split(sessions.os.pathsep)
+    assert given["VIRTUAL_ENV"] == str(tree / ".venv")
+    assert entries[:2] == [str(shims), str(tree / scripts)]
+    assert str(old) not in entries
+    assert "set up and active" in machine.started[0][-1]
+
+
+def test_a_setup_that_fails_is_the_new_sessions_to_settle(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    broken = (sys.executable, "-c", "raise SystemExit('no such package')")
+    monkeypatch.setattr(sessions, "SETUP", ((".gitignore", broken),))
+
+    begin(machine)
+
+    assert "Its setup did not finish" in machine.started[0][-1]
+    assert "no such package" in machine.started[0][-1]
+
+
+def test_a_worktree_starts_from_the_base_that_was_named(machine: Machine):
+    git(machine.repo, "switch", "-q", "-c", "develop")
+    git(machine.repo, "commit", "-q", "--allow-empty", "-m", "on develop")
+    git(machine.repo, "push", "-q", "origin", "develop")
+
+    tree = begin(machine, "--base", "origin/develop")
+
+    assert git(tree, "log", "-1", "--format=%s").strip() == "on develop"
+    with pytest.raises(sessions.Refused, match="add --worktree"):
+        act(
+            machine,
+            *("start", "two", "--folder", str(machine.repo), "--model", "sonnet", "--effort", "medium"),
+            *("--task", "x", "--base", "origin/develop"),
+        )
+
+
+def test_a_tab_that_does_not_open_leaves_no_worktree(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    def broken(*_: object) -> str:
+        raise sessions.Unavailable("no window")
+
+    monkeypatch.setattr(sessions, "open_tab", broken)
+
+    with pytest.raises(sessions.Unavailable):
+        begin(machine)
+
+    assert not (machine.repo / ".claude" / "worktrees" / "job").exists()
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_a_session_may_write_to_the_plans_store_and_the_folders_the_person_listed(machine: Machine, tmp_path: Path):
+    for name in ("plans", "vault"):
+        (tmp_path / name).mkdir()
+    config = tmp_path / "config" / "parallel-agents-taudelta" / "config.toml"
+    config.parent.mkdir(parents=True)
+    listed = [(tmp_path / "vault").as_posix(), (tmp_path / "gone").as_posix()]
+    config.write_text(f"[start]\nwritable = {json.dumps(listed)}\n", encoding="utf-8")
+
+    begin(machine)
+
+    held = settings_given(machine)["permissions"]
+    assert held["blockWritesOutsideWorkingDirectories"] is True
+    beside = machine.repo / ".claude" / "worktrees"  # where its subagents get theirs
+    assert held["additionalDirectories"] == [str(tmp_path / "plans"), str(tmp_path / "vault"), str(beside)]
+
+
+def test_no_session_crosses_the_border_of_a_clients_root(
+    machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    config = tmp_path / "config" / "plan-conveyor" / "config.toml"
+    config.parent.mkdir(parents=True)
+    projects = tmp_path.as_posix()
+    config.write_text(f'projects_root = "{projects}"\n[activity]\napp = "contractor"\n', encoding="utf-8")
+    (tmp_path / "plans").mkdir()
+    (tmp_path / "plans-sensitive").mkdir()
+
+    begin(machine)  # from inside that root to inside it
+    listed = settings_given(machine)["permissions"]["additionalDirectories"]
+    assert listed == [str(tmp_path / "plans-sensitive"), str(machine.repo / ".claude" / "worktrees")]
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(sessions.Refused, match="client's root"):
+        begin(machine)
+
+
+def test_a_worktree_asked_for_from_another_worktree_is_not_nested_in_it(machine: Machine):
+    first = begin(machine)
+    words = ("--model", "sonnet", "--effort", "medium", "--task", "x", "--worktree")
+
+    assert act(machine, "start", "two", "--folder", str(first), *words) == 0
+
+    assert (machine.repo / ".claude" / "worktrees" / "two").is_dir()
+
+
+def test_a_session_that_never_came_up_leaves_nothing_behind(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    def dies(command: Sequence[str]) -> str:
+        said = Machine.__call__(machine, command)
+        if list(command[:2]) == ["hc", "run"]:
+            machine.running.pop(option(command, "--session-id"))
+            machine.terminals.clear()
+        return said
+
+    args = sessions.build_parser().parse_args(
+        [
+            "start",
+            "job",
+            "--folder",
+            str(machine.repo),
+            "--model",
+            "sonnet",
+            "--effort",
+            "medium",
+            "--task",
+            "x",
+            "--worktree",
+        ]
+    )
+    with pytest.raises(sessions.Refused, match="ended while starting"):
+        args.act(args, dies, lambda _seconds: None)
+
+    assert sessions.records() == []
+    assert not (machine.repo / ".claude" / "worktrees" / "job").exists()
+
+
+def test_a_branch_the_remote_has_goes_although_the_main_checkout_is_behind(machine: Machine):
+    tree = begin(machine)
+    git(tree, "commit", "-q", "--allow-empty", "-m", "done")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_a_session_starts_inside_its_worktree_with_the_ignored_files_the_repository_names(machine: Machine):
+    (machine.repo / ".worktreeinclude").write_text(".env\nnotes.txt\n", encoding="utf-8")
+    (machine.repo / ".env").write_text("A=1\n", encoding="utf-8")
+    (machine.repo / "notes.txt").write_text("not ignored, so not copied\n", encoding="utf-8")
+
+    tree = begin(machine)
+
+    assert option(machine.started[0], "--cwd") == str(tree)
+    assert "--worktree" not in machine.started[0]
+    assert (tree / ".env").read_text(encoding="utf-8") == "A=1\n"
+    assert not (tree / "notes.txt").exists()
+    assert "locked sessions.py: job" in git(machine.repo, "worktree", "list", "--porcelain")

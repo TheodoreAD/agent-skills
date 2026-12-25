@@ -30,6 +30,14 @@
       "expect": "parallel-agents-taudelta"
     },
     {
+      "prompt": "Offload all this to a new session and let it take over on its own.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
+      "prompt": "To finish this I need a change in the shared library, which is in another repo. Get it done.",
+      "expect": "parallel-agents-taudelta"
+    },
+    {
       "prompt": "I noticed a bug that belongs to another repo. Write it down there for later.",
       "expect": "plan-conveyor"
     },

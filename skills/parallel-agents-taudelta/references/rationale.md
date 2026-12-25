@@ -299,6 +299,46 @@ the planning session counted from the transcripts:
 - **A second round after the first success** found three of the faults, and installing from a clean
   clone found two that every gate had passed.
 
+## Staying in one's repo
+
+- **The user**, 2026-12-25: "we need to start enforcing again that we don't modify other repos from
+  the outside, since we now can very well open cli agent sessions in each repo and orchestrate
+  them", and "like a human who is working in a repo root without changing it". Later the same day:
+  "my override is still reason to work in another repo if i really want to. i just don't want that
+  to happen day to day any more", and that work should no longer stop with "i filed a plan for that
+  repo which i can't touch".
+- **Measured that day** over 30 days: 29 of 125 sessions wrote to another repo, 2,219 edits, and 9
+  of 985 subagents. The rule then allowed it with approval, and the count does not show which edits
+  had it. So it says how common it was, not that a rule was broken.
+- **The write block** is Claude Code's own `permissions.blockWritesOutsideWorkingDirectories`. It
+  refuses in the open and corrects nothing unseen. It is only in sessions that an agent starts,
+  because in the user's own it would also refuse what they ask for. It does not see shell commands.
+- **Started inside the worktree, not with `claude --worktree`.** With that flag Claude Code 2.1.358
+  drops the folder of the other worktrees from the writable ones without a word, and a subagent with
+  a worktree of its own could then write nothing. Three ways were tried side by side; the two that
+  start inside the worktree worked.
+- **Shims before the venv.** The project's environment goes on the session's `PATH`, but behind
+  shims that look for the current folder's one. Otherwise a subagent in its own worktree would run
+  the parent's `pytest` against the wrong code.
+- **A setup that fails does not stop the start.** The session in that repo can repair it. The one
+  that started it may not.
+
+## Handing a job over
+
+- **The user**, 2026-12-25: "a mode where a session can launch another session and tell it to take
+  over on its own based on a handover". Before that, the only way was `start`, whose closing words
+  told the new session to ask its driver everything and to start nothing.
+- **A command of its own, and no driver in the record.** Orca's guide draws the same line: a full
+  handoff "transfers ownership to another agent or worktree, then the original agent stops", without
+  the coordinator's task record and without waiting for the other to finish. A small skill for Herdr
+  (`yahyabedirhan/skills`, `handover`) adds: settle first what only this session can, collect what
+  only the user has, commit and push, and "don't check on it".
+- **Written, with the old conversation beside it**:
+  [Handoff Debt](https://arxiv.org/abs/2606.02875), 75 tasks and three models. Against the bare
+  repository, notes cut the successor's prompt tokens by 42 to 63% and its steps by 20 to 46%. The
+  raw log solved as many or more. Hence a plan to read whole, and a transcript to search.
+- **In git**: a handover in a scratch folder is gone when somebody needs it again.
+
 ## Sessions you start
 
 - **Seen from the start**: the user, 2026-12-22: "i want to see things evolving as they happen if

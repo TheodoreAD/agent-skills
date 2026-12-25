@@ -1,6 +1,6 @@
 ---
 name: parallel-agents-taudelta
-description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, how to run one job across several repos, and how to start, show, close or reopen the sessions that do it. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
+description: "Use when about to start a subagent or several agents at once in Claude Code, or when splitting a job between them: whether to do it yourself, use a subagent or leave it to a separate session, which model and effort to give it, what to write in its prompt, how many to run at once, how to keep agents that edit the same repo apart with git worktrees, how to merge the branches they made, how to run one job across several repos, what to do when the work needs a change in another repo, how to start, show, close or reopen the sessions that do it, and how to hand a job over to a new session that goes on alone. Also when a subagent came back with the wrong thing or missed what you know, when agents overwrote each other's files or their branches conflict, when a worktree is missing recent commits, or when subagents burn too many tokens."
 compatibility: Claude Code (its Agent tool, worktree isolation and subagent settings). Needs git 2.38 or later for the merge preflight. scripts/sessions.py is optional and needs Python 3.11+; its commands for sessions also need the Herdr desktop app with herdr-core (hc).
 ---
 
@@ -13,22 +13,61 @@ its shared lists), those win. The evidence behind each rule is in
 "The driver" is the session that starts the agents. It decides what runs, writes the briefs, merges,
 runs the full gate, pushes and keeps the plan.
 
+## Every agent stays in its repo
+
+**You work at the root of one repo, like a person who opened a terminal there**: its environment
+active, its own commands by their plain names, no change of directory. Another repo's files are
+yours to read and not to change: no edit, no commit, no task run there from here.
+
+**When your work needs a change in another repo, get on with it the normal way**, without asking
+whether you may:
+
+1. File a plan for that repo (`plan-conveyor`: `new <topic> --for <repo>`), and commit it.
+2. Start or reuse a session there with that plan as its brief: "Across repos" and "Sessions you
+   start". Say so in one line: "I filed a plan for `<repo>` and started a session there with it."
+3. Go on with what does not wait for it.
+
+- **An idea or a bug found in passing is only filed.** A session starts when the work at hand needs
+  the change, or the user asked for it.
+- **No room under the limits?** The plan stays filed. Run `room` again before your last report, and
+  name in it what still waits.
+- **Somebody started you?** File the plan and tell your driver, who starts the session, so that the
+  job keeps one list. A session that was handed its job starts it itself.
+- **The user may still have you change another repo.** It takes their own request for that change;
+  never propose it. Then make exactly that change, by that repo's rules and gate, commit only your
+  own lines, and report the repo and the commit.
+- **Never across the border of a client's root**, in either direction: no plan, brief or session.
+
+## Two ways to use another session
+
+| Way              | Command    | Who owns the job              | Who asks the user          | Who closes it |
+| ---------------- | ---------- | ----------------------------- | -------------------------- | ------------- |
+| **Drive it**     | `start`    | You: you wait for its result  | You, for all your sessions | You           |
+| **Hand it over** | `handover` | The new session, from then on | The new session            | The user      |
+
+"Hand this over", "let it take over", "offload this to a session" mean the second, unless the user
+wants the result back from you. If their words fit both, take the first: it can be handed over later
+and the other way round cannot. See "Handing a job over".
+
 ## What this skill reads, runs and writes
 
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
   terminals, the transcripts of this session and of those it started, the headers of the installed
   skills, the small records of this project's subagents, and those of every running session with the
-  last line of each transcript. Its limits come from the `[limits]` table of
-  `~/.config/parallel-agents-taudelta/config.toml`, where that exists. Otherwise only what the work
-  needs.
-- **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, and `git` where the steps below
-  say so.
+  last line of each transcript. Its limits and the folders a started session may write to come from
+  `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
+  config, where those exist. Otherwise only what the work needs.
+- **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
+  worktree it makes (`uv run inv dev-env.setup` or `uv sync`), and `git` where the steps below say
+  so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
-  starts (who started it, on which model, how that did and what it left undone) and one per question
-  for the user (its choices, what it holds up, the answer). `start`, `reopen` and `show` open tabs
-  in the Herdr window. `close` ends a session it started, and removes its tab, worktree and branch
-  once its checks pass. Sessions and agents write in their own repos and worktrees.
-- **Network**: none of its own.
+  starts (who started it, on which model, how that did and what it left undone), the settings it
+  starts with, and one record per question for the user (its choices, what it holds up, the answer).
+  `start` and `handover` make a worktree and a branch in the repo they are given. `start`,
+  `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a session it started,
+  and removes its tab, worktree and branch once its checks pass. Sessions and agents write in their
+  own repos and worktrees.
+- **Network**: none of its own; `git fetch` and the setup command use it.
 
 ## One driver at a time
 
@@ -131,6 +170,9 @@ Paste the limits that apply:
 - "Scratch files go in `<scratch folder>/<your own subfolder>`. Give every script a timeout and a
   cap on size."
 - "Delete nothing you did not create, and stop no process you did not start."
+- For the built-in Explore, Plan and web-fetch agents, which load no instructions: "Read files with
+  Read, Grep and Glob, not through the shell. One command per call, no change of directory, and no
+  cutting output short with `head` or `tail`."
 - For research: "clone sources and search them locally; fetch a page only where there is no
   repository" (the `research-library` skill, where installed).
 
@@ -232,10 +274,10 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 2. **File one brief per repo**: that repo's part, plus the contract's path and version. Point to the
    contract, don't copy it, so a change is made once. With `plan-conveyor` a brief is
    `new <topic> --for <repo>`; the session there may absorb it into its own repo, after which the
-   driver can no longer edit it. Edit no other repo unless the user has approved that change.
-3. **One session per repo**, working by that repo's rules. The user opens it unless they asked you
-   to. Then reuse one that is in that repo, idle and on this subject, or start one: see "Sessions
-   you start".
+   driver can no longer edit it.
+3. **One session per repo**, working by that repo's rules. Reuse one that is in that repo, idle and
+   on this subject, or start one in a worktree: see "Sessions you start". Never send work to a
+   session the user is typing in.
    - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
      file, and to message you when a piece is on the remote or it is stuck. Ask for the plan's first
      entry before its first commit: a plan nobody asked about stayed empty.
@@ -245,8 +287,8 @@ From one job over four repos, finished and reviewed on 2026-12-22.
      their approval.
    - A question about files that another session left goes to that session. If it has closed, read
      its plan and `git log`; if they don't say, leave the files alone and report them.
-   - It edits in its own worktree, so what "Worktrees" says applies: the base branch, and the repo's
-     setup command first.
+   - It edits in its own worktree. Name the base where it is not the default branch
+     (`--base origin/develop`).
    - Don't check on it. An idle notice (`notify_when_idle`) comes at every pause, also while it
      waits for its own tests, so it is only a safety net for a session that never writes.
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
@@ -275,9 +317,15 @@ left undone is written down where somebody will find it. **Cleaning up is your j
 1. **`start <name> --title "<plain words>" --folder <repo> --model … --effort … --worktree
    --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is
-   its address; the title is what the user reads on the tab. It tells the session who started it. It
-   refuses an expensive one when `room` finds no place. **If your own session is called "Main",
-   write to it first**: nobody can message a session of that name until it has written to them.
+   its address; the title is what the user reads on the tab. It tells the session who started it.
+   - **The place is ready before the session is**: a worktree from `--base`, the repo's setup
+     command run in it, the project's environment active. If the setup fails, the session is told to
+     see to it.
+   - **Its file tools refuse to write outside its worktree**, apart from the plans store and the
+     folders under `writable` in the config's `[start]` table. Shell commands are not covered, so
+     the rule above still counts. The user can open one more folder in it with `/add-dir`. It
+     refuses an expensive one when `room` finds no place. **If your own session is called "Main",
+     write to it first**: nobody can message a session of that name until it has written to them.
 2. **`read <name>`** prints its last reply, and the mark that says you read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
    its result and no question left, with `--left "<what>: <file>"` for each thing it leaves undone,
@@ -301,6 +349,28 @@ left undone is written down where somebody will find it. **Cleaning up is your j
    was long, and say whether your own tab can be closed.
 6. **`tree`** shows who started whom in every job that is not finished, from any session, with what
    each one left. Use it when the user asks what is still running or what a job came to.
+
+### Handing a job over
+
+`handover <name> --title "<plain words>" --folder <repo> --model … --effort … --worktree --file <handover>`
+
+1. **Settle first what only this session or the user can settle**: every open choice, and what only
+   the user knows, while they are here.
+2. **Write the handover into a plan, and commit it**, because this conversation is not there to ask:
+   - the user's request, word for word, and what they decided since
+   - what exists, by path, and what was measured or tried, failures included
+   - what is done, what is next, and what is not to be touched
+   - the limits: who else works there, what must keep running
+
+   Say what you looked up and what you only think.
+3. **Commit and push your own work**, or name in the handover what is left and where.
+4. **`--take <name>`** for each session of yours that belongs to the job. The others are yours to
+   close.
+5. **Tell the user where it runs, and stop.** Don't wait for it, check on it or go on with its work.
+   It isn't in your `list` or `finish`. `tree` shows it as "handed over" while it runs.
+
+The new session gets the path of this conversation too, to search when the handover leaves something
+out. `close --user-asked` closes it, once the user says so.
 
 **Close or clear?** A session you started is closed, never cleared: its conversation can be
 reopened, and a cleared one is an empty tab that still has to be closed. `/clear` is for the user's

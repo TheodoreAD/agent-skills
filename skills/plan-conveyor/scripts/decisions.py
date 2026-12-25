@@ -21,6 +21,7 @@ decision is needed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -47,6 +48,7 @@ STATES = (OPEN, WAITING, DECIDED, REPLACED, WITHDRAWN)
 # The frontmatter keys, in the order they are written. All are optional.
 KEYS = (
     "asked",
+    "asked-by",
     "short",
     "topic",
     "also",
@@ -64,6 +66,8 @@ KEYS = (
     "evidence",
     "withdrawn",
 )
+UNCHANGED = "unchanged"  # `put-off: unchanged 3f9c21ab07`: until the question is another one
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # What an answer settles, so that it leaves the record with it.
 ANSWER_ENDS = ("acting-on", "waiting-for", "put-off")
 LISTS = ("also", "replaces", "depends-on", "related", "blocks", "carried-out", "evidence")
@@ -248,9 +252,9 @@ def render(record: Record) -> str:
     if record.ask or record.context:
         out += ["## Asked", ""]
         out += [part for text in (record.ask, record.context) if text for part in (text, "")]
-    if record.options:
+    if record.options or record.otherwise:
         out += ["## Options", ""]
-        out += [_option_line(option) for option in record.options] + [""]
+        out += [*(_option_line(option) for option in record.options), ""] if record.options else []
         if record.rows:
             out += [_table_line(["", *(o.key for o in record.options)]), "|" + " --- |" * (len(record.options) + 1)]
             out += [_table_line([row.label, *row.cells]) for row in record.rows] + [""]
@@ -454,6 +458,34 @@ def load(folder: Path, root: Path | None = None) -> Ledger:
     paths = [path for path in folder.glob("*.md") if ID_RE.match(path.stem)] if folder.is_dir() else []
     records = [parse(path.read_text(encoding="utf-8"), path.stem, path) for path in paths]
     return Ledger(tuple(sorted(records, key=sort_key)), folder, root)
+
+
+# ---------------------------------------------------------------- putting off
+
+
+def fingerprint(ledger: Ledger, record: Record) -> str:
+    """What the question is to whoever answers it. A context mended or a link added does not change it;
+    other words, another advice, other work held up, or an answer to what it rests on does."""
+    said = [
+        record.front.get("short") or record.ask,
+        *(f"{o.key}|{o.label or o.name}|{o.differs}" for o in record.options),
+        f"{record.recommended.ref}|{record.sure}",
+        *(link.text() for link in record.links("blocks")),
+        *(
+            f"{link.ref}|{ledger.state(ledger.by_id[link.ref])}"
+            for link in record.links("depends-on")
+            if link.ref in ledger.by_id
+        ),
+    ]
+    return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
+
+
+def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
+    """Until the question changes, until a day, or until something happens that no program can see."""
+    until = record.front.get("put-off", "").strip()
+    if until.startswith(f"{UNCHANGED} "):
+        return until.split()[1].rstrip(":") == fingerprint(ledger, record)
+    return bool(until) and not (DAY_RE.fullmatch(until) and until <= today)
 
 
 # ---------------------------------------------------------------- numbers
@@ -726,6 +758,7 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
         "topic": front.get("topic", ""),
         "state": ledger.state(record),
         "asked": front.get("asked", ""),
+        "asked_by": front.get("asked-by", ""),
         "short": front.get("short", ""),
         "ask": record.ask,
         "context": record.context,
@@ -808,7 +841,8 @@ def headline(ledger: Ledger, record: Record) -> str:
     if state == REPLACED:
         when = f" by {', '.join(r.id for r in ledger.successors(record))}"
     elif state in (OPEN, WAITING):
-        when += f", put off until {record.front['put-off']}" if record.front.get("put-off") else ""
+        if until := record.front.get("put-off"):
+            when += ", put off until it changes" if until.startswith(UNCHANGED) else f", put off until {until}"
         when += f", acting on {record.front['acting-on']}" if record.front.get("acting-on") else ""
     return f"{record.id:<5} [{state}{when}] {record.title}"
 
@@ -1049,7 +1083,7 @@ def _phrase(record: Record, words: str, said: str, own: str) -> Reply | None:
     """An answer that is no option: not now, show me more, none of these, in my words."""
     plain = _plain(said)
     if plain in NOT_NOW:
-        return Reply(record.id, words, put_off=True)
+        return Reply(record.id, own or words, put_off=True)
     if plain == SHOW_MORE:
         return Reply(record.id, words, problem="asks to see more before it is answered")
     for phrase in (NONE_OF, OWN_WORDS):
@@ -1099,7 +1133,7 @@ def cmd_reply(args: argparse.Namespace, at: Place) -> int:
         meant = "put off" if reply.put_off else f"option {reply.option}" if reply.option else "their own words"
         print(f"{reply.id:<5} {meant}: {reply.words!r}")
         if args.apply:
-            _save(_with_reply(ledger.get(reply.id), reply, args.on or plans.today()))
+            _save(_with_reply(ledger, ledger.get(reply.id), reply, args.on or plans.today()))
     wrong = sum(bool(reply.problem) for reply in replies)
     print(
         f"{len(replies) - wrong} understood, {wrong} not" + ("" if args.apply else "; nothing written without --apply")
@@ -1107,9 +1141,10 @@ def cmd_reply(args: argparse.Namespace, at: Place) -> int:
     return 1 if wrong else 0
 
 
-def _with_reply(record: Record, reply: Reply, on: str) -> Record:
+def _with_reply(ledger: Ledger, record: Record, reply: Reply, on: str) -> Record:
     if reply.put_off:
-        return replace(record, front={**record.front, "put-off": f"asked again, {on}: {reply.words}"})
+        why = "" if _plain(reply.words) in NOT_NOW else f": {reply.words}"
+        return replace(record, front={**record.front, "put-off": f"{UNCHANGED} {fingerprint(ledger, record)}{why}"})
     front = {k: v for k, v in record.front.items() if k not in ANSWER_ENDS}
     answer = Answer(on, "user", reply.option, exact=not reply.changed, words=reply.words)
     return replace(record, answers=(*record.answers, answer), front=front)
@@ -1122,6 +1157,9 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
     for key in args.drop or ():
         front.pop(key, None)
     changed = replace(record, front=front)
+    if args.put_off == UNCHANGED:
+        # Of the question as it stands after the other flags, so that this very call does not wake it.
+        front["put-off"] = f"{UNCHANGED} {fingerprint(ledger, changed)}"
     if changed == record:
         raise DecisionError("nothing to set: see decisions.py set --help")
     _save(changed)
@@ -1238,6 +1276,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
     acting = data.get("acting_on") or {}
     front = {
         "asked": data.get("asked"),
+        "asked-by": data.get("asked_by"),
         "short": data.get("short"),
         "topic": data.get("topic"),
         "also": ", ".join(data.get("aliases") or ()),
@@ -1379,10 +1418,15 @@ def _add_front_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--carried-out", action="append", metavar="REF", help="a page, a file, a commit or a plan")
     parser.add_argument("--evidence", action="append", metavar="PATH", help="'docs/x.md (the study)'")
     parser.add_argument("--also", action="append", metavar="NAME", help="another number it was called by")
+    parser.add_argument("--asked-by", metavar="WHO", help="the session that asks, where several do")
     parser.add_argument("--short", help="the question in at most 15 words")
     parser.add_argument("--undo", metavar="'HOW: WHY'", help=f"how hard to undo: {', '.join(UNDO)}")
     parser.add_argument("--will", metavar="WHAT", help="what will happen if the recommended option is taken")
-    parser.add_argument("--put-off", metavar="UNTIL", help="still open, not now: a date or what has to happen")
+    parser.add_argument(
+        "--put-off",
+        metavar="UNTIL",
+        help=f"still open, not now: `{UNCHANGED}` (until it changes), a date, or what has to happen",
+    )
     parser.add_argument("--other-words", help="8 to 12 words that somebody else might search it by")
     parser.add_argument("--waiting-for", metavar="WHAT", help="why it cannot be asked yet")
     parser.add_argument("--acting-on", metavar="OPTION", help="'A since 2026-12-22 by agent': work goes on as if")

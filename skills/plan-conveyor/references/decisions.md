@@ -88,7 +88,9 @@ python3 <path>/decisions.py new "Are baking times rounded?" --ask "Round them, o
   number inside quotes starts no answer.
 - A correction is a second `answer`. The last one holds and the first stays readable.
 - `set 414 --acting-on "A since 2026-12-22 by agent"` while work goes on by a default and the
-  question is still open. `--put-off "the photos are in"` when the answer was "not now".
+  question is still open. `--put-off unchanged` when the answer was "not now": it is asked again
+  once its words, its advice, what it holds up or an answer it rests on has changed. A day, or
+  `--put-off "the photos are in"`, waits for that instead. `--asked-by <session>` where several ask.
   `--waiting-for` when it cannot be asked yet. `--withdrawn "<why>"` when nobody has to answer it.
 
 ## One decision replaces another

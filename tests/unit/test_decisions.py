@@ -391,7 +391,45 @@ def test_a_pasted_reply_is_matched_and_never_guessed(repo, capsys):
         [],
     ]
     assert [found.state(r) for r in found.records] == ["decided", "decided", "open", "decided", "open"]
-    assert found.by_id["3"].front["put-off"] == "asked again, 2026-12-25: not now."
+    assert found.by_id["3"].front["put-off"] == f"unchanged {decisions.fingerprint(found, found.by_id['3'])}"
+
+
+def test_not_now_lasts_until_the_question_changes(repo):
+    ask = ("--ask", "Which oven?", "--choice", "A: Stone", "--choice", "B: Steel", "--anyway")
+    assert run(repo, "new", "The baker?", "--ask", "Who bakes?") == 0
+    assert run(repo, "new", "The oven?", *ask, "--depends-on", "1") == 0
+
+    def put_off() -> bool:
+        found = ledger(repo)
+        return decisions.is_put_off(found, found.by_id["2"], "2026-12-25")
+
+    assert run(repo, "reply", '2: not now: "after the holidays"', "--apply") == 0
+    assert ledger(repo).by_id["2"].front["put-off"].endswith(": after the holidays")
+    assert put_off()
+    assert run(repo, "set", "2", "--topic", "ovens", "--evidence", "docs/ovens.md") == 1  # that page is not there
+    assert put_off()
+    assert run(repo, "set", "2", "--short", "Which oven for the bread?") == 1
+    assert not put_off()
+    assert run(repo, "set", "2", "--put-off", "unchanged", "--short", "Which oven for all bread?") == 1
+    assert put_off()
+    assert run(repo, "answer", "1", "--words", "both of us") == 0
+    assert not put_off()
+
+
+def test_a_question_without_options_keeps_what_happens_without_an_answer(repo):
+    asked = ("--ask", "What do you see?", "--context", "![A loaf](loaf.png)", "--otherwise", "it stays so")
+    assert run(repo, "new", "The loaf?", *asked) == 0
+    (record,) = ledger(repo).records
+    assert (record.options, record.otherwise) == ((), "it stays so")
+    assert decisions.parse(decisions.render(record), record.id, record.path) == record
+
+
+def test_a_question_says_which_session_asked(repo, tmp_path):
+    assert run(repo, "new", "The oven?", "--ask", "Which?", "--asked-by", "ovens") == 0
+    found = ledger(repo)
+    data = decisions.as_json(found, found.records)
+    assert data["records"][0]["asked_by"] == "ovens"
+    assert decisions.from_json(data["records"][0], tmp_path).front["asked-by"] == "ovens"
 
 
 def test_a_reply_may_answer_several_numbers_at_once(repo):

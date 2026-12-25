@@ -82,6 +82,8 @@ class Given:
     to: str = ""
     front: str = ""
     about: str = ""  # with a reply: the agent's question
+    short: str = ""  # what was asked and what was chosen, in words: the question may be gone by the time it is read
+    said: str = ""
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
 
@@ -142,6 +144,14 @@ class Store:
     def _in(self, folder: str, number: str = "") -> list[Given]:
         paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
         return [Given(**data) for path in paths if (data := read_json(path))]
+
+    def since(self, day: float) -> list[Given]:
+        """Every answer given after that moment, the oldest first, whether a record has it or not."""
+        after = f"{int(day * 1e9)}"
+        names = sorted({path.name for folder in ("done", "given") for path in (self.home / folder).glob("*.json")})
+        found = [name for name in names if name.split("-")[0] >= after]
+        read = (read_json(self.home / "given" / name) or read_json(self.home / "done" / name) for name in found)
+        return [Given(**data) for data in read if data]
 
     def untaken(self) -> dict[str, Given]:
         """The newest answer to each question whose record does not have it yet."""

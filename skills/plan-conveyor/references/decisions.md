@@ -89,6 +89,10 @@ shown** ("NOT YET FIT TO BE SHOWN"): too many words, a reason of two sentences, 
 not say what sets it apart, an unsure advice on something hard to undo. Mend it in the file; `check`
 notes what is left. The limits stand in `desk.py` alone.
 
+**What has to be understood first** stands above the choice: in `--context`, each `### A line`
+begins one thing to know, with a few sentences and at least one picture (`desk.py keep` prints the
+line for it).
+
 `list` shows what waits for an answer. The answer goes on the same record:
 
 - `answer 414 --option B --words "do B, but try eggs in half minutes" --changed`: `--changed` says

@@ -86,6 +86,7 @@ MOST = {
     "undo_why": 10,
     "blocks": 15,
     "will": 12,
+    "explains": 90,
 }
 FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
 # What an answer says that is no option: an option named so could not be told from it.
@@ -93,6 +94,7 @@ RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
 # A picture in a record: what it shows, an id or a file, and how to make it again.
 PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\"]+?)(?: \"([^\"]*)\")?\)")
 KEPT = "pic:"  # one that is kept outside every repo: `![Stone oven](pic:3f9c21ab07de4410.png)`
+PART_RE = re.compile(r"^### +(.+?) *$", re.MULTILINE)
 PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
@@ -137,6 +139,14 @@ class Pair(NamedTuple):
     new: str
 
 
+class Part(NamedTuple):
+    """One thing to understand before choosing: a line, a few sentences and its pictures."""
+
+    title: str
+    words: str
+    pictures: tuple[str, ...] = ()
+
+
 class Beside(NamedTuple):
     """What stands with one option: its picture, what to write when choosing it needs words, and the
     title of a table to read before writing."""
@@ -155,6 +165,7 @@ class Extra:
     figures: tuple[str, ...] = ()
     tables: tuple[Table, ...] = ()
     switch: tuple[str, ...] = ()  # views to change between, the first one shown
+    explains: tuple[Part, ...] = ()  # after those of the record itself
 
 
 NO_EXTRA = Extra()
@@ -203,6 +214,9 @@ def _extra(data: dict[str, Any]) -> Extra:
             for t in data.get("tables", [])
         ),
         switch=_texts(data.get("switch", [])),
+        explains=tuple(
+            Part(p["title"], p.get("words", ""), _texts(p.get("pictures", []))) for p in data.get("explains", [])
+        ),
     )
 
 
@@ -261,9 +275,24 @@ class Question:
         named = [tuple(m[2] if m and not m[2].startswith("=") else "" for m in row) for row in rows]
         return [row for row in named if any(row)]
 
+    @property
+    def context(self) -> str:
+        """What is said around the question, without the parts that explain it."""
+        return PART_RE.split(self.record.context)[0].strip()
+
+    @property
+    def explains(self) -> tuple[Part, ...]:
+        """What to read above the choice: each `### heading` in the record's context, then the project's."""
+        found = PART_RE.split(self.record.context)[1:]
+        own = (
+            Part(title, PICTURE_RE.sub("", text).strip(), tuple(m[2] for m in PICTURE_RE.finditer(text)))
+            for title, text in zip(found[::2], found[1::2], strict=True)
+        )
+        return (*own, *self.extra.explains)
+
     def pictures_in_words(self) -> list[str]:
         """Those that stand in what is asked, `![A loaf](docs/loaf.png)`: the way for a question without options."""
-        return [m[2] for text in (self.record.ask, self.record.context) for m in PICTURE_RE.finditer(text)]
+        return [m[2] for text in (self.record.ask, self.context) for m in PICTURE_RE.finditer(text)]
 
     def beside_options(self) -> list[str]:
         """The picture that stands with each option: the project's choice, else the record's first row."""
@@ -274,6 +303,7 @@ class Question:
     def picture_ids(self) -> list[str]:
         """Every picture named for it, in the record or in the project's file, each once."""
         named = [
+            *(name for part in self.explains for name in part.pictures),
             *self.pictures_in_words(),
             *(beside.picture for beside in self.extra.options.values()),
             *(name for row in self._picture_rows() for name in row),
@@ -290,7 +320,8 @@ class Question:
     def in_sight(self) -> list[str]:
         """The pictures on its screen before anything is unfolded."""
         compared = [name for pair in self.extra.compare for name in (pair.now, pair.new)]
-        named = [*self.pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
+        explained = [name for part in self.explains for name in part.pictures]
+        named = [*explained, *self.pictures_in_words(), *self.beside_options(), *self.extra.show, *compared]
         return list(dict.fromkeys(name for name in named if name))
 
     @property
@@ -303,6 +334,7 @@ class Question:
         record, (_, undo_why) = self.record, self.undo()
         texts = [record.front.get("short", ""), record.recommended.note, record.otherwise, undo_why, *self.holds_up()]
         texts += [f"{self.label(option)} {option.differs}" for option in record.options]
+        texts += [f"{part.title} {part.words}" for part in self.explains]
         read = sum(map(words, texts)) * 60 / WORDS_A_MINUTE
         return round(read + PICTURE_SECONDS * len(self.in_sight()) + CHOICE_SECONDS)
 
@@ -357,6 +389,11 @@ def _question_faults(question: Question) -> Iterator[str]:
         yield "no options, and no picture to look at"
     elif question.record.options and not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
         yield f"{len(question.record.options)} options, {FEWEST_OPTIONS} to {MOST_OPTIONS}"
+    for part in question.explains:
+        yield from _too_long("the title of what is explained", part.title, "short")
+        yield from _too_long(f"what {part.title!r} explains", part.words, "explains")
+        if not part.pictures:
+            yield f"{part.title!r} explains without a picture"
 
 
 def _option_faults(question: Question) -> Iterator[str]:
@@ -811,7 +848,8 @@ def _screen(question: Question) -> dict[str, object]:
         "title": record.title,
         "short": record.front.get("short", ""),
         "about": record.ask,
-        "context": record.context,
+        "context": question.context,
+        "explains": [part._asdict() for part in question.explains],
         "heap": question.heap,
         "holds_up": question.holds_up(),
         "options": [
@@ -1055,9 +1093,17 @@ def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, s
             raise decisions.DecisionError(f"a {given.kind} to {given.id}, without any words")
     elif changed := _check_answer(given, drawn):
         return "", changed
-    kept = store.give(given)
+    kept = store.give(_in_words(given, drawn))
     publish(home, drawn)
     return kept.key, ""
+
+
+def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
+    question = drawn.get("questions", {}).get(given.id, {})
+    titles = {sight["id"]: sight["title"] for sight in drawn.get("sights", ())}
+    label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
+    said = label if given.kind == OPTION else SAID[given.kind]
+    return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
 
 
 def _check_sight(given: Given, drawn: dict[str, Any]) -> None:

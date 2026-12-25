@@ -837,3 +837,43 @@ def test_a_correction_before_anybody_has_read_the_answer_does_not_replace_it(
 def test_nothing_is_added_to_an_answer_that_was_never_given(bakery: Path, capsys: pytest.CaptureFixture[str]):
     assert give(bakery, "1", capsys, kind="reply", words="yes")[0] == 1
     assert on_desk(bakery)[1].untaken() == {}
+
+
+EXPLAINED = """\
+Some background.
+
+### Stone holds its heat
+
+It stays warm for hours, so the last loaf needs no more wood.
+
+![The stone oven, cut open](stone.png)
+
+"""
+
+
+def test_a_record_can_explain_before_it_asks(bakery: Path):
+    (bakery / "stone.png").write_bytes(b"not looked into")
+    path = bakery / "docs/decisions/1.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("## Options", f"{EXPLAINED}## Options"), encoding="utf-8")
+    assert decisions.reads_back(decisions.load(path.parent, bakery).by_id["1"])
+    question = on_desk(bakery)[0]["questions"]["1"]
+    assert question["context"] == "Some background."
+    assert question["show"] == []
+    [part] = question["explains"]
+    assert (part["title"], part["pictures"]) == ("Stone holds its heat", ["stone.png"])
+    assert part["words"] == "It stays warm for hours, so the last loaf needs no more wood."
+
+
+def test_an_explanation_needs_a_picture(shop: Path):
+    part = "### Stone holds its heat\n\nIt stays warm.\n\n## Options"
+    assert why_not(shop, GOOD.replace("## Options", part)) == ["'Stone holds its heat' explains without a picture"]
+
+
+def test_what_was_given_says_in_words_what_was_asked_and_chosen(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="B")
+    assert take(bakery) == 0
+    [given] = on_desk(bakery)[1].since(0)
+    label = on_desk(bakery)[1].taken("1").said
+    assert given.said == label != ""
+    assert given.short != ""

@@ -244,6 +244,101 @@ def test_describe_finds_a_removed_public_name_and_a_removed_manifest_key(toy: Pa
     assert "TODO" in text, "a candidate is left for the agent to answer"
 
 
+def _palette(*entries: tuple[str, str], title: str = "Toy") -> str:
+    listed = [{"title": says, "command": command, "words": "a b"} for command, says in entries]
+    return json.dumps({"title": title, "palette": listed}, indent=2) + "\n"
+
+
+def test_an_object_in_a_json_list_is_one_name_and_not_its_fields(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "mod.json", _palette(("toy.open", "Open"), ("toy.old", "Old")))
+    base = commit(toy, "palette")
+    write(toy / "mod.json", _palette(("toy.open", "Open it"), ("toy.new", "New")))
+    head = commit(toy, "move the palette")
+    changes = scribe.numstat(base, head, toy)
+    candidates, additions = scribe.find_candidates(base, head, changes, scribe.Settings(), toy)
+    assert {(c["kind"], c["name"]) for c in candidates} == {("changed", "toy.open"), ("removed", "toy.old")}
+    assert all(c["line"] > 1 for c in candidates), "each says where it stood"
+    assert [a["name"] for a in additions] == ["toy.new"]
+    write(toy / "mod.json", _palette(("toy.open", "Open it"), ("toy.new", "New"), title="Another"))
+    later = commit(toy, "a new title of its own")
+    found, _ = scribe.find_candidates(head, later, scribe.numstat(head, later, toy), scribe.Settings(), toy)
+    assert [c["name"] for c in found] == ["title"], "a key outside the list is still a key"
+
+
+def test_a_stub_among_the_tests_is_no_public_surface(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "tests" / "stubs" / "index.js", "export function exec() {}\n")
+    commit(toy, "a stub")
+    assert "stubs/index.js` —" not in describe(toy)
+
+
+def test_a_wrapped_paragraph_is_one_line_and_what_has_its_own_line_keeps_it():
+    wrapped = (
+        "One paragraph that was\nwrapped by an editor.\n\n- A bullet with\n  a second line\n- another\n\n"
+        "Not run:\n- macOS — no\n  machine\n\n```shell\none\ntwo\n```\n\n> a quote\n> of two\n\n"
+        "Semver impact: **patch**\nNone. Only words\nchange."
+    )
+    assert scribe.join_wrapped(wrapped) == (
+        "One paragraph that was wrapped by an editor.\n\n- A bullet with a second line\n- another\n\n"
+        "Not run:\n- macOS — no machine\n\n```shell\none\ntwo\n```\n\n> a quote\n> of two\n\n"
+        "Semver impact: **patch**\nNone. Only words change."
+    )
+    computed = "<!-- prs:auto hotfix -->\n- a line\n  and its second\n<!-- /prs:auto hotfix -->"
+    assert scribe.join_wrapped(computed) == computed, "what code wrote is laid out as it means to be"
+
+
+def test_a_commit_body_and_a_wrapped_action_arrive_whole(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "docs.md", "x\n")
+    commit(toy, f"Second\n\nA body that a commit\nwraps at 72.\n\n{MODEL}")
+    text = fill(resolve_all(describe(toy, extra=["--from-commits"]), toy)).replace("**minor**", "**major**")
+    assert "A body that a commit wraps at 72." in text
+    text = sealed(toy, monkeypatch, text.replace("Required:\n- None", "Required:\n- Restart the app\n  once"))
+    assert scribe.parse_data(text)["actions"]["required"] == ["Restart the app once"]
+
+
+def test_the_empty_half_of_a_section_is_hidden_and_still_counts_as_said(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**")
+    text = sealed(toy, monkeypatch, text.replace("Required:\n- None", "Required:\n- Restart it"))
+    shown = re.sub(r"(?s)<!--.*?-->", "", text)
+    assert "nothing to skip" not in shown
+    assert "Recommended:" not in shown
+    assert "Look at first:" in shown
+    assert findings(toy, monkeypatch, text)[0] == []
+    assert scribe.parse_groups(scribe.parse_sections(text)["review"], ("Safe to skip:",)) == {
+        "Safe to skip:": ["nothing to skip"]
+    }, "a program still reads that the author answered"
+    assert sealed(toy, monkeypatch, text) == text, "sealing again changes nothing"
+
+
+@pytest.mark.parametrize(("head", "asked"), [("feature/pill", True), ("fix/pill", False)])
+def test_a_feature_that_calls_itself_a_patch_is_asked_about(head: str, asked: bool):
+    rows = [{"kind": "code", "scope": "shipped", "files": 1, "added": 1, "removed": 0}]
+    facts = {"candidates": [], "additions": [], "changes": {"rows": rows, "head_ref": head}}
+    found = scribe.Findings()
+    scribe._check_breaking({"breaking": "Semver impact: **patch**\n\nNone. Only a row is new."}, facts, found)
+    assert found.errors == []
+    assert any("declares `patch`" in w for w in found.warnings) is asked
+
+
+def test_a_merge_commit_seeds_nothing_and_a_long_title_is_said_at_once(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "-b", "side", "main")
+    write(toy / "side.md", "x\n")
+    commit(toy, f"Side\n\nFrom the side.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "feature/rename")
+    git(toy, "merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side")
+    text = describe(toy, title="T" * 73, extra=["--from-commits"])
+    assert "From the side." in text
+    assert "Merge branch" not in text
+    assert "`check` will refuse this: the title is 73 characters" in capsys.readouterr().err
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)
@@ -348,6 +443,20 @@ def test_a_bad_trailer_is_refused(toy: Path, monkeypatch: pytest.MonkeyPatch, tr
     assert any(problem in e for e in errors)
 
 
+def test_a_plan_is_looked_for_in_the_commit_described_and_not_in_the_folder(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    write(toy / "plans" / "idea.md", "x\n")
+    commit(toy, f"Plan it\n\nBody.\n\nPlan: plans/idea.md\n{MODEL}")
+    text = sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    assert "Plan: plans/idea.md" in text
+    git(toy, "checkout", "-q", "main")
+    assert findings(toy, monkeypatch, text)[0] == [], "the folder stands on a branch without the plan"
+    write(toy / "plans" / "other.md", "x\n")
+    commit(toy, "a plan that only main has")
+    errors, _ = findings(toy, monkeypatch, text.replace("plans/idea.md", "plans/other.md"))
+    assert any("'plans/other.md', which is no file in" in e for e in errors)
+
+
 def test_a_title_with_two_hyphens_would_end_its_own_comment_and_is_refused(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = fill(resolve_all(describe(toy, title="Rename a -- b"), toy)).replace("**minor**", "**major**")
@@ -399,6 +508,21 @@ def test_squash_keeps_the_commit_worthy_subset(toy: Path, monkeypatch: pytest.Mo
     assert "## " not in message, "a section heading must not leak into the commit body"
     last_block = message.rstrip().split("\n\n")[-1]
     assert all(scribe.TRAILER_RE.match(x) for x in last_block.splitlines()), "git must read the last block as trailers"
+
+
+def test_what_was_not_verified_goes_from_the_commit_to_the_description_and_back(
+    toy: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(toy)
+    write(toy / "docs.md", "x\n")
+    trailers = f"Verified: looked at on Linux\nNot-verified: macOS (no machine)\n{MODEL}"
+    commit(toy, f"Second\n\nBody.\n\n{trailers}")
+    text = fill(resolve_all(describe(toy, extra=["--from-commits"]), toy)).replace("**minor**", "**major**")
+    said = scribe.parse_sections(text)["verification"]
+    assert said == "Ran:\n- looked at on Linux\n\nNot run:\n- macOS — no machine"
+    message = scribe.squash_message(sealed(toy, monkeypatch, text)).splitlines()
+    assert "Not-verified: macOS (no machine)" in message
+    assert "Verified: looked at on Linux" not in message, "that trailer is the gate's to give"
 
 
 # --------------------------------------------------------------------------------------------
@@ -1191,6 +1315,25 @@ def opened(origin: Origin, monkeypatch: pytest.MonkeyPatch) -> Origin:
     return origin
 
 
+@pytest.mark.parametrize(
+    ("states", "says"),
+    [(["disabled_manually"] * 2, "2 workflows, all disabled"), (["active", "disabled_manually"], "still pending")],
+)
+def test_a_merge_says_when_no_check_can_ever_report(monkeypatch: pytest.MonkeyPatch, states: list[str], says: str):
+    monkeypatch.setattr(scribe, "workflows_exist", lambda *_a: True)
+    monkeypatch.setattr(scribe, "gh", lambda *_a, **_k: json.dumps([{"name": "ci", "state": s} for s in states]))
+    with pytest.raises(scribe.ToolError, match=says):
+        scribe.wait_for_checks(scribe.Repo("github.com", "acme", "toy"), pr_json(7), 7, "a" * 40, 0, ci_none=False)
+
+
+def test_open_refuses_a_description_of_another_branch(opened: Origin, tmp_path: Path):
+    body = tmp_path / "body.md"
+    body.write_text(opened.gh.prs[7]["body"], encoding="utf-8", newline="\n")
+    git(opened.repo, "checkout", "-q", "-b", "pr/rename")
+    assert scribe.main(["open", str(body), "--base", "main"]) == 2
+    assert not any(c[1:3] == ["pr", "create"] for c in opened.gh.calls)
+
+
 def test_refresh_follows_the_branch_and_keeps_the_words(opened: Origin, capsys: pytest.CaptureFixture[str]):
     before = opened.gh.prs[7]["body"]
     write(opened.repo / "docs" / "guide.md", "one\ntwo\n")
@@ -1323,6 +1466,29 @@ def test_a_member_that_arrives_with_a_later_candidate_reaches_the_release(
     assert "a count of zero" in [b["what"] for b in data["breaking"]]
     assert "Run the count again (from #4)" in data["actions"]["required"]
     assert "Makes the helper's name say what it returns." in body
+
+
+def test_what_a_hotfix_already_shipped_is_no_member_of_the_next_release(toy: Path):
+    git(toy, "checkout", "-q", "main")
+    write(toy / "font.txt", "new\n")
+    commit(toy, "Draw the font (#4)")
+    git(toy, "checkout", "-q", "feature/rename")
+    write(toy / "other.txt", "x\n")
+    commit(toy, "Draw the font (#4)")
+    write(toy / "third.txt", "x\n")
+    commit(toy, "Say hello (#5)")
+    repo = scribe.Repo("github.com", "acme", "toy")
+    assert scribe.numbers_in_range(repo, "main", "HEAD", toy) == {5}
+
+
+def test_a_release_says_an_impact_in_words_and_names_an_author_once():
+    facts = {"candidates": [], "additions": [], "changes": {"rows": []}}
+    quiet = [{**_items(impact=i, breaking=False)[0], "number": n} for n, i in ((3, "none"), (4, "unknown"))]
+    listed = scribe.release_blocks(facts, quiet, [])["members"]
+    assert "- #3 Rename top_words (nothing for users)" in listed
+    assert "- #4 Rename top_words (impact not declared)" in listed
+    short = MODEL.replace("Claude ", "")
+    assert scribe.description_trailers([short, MODEL, HUMAN], rollup=True) == [MODEL, HUMAN]
 
 
 def test_a_commit_made_on_the_release_branch_counts_by_the_impact_it_declares(

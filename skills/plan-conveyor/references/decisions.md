@@ -14,6 +14,7 @@ store for one that does not. `scripts/decisions.py` reads and writes it.
 - [What gets a record, and what does not](#what-gets-a-record-and-what-does-not)
 - [Recording one](#recording-one)
 - [A question, and its answer](#a-question-and-its-answer)
+- [On the page](#on-the-page)
 - [One decision replaces another](#one-decision-replaces-another)
 - [Numbers](#numbers)
 - [What is checked](#what-is-checked)
@@ -89,6 +90,10 @@ shown** ("NOT YET FIT TO BE SHOWN"): too many words, a reason of two sentences, 
 not say what sets it apart, an unsure advice on something hard to undo. Mend it in the file; `check`
 notes what is left. The limits stand in `desk.py` alone.
 
+**What has to be understood first** stands above the choice: in `--context`, each `### A line`
+begins one thing to know, with a few sentences and at least one picture (`desk.py keep` prints the
+line for it).
+
 `list` shows what waits for an answer. The answer goes on the same record:
 
 - `answer 414 --option B --words "do B, but try eggs in half minutes" --changed`: `--changed` says
@@ -104,6 +109,46 @@ notes what is left. The limits stand in `desk.py` alone.
   once its words, its advice, what it holds up or an answer it rests on has changed. A day, or
   `--put-off "the photos are in"`, waits for that instead. `--asked-by <session>` where several ask.
   `--waiting-for` when it cannot be asked yet. `--withdrawn "<why>"` when nobody has to answer it.
+
+## On the page
+
+`scripts/desk.py` puts the open questions on a page, by subject, for this computer only. Asking
+needs nothing but the record: once `desk.py subjects` or `open` has run in a project, every new
+question is on its page by itself.
+
+**A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
+two places to answer are worse than either.
+
+1. **Write the question so that it makes sense alone, in ten seconds.** `--short` has at most 15
+   words, each option says the one thing that sets it apart, and a look needs a picture:
+   `desk.py keep <file> --shows
+   "<what it shows>"` keeps one outside git and prints the line for
+   the record. `new` names what is missing.
+2. **`desk.py wait <number>… --who <your session>`, in the background, and go on with something
+   else.** It ends with the answer. Without a number it waits for whatever no other session waits
+   for. Never go on by your own advice because nobody has answered.
+3. **Read the words before you act.** They can take the chosen option back, and often hold more than
+   one wish.
+4. **`desk.py take <number>`** writes the answer into the record, in your checkout. With words it
+   wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
+   one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
+   nothing. Commit the record with your work.
+5. **`desk.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person reads
+   this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
+6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
+   `--no "<why>"`.
+
+**Few subjects, because loading one is what costs the person most.** `--topic` names it. Topics that
+belong together get one heading: `group: <title>` in the frontmatter of `docs/decisions/<topic>.md`,
+which may also hold the subject's title and what is to be known about it once. Three or more
+subjects of a single question stand under "One question each" by themselves.
+
+`desk.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
+asked. `desk.py open` opens the page. Its listener ends by itself some hours after the last page and
+session. Under a client's root the page has a listener of its own and is on no list.
+
+**In a repo that is published the person's words stay out of the record**: `take` leaves them out,
+and your `--understood` is what everybody reads.
 
 ## One decision replaces another
 

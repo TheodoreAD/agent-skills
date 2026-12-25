@@ -50,9 +50,13 @@ to follow it.
 - **Writes**: its config, plan files in the session repo's `plans/` and the stores, decision records
   beside them (`docs/decisions/`, or `_decisions/` in a store) with a git ref for each number taken,
   a per-session ledger under the state directory, and nothing in any other repo's working tree. It
-  deletes files only through `migrate finish --delete-sources` and the retirement you perform. The
-  full inventory, command by command, is [`references/disclosure.md`](references/disclosure.md).
-- **Network**: none unless the store's `sync` is `manual` or `auto`.
+  deletes files only through `migrate finish --delete-sources`, the retirement you perform and
+  `desk.py clean --apply`. The page for deciding (`desk.py`) keeps answers under the state directory
+  and pictures of questions under `~/.local/share/plan-conveyor/`. The full inventory, command by
+  command, is [`references/disclosure.md`](references/disclosure.md).
+- **Network**: none unless the store's `sync` is `manual` or `auto`, but for `desk.py take`, which
+  asks GitHub whether the repo is private. `desk.py open` starts a web server that only this
+  computer reaches and that ends by itself.
 
 ## Start here
 
@@ -69,6 +73,7 @@ to follow it.
 | open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                  |
 | the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given          |
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries   |
+| a question for the user that work waits for          | `scripts/desk.py` — `guide decisions`, "On the page"                |
 | the user decided something, or what did they decide? | `scripts/decisions.py find`, `new`, `list` — `guide decisions`      |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first  |
 | a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`, `--to <page>` to redirect |

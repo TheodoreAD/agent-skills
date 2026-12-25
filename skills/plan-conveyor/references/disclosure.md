@@ -84,8 +84,13 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   answer into its record in the checkout it is called in, and `say --point` changes that record;
   neither commits. Before it writes the person's words into a record, `take` asks GitHub through
   `gh repo view` whether the repo is private: only then do the words go in. That sends the address
-  of the repo's remote and nothing else. The other commands use no network, and no server is
-  started.
+  of the repo's remote and nothing else. The other commands use no network.
+- **`scripts/desk.py open`** starts `desk_listen.py`, a web server for this computer only
+  (127.0.0.1, port 8790; a client's project one of its own between 8800 and 9699), and opens the
+  browser. It gives out its own pages and the pictures that a question, a receipt or a thing to look
+  at names, refuses requests of other websites, and keeps what was clicked and not sent in
+  `page.json`. It goes on when the command has ended, and ends itself after four hours with no page
+  and no waiting session, or with `open --stop`.
 - **`scripts/desk.py keep` and `clean`**: `keep` copies the picture you name into
   `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
   `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and

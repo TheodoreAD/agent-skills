@@ -323,6 +323,16 @@ def test_no_reason_to_keep_it(place: Place, harmless: Callable[[Place], object])
     assert (found.verdict, found.why) == ("useless", [])
 
 
+def test_an_ignored_file_that_the_main_checkout_has_too_is_a_copy(place: Place):
+    for top in (place.main, place.tree, gone := place.forgotten()):
+        write(top / "scratch" / "settings.json", "the same\n")
+    assert [place.judge(folder).verdict for folder in (place.tree, gone)] == ["useless", "useless"]
+
+    for top in (place.tree, gone):
+        write(top / "scratch" / "settings.json", "the sane\n")  # as long, and changed there
+    assert [place.judge(folder).verdict for folder in (place.tree, gone)] == ["named", "named"]
+
+
 def test_a_repo_adds_what_it_can_make_again_on_its_default_branch(place: Place):
     write(place.tree / "build" / "catalog" / "x.bin")
     write(place.tree / "build" / "goldens" / "y.png")
@@ -649,7 +659,14 @@ def test_the_flows_get_one_line(place: Place, monkeypatch: pytest.MonkeyPatch):
     assert leftovers.clean_up(place.outside).startswith("cleaned: nothing, git worktree")
 
 
-@pytest.mark.parametrize("spoil", [lambda p: write(p.tree / "scratch" / "a" / "notes.md"), lambda p: None])
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda p: write(p.tree / "scratch" / "a" / "notes.md"),
+        lambda p: [write(top / "scratch" / "a" / "notes.md") for top in (p.tree, p.main)],
+        lambda p: None,
+    ],
+)
 def test_the_short_judgement_says_the_same_as_the_long_one(place: Place, spoil: Callable[[Place], object]):
     spoil(place)
     _only_copy(place, place.forgotten())

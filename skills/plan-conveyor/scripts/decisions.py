@@ -380,9 +380,12 @@ class Ledger:
             yield "replaces itself in a circle"
 
     def _missing_files(self, record: Record) -> Iterator[str]:
+        """Pages of the repo that are gone. One in the home folder (`~/notes/x.md`) is there on one machine only."""
         for key in ("carried-out", "evidence", "blocks"):
             for link in record.links(key):
-                if self.root and looks_like_path(link.ref) and not (self.root / link.ref).exists():
+                if not self.root or link.ref.startswith("~") or not looks_like_path(link.ref):
+                    continue
+                if not (self.root / link.ref).exists():
                     yield f"{key} {link.ref}, which is not there"
 
     def _replaces_in_a_circle(self, record: Record) -> bool:

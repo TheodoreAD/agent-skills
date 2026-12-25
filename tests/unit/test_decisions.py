@@ -176,6 +176,11 @@ def test_links_to_nothing_circles_and_missing_pages_are_faults(repo):
     ]
 
 
+def test_a_page_in_the_home_folder_is_not_looked_for(repo):
+    write(repo, "1", "One", "evidence: ~/notes/ovens.md (the study), docs/gone.md\n")
+    assert [tuple(f) for f in ledger(repo).faults] == [("1", "evidence docs/gone.md, which is not there")]
+
+
 def test_an_old_name_finds_the_record_and_a_shared_one_asks_which(repo, capsys):
     write(repo, "60", "The oven", "also: 20a\n")
     assert ledger(repo).get("20a").id == "60"

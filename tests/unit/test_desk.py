@@ -309,6 +309,7 @@ def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         encoding="utf-8",
     )
     monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return _new_repo(projects / "mine" / "bakery")
 
@@ -738,3 +739,74 @@ def test_pictures_come_with_all_that_is_needed_to_draw_them(bakery: Path):
         "crop": [0.0, 0.0, 0.5, 1.0],
         "views": {"day": {"file": str(picture.resolve()), "width": 32, "height": 16}},
     }
+
+
+def with_pictures(repo: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, str]:
+    """The question with a picture for each option, kept outside the repo; gives the line for each."""
+    lines: dict[str, str] = {}
+    for key in "AB":
+        file = repo.parent / f"{key}.png"
+        file.write_bytes(key.encode())
+        capsys.readouterr()
+        flags = ["--shows", f"Oven {key}", "--made-by", "inv draw.ovens"]
+        assert desk.main(["keep", str(file), "--path", str(repo), *flags]) == 0
+        lines[key] = capsys.readouterr().out.strip()
+        file.unlink()
+    path = repo / "docs/decisions/1.md"
+    table = f"\n|  | A | B |\n| --- | --- | --- |\n| Look | {lines['A']} | {lines['B']} |\n\nRecommended:"
+    path.write_text(path.read_text(encoding="utf-8").replace("\nRecommended:", table), encoding="utf-8")
+    return lines
+
+
+def test_a_kept_picture_is_shown_from_outside_the_repo(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    lines = with_pictures(bakery, capsys)
+    assert lines["A"].startswith("![Oven A](pic:")
+    assert lines["A"].endswith('.png "inv draw.ovens")')
+    drawn, _ = on_desk(bakery)
+    name = drawn["questions"]["1"]["options"][0]["picture"]
+    file = Path(drawn["pictures"][name]["views"][""]["file"])
+    assert file.read_bytes() == b"A"
+    assert not file.is_relative_to(bakery)
+
+    file.unlink()
+    assert desk.main(["check", "--path", str(bakery)]) == 1
+    assert "is not there" in capsys.readouterr().out
+
+
+def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with_pictures(bakery, capsys)
+    folder = desk.pictures_of(bakery)
+    clean = ["clean", "--path", str(bakery), "--apply"]
+    path = bakery / "docs/decisions/1.md"
+    open_text = path.read_text(encoding="utf-8")
+
+    def left(today: str) -> list[bytes]:
+        monkeypatch.setattr(desk.plans, "today", lambda: today)
+        assert desk.main(clean) == 0
+        return sorted(file.read_bytes() for file in folder.iterdir())
+
+    assert left("2027-12-25") == [b"A", b"B"]  # nobody has answered yet
+    path.write_text(open_text + "\n## Answered 2026-12-01 by the user: A\n", encoding="utf-8")
+    assert left("2026-12-15") == [b"A", b"B"]
+    (bakery / "docs/decisions/2.md").write_text(open_text, encoding="utf-8")
+    assert left("2026-12-16") == [b"A", b"B"]  # another question shows the same
+    (bakery / "docs/decisions/2.md").unlink()
+    assert left("2026-12-16") == [b"A"]
+
+
+def test_words_already_sent_come_back_as_said_and_not_as_a_draft(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="words", words="what does stone cost?")
+    assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
+    assert decisions.main(["set", "1", "--short", "Which oven, at these prices?", "--path", str(bakery)]) == 0
+    drawn, store = on_desk(bakery)
+    assert drawn["questions"]["1"]["said_before"]["words"] == "what does stone cost?"
+    assert store.read_draft("1") == {}
+
+
+def test_a_half_typed_answer_outlives_other_words_for_the_question(bakery: Path):
+    _, store = on_desk(bakery)
+    store.draft("1", {"option": "", "words": "half a sen"})
+    assert decisions.main(["set", "1", "--short", "Which oven, really?", "--path", str(bakery)]) == 0
+    assert on_desk(bakery)[1].read_draft("1")["words"] == "half a sen"

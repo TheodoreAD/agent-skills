@@ -874,7 +874,7 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
 
 
 def row_json(row: Row) -> dict[str, object]:
-    pictures = [re.fullmatch(r"!\[[^\]]*\]\(([^)]+)\)", cell) for cell in row.cells]
+    pictures = [re.fullmatch(r"!\[[^\]]*\]\(([^)\"]+?)(?: \"[^\"]*\")?\)", cell) for cell in row.cells]
     if row.cells and all(m or not cell for m, cell in zip(pictures, row.cells, strict=True)):
         return {"label": row.label, "kind": "pictures", "cells": [m[1] if m else "" for m in pictures]}
     return {"label": row.label, "kind": "words", "cells": list(row.cells)}

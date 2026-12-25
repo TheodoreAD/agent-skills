@@ -16,6 +16,7 @@ what stands beside an option. The desk starts nothing of the project's.
     desk.py take 427                       # the answer goes into the record, in this checkout
     desk.py say 427 --doing "..."          # what the person reads about their answer
     desk.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
+    desk.py keep oven.png --shows "..."     # a picture for a question, outside git
     desk.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
 
 `subjects`, and every command that changes something, writes `desk.json`, `screens.json` and
@@ -34,6 +35,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import struct
 import subprocess
@@ -85,7 +87,10 @@ MOST = {
 FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
 # What an answer says that is no option: an option named so could not be told from it.
 RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
-PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")  # a cell of a record that is a picture: an id, or a file
+# A picture in a record: what it shows, an id or a file, and how to make it again.
+PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\"]+?)(?: \"([^\"]*)\")?\)")
+KEPT = "pic:"  # one that is kept outside every repo: `![Stone oven](pic:3f9c21ab07de4410.png)`
+PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
@@ -157,6 +162,7 @@ class Extras:
     title: str = ""
     questions: dict[str, Extra] = field(default_factory=dict)
     pictures: dict[str, Picture] = field(default_factory=dict)
+    kept: Path | None = None  # where the pictures lie that records name with `pic:`
 
 
 def read_extras(path: Path, root: Path) -> Extras:
@@ -534,14 +540,19 @@ def _ended_plan(root: Path | None, ref: str) -> str:
     return status if status.startswith(("landed", "abandoned", "superseded")) else ""
 
 
-def _own_pictures(record: decisions.Record, root: Path | None) -> dict[str, Picture]:
+def _own_pictures(record: decisions.Record, root: Path | None, kept: Path | None) -> dict[str, Picture]:
     """Files that the record itself shows, `![A loaf](docs/loaf.png)`; none may lead out of the repo."""
     cells = [m for row in record.rows for cell in row.cells if (m := PICTURE_RE.fullmatch(cell))]
     cells += [m for text in (record.ask, record.context) for m in PICTURE_RE.finditer(text)]
+    stored = {
+        m[2]: Picture(m[1], views={"": kept / Path(m[2].removeprefix(KEPT)).name})
+        for m in cells
+        if kept and m[2].startswith(KEPT)
+    }
     if root is None:
-        return {}
-    files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells}
-    return {
+        return stored
+    files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells if not m[2].startswith(KEPT)}
+    return stored | {
         name: Picture(alt, views={"": file})
         for name, (alt, file) in files.items()
         if file.is_file() and file.is_relative_to(root.resolve())
@@ -559,7 +570,7 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
         question = Question(record, extras.questions.get(record.id, NO_EXTRA))
         if state == decisions.WAITING or decisions.is_put_off(ledger, record, today):
             later.append(question)
-        elif why := refusals(question, _own_pictures(record, ledger.root) | extras.pictures):
+        elif why := refusals(question, _own_pictures(record, ledger.root, extras.kept) | extras.pictures):
             refused.append(Refused(question, why))
         else:
             shown.append(question)
@@ -696,6 +707,53 @@ def project_of(path: Path) -> Project:
     return Project(main, desks_home() / folder, root not in space.config.public_root_names())
 
 
+def pictures_of(path: Path) -> Path:
+    """Where the pictures of this project's questions lie: outside git, where thousands of them would stay
+    in every clone for good, and in a public repo be published."""
+    routing = plans.Workspace(path).require_routable()
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    own = routing.folder or routing.rel or (routing.repo_root or path).name
+    return Path(data) / "plan-conveyor" / "pictures" / own
+
+
+def keep_picture(folder: Path, file: Path) -> str:
+    """Copies `file` into the store by its content, and gives the name that a record holds."""
+    content = file.read_bytes()
+    target = folder / f"{hashlib.sha256(content).hexdigest()[:16]}{file.suffix.lower()}"
+    if not target.is_file():
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return f"{KEPT}{target.name}"
+
+
+def _names_kept(text: str) -> set[str]:
+    return set(re.findall(rf"{KEPT}([0-9a-f]{{16}}\.\w+)", text))
+
+
+def not_chosen(ledger: decisions.Ledger, today: str) -> set[str]:
+    """The kept pictures of options that nobody chose, some time after the answer. One that any record
+    still needs is not among them, nor one that no record names: somebody may be about to use it. After an
+    answer in other words than an option's all stay, since those words may speak of any of them."""
+    done: set[str] = set()
+    needed: set[str] = set()
+    for record in ledger.records:
+        named = _names_kept(decisions.render(record))
+        last = record.answers[-1] if record.answers else None
+        if last is None or not (last.option and last.exact) or _days(last.on, today) <= PICTURE_DAYS:
+            needed |= named
+            continue
+        columns = [
+            (o.key, [row.cells[i] for row in record.rows if i < len(row.cells)]) for i, o in enumerate(record.options)
+        ]
+        others = {name for key, cells in columns if key != last.option for name in _names_kept(" ".join(cells))}
+        chosen = [option.key == last.option for option in record.options]
+        rows = [[c if own else "" for own, c in zip(chosen, row.cells, strict=False)] for row in record.rows]
+        kept_rows = replace(record, rows=tuple(decisions.Row("", tuple(cells)) for cells in rows))
+        done |= others
+        needed |= _names_kept(decisions.render(kept_rows))
+    return done - needed
+
+
 def _shorter(title: str) -> str:
     if len(title) <= TITLE_LETTERS:
         return title
@@ -792,9 +850,11 @@ def _last_said(ledger: decisions.Ledger, topic: str) -> dict[str, object]:
 
 def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
     """Everything the fronts draw, as `screens.json` holds it, but for what was given meanwhile."""
-    later = [q for q in desk.later if not refusals(q, _own_pictures(q.record, ledger.root) | extras.pictures)]
+    later = [
+        q for q in desk.later if not refusals(q, _own_pictures(q.record, ledger.root, extras.kept) | extras.pictures)
+    ]
     drawn = [*desk.shown, *later]
-    own = [_own_pictures(question.record, ledger.root) for question in drawn]
+    own = [_own_pictures(question.record, ledger.root, extras.kept) for question in drawn]
     known = {name: picture for found in (*own, extras.pictures) for name, picture in found.items()}
     named = dict.fromkeys(name for question in drawn for name in question.picture_ids())
     return {
@@ -826,6 +886,9 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
     for number, question in drawn["questions"].items():
         given, receipt = untaken.get(number), store.receipt(number)
         question["given"] = asdict(given) if given else None
+        # What was sent is shown as said, and never stands in the field again to be sent a second time.
+        said = store.taken(number)
+        question["said_before"] = asdict(said) if said and not given else None
         question["receipt"] = asdict(receipt) if receipt else None
     sights = [sight for sight in store.sights() if sight.id not in untaken]
     drawn["sights"] = [asdict(sight) for sight in sights]
@@ -890,6 +953,7 @@ def _look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Led
     # Remembered, so that whoever refreshes later counts the questions whose pictures it names.
     file = str(Path(extras).resolve()) if extras else before.get("extras")
     given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
+    given = replace(given, kept=pictures_of(project.repo))
     title = given.title or project.repo.name
     ledger = gather(at)
     desk = lay_out(ledger, given, plans.today())
@@ -1222,8 +1286,36 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_keep(args: argparse.Namespace) -> int:
+    """Keeps pictures for a question and prints what its record holds of them."""
+    if '"' in args.made_by or not args.shows.strip():
+        raise decisions.DecisionError("--shows needs words, and --made-by takes no double quotes")
+    name = keep_picture(pictures_of(args.path), _file(args.file))
+    shows = decisions.one_line(args.shows).translate(str.maketrans("[]|", "()/"))
+    again = f' "{decisions.one_line(args.made_by)}"' if args.made_by else ""
+    print(f"![{shows}]({name}{again})")
+    return 0
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    """The pictures of what was not chosen: listed, and deleted with --apply."""
+    project = project_of(args.path)
+    ledger = gather(decisions.place(argparse.Namespace(dir=None, path=project.repo)))
+    folder = pictures_of(project.repo)
+    going = [folder / name for name in sorted(not_chosen(ledger, plans.today())) if (folder / name).is_file()]
+    size = sum(file.stat().st_size for file in going)
+    for file in going:
+        print(file)
+        if args.apply:
+            file.unlink()
+    did = "deleted" if args.apply else "would go, with --apply"
+    print(f"{len(going)} picture(s), {size / 1e6:.1f} MB: {did}")
+    return 0
+
+
 def _read(args: argparse.Namespace, at: decisions.Place) -> Desk:
     extras = read_extras(Path(args.extras), at.root or Path.cwd()) if args.extras else Extras()
+    extras = replace(extras, kept=pictures_of(at.root) if at.root else None)
     return lay_out(decisions.load(at.folder, at.root), extras, plans.today())
 
 
@@ -1336,6 +1428,14 @@ def _add_session_commands(commands: Any) -> None:
     show.add_argument("--note", help="what to know about it")
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")
+
+    keep = add("keep", "keep a picture of a question outside git, and print what its record says of it", cmd_keep)
+    keep.add_argument("file")
+    keep.add_argument("--shows", required=True, help="what it shows, enough to understand it without the picture")
+    keep.add_argument("--made-by", default="", help="the command or the source that makes it again")
+
+    clean = add("clean", "the kept pictures of what was not chosen, two weeks after the answer", cmd_clean)
+    clean.add_argument("--apply", action="store_true", help="delete them (default: only list)")
 
     give = add("give", "for a page: keep an answer of the person's", cmd_give)
     give.add_argument("id", metavar="number")

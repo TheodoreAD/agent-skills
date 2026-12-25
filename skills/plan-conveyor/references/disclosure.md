@@ -86,6 +86,10 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `gh repo view` whether the repo is private: only then do the words go in. That sends the address
   of the repo's remote and nothing else. The other commands use no network, and no server is
   started.
+- **`scripts/desk.py keep` and `clean`**: `keep` copies the picture you name into
+  `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
+  `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and
+  deletes them only with `--apply`.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).

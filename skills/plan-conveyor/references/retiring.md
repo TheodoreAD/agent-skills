@@ -196,6 +196,11 @@ Code contracts and verification logs are usually the bulk of the deletable volum
      (`git rm`) or the file was simply removed, and `git rm` also prunes the directory it just
      emptied, which is ordinary for a store mirror holding one last plan. Retiring several at once
      is one call and one message, same as an absorption.
+   - **`refs <file> --to <page>` redirects the plain ones**, a dry run until `--apply`: read its `+`
+     lines first. It writes only this repo and its store folder, and lists what a swap would make
+     wrong (a list entry about the plan, a section citation, a sentence that calls it a plan, a line
+     that names the page already). Those are yours to reword. Of 100 redirected by hand on
+     2026-12-23, about half were the plain swap.
    - Don't blindly swap the old path for the new one at every hit. A reference to a specific quoted
      section title needs that title updated to match where the content actually landed — a valid
      path aimed at a renamed heading still dangles. Some cited content is already duplicated at a

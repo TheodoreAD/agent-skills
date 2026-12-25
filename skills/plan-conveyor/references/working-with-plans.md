@@ -89,6 +89,7 @@ python3 <path> migrate finish <plan>        # the gate, then which sources may b
 
 # retiring it, and getting it back
 python3 <path> refs <file>                  # inbound references, before retiring
+python3 <path> refs <file> --to <page>      # those references, redirected; a dry run until --apply
 python3 <path> archive --search <words>     # a retired plan, back out of git history
 
 # keeping the machine right

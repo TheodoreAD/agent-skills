@@ -9856,6 +9856,10 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
         name = locate(ws.config, routing, args.file).path.name
     except PlanError:
         name = Path(args.file).name
+    if args.to:
+        return _redirect_refs(args, ws, routing, name)
+    if args.apply:
+        raise PlanError("--apply needs --to <page>: the page that takes over from the plan")
     found = _refs_here(routing, name)
     found.extend(_refs_elsewhere(ws, routing, name))
 
@@ -9874,6 +9878,124 @@ def cmd_refs(args: argparse.Namespace, ws: Workspace) -> int:
         print(f"\nWARNING: {unpushed}")
         print("         Retirement deletes this plan. If the work it explains is not published,")
         print("         the change is not in the product and the reason for it is gone.")
+    return 0
+
+
+class Redirect(NamedTuple):
+    """One line citing a retiring plan: what it becomes, or why a person has to look at it."""
+
+    path: Path
+    line: int
+    before: str
+    after: str | None
+    why: str
+
+
+# A field of a plan's frontmatter that names a plan: `doctor` and `list --ready` read these, and a
+# page is no plan.
+PLAN_FIELD = re.compile(r"\s*(?:status|depends_on|source_plan|migrated_from):")
+
+
+def redirected(line: str, name: str, page: str, link: str | None) -> tuple[str | None, str]:
+    """`line` with every citation of the plan `name` pointing at `page`, or None and why it is left.
+
+    `link` is `page` as a Markdown link in this file has to write it, None where no link can reach it.
+    Left alone is every line where the swap would make a wrong sentence rather than a dangling path:
+    the kinds met while 18 plans were retired by hand on 2026-12-23.
+    """
+    if PLAN_FIELD.match(line):
+        return None, "a plan's own field"
+    if re.search(r"\bretired\b", line, re.IGNORECASE):
+        return None, "says the plan is retired, which stays true"
+    cited = rf"[`*\[(]*(?:[\w./-]*/)?{re.escape(name)}"
+    if re.match(rf"\s*(?:(?:[-*+]|\d+\.)\s+{cited}|{cited}[`*)]*(?:,?$| \())", line):
+        return None, "a list entry about the plan itself: delete it?"
+    if re.search(rf"\bplan(?: is| was|:)? {cited}", line, re.IGNORECASE):
+        return None, "calls it a plan: reword it"
+    if page.partition("#")[0] in line:
+        return None, "names the page already"
+    if "\u00a7" in line:
+        return None, "cites a section by number"
+    in_link = re.compile(rf"\]\((?:[\w./-]*/)?{re.escape(name)}(#[^)\s]*)?\)")
+    if (found := in_link.search(line)) and (link is None or found.group(1)):
+        return None, "a link to a section of the plan" if found.group(1) else "a link that cannot reach the page"
+    line = in_link.sub(lambda _: f"]({link})", line)
+    return re.sub(rf"(?<![\w-])(?:(?:\.{{1,2}}/)*plans/)?{re.escape(name)}", lambda _: page, line), ""
+
+
+def plan_redirects(paths: list[Path], name: str, page: str, repo: Path) -> list[Redirect]:
+    """What `refs --to` would do to each line of `paths` that names the plan, with or without `.md`."""
+    target, _, anchor = page.partition("#")
+    found = []
+    for path in paths:
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            found.append(Redirect(path, 0, "", None, "not UTF-8 text"))
+            continue
+        inside = _inside(repo, path)
+        link = None
+        if inside:
+            link = Path(os.path.relpath(repo / target, path.parent)).as_posix() + (f"#{anchor}" if anchor else "")
+        for number, line in enumerate(text.split("\n"), start=1):
+            if name in line:
+                after, why = redirected(line, name, page, link)
+            elif re.search(rf"{re.escape(name.removesuffix('.md'))}(?![\w-])", line):
+                after, why = None, "names it without .md, or one of its attachments"
+            else:
+                continue
+            if inside and path.resolve() == (repo / target).resolve():
+                after, why = None, "the page itself"
+            found.append(Redirect(path, number, line.rstrip("\r"), after and after.rstrip("\r"), why))
+    return found
+
+
+def apply_redirects(redirects: list[Redirect]) -> list[Path]:
+    """Write the redirected lines, each file's line ends and every other line kept byte for byte."""
+    changed: dict[Path, dict[int, Redirect]] = {}
+    for hit in redirects:
+        if hit.after is not None:
+            changed.setdefault(hit.path, {})[hit.line] = hit
+    for path, hits in changed.items():
+        lines = path.read_bytes().decode("utf-8").split("\n")
+        for number, hit in hits.items():
+            lines[number - 1] = lines[number - 1].replace(hit.before, hit.after or "")
+        path.write_bytes("\n".join(lines).encode("utf-8"))
+    return list(changed)
+
+
+def _redirect_refs(args: argparse.Namespace, ws: Workspace, routing: Routing, name: str) -> int:
+    """`refs <plan> --to <page>`: a dry run unless --apply, and only where this session may write."""
+    repo = routing.repo_root
+    page = Path(args.to).as_posix().removeprefix("./")
+    if repo is None or not (repo / page.partition("#")[0]).is_file():
+        raise PlanError(f"--to {args.to}: no such file in {repo or 'this repo'}; write the page first, then redirect")
+    # Asked by the stem, so that a citation without `.md` is listed too; the plan's own file never is.
+    paths = [path for path in rename_citations(ws.config, routing, name.removesuffix(".md")) if path.name != name]
+    redirects = plan_redirects(paths, name, page, repo)
+    elsewhere = _refs_elsewhere(ws, routing, name)
+    changed = apply_redirects(redirects) if args.apply else []
+    if args.json:
+        rows = [hit._asdict() | {"path": str(hit.path)} for hit in redirects]
+        payload = {"file": name, "to": page, "redirects": rows, "applied": [str(p) for p in changed]}
+        print(json.dumps(payload | {"elsewhere": elsewhere}, indent=2))
+        return 0
+    moved = [hit for hit in redirects if hit.after is not None]
+    left = [hit for hit in redirects if hit.after is None]
+    for hit in moved:
+        print(f"{display_path(hit.path)}:{hit.line}\n  - {hit.before.strip()}\n  + {(hit.after or '').strip()}")
+    if left:
+        print("\nleft for you:")
+        for hit in left:
+            print(f"  {display_path(hit.path)}:{hit.line}  ({hit.why})\n    {_clip(hit.before.strip(), GIST_WIDTH)}")
+    for hit in elsewhere:
+        print(f"  {hit['path']}:{hit['line']}  (another repo's plan: that repo's to change)")
+    done = "redirected" if args.apply else "to redirect"
+    print(f"\n{len(moved)} citation(s) {done} to {page}, {len(left) + len(elsewhere)} left for you")
+    if moved and not args.apply:
+        print("dry run: nothing written. Read the + lines, then --apply.")
+    elif moved:
+        print("Read the diff and run the repo's gate: a longer path can pass a line-length rule.")
     return 0
 
 
@@ -12412,7 +12534,10 @@ COMMAND_EXAMPLES = {
         "resolve scan-merges 'back off' --answer 'retry three times'   # one of several, by its words",
     ),
     "migrate": ("migrate ledger", "migrate start one-plan --from NOTES.md DESIGN.md", "migrate check one-plan"),
-    "refs": ("refs scan-merges     # inbound references, before retiring",),
+    "refs": (
+        "refs scan-merges                       # inbound references, before retiring",
+        "refs scan-merges --to docs/merging.md  # the same, redirected; a dry run until --apply",
+    ),
     "guide": ("guide", "guide retire"),
 }
 
@@ -12707,6 +12832,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     refs = add("refs", "inbound references to a plan, across the repo and the store")
     refs.add_argument("file", help="plan path or bare filename")
+    refs.add_argument("--to", metavar="PAGE", help="show each citation redirected to this page of the repo")
+    refs.add_argument("--apply", action="store_true", help="with --to: write them (default: a dry run)")
     refs.add_argument("--json", action="store_true")
     refs.set_defaults(func=cmd_refs)
 

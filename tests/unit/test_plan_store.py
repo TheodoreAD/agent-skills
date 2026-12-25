@@ -3811,6 +3811,95 @@ def test_refs_finds_a_citation_in_another_repo_and_never_in_a_clients(ws, capsys
     assert "1 reference(s)" in out
 
 
+GONE_PLAN = "2026-01-01-gone.md"
+
+
+@pytest.mark.parametrize(
+    ("line", "after"),
+    [
+        (f"# Laid by use (plans/{GONE_PLAN}, which holds why).", "# Laid by use (docs/a.md, which holds why)."),
+        (f"see `{GONE_PLAN}` and ../plans/{GONE_PLAN}", "see `docs/a.md` and docs/a.md"),
+        (f"why: [the reasons](../plans/{GONE_PLAN}).", "why: [the reasons](a.md)."),
+        (f"plans/{GONE_PLAN} laid it again", "docs/a.md laid it again"),
+        (f"x-{GONE_PLAN} is another file", f"x-{GONE_PLAN} is another file"),
+    ],
+)
+def test_a_plain_citation_is_redirected(line: str, after: str):
+    assert plans.redirected(line, GONE_PLAN, "docs/a.md", "a.md") == (after, "")
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        (f"status: superseded by {GONE_PLAN}", "own field"),
+        (f"depends_on: [{GONE_PLAN}]", "own field"),
+        (f"from the now-retired plans/{GONE_PLAN}", "retired"),
+        (f"- plans/{GONE_PLAN} (asked: which one)", "list entry"),
+        (f"2. [`{GONE_PLAN}`](plans/{GONE_PLAN})", "list entry"),
+        (f"  plans/{GONE_PLAN},", "list entry"),
+        (f"  plans/{GONE_PLAN} (what moved, and why)", "list entry"),
+        (f"asked for in June. Plan: plans/{GONE_PLAN}", "calls it a plan"),
+        (f"docs/a.md, plans/{GONE_PLAN}", "already"),
+        (f"plans/{GONE_PLAN} \u00a79 decided it", "section"),
+        (f"so [it says](plans/{GONE_PLAN}#why)", "section"),
+    ],
+)
+def test_a_citation_that_would_read_wrong_is_left(line: str, why: str):
+    after, reason = plans.redirected(line, GONE_PLAN, "docs/a.md", "a.md")
+    assert after is None
+    assert why in reason
+
+
+@pytest.fixture
+def retiring(ws) -> Path:
+    """A repo with a landed plan, cited from code with CRLF line ends, a doc, a list and the new page."""
+    write_config(ws, '[roots]\n"github.com-personal" = "repo"\n')
+    repo = ws.personal
+    plan(repo / "plans", GONE_PLAN, "status: landed\nupdated: 2026-01-01", f"\nItself: {GONE_PLAN}\n")
+    (repo / "docs" / "deep").mkdir(parents=True)
+    (repo / "docs" / "a.md").write_text(f"# A\n\nFrom {GONE_PLAN}.\n", encoding="utf-8", newline="\n")
+    (repo / "docs" / "deep" / "b.md").write_text(
+        f"Caf\u00e9, [why](../../plans/{GONE_PLAN}).\n\n- plans/{GONE_PLAN}\n", encoding="utf-8", newline="\n"
+    )
+    (repo / "code.py").write_bytes(f"# plans/{GONE_PLAN} says why\r\nx = 1\r\n# plans/2026-01-01-gone\r\n".encode())
+    return repo
+
+
+def _tree(repo: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.parts
+    }
+
+
+def test_refs_to_shows_the_redirects_and_writes_nothing(retiring, capsys):
+    before = _tree(retiring)
+    assert plans.main(["refs", GONE_PLAN, "--to", "docs/a.md", "--path", str(retiring)]) == 0
+    out = capsys.readouterr().out
+    assert "2 citation(s) to redirect to docs/a.md, 3 left for you" in out
+    assert "without .md" in out
+    assert "the page itself" in out
+    assert "dry run" in out
+    assert _tree(retiring) == before
+
+
+def test_refs_to_apply_writes_the_plain_ones_and_keeps_every_other_byte(retiring, capsys):
+    before = _tree(retiring)
+    assert plans.main(["refs", GONE_PLAN, "--to", "docs/a.md", "--apply", "--json", "--path", str(retiring)]) == 0
+    assert len(json.loads(capsys.readouterr().out)["applied"]) == 2
+    after = _tree(retiring)
+    assert after["code.py"] == before["code.py"].replace(f"plans/{GONE_PLAN}".encode(), b"docs/a.md")
+    assert after["docs/deep/b.md"].decode() == f"Caf\u00e9, [why](../a.md).\n\n- plans/{GONE_PLAN}\n"
+    assert {k for k in after if after[k] != before[k]} == {"code.py", "docs/deep/b.md"}
+
+
+@pytest.mark.parametrize("extra", [["--to", "docs/none.md"], ["--apply"]])
+def test_refs_refuses_a_page_that_is_not_there(retiring, capsys, extra):
+    before = _tree(retiring)
+    assert plans.main(["refs", GONE_PLAN, *extra, "--path", str(retiring)]) == 1
+    assert "--to" in capsys.readouterr().err
+    assert _tree(retiring) == before
+
+
 def test_each_root_routes_to_the_store_its_tier_names(ws):
     write_config(ws, TIERED)
     assert route(ws.client).store_dir == ws.sensitive / "client.com-bitbucket" / "team" / "api"

@@ -54,22 +54,22 @@ to follow it.
 
 ## Start here
 
-| the question                                         | the command                                                        |
-| ---------------------------------------------------- | ------------------------------------------------------------------ |
-| **first call of a session, in any repo**             | `absorb` — silent unless something is owed                         |
-| what is open? what should I work on?                 | `list` (`--scope family` for every repo, `--ready` for unblocked)  |
-| which plans mention X?                               | `search <words>` (`--scope family`)                                |
-| about to edit a file: which plans concern it?        | `about <file>`                                                     |
-| write a new plan                                     | `new <topic>`                                                      |
-| something belongs to a repo you are not in           | `new <topic> --for <repo>` — never edit that repo                  |
-| change a plan's status                               | `set-status <file> <status>`                                       |
-| commit plans                                         | `commit <file>... --body '<why>'`                                  |
-| open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                 |
-| the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given         |
-| record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries  |
-| write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first |
-| a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`                           |
-| is this machine set up?                              | `doctor`                                                           |
+| the question                                         | the command                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| **first call of a session, in any repo**             | `absorb` — silent unless something is owed                          |
+| what is open? what should I work on?                 | `list` (`--scope family` for every repo, `--ready` for unblocked)   |
+| which plans mention X?                               | `search <words>` (`--scope family`)                                 |
+| about to edit a file: which plans concern it?        | `about <file>`                                                      |
+| write a new plan                                     | `new <topic>`                                                       |
+| something belongs to a repo you are not in           | `new <topic> --for <repo>` — never edit that repo                   |
+| change a plan's status                               | `set-status <file> <status>`                                        |
+| commit plans                                         | `commit <file>... --body '<why>'`                                   |
+| open questions, decisions, deferrals                 | `tags` (`--tag`, `--scope family`)                                  |
+| the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given          |
+| record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries   |
+| write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first  |
+| a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`, `--to <page>` to redirect |
+| is this machine set up?                              | `doctor`                                                            |
 
 A plan argument is a path, a filename, or a unique part of one (`scan-merges`). Every listing
 command takes `--json`. `<command> --help` gives each one's flags.

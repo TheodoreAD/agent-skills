@@ -44,21 +44,23 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `.git/info/exclude`. Each store's `repos.toml`, and — through `links fix --yes` — the `repo:` line
   of store-held plans. Through `fix --apply`: plans in this repo's `plans/`, the stores and
   `_unscoped`, rewritten to the plan standard (encoding, line ends, and the frontmatter values it
-  lists). `rehearse` writes only inside its own temporary directory. `link --move-to private` and
-  `links merge` move a store folder's files, and its local attachments, to another folder or the
-  other store. A conversation ledger per session under `$XDG_STATE_HOME/plan-conveyor/ledgers/`
-  (default `~/.local/state/…` on every OS; the pre-2026-11-08 `%LOCALAPPDATA%\plan-conveyor\` is
-  used while it is the only copy), created `0700`, through `note` and `migrate ledger`;
-  `migrate finish` copies it beside the plan as a committed attachment and then removes that state
-  copy, which is the one file it deletes outside a repository. **Deletes files only through
-  `migrate finish --delete-sources`**, and only the ones it has just listed as deletable, in the
-  session's own repository, after its coverage gate has passed — never on its own initiative and
-  never without that flag. The only other removals are of directories left holding no file: the ones
-  a move or merge empties, and those `links fix --yes --prune-empty` lists. Never a file in any
-  other repo's working tree: `new` refuses and names `--for`, and `migrate` refuses a source outside
-  this repository. `about`, `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`,
-  `doctor`, `scan`, `where`, bare `link`, `links`, `links fix` without `--yes` and `fix` without
-  `--apply` write nothing.
+  lists). Through `refs --to <page> --apply`: the lines of this repo's files and of its store folder
+  that cite a retiring plan. `rehearse` writes only inside its own temporary directory.
+  `link --move-to private` and `links merge` move a store folder's files, and its local attachments,
+  to another folder or the other store. A conversation ledger per session under
+  `$XDG_STATE_HOME/plan-conveyor/ledgers/` (default `~/.local/state/…` on every OS; the
+  pre-2026-11-08 `%LOCALAPPDATA%\plan-conveyor\` is used while it is the only copy), created `0700`,
+  through `note` and `migrate ledger`; `migrate finish` copies it beside the plan as a committed
+  attachment and then removes that state copy, which is the one file it deletes outside a
+  repository. **Deletes files only through `migrate finish --delete-sources`**, and only the ones it
+  has just listed as deletable, in the session's own repository, after its coverage gate has passed
+  — never on its own initiative and never without that flag. The only other removals are of
+  directories left holding no file: the ones a move or merge empties, and those
+  `links fix --yes --prune-empty` lists. Never a file in any other repo's working tree: `new`
+  refuses and names `--for`, and `migrate` refuses a source outside this repository. `about`,
+  `archive`, `list`, `search`, `tags`, `refs`, `pending`, `migrate check`, `doctor`, `scan`,
+  `where`, bare `link`, `links`, `links fix` without `--yes`, and `fix` and `refs` without `--apply`
+  write nothing.
 - **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
   local-only. Otherwise `push` and `sync` reach the remote each store already has; with
   `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).

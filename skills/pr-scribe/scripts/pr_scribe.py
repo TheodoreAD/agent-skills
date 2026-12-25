@@ -950,7 +950,7 @@ def render_changes(facts: dict[str, Any]) -> str:
     ch = facts["changes"]
     lines = [
         f"Compared `{ch['base'][:8]}..{ch['head'][:8]}` ({ch['base_ref']} to {ch['head_ref']}): "
-        f"**{ch['files']} files, +{ch['added']} -{ch['removed']}**.",
+        f"**{_count(ch['files'], 'file')}, +{ch['added']} -{ch['removed']}**.",
         "<!-- computed from the diff; `seal` regenerates this section -->",
         "",
         "| Kind | Reaches | Files | Added | Removed |",
@@ -2463,6 +2463,11 @@ def _check_breaking(sections: dict[str, str], facts: dict[str, Any], found: Find
     if declared in IMPACTS and IMPACTS.index(declared) < IMPACTS.index(floor):
         found.errors.append(
             f"the declared impact `{declared}` is below what the diff implies (`{floor}`): {_impact_reason(floor)}"
+        )
+    if declared == "patch" and bare_ref(facts["changes"]["head_ref"]).startswith(("feature/", "feat/")):
+        found.warnings.append(
+            "a feature branch declares `patch`: something new a user can do is `minor`, also without a new name, "
+            "and the release notes list a patch under Other changes"
         )
     if declared == "major" and not breaking["items"]:
         found.warnings.append("impact is major with no breaking change listed: is that deliberate?")

@@ -314,6 +314,16 @@ def test_the_empty_half_of_a_section_is_hidden_and_still_counts_as_said(toy: Pat
     assert sealed(toy, monkeypatch, text) == text, "sealing again changes nothing"
 
 
+@pytest.mark.parametrize(("head", "asked"), [("feature/pill", True), ("fix/pill", False)])
+def test_a_feature_that_calls_itself_a_patch_is_asked_about(head: str, asked: bool):
+    rows = [{"kind": "code", "scope": "shipped", "files": 1, "added": 1, "removed": 0}]
+    facts = {"candidates": [], "additions": [], "changes": {"rows": rows, "head_ref": head}}
+    found = scribe.Findings()
+    scribe._check_breaking({"breaking": "Semver impact: **patch**\n\nNone. Only a row is new."}, facts, found)
+    assert found.errors == []
+    assert any("declares `patch`" in w for w in found.warnings) is asked
+
+
 def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy)

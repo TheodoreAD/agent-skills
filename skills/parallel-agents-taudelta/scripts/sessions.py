@@ -31,10 +31,13 @@ there is a uv.lock), and puts the project's .venv on the session's PATH. Its fil
 its folder, apart from the plans store and what `writable` in the [start] table of the config file lists.
 Neither crosses the border of a client root, as plan-conveyor's config names them under [activity].
 
-`close` ends a session only when nothing speaks against it, and says what does: it is still working, it
-has said something since you read it, the person typed into it, pinned it or is looking at it, or its
-worktree holds work that exists nowhere else. It never forces. The conversation stays on disk. It asks
-what the session leaves undone (--left, once for each, with the file that says so, or --nothing-left).
+`close` ends a session only when nothing speaks against it, and says what does: it is still working, it has
+said something since you read it, the person typed into it, pinned it or is looking at it, or its worktree
+holds work that exists nowhere else. An ignored file counts as such unless the main checkout has the same one,
+or a command makes it again: the environments and caches every repository has, and what this one names in
+`.worktree-rebuildable` on its default branch, as for `leftovers.py`. It never forces. The conversation stays
+on disk. It asks what the session leaves undone (--left, once for each, with the file that says so, or
+--nothing-left).
 
 Typing into a session does not make it the person's to clean up. Once what they asked there is done, they have
 seen the answer (Herdr's `herdr.seen` label) and half an hour has passed, --answered closes it.
@@ -75,10 +78,13 @@ Herdr or git could not be asked.
 """
 
 import argparse
+import filecmp
+import fnmatch
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -87,6 +93,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -136,6 +143,7 @@ REGENERATED = {
     ".pyrefly_cache",
     ".hypothesis",
 }
+REBUILDABLE_FILE = ".worktree-rebuildable"  # what else a repository can make again, a line for each
 
 
 class Unavailable(Exception):
@@ -298,14 +306,28 @@ def left_items(reply: str) -> list[str] | None:
     return [item for item in items if item and item.strip("*_.").casefold() not in ("nothing", "none")]
 
 
-def was_seen(terminal: dict[str, Any] | None) -> bool:
-    """Whether the person looked at its last finished turn. Herdr's label holds the number of the last one seen."""
+def was_seen(terminal: dict[str, Any] | None, later: int = 0) -> bool:
+    """Whether the person looked at its last finished turn, or at the one that many turns before it. Herdr's
+    label holds the number of the last one seen."""
     if terminal is None:
         return True  # there is no tab left to look at
     try:
-        return int((terminal.get("labels") or {})["herdr.seen"]) >= int(terminal["turn"])
+        return int((terminal.get("labels") or {})["herdr.seen"]) >= int(terminal["turn"]) - later
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def turns_since_the_answer(record: Record, terminal: dict[str, Any] | None) -> int:
+    """How many turns followed the one that answered the person's last words: those were for the session that
+    started it. 0 when Claude Code's count of turns and Herdr's differ, since no turn can be told by its number then."""
+    path = transcript(record["session"])
+    ends = since = 0
+    for row in turns(path) if path else ():
+        if typed(row):
+            since = 0
+        elif row.get("type") == "system" and row.get("subtype") == "turn_duration":
+            ends, since = ends + 1, since + 1
+    return max(since - 1, 0) if terminal and terminal.get("turn") == ends else 0
 
 
 def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
@@ -843,35 +865,88 @@ def unsaved_work(runner: Runner, record: Record, drop_ignored: bool) -> list[str
     problems: list[str] = []
     tree, clone = record["worktree"], record.get("clone")
     if tree and Path(tree).is_dir():
-        problems += uncommitted(runner, tree, drop_ignored)
+        problems += uncommitted(runner, tree)
+        if not drop_ignored and (alone := list(islice(ignored_only_copies(runner, tree, record["folder"]), 9))):
+            problems.append(
+                f"ignored files that git does not keep: {', '.join(alone[:8])}{', …' if alone[8:] else ''}. Look at"
+                f" them, then --drop-ignored, or name in {REBUILDABLE_FILE} what a command makes again"
+            )
         elsewhere = ("--remotes", f"--exclude={record['branch']}", "--branches")
         problems += unpushed(runner, tree, "HEAD", elsewhere)
     if clone and Path(clone).is_dir():
-        problems += uncommitted(runner, clone, drop_ignored=True)
+        problems += uncommitted(runner, clone)
         heads = runner(["git", "-C", clone, "for-each-ref", "refs/heads", "--format=%(refname:short)"]).split()
         for revision in ("HEAD", *heads):
             problems += unpushed(runner, clone, revision, ("--remotes",))
     return list(dict.fromkeys(problems))
 
 
-def uncommitted(runner: Runner, folder: str, drop_ignored: bool) -> list[str]:
-    problems: list[str] = []
-    changed: list[str] = []
-    ignored: list[str] = []
-    for line in runner(["git", "-C", folder, "status", "--porcelain", "--ignored"]).splitlines():
-        path = line[3:].strip('"')
-        if not line.startswith("!!"):
-            changed.append(path)
-        elif not REGENERATED & set(path.rstrip("/").split("/")):
-            ignored.append(path)
-    if changed:
-        problems.append(f"uncommitted in {folder}: {', '.join(changed[:8])}")
-    if ignored and not drop_ignored:
-        problems.append(
-            f"ignored files that git does not keep: {', '.join(ignored[:8])}"
-            " (--drop-ignored once you have looked at them)"
-        )
-    return problems
+def uncommitted(runner: Runner, folder: str) -> list[str]:
+    changed = [line[3:].strip('"') for line in runner(["git", "-C", folder, "status", "--porcelain"]).splitlines()]
+    return [f"uncommitted in {folder}: {', '.join(changed[:8])}"] if changed else []
+
+
+# What may go with a worktree is decided by the same rules as in session-harvest's `leftovers.py`. Skills cannot
+# import each other, so a test holds the two to the same answers.
+
+
+def rebuildable(runner: Runner, main: str) -> list[str]:
+    """The names every repository has, and those this one adds. Read from the default branch, not from a
+    checkout, so that no agent's unmerged edit decides what may go."""
+    try:
+        said = runner(["git", "-C", main, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).strip()
+    except Unavailable:
+        said = ""
+    names = [said.removeprefix("refs/remotes/origin/")] if said else ["main", "master"]
+    lines: list[str] = []
+    for ref in [f"refs/{side}/{name}" for name in names for side in ("remotes/origin", "heads")]:
+        try:
+            lines = runner(["git", "-C", main, "show", f"{ref}:{REBUILDABLE_FILE}"]).splitlines()
+            break
+        except Unavailable:
+            continue  # no such branch, or it names nothing
+    named = [line.split("#", 1)[0].strip().strip("/") for line in lines]
+    # A line of wildcards alone would name everything, scratch included.
+    return [*sorted(REGENERATED), *(line for line in named if re.search(r"\w", line))]
+
+
+def can_be_made_again(rel: str, patterns: Iterable[str]) -> bool:
+    pieces = rel.split("/")
+    for pattern in patterns:
+        wanted = pattern.split("/")
+        have = pieces[-1:] if len(wanted) == 1 else pieces
+        if len(have) == len(wanted) and all(fnmatch.fnmatchcase(h, w) for h, w in zip(have, wanted, strict=True)):
+            return True
+    return False
+
+
+def same_in_main(main: str, folder: str, rel: str) -> bool:
+    """Whether the main checkout has this very file: Claude Code and `carry_over` copy some into a new worktree."""
+    here, there = Path(folder) / rel, Path(main) / rel
+    if not (stat.S_ISREG(here.lstat().st_mode) and there.is_file() and not there.is_symlink()):
+        return False
+    return filecmp.cmp(here, there, shallow=False)
+
+
+def ignored_only_copies(runner: Runner, folder: str, main: str) -> Iterator[str]:
+    """Ignored files that nothing else holds. No link is followed, and what cannot be read counts."""
+    patterns = rebuildable(runner, main)
+    listing = runner(["git", "-C", folder, "status", "--porcelain", "-z", "--ignored=matching"]).split("\0")
+    waiting = [entry[3:].rstrip("/") for entry in reversed(listing) if entry.startswith("!! ")]
+    while waiting:
+        rel = waiting.pop()
+        pieces = rel.split("/")
+        if any(can_be_made_again("/".join(pieces[:end]), patterns) for end in range(1, len(pieces) + 1)):
+            continue
+        try:
+            facts = (Path(folder) / rel).lstat()
+            link = stat.S_ISLNK(facts.st_mode) or bool(getattr(facts, "st_reparse_tag", 0))
+            if stat.S_ISDIR(facts.st_mode) and not link:
+                waiting += sorted((f"{rel}/{row.name}" for row in (Path(folder) / rel).iterdir()), reverse=True)
+            elif link or not same_in_main(main, folder, rel):
+                yield rel
+        except OSError:
+            yield rel
 
 
 def unpushed(runner: Runner, folder: str, revision: str, elsewhere: Sequence[str]) -> list[str]:
@@ -1202,8 +1277,8 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
             "the person typed into it: see that what they asked is done, then say so with"
             " --answered '<what they asked, and how it ended>'"
         ]
-    if not was_seen(terminal):
-        return ["the person typed into it and has not seen its last reply yet"]
+    if not was_seen(terminal, turns_since_the_answer(record, terminal)):
+        return ["the person typed into it and has not seen the answer yet"]
     if rested(record, terminal, time.time()) < ANSWERED_SECONDS:
         return ["the person typed into it, and its last reply is less than half an hour old"]
     return []
@@ -1316,9 +1391,12 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
     if left_items(reply) is None:
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
-    for_person = record.get("handed_by") or prompts > record["prompts"]
-    if for_person and not was_seen(terminal_of(runner, record)):
-        reasons.append("the person has not seen its last reply yet")
+    terminal = terminal_of(runner, record)
+    if record.get("handed_by"):  # it talks to the person alone, so every turn is theirs to read
+        if not was_seen(terminal):
+            reasons.append("the person has not seen its last reply yet")
+    elif prompts > record["prompts"] and not was_seen(terminal, turns_since_the_answer(record, terminal)):
+        reasons.append("the person typed into it and has not seen the answer yet")
     if any(q["session"] == record["session"] for q in open_questions()):
         reasons.append("a question it asked the person is open")
     return reasons + unsaved_work(runner, record, drop_ignored=False)

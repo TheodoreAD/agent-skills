@@ -17,7 +17,8 @@ against removing it.
 
 Only what lies under the main checkout's `.claude/worktrees` is looked at; other worktrees are counted.
 What can be made again is `BUILT_IN` plus the lines of `.worktree-rebuildable` at the root of the
-default branch: a folder's name, or a path from the root, `*` allowed, `#` for a comment.
+default branch: a folder's name, or a path from the root, `*` allowed, `#` for a comment. An ignored file
+that the main checkout holds byte for byte at the same path is a copy, and no reason to keep a worktree.
 
 --apply judges each thing once more, renames its folder, deletes that without following a link, and
 drops git's record and the branch, if that is merged and named `worktree-*`. A folder that Windows does
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import filecmp
 import fnmatch
 import hashlib
 import io
@@ -662,6 +664,14 @@ def work_in(tree: Tree) -> tuple[list[Why], set[str]]:
     return found, set(changed)
 
 
+def ignored_work(files: Sequence[tuple[str, int]]) -> list[Why]:
+    if not files:
+        return []
+    size = readable_size(sum(size for _, size in files))
+    add = f"look at it, then name it in {REBUILDABLE_FILE} or remove it"
+    return [Why(f"ignored files that git has no copy of, {size}: {largest(files)}", add)]
+
+
 def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) -> Finding:
     found = Finding(str(repo.main), str(tree.path), "worktree", NAMED, head=tree.head, branch=tree.branch)
     try:
@@ -687,14 +697,15 @@ def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) ->
         work, known = work_in(tree)
         found.why += work
         known |= set(git(tree.path, "ls-files", "-z").split("\0"))
-        told = contents(tree.path, repo.patterns, (lambda rel: rel not in known) if brief else None)
+
+        def nowhere_else(rel: str) -> bool:
+            return rel not in known and not same_in_main(repo.main, tree.path, rel)
+
+        told = contents(tree.path, repo.patterns, nowhere_else if brief else None)
         found.size = told.size
         found.why += unfit_contents(told)
         # Whatever is neither tracked nor new is ignored: git has no copy of it.
-        if scratch := [(rel, size) for rel, size in told.files if rel not in known]:
-            size = readable_size(sum(size for _, size in scratch))
-            add = f"look at it, then name it in {REBUILDABLE_FILE} or remove it"
-            found.why.append(Why(f"ignored files that git has no copy of, {size}: {largest(scratch)}", add))
+        found.why += ignored_work([row for row in told.files if nowhere_else(row[0])])
         if found.why or into is None:
             return found
         times = {
@@ -708,6 +719,18 @@ def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) ->
         found.verdict = NAMED
         found.why.append(Why(f"could not be checked: {error}"))
     return found
+
+
+def same_in_main(main: Path, folder: Path, rel: str) -> bool:
+    """Whether the main checkout has this very file, byte for byte. Claude Code copies the local settings into
+    a worktree it makes, and what `.worktreeinclude` names, such as `.env`."""
+    here, there = long(folder) / rel, long(main) / rel
+    try:
+        if not (stat.S_ISREG(here.lstat().st_mode) and stat.S_ISREG(there.lstat().st_mode)):
+            return False
+        return filecmp.cmp(here, there, shallow=False)
+    except OSError:
+        return False
 
 
 def content_ids(path: Path, size: int, algorithm: str) -> set[str]:
@@ -727,7 +750,13 @@ def only_copies(repo: Repo, folder: Path, files: Sequence[tuple[str, int]], brie
     algorithm = git(repo.main, "rev-parse", "--show-object-format").strip()
     held = set(git(repo.main, "rev-list", "--objects", "--no-object-names", "--all").split())
     top = long(folder)
-    alone = (row for row in files if row[1] and not content_ids(top / row[0], row[1], algorithm) & held)
+    alone = (
+        row
+        for row in files
+        if row[1]
+        and not content_ids(top / row[0], row[1], algorithm) & held
+        and not same_in_main(repo.main, folder, row[0])
+    )
     return list(islice(alone, 1 if brief else None))
 
 

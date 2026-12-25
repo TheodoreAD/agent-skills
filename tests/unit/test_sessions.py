@@ -371,6 +371,46 @@ def test_a_session_somebody_still_needs_is_left_as_it_is(
     assert tree.exists()
 
 
+def test_ignored_files_that_are_copies_or_can_be_made_again_do_not_keep_a_worktree(machine: Machine):
+    (machine.repo / ".gitignore").write_text(".claude/\n.venv/\n.env\nsite/\nscratch/\n", encoding="utf-8")
+    (machine.repo / ".worktree-rebuildable").write_text("site  # the docs build\n", encoding="utf-8")
+    git(machine.repo, "add", ".")
+    git(machine.repo, "commit", "-q", "-m", "name what is built")
+    git(machine.repo, "push", "-q")
+    tree = begin(machine)
+    for top in (machine.repo, tree):
+        (top / ".env").write_text("PORT=1", encoding="utf-8")
+        (top / ".claude").mkdir(exist_ok=True)
+        (top / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    (tree / "site").mkdir()
+    (tree / "site" / "index.html").write_text("built", encoding="utf-8")
+    (tree / "scratch").mkdir()
+    (tree / "scratch" / "notes.md").write_text("mine", encoding="utf-8")
+    (tree / ".claude" / "settings.local.json").write_text("[]", encoding="utf-8")  # as long, and changed
+
+    with pytest.raises(sessions.Refused) as refusal:
+        act(machine, *CLOSE)
+    [only] = refusal.value.args
+    assert ": .claude/settings.local.json, scratch/notes.md. Look" in only
+
+    (tree / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    (tree / "scratch" / "notes.md").unlink()
+    assert act(machine, *CLOSE) == 0
+    assert not tree.exists()
+
+
+def test_what_an_agent_names_on_its_own_branch_does_not_count(machine: Machine):
+    tree = begin(machine)
+    (tree / ".worktree-rebuildable").write_text(".env\n", encoding="utf-8")
+    git(tree, "add", ".")
+    git(tree, "commit", "-q", "-m", "let me")
+    git(tree, "push", "-q", "origin", "HEAD:side")
+    (tree / ".env").write_text("KEY=1", encoding="utf-8")
+
+    with pytest.raises(sessions.Refused, match=r"ignored files.*\.env"):
+        act(machine, *CLOSE)
+
+
 def test_closing_needs_the_mark_of_the_reply_that_was_read(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
     with pytest.raises(sessions.Refused, match="which reply you read"):
@@ -1388,7 +1428,7 @@ def test_the_list_of_what_is_left_is_read_from_the_last_reply(reply: str, items:
 @pytest.mark.parametrize(
     ("seen", "seconds", "reason"),
     [
-        pytest.param(False, HOUR, "not seen", id="unseen"),
+        pytest.param(False, HOUR, "not seen the answer", id="unseen"),
         pytest.param(True, 60, "less than half an hour", id="just-answered"),
         pytest.param(True, HOUR, None, id="seen-and-rested"),
     ],
@@ -1409,6 +1449,34 @@ def test_a_session_the_person_typed_into_is_closed_by_its_starter_after_the_answ
         assert act(machine, *words) == 0
         assert machine.terminals == {}
         assert sessions.records()[0]["answered"] == "install the mods: done"
+
+
+@pytest.mark.parametrize(
+    ("turn", "seen", "closed"),
+    [
+        pytest.param(4, 2, True, id="saw-the-answer-and-not-what-followed"),
+        pytest.param(4, 1, False, id="has-not-seen-the-answer"),
+        pytest.param(9, 7, False, id="the-counts-differ"),
+    ],
+)
+def test_what_a_session_said_to_its_starter_after_the_answer_does_not_wait_for_the_person(
+    machine: Machine, turn: int, seen: int, closed: bool
+):
+    tree = begin(machine)
+    session = str(machine.terminals["t1"]["session"])
+    machine.say(session, "system", "s1", subtype="turn_duration")
+    person_typed(machine, tree)
+    for number in (2, 3, 4):  # the answer, then two turns for the session that started it
+        machine.say(session, "system", f"s{number}", subtype="turn_duration")
+    rests(machine, HOUR, seen=True)
+    machine.terminals["t1"] |= {"turn": turn, "labels": {"worker": session, "herdr.seen": str(seen)}}
+    words = (*CLOSE, "--answered", "install the mods: done")
+
+    if closed:
+        assert act(machine, *words) == 0
+    else:
+        with pytest.raises(sessions.Refused, match="not seen the answer"):
+            act(machine, *words)
 
 
 def test_what_an_ended_session_left_open_is_closed_and_its_open_points_are_kept(
@@ -1459,7 +1527,7 @@ def drives_another(machine: Machine) -> None:
         (no_list, "no list headed LEFT"),
         (has_unsaved_work, "uncommitted"),
         (is_pinned, "pinned"),
-        (typed_and_unseen, "not seen its last reply"),
+        (typed_and_unseen, "not seen the answer"),
         (drives_another, "close what it started first: below"),
     ],
 )

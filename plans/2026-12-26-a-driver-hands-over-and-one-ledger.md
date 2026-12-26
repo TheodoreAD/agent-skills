@@ -1,0 +1,92 @@
+---
+status: planned
+updated: 2026-12-26
+source_repo: personal/ataraxia
+source_session: dfdd6449-a4f3-4f4d-aeee-d966b59813dc.jsonl
+source_moment: 2026-12-26T13:30:00Z
+source_plan: # the filing repo's plan that owns this decision, or blank if it reports a fact
+---
+
+# A driver that hands over before it is full, and one ledger of who works for whom
+
+## The user's words (2026-12-26)
+
+"this session is too large and when it compacts it drags along all the conversation, and fills up
+half way almost i think. you need to weave this into our model for the orchestration skill. we
+should also have a ledger of all the sessions and their relationships of sub/superordination, don't
+you think? the problem is the main session needs to hand its work over to a new main session to
+solve this, but not disappear, at it will still have to live while waiting to relay what comes from
+its dependents to the new main session. or maybe it could let all of its dependents know that they
+need to report to a new coordinator. look what the pros do and how best to solve this."
+
+The same day: "it seems to me we are using opus everywhere, and sonnet 5.6 is quite capable too. our
+tokens are draining faster than they should."
+
+## Measured on that day, in the driver of a private game repo
+
+- **Eleven compactions.** Each came at about 568,000 tokens and left about 185,000 (177,000 to
+  192,000 over the last nine), a third of what fits. The transcript file has 253 MB.
+- **A session started fresh begins at 65,000.** So every step of a compacted driver reads three
+  times what a new one's does, and before the next compaction nine times.
+- **The driver alone was 22 % of all that was spent** by the sessions seen in two days (list prices,
+  a measure of shares only), more than any worker. Opus was 95 %, Sonnet 5 %.
+
+## How others do it
+
+From `~/vaults/dev/30-resources/knowledge-tooling/the-life-of-a-subordinate-session.md` (nine
+projects, read in the source), and agent-deck's `internal/session/reports_to.go` read again:
+
+- **The address is the role, not the session.** Gas Town's `gt handoff` replaces the session at will
+  and keeps the work. agent-deck asks its registry at the moment of reporting who a record goes to
+  (`ReportTargetID`), and falls back when that one is gone.
+- **firstmate keeps what was reported until somebody has acknowledged it**, so a change at the top
+  loses nothing.
+- **agent-deck blocks its conductor's compaction and clears it**, relying on written state.
+- **Claude Code's own teams cannot do it**: the lead is fixed for life.
+
+## Recommendation
+
+**The second of the user's two ways, with a short tail of the first.** The workers are told once who
+drives them now, and later look it up themselves. The old driver stays only until each has answered
+the new one and its own background commands have ended; then the new driver closes it. It does not
+live on as a relay: every message it passes on would cost its whole context.
+
+1. **`handover --succeed`**: the driver's whole job in one command, not each session by `--take`. It
+   takes every open session of this one, resting ones too, their questions and their reasons;
+   refuses while one of them could not be reached; and gives the new driver a page made from the
+   records (`job`), beside the handover file.
+2. **Who drives me: `sessions.py driver`**, run by a worker before it reports. It prints the address
+   of whoever the record names now. `start`'s closing words say so in place of a fixed name. A
+   driver called like another ("Main" twice) must not confuse it.
+3. **The old one's tail**: a state of its own, `succeeded by <session>`. `job` lists what still
+   hangs on it: workers that have not written to the new driver, background commands, a page that
+   waits for the user's answer. When that is empty it can be closed, by the new driver. A message
+   that still reaches it is passed on word for word, with nothing added.
+4. **When**: at the first quiet seam after 300,000 tokens or after a finished batch, whichever comes
+   first, and never by a compaction. `wait` and `room` say it, as they do for the workers' limits.
+   Put the number in the config file.
+5. **The ledger**: the records exist (`~/.local/state/parallel-agents-taudelta/sessions/`: driver,
+   model, effort, reason, verdict, what was left), but `tree` shows only jobs that are not finished,
+   and shares and costs are nowhere. `tree --all [--since]` with each session's parent, model, days,
+   share of cost, and who succeeded whom, so that the user's question "who started whom, on what,
+   and what did it cost" has one command. Subagents by count and model for each session.
+6. **Models**: `start --model opus` asks for a reason and got one every time (18 of 25 since
+   midnight). Say in `room` or `start` what share of the last day went to Opus, and what the
+   verdicts say of Sonnet (14 of 15 "enough", one "more than needed"). No refusal: a number at the
+   right moment.
+
+## Before building
+
+- **The driver of that repo hands over by hand first**, with `handover --take` as it is, and writes
+  here what went wrong. That trial decides 1 to 4; begin with 5 and 6, which do not depend on it.
+- Check the skill's words against its size: it must not grow. Sentences that a command makes
+  needless go.
+- [UNVERIFIED: that a session renamed or started as "Main" beside another "Main" is reached by its
+  address, and that background commands of the old one do not end with its tab.]
+- The skill is refused by an installer's security rating at the moment
+  (plans/2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md): build and push, install
+  nothing past it.
+
+## Progress
+
+(The trial's findings go here.)

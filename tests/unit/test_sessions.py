@@ -11,6 +11,7 @@ git is real, in repositories under tmp_path.
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -678,12 +679,112 @@ def test_the_tree_shows_who_started_whom_until_the_job_is_finished(
     machine.running.pop("driver")  # the name comes from the record once the driver is gone
     capsys.readouterr()
     act(machine, "tree")
-    assert capsys.readouterr().out.startswith("the driver  ended\n  job  sonnet/medium  app  closed, enough")
+    assert capsys.readouterr().out.startswith("the driver  ended  driver\n  job  sonnet/medium  closed, enough")
 
     act(machine, "finish")
     capsys.readouterr()
     act(machine, "tree")
     assert capsys.readouterr().out == "no unfinished job\n"
+
+
+def spent(session: str, dollars: float, model: str = "claude-opus-5-6") -> None:
+    """The part of a status file that the ledger reads."""
+    folder = sessions.status_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"cost": {"total_cost_usd": dollars}, "model": {"id": model}, "effort": {"level": "medium"}}
+    (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_the_ledger_holds_finished_jobs_with_totals_by_model_and_one_line_a_session(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    where = ("--folder", str(machine.repo), "--task", "x", "--effort", "medium")
+    act(machine, "start", "job", *where, "--model", "opus", "--why", "a design")
+    spent("driver", 30, "claude-sonnet-5-6")
+    spent(job_session(), 10)
+    subagent(machine, {"model": "claude-haiku-5-5"})
+    words = ("--verdict", "enough", "--note", "one try", "--left", "for the user: a name")
+    act(machine, "close", "job", "--read", "bbbbbbbb", *words)
+    act(machine, "finish")
+    capsys.readouterr()
+
+    act(machine, "tree", "--all")
+    total, driver, subagents, job = capsys.readouterr().out.splitlines()
+
+    assert total.startswith("shares by list price, which is no bill: sonnet 75%, opus 25%; the driving sessions")
+    assert total.endswith("themselves 75%. $40.00 in all, known for 2 of 2 sessions")
+    assert re.fullmatch(r"the driver  sonnet/medium  resting.*  driver  75%", driver)
+    assert subagents == "  subagents: 1 haiku"
+    assert re.fullmatch(r"  job  opus/medium  closed, enough  \d\d-\d\d  25%", job)
+
+    act(machine, "tree", "--all", "--why", "--left")
+    out = capsys.readouterr().out
+    assert "    in app\n    why this model: a design\n    verdict: one try\n    left: for the user: a name\n" in out
+
+
+def test_the_cost_of_a_reopened_session_holds_what_it_had_before(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    spent(job_session(), 6)
+    spent("driver", 10)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    act(machine, "reopen", "job")
+    old = sessions.status_folder() / f"{job_session()}.json"
+    sessions.os.utime(old, (old.stat().st_mtime - 60,) * 2)  # the new process has written nothing yet
+    capsys.readouterr()
+
+    act(machine, "tree")
+    assert "$16.00 in all" in capsys.readouterr().out
+
+    spent(job_session(), 4)  # it counts from zero again
+    act(machine, "tree")
+    assert "$20.00 in all" in capsys.readouterr().out
+
+
+def test_one_reopened_before_its_cost_was_kept_says_that_it_is_only_part(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    spent(job_session(), 5)
+    [record] = sessions.records()
+    sessions.save({**record, "closed": sessions.now()})
+
+    act(machine, "tree")
+
+    assert "  5%" not in (out := capsys.readouterr().out)
+    assert "100% since reopened" in out
+
+
+def test_the_ledger_says_where_a_cost_is_unknown_and_since_leaves_out_what_is_older(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    spent("driver", 1)
+    capsys.readouterr()
+
+    act(machine, "tree", "--since", "2000-01-01")
+    assert re.search(r"  job  sonnet/medium  open, .+  from \d\d-\d\d  cost unknown\n", capsys.readouterr().out)
+
+    act(machine, "tree", "--since", "2999-01-01")
+    assert capsys.readouterr().out == "no session was started since 2999-01-01\n"
+
+
+def test_a_list_under_left_keeps_the_items_and_drops_their_sub_headings():
+    reply = "Done.\n\nLEFT:\n**For you**\n- **To decide:** which shadow: plans/a.md\n\n### Later\nAlso:\n- 2 goldens\n"
+
+    assert sessions.left_items(reply) == ["To decide: which shadow: plans/a.md", "2 goldens"]
+
+
+def test_a_session_taken_from_a_driver_shows_who_followed_it(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    another()
+    act(machine, "adopt", "job")
+    capsys.readouterr()
+
+    act(machine, "tree")
+
+    assert "followed by " in capsys.readouterr().out
 
 
 def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys: pytest.CaptureFixture[str]):
@@ -692,7 +793,7 @@ def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys
     sessions.save({**record, "state": "closed", "closed": "x", "left": "worktree and branch removed"})
     capsys.readouterr()
 
-    act(machine, "tree")
+    act(machine, "tree", "--left")
 
     assert "nobody said what it leaves" in capsys.readouterr().out
 
@@ -1212,7 +1313,7 @@ def test_the_old_session_is_out_of_it_and_the_tree_still_shows_it(
         act(machine, "finish")
 
     act(machine, "tree")
-    assert "handed over, the user's own  open, idle" in capsys.readouterr().out
+    assert "handed over, the user's own  open, resting" in capsys.readouterr().out
     machine.running.pop(sessions.records()[0]["session"])
     act(machine, "tree")
     assert "no unfinished job" in capsys.readouterr().out
@@ -1251,6 +1352,7 @@ def test_a_session_of_the_job_goes_along_and_a_strangers_does_not(
 
     job, heir = (next(r for r in sessions.records() if r["name"] == name) for name in ("job", "heir"))
     assert job["driver"] == heir["session"]
+    assert job["taken_from"] == "driver"
     assert "you drive them now: job" in machine.started[-1][-1]
 
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody")
@@ -1535,7 +1637,7 @@ def test_what_an_ended_session_left_open_is_closed_and_its_open_points_are_kept(
     assert "left by job: macOS is untested: plans/ci.md" in out
     assert machine.terminals == {}
     assert not tree.exists()
-    act(machine, "tree")
+    act(machine, "tree", "--left")
     assert "left: macOS is untested: plans/ci.md" in capsys.readouterr().out
 
 
@@ -2137,7 +2239,7 @@ def test_one_that_was_told_to_wait_is_named_again_only_after_it_delivered_again(
         assert act(machine, "rest", "job", "--for", "the user's answer") == 0
     last_word(machine, 58)  # what it answered when it was told
     assert "not settled" not in room(machine, capsys)[1]
-    act(machine, "tree")
+    act(machine, "tree", "--why")
     assert "rests: waits for the user's answer" in capsys.readouterr().out
 
     last_word(machine, 20)

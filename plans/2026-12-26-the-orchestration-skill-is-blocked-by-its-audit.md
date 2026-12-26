@@ -109,6 +109,20 @@ and executes it as shell code", which is its purpose as the WSL bridge, and Sock
 The installed copy (commit 8762fb8) holds that script too. It differs from `main` by the one line,
 so leaving it costs nothing.
 
+## A rating below critical stops nothing
+
+[PITFALL: `skills update` installs a skill rated high or medium without asking and without `--yes`.
+The refusal above was on a critical rating; do not rely on the CLI to stop at any other.]
+
+Seen on 2026-12-26, run by an agent: `skills update --global session-harvest plan-conveyor` printed
+`[SKILLS_AUDIT_FLAGGED]` for each (Snyk: high risk, and medium risk), updated both and exited 0.
+Both ratings were older than the change being installed. Snyk's titles: `session-harvest` W007 high
+"Insecure credential handling detected in skill instructions", W011 medium "Third-party content
+exposure detected (indirect prompt injection risk)", W013 medium "Attempt to modify system services
+in skill instructions"; `plan-conveyor` W013 medium, the same words.
+
+[UNVERIFIED: whether `skills add` without `--yes` stops an agent on a high or medium rating.]
+
 ## Open questions
 
 [NEEDS CLARIFICATION: install past the audit

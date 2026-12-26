@@ -244,3 +244,16 @@ remedy the reader cannot run.
 not.** Passing the mode costs nothing — a umask can only narrow it, Windows ignores it, so there is
 no branch and no capability test — while checking it costs a permanent false positive on one
 platform.
+
+## Why a skill about a tool is pinned, thin or generated
+
+Read on 2026-09-28 in the sources and issue lists of about ten projects that ship a skill with their
+tool. Two reported the drift itself: an old command line beside a newer skill (graphify #1568), and
+guidance that named a removed command (beads #2493). Two designs avoid it: naming a few entry points
+and leaving the rest to the tool's help (Backlog.md, beads `bd prime`, firecrawl), and generating
+the skill, with CI failing on a difference (googleworkspace `gws generate-skills`, sentry-cli,
+gogcli).
+
+Rejected: the tool copying its skill into place with nothing that compares the two. Each Python tool
+that did so (comfy-cli, graphify, spec-kit) added a version stamp and a check later. Python has no
+counterpart to npm's ways of finding skills inside installed packages.

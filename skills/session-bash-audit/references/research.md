@@ -1010,6 +1010,17 @@ two of them landing on the one command where it matters, is the honest shape of 
 Printed beside `head/tail` in the session view rather than as a row of its own: a new row is absent
 from every stored baseline and would read as a regression on the first `--compare`.
 
+## Piping a task into `tail` can hang it after its work is done (2026-09-05)
+
+The worst case of `head/tail`, seen once: `inv <task> 2>&1 | tail -16`, where the task runs its
+command with `pty=True`. The work was finished, and the parent process stayed for 1.7 hours, alive,
+with no child and **no processor time**. That tells it from a slow run. The output file stayed
+empty, since `tail` prints at the end, so a wait for a word in it could never end; stopping the
+process printed "9 cases, all agree". That `pty=True` was the cause is the filing session's reading
+and was not reproduced. Nobody can see from the command line whether a task opens a terminal, so the
+way out is the known one: run it plain, or into a file that is read afterwards. No row of its own:
+one case.
+
 ## The parallel-session rules were never measured (2026-09-10)
 
 `~/.agents/AGENTS.md` credits four rules with every survival on the one evening this machine's

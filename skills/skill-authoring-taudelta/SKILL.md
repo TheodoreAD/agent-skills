@@ -237,6 +237,12 @@ another skill in the project with a plain `skills add` without changing anything
 cross-project convention skill belongs in a dedicated skills repo instead. Both are installed by the
 same CLI.
 
+**Such a skill drifts from its tool as soon as the two are installed from different versions.** Let
+it name a few entry points and send the reader to the tool's own `--help`, or generate it from the
+command tree and let CI fail on a difference. Written by hand, it gets a test that every command it
+names exists. Where the tool is pinned, pin the skill to the same release, `<owner>/<repo>#<tag>`:
+`skills update` keeps the ref it was installed with (read in its source, 2026-12-27).
+
 ## The name is a primary key, and nothing warns you
 
 Pick a name however you like — but **check it is free before you adopt it**, because the name is an

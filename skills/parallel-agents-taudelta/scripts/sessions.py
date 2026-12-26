@@ -1904,6 +1904,35 @@ def reasons_to_keep(
     return reasons
 
 
+def left_nowhere(runner: Runner, record: Record, items: Iterable[str]) -> list[str]:
+    """The Markdown files that a list of what is left names and that no commit holds: they go with the session."""
+    tree, main = record["worktree"], record["folder"]
+    store = Path(os.environ.get("PLANS_HOME") or conveyor_config().get("store") or "~/plans").expanduser()
+    heads = [(tree, "HEAD")] if tree and Path(tree).is_dir() else []
+    heads += [(main, ref) for ref in ("HEAD", "origin/HEAD", "origin/develop")]
+    missing: list[str] = []
+    for name in dict.fromkeys(re.findall(r"[^\s`'\"()<>,;]+\.md\b", " ".join(items))):
+        path = Path(name).expanduser()
+        for folder in (tree, main):
+            if folder and path.is_absolute() and path.is_relative_to(folder):
+                path = path.relative_to(folder)
+        found = False
+        for folder, ref in () if path.is_absolute() else heads:
+            with suppress(Unavailable):
+                runner(["git", "-C", folder, "cat-file", "-e", f"{ref}:{path.as_posix().removeprefix('./')}"])
+                found = True
+                break
+        places = [path] if path.is_absolute() else [store / path, *store.glob(f"**/{path.name}")]
+        for place in places if not found else ():
+            with suppress(Refused):
+                held_by_git(runner, place)
+                found = True
+                break
+        if not found:
+            missing.append(f"it leaves {name}, which no commit holds: have it committed, or name the right file")
+    return missing
+
+
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     record = pick(args.name, "open")
     if record["worktree"] and not args.keep_worktree and Path.cwd().is_relative_to(record["worktree"]):
@@ -1912,6 +1941,13 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         record["clone"] = full(args.clone)
     running = claude_sessions(runner)
     reasons = reasons_to_keep(runner, record, args.read, running, args.user_asked, bool(args.answered))
+    items = args.left or []
+    if args.left_as_said:
+        said = left_items(reading(transcript(record["session"]))[1])
+        if said is None:
+            raise Refused("its last reply has no list headed LEFT: ask it for one, or name what is left with --left")
+        items = said
+    reasons += left_nowhere(runner, record, items)
     checked = {**record, "worktree": None} if args.keep_worktree else record
     unasked = args.unreviewed or never_began(record, terminal_of(runner, record), running)
     open_ones = [] if unasked else unreviewed(checked)
@@ -1923,13 +1959,15 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if args.dry_run:
         print(f"would close {record['name']}: nothing speaks against it")
         return 0
-    ending = {"verdict": args.verdict, "note": args.note, "open_items": args.left or []}
+    ending = {"verdict": args.verdict, "note": args.note, "open_items": items}
     if args.answered:
         ending["answered"] = args.answered
     if args.unreviewed:
         ending["unreviewed"] = args.unreviewed
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    for item in items if args.left_as_said else ():
+        print(f"  left by {record['name']}: {item}")
     tidy_up(runner, sleep, record["folder"])
     clear_leftovers([record["folder"]])
     return 0
@@ -2484,6 +2522,9 @@ def build_parser() -> argparse.ArgumentParser:
     rest = end.add_mutually_exclusive_group(required=True)
     rest.add_argument(
         "--left", action="append", metavar="WHAT", help="something it leaves undone, with the file that says so"
+    )
+    rest.add_argument(
+        "--left-as-said", action="store_true", help="what its last reply lists under LEFT, which you read and agree to"
     )
     rest.add_argument("--nothing-left", action="store_true", help="its last reply says so and you agree")
     end.add_argument("--clone", metavar="FOLDER", help="a clone it worked in, when `start` was not told")

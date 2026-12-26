@@ -2390,3 +2390,34 @@ def test_what_the_user_typed_into_a_session_reaches_its_driver_word_for_word(
     assert watched(machine, "--hours", "0.1")[0] == 1
     act(machine, "read", "job")
     assert "the user typed into it:\n> no tables,\n> please\n" in capsys.readouterr().out
+
+
+def close_as_said(machine: Machine) -> int:
+    return act(machine, "close", "job", "--read", "eeeeeeee", "--verdict", "enough", "--left-as-said")
+
+
+def test_the_list_of_the_last_reply_is_taken_and_its_plans_have_to_be_committed(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    machine.say(job_session(), "assistant", "eeeeeeee", text="Built it.")
+    with pytest.raises(sessions.Refused, match="no list headed LEFT"):
+        close_as_said(machine)
+    ends_with(machine, "LEFT:\n- macOS: `plans/ci.md`\n- a name: names.md in the store\n- for you: merge")
+    with pytest.raises(sessions.Refused) as refusal:
+        close_as_said(machine)
+    assert [reason.split(",")[0] for reason in refusal.value.args] == [
+        "it leaves plans/ci.md",
+        "it leaves names.md",
+    ]
+
+    for folder, name in ((machine.repo, "plans/ci.md"), (tmp_path / "plans", "app/names.md")):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x", encoding="utf-8")
+        if folder != machine.repo:
+            git(folder, "init", "-q")
+        git(folder, "add", ".")
+        git(folder, "commit", "-q", "-m", "x")
+    assert close_as_said(machine) == 0
+    assert "left by job: for you: merge" in capsys.readouterr().out
+    assert len(sessions.records()[0]["open_items"]) == 3

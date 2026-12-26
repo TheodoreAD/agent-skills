@@ -59,3 +59,14 @@ of the decisions and 55% of the findings.
   a script, read a sample whole, then change the skill.
 - **Whose commit it is** was read from the receipts git prints, and `git commit -q` prints none. It
   is now read from the time of the call that made it, subagents' calls included.
+
+## Who said it (2026-12-26)
+
+A harvest carries the user's words into plans and rules, and over 24 transcripts `harvest.py`
+labelled 448 distinct texts as theirs that no person wrote: 387 entries were other sessions'
+messages, 51 compaction summaries, 6 first tasks of started sessions. It now goes by the
+`origin.kind` Claude Code writes on each message, and by the text only where none is written (a
+`queue-operation` entry holds no sender). A started session's first task is marked `human`, so it is
+told by the two openings `parallel-agents-taudelta` writes; `plans.py migrate ledger` takes the same
+rule. Not known: which versions of Claude Code write no `origin` on a queued message (the oldest in
+the sample was 2.1.224), which is why the rules on the text stay.

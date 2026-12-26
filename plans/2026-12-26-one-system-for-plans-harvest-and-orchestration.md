@@ -161,8 +161,9 @@ line in `session-harvest`'s checkpoint for sessions the user opens is not built.
       the driver to give away or strike. In words only: no command groups them.
 - [x] ~~`tree` adds the cost of a session's subagents, from their transcripts.~~ Not built: the
       status line's figure holds them already (Progress, 2026-12-27).
-- [ ] plans/2026-12-26-harvest-takes-other-agents-words-for-the-users.md still says in-progress,
-      though 490fe2d is on main: retire it.
+- [x] The retired plan on who said what in a transcript
+      (`2026-12-26-harvest-takes-other-agents-words-for-the-users.md`): now in
+      `skills/session-harvest/references/rationale.md`.
 
 ## Counting later whether sessions really save
 

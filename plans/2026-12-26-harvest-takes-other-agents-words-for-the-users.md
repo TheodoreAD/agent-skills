@@ -65,6 +65,12 @@ as `mid-turn` and the **roof as `mid-turn`**. Right would be the door and the wi
 
 ## Progress
 
+## Migrated to
+
+- `skills/session-harvest/references/rationale.md`, "Who said it": the measurement, the rule, and
+  what is not known.
+- Not migrated: the made-up transcript, which is the test in `tests/unit/test_harvest.py`.
+
 All five steps are done (2026-12-26, branch `harvest-words`). Two things differ from the plan:
 
 - **`plans.py` reads the user's words too**: `migrate ledger` (`transcript_user_messages`) had the

@@ -390,9 +390,12 @@ What to keep in mind when reading it:
   25, by asking git once for each folder and printing less; nothing runs side by side. Its points on
   `absorb` taking 6 seconds and on one push for several plans are plan-conveyor's, and move there
   before it is closed).
-- The user's own two stay open. `2026-09-07-session-harvest-across-harnesses`: easier now, since
-  only `turns` and part of `sweep` read a transcript.
-  `2026-09-12-harvest-should-ask-what-the-context-is-still-worth`: untouched by this review.
+- The user's own two stayed open until 2026-12-27; both are retired now, the first into
+  `plans/2026-12-27-our-skills-with-other-agents.md` (`docs/decisions/7.md`, `11.md`), and so is
+  `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan`.
+  `2026-09-07-session-harvest-across-harnesses`: easier now, since only `turns` and part of `sweep`
+  read a transcript. `2026-09-12-harvest-should-ask-what-the-context-is-still-worth`: untouched by
+  this review.
 - The other plans on the list under Evidence are about `session-bash-audit`, plan-conveyor or rules,
   and are not this review's. `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan` is about
   `audit.py` alone now.

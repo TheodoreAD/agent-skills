@@ -132,7 +132,7 @@ prose to follow rather than code to run — and `SKILL.md`'s own disclosure bloc
 `fitness.py derivable` scores this skill **0 derivable, 6 delegated** — a clean bill of health. It
 is right about what it measures and blind to this: the measure reads _command lines in fenced
 blocks_, and an operation described in prose with no command line at all scores exactly like a
-perfectly delegated one. Filed separately as `2026-09-07-derivable-cannot-see-a-missing-command.md`.
+perfectly delegated one. `skills/skill-fitness/SKILL.md` says so now: a zero is no certificate.
 
 ### 6. The refresher will silently destroy a deliberate divergence
 
@@ -196,7 +196,7 @@ to end against a real deepened clone — `.git` 5,288 KB → 2,468 KB, 401 commi
 
 `derivable` now reports 13 commands, 12 delegated, 0 derivable, against 7/6/0 before. The score did
 not move because it was already 0: the operations that had no command line at all were invisible to
-it, which is the separate finding filed as `2026-09-07-derivable-cannot-see-a-missing-command.md`.
+it, which is the separate finding that `skills/skill-fitness/SKILL.md` holds now.
 
 [DECISION: one threshold, 250 MB, shared by the report and the pre-clone question, moved by `--min`
 on both. 100 MB names fourteen of this library's entries and reads as a list of ordinary repos; 500

@@ -513,10 +513,10 @@ repo-as-storefront (README, metadata, assets, catalogue) and one owning outward-
 taking 21 of its 24 runs at precision 1.0, no contested case against `repo-pitch`, and no false
 positive on any of the four should-not-trigger cases. Suite:
 `skills/repo-pitch/evals/storefront-boundary.json`; the reasoning and the drafted description are in
-`plans/2026-09-13-repo-visual-assets-process.md`. So **the images are their own trigger surface**,
-and the prior's "repo-as-storefront (README, metadata, assets, catalogue)" is at least splittable at
-the assets line. The other two jobs — distribution and long-form content — were not in the suite and
-remain open here.]
+`plans/2026-09-13-repo-visual-assets-process.md` (retired 2026-12-27, `docs/decisions/10.md`). So
+**the images are their own trigger surface**, and the prior's "repo-as-storefront (README, metadata,
+assets, catalogue)" is at least splittable at the assets line. The other two jobs — distribution and
+long-form content — were not in the suite and remain open here.]
 
 [NEEDS CLARIFICATION: **nothing deterministic checks the text side of a repo's representation, and
 the user asked whether something already did.** Checked 2026-09-18 across all 15 installed skills:

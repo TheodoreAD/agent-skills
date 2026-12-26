@@ -32,26 +32,22 @@ result in its plan, in the shape that day used:
 
 1. Dropped on 2026-12-26: it measured patterns for `harvest.py claims`, a command that is gone (the
    plan, `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases.md`, is retired).
-2. **`2026-09-12-harvest-should-ask-what-the-context-is-still-worth.md`:** how to detect a finding
-   that reached no file. Run the "subagent finished, no commit followed" and "long turn, no write"
-   heuristics over real transcripts, and count the false positives.
+2. Dropped on 2026-12-27: its plan,
+   `2026-09-12-harvest-should-ask-what-the-context-is-still-worth.md`, is retired.
 3. **`2026-09-05-piping-a-pty-command-deadlocks-after-it-succeeds.md`:** count
    `inv … | head`/`| tail` hangs and timeouts across the Bash corpus. The plan decides only at a
    second instance.
-4. **`2026-09-07-listing-budget-truncates-real-sessions.md`, two blocks.** Break the observed
-   19.7k-character listing down by origin, and read the two real truncated listings against those
-   sessions' requests.
+4. Dropped on 2026-12-27: its plan, `2026-09-07-listing-budget-truncates-real-sessions.md`, is
+   retired.
 5. **`2026-09-07-web-fetch-instead-of-clone-is-unmeasured.md`:** prototype the fetch-versus-clone
    counter and read samples, to tell a legitimate fetch from a lazy one.
-6. **`2026-09-03-skill-dependencies-and-bundling.md`:** add a per-session skill-name set to `Usage`
-   in `fitness.py`, then compute which skills fire together.
+6. Dropped on 2026-12-27: its plan, `2026-09-03-skill-dependencies-and-bundling.md`, is retired.
 7. **`2026-09-04-session-rule-adherence-evidence.md`:** pull the one unexplained
    `git-mutating-in-chain` hit's full command with `audit.py --json`, if that transcript still
    exists.
 8. **`2026-09-07-research-md-table-prints-the-rates-it-corrects.md`:** where sample 8's row came
    from. Re-run `audit.py` over that transcript's window, if it still exists.
-9. **`2026-09-01-conventional-commits-and-emoji.md`:** does a type prefix help an agent? Count how
-   often agents filter `git log` by category in the transcripts.
+9. Dropped on 2026-12-27: its plan, `2026-09-01-conventional-commits-and-emoji.md`, is retired.
 10. **`2026-08-29-scan-cannot-tell-citation-from-disclosure.md`:** how often a citation collides
     with a work root. Run `plans.py scan` across every repo and the store there and classify the
     hits. The work roots live on that machine, so the counts can name nothing. Report shapes and

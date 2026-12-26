@@ -108,6 +108,17 @@ address `driver` prints works on Linux.]
 
 The trial's findings go below.
 
+### State before the pull request (2026-12-26)
+
+- All six deliverables are written: points 1 to 6, `references/rationale.md`, and SKILL.md (5612
+  words before, 5607 after). The test that holds `TASK_RE` to the wording is in
+  `tests/unit/test_sessions.py`, with its couplings. What the list below calls left is done, but for
+  the gate, the push and the pull request.
+- Open: no real `handover --succeed` has been run; Herdr's notices about a session still go to the
+  old driver, and nothing here moves them; the user may still type into the old driver's tab.
+- [UNVERIFIED: `total_cost_usd` includes what a session's subagents cost.]
+- [UNVERIFIED: the address `driver` prints works on Linux.]
+
 ### State at about 84 % of the builder's context (2026-12-26)
 
 - Points 1 and 3 are written on `worktree-succession` (`handover --succeed`, `job`'s list of what

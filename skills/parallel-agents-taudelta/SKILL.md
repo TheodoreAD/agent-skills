@@ -338,16 +338,14 @@ opened themselves stays, and no command here touches it. A session that was star
    --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is
    its address; the title is what the user reads on the tab: two or three words, 14 letters if
-   possible, 24 at most. The thing first: `Slow harbours`, no project, article or verb. It tells the
-   session who started it.
+   possible, 24 at most. The thing first: `Slow harbours`, no project, article or verb.
    - **The place is ready before the session is**: a worktree from `--base`, the repo's setup
      command run in it, the project's environment active. If the setup fails, the session is told to
      see to it.
    - **Its file tools refuse to write outside its worktree**, apart from the plans store and the
      folders under `writable` in the config's `[start]` table. Shell commands are not covered, so
      the rule above still counts. The user can open one more folder in it with `/add-dir`. It
-     refuses an expensive one when `room` finds no place. **If your own session is called "Main",
-     write to it first**: nobody can message a session of that name until it has written to them.
+     refuses an expensive one when `room` finds no place.
 2. **`read <name>`** prints what the user typed into it, its last reply, and the mark that says you
    read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
@@ -362,7 +360,6 @@ opened themselves stays, and no command here touches it. A session that was star
      a reason, by the `closing.py` of `session-harvest`. `close` refuses before that, and then takes
      away what was answered for. A session that cannot answer any more: `--unreviewed "<why>"`,
      which leaves the files. "stays" in its output is something a person has to judge: report it.
-   - Open the files it names.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
      checks it for work that is nowhere else and leaves it in place.
    - It refuses, and says why, while anything speaks against it. Settle that. Don't go around it
@@ -393,8 +390,9 @@ opened themselves stays, and no command here touches it. A session that was star
    - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
      are its starter from here. Settle the reason with it and `close` it, before `finish`. Never
      pass it to the user. `adopt <name>` takes one over by hand.
-7. **`job`** is your whole job on one page: run it after a compaction. **`tree`** shows who started
-   whom in every job that is not finished, from any session.
+7. **`job`** is your whole job on one page: run it after a compaction. **`tree`** is the ledger: who
+   worked for whom, finished jobs too (`--all`, `--since`), and at what cost. **`driver`** says
+   where whoever drives you is reached now.
 
 ### Handing a job over
 
@@ -413,12 +411,14 @@ opened themselves stays, and no command here touches it. A session that was star
 4. **`--take <name>`** for each session of yours that belongs to the job. The others are yours to
    close.
 5. **Tell the user where it runs, and stop.** Don't wait for it, check on it or go on with its work.
-   It isn't in your `list` or `finish`. `tree` shows it as "handed over" while it runs.
 
-The new session gets the path of this conversation too, to search when the handover leaves something
-out. **It ends its last reply with the LEFT list only when the whole job is done**: `tidy` then
-closes it, an hour or more after that and once the user has read it. `close --user-asked` closes it
-sooner, on their word.
+**Grown too full to drive?** `room`, `wait` and `finish` say so. Add **`--succeed`**: the new
+session drives all your open sessions. Stop first what it can restart, such as a page the user is
+answering on. Then start nothing, pass on word for word what still reaches you, tell it what stands
+in no file, and be done when your background commands and subagents have ended.
+
+A session that was handed a job **ends its last reply with the LEFT list only when the whole job is
+done**: `tidy` then closes it once read, `close --user-asked` sooner.
 
 **Close or clear?** A session you started is closed, never cleared: its conversation can be
 reopened, and a cleared one is an empty tab that still has to be closed.

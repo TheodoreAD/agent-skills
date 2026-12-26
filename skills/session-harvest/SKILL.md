@@ -214,7 +214,8 @@ decision on X".
 - **In a session the user opened**, add how to go on, as a block to paste: the plan to open, its
   next step, and what will be false within hours (a run in flight, a process left on), each with the
   command that checks it. The rest is in the plan; if it isn't, put it there.
-- **In a session that another agent started**, the report is the message to that session, once.
+- **In a session that another agent started**, the report is not this one: it is the last message to
+  that session, in the form its brief asks for, ending in the list headed LEFT, and sent once.
 
 ## When the run itself went wrong
 

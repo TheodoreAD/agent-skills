@@ -136,6 +136,15 @@ Built on branch `dismiss-sure`, after pull request 3. Two limits: a word counts 
 old driver has sent anything to its successor afterwards, whatever it said; and a session taken from
 the first of two old drivers that only wrote to the second keeps the first open.
 
+### Where this stands (2026-12-26, 17:40 UTC)
+
+- Pull request 3 is merged (main a33e8a6).
+- Branch `dismiss-sure`: `dismiss` without the user's word, and the tab titles. Found after its
+  first commit: it also accepted a session that had only handed one job over; now `--succeed` chains
+  only.
+- Next: the related gate and its commit; then, once decision-ledger's pin is on main, rebase, full
+  gate, scan, push, pull request to the driver. Until then the driver does not run `dismiss`.
+
 ### State before the pull request (2026-12-26)
 
 - All six deliverables are written: points 1 to 6, `references/rationale.md`, and SKILL.md (5612

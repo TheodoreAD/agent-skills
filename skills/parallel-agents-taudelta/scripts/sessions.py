@@ -293,13 +293,13 @@ def drive(record: Record, session: str | None, name: str | None, by: str) -> Rec
     return {**record, "driver": session, "driver_name": name, "drivers": drivers}
 
 
-def before_me() -> list[str]:
-    """The sessions whose place this one took, the nearest first."""
+def before_me(by: Sequence[str] = ("succeeds",)) -> list[str]:
+    """The drivers this session followed, the nearest first. With "handed_by" too, whoever only handed it a job."""
     by_session = {r["session"]: r for r in records()}
     found: list[str] = []
     at = this_session() or ""
     while record := by_session.get(at):
-        at = record.get("succeeds") or record.get("handed_by") or ""
+        at = next((record[key] for key in by if record.get(key)), "")
         if not at or at in found:
             break
         found.append(at)
@@ -2374,12 +2374,12 @@ def take_title(runner: Runner, running: dict[str, dict[str, Any]]) -> None:
     own = next((r for r in records() if r["session"] == this_session()), None)
     if not own or any(b in running and b in claude_sessions(runner) for b in before_me()):
         return
-    first = before_me()[-1]
+    first = before_me(("succeeds", "handed_by"))[-1]
     try:
         ended = json.loads((state_folder("ended") / f"{first}.json").read_text(encoding="utf-8"))["name"]
     except (OSError, ValueError, KeyError):
         ended = None
-    if title := own.get("inherits_title") or ended:
+    if title := ended or own.get("inherits_title"):
         retitle(runner, own.get("tab"), title)
 
 

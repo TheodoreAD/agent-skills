@@ -1544,9 +1544,15 @@ def test_a_followed_driver_stays_open_while_anything_is_uncertain(
     begin(machine)
     if kept_by == "a question":
         act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
-    hand_over(machine, plan, *(() if kept_by == "a session it drives" else ("--take", "job")))
+    hand_over(machine, plan, "--succeed")
     heir = next(r for r in sessions.records() if r["name"] == "heir")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    if kept_by == "a session it drives":
+        job = next(r for r in sessions.records() if r["name"] == "job")
+        sessions.save({**job, "driver": "driver"})
+    if kept_by == "a question":  # the handover passed it on; this is one asked since
+        asked = sessions.open_questions()[0]
+        sessions.write(sessions.state_folder("questions") / f"{asked['id']}.json", {**asked, "session": "driver"})
     if kept_by == "working":
         machine.running["driver"]["status"] = "busy"
     if kept_by.endswith("words"):
@@ -1556,6 +1562,17 @@ def test_a_followed_driver_stays_open_while_anything_is_uncertain(
         (machine.transcripts / "driver.jsonl").unlink()
 
     with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "dismiss", "driv")
+
+
+def test_a_session_that_only_handed_over_a_job_is_not_dismissed(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    hand_over(machine, plan)
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+
+    with pytest.raises(sessions.Refused, match="no driver that this session followed"):
         act(machine, "dismiss", "driv")
 
 

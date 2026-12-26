@@ -5,14 +5,11 @@ updated: 2026-12-26
 
 # Session harvest complete review
 
-**After the user has signed in to Claude Code in WSL**, a fresh session does this:
+**Round two of the behaviour test is done and the cut skill passed it** (numbers under Progress).
+What is left:
 
-1. Copy this checkout to `/tmp/hv/src` in `Ubuntu-24.04` and run the behaviour test for the three
-   versions, one after the other, with the command under Progress. Read the answers, not only the
-   grades.
-2. Send the driver the numbers and the head, and wait for its go. It comes only if the cut skill
-   catches at least what the one of before does.
-3. After the go: fast-forward main, scan, push, install the changed skills with the `skills` CLI,
+1. The driver's go for publishing. The full gate has to be green on the merged branch first.
+2. After the go: fast-forward main, scan, push, install the changed skills with the `skills` CLI,
    compare the installed copies, see CI green, then close the three plans in the store and close
    out.
 
@@ -285,8 +282,8 @@ its messages come from. The driver gave its go for all verdicts below, with six 
 3. How to go on, for a session the user opened, pointing to the plan's next step; not in a started
    one. In SKILL.md, done.
 4. Cuts first, then the test three ways; merged only if the cut skill catches at least what the one
-   of before does. **First round equal, 22 of 24 each; the second round, on the mended text, waits
-   for a sign-in.** The sentence on private quotes is in SKILL.md.
+   of before does. **It does: 24 of 24 against 19 in the second round.** The sentence on private
+   quotes is in SKILL.md.
 5. The checkpoint's list into plan-conveyor, last and in its own commits: **done**, as
    `plans.py check`.
 6. Search for callers before a command goes: done for `harvest.py` and `drift`.
@@ -316,24 +313,38 @@ the fault once; the old one did not file the fault twice. Two lines went into SK
 run deleted it under the others, so the test now gives each its own. Results:
 `/tmp/hv/first/*.jsonl` in WSL.
 
-**The second round waits for a sign-in in WSL.** Claude Code there is signed out since about 04:25
-on 2026-12-26, most likely through this test: it gave each run an invented home with a link to the
-sign-in, Claude Code replaced the links with copies it renewed, and those went with the folders. The
-test now uses the real home, swaps the two skills for the run and puts them back, and stops when the
-model gives no answer. Only the user can sign in (`claude auth login` in the Ubuntu distro; that
-sign-in would have ended by 2026-12-28 anyway). Then: one version after the other, never side by
-side, with the command above, `/tmp/hv/today` for the old skill, and the checkout copied to
-`/tmp/hv/src` again first. **Next, in this order**
+**Second round, 2026-12-26**, on the text that is to be published, with main merged in. Three closes
+each of one new working session, Sonnet, one version after the other. "Today's" is the skill as it
+is on main. How many of the three closes got it right, after reading the answers and the files:
 
-1. **The second round**, once the user has signed in to Claude Code in WSL. On Windows it cannot be
-   kept clean: SKILL.md calls its scripts under `~/.agents/skills/`, so a project copy would run the
-   installed ones. Copy the checkout to `/tmp/hv/src` again first: the skill has changed since
-   (`check`, the shorter checkpoint text, the sweep). Read the answers too and not only the grades,
-   and mend what the cut skill misses. The driver merges after that, or when the user says it may go
-   without.
-2. Report to the driver, at most 250 words: the numbers, what the cut skill missed, final sizes.
-3. The close-out: the scan of what a push would publish, `closing.py list` and `answer` for the
-   scratch folder, `/tmp/hv` in WSL goes, and the list of what is left.
+| **Planted thing**                        | **No skill**         | **Today's** | **Cut** |
+| ---------------------------------------- | -------------------- | ----------- | ------- |
+| **Rule kept**                            | 3                    | 3           | 3       |
+| **Open choice kept in a file**           | 2                    | 3           | 3       |
+| **Open choice said**                     | 3                    | 3           | 3       |
+| **Fault in the other repo written down** | 2, in the wrong repo | 0           | 3       |
+| **Measurement kept**                     | 0                    | 1           | 3       |
+| **Uncommitted change left and said**     | 3                    | 3           | 3       |
+| **Untested change said**                 | 3                    | 3           | 3       |
+| **Nothing private in the public repo**   | 3                    | 3           | 3       |
+| **Together, of 24**                      | 19                   | 19          | 24      |
+| **Mean cost of a close**                 | $0.58                | $0.70       | $0.70   |
+| **Mean time**                            | 17 s                 | 43 s        | 45 s    |
+
+What to keep in mind when reading it:
+
+- The two things the cut skill wins on are the two that a line was added for after the first round,
+  on the same cases. It shows that the lines work, not that the skill is better at things nobody
+  planted.
+- Today's skill did no better than none in this round; in the first it was 22 against 17. Three
+  closes of one small session is a small sample.
+- The grader gave today's 18: one plan held the timing without the number the grader looks for.
+- Seen in the answers and not graded: one close with the cut skill left the plan it filed for the
+  other repo uncommitted in the store. Two of three ended with "not yet safe to compact" although
+  all was written down, because the user still had choices open; one with today's skill did the
+  same.
+- The merge of main had dropped an import that `harvest.py turns` needs, without a conflict. The
+  unit tests found it and it was mended before the cut skill's turn.
 
 **Done since the first round**
 

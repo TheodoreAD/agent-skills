@@ -1,7 +1,7 @@
 ---
 name: session-harvest
-description: "Use when invoked as /session-harvest; when the user asks what is worth saving before compacting or ending a session ('harvest this session', 'anything dangling before I stop', 'is it safe to compact'); and in long or unattended work, after each finished batch, as a checkpoint: which plans has the work since made untrue ('checkpoint', 'are the plans still true'), and could a fresh session go on from the active plan alone. The close-out reviews the conversation and routes what a later session needs to plain files every agent reads: plans/*.md (per the plan-conveyor skill), the repo's AGENTS.md or docs, ~/.agents/AGENTS.md; never a harness's own memory store. Then it sweeps live state the conversation can't show: processes left running, unpushed commits, CI on what was pushed, work promised and never verified. Ends with a report, a safe-to-compact verdict and a next-session prompt. Installs no hooks."
-compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
+description: "Use when invoked as /session-harvest; when the user asks what is worth saving before compacting or ending a session ('harvest this session', 'anything dangling before I stop', 'is it safe to compact'); and in long or unattended work, after each finished batch, as a checkpoint: which plans has the work since made untrue ('checkpoint', 'are the plans still true'), and could a fresh session go on from the active plan alone. The close-out reviews the conversation and routes what a later session needs to plain files every agent reads: plans/*.md (per the plan-conveyor skill), the repo's AGENTS.md or docs, ~/.agents/AGENTS.md; never a harness's own memory store. Then it sweeps live state the conversation can't show: processes left running, unpushed commits, CI on what was pushed, work promised and never verified. Ends with a report that opens with what waits for the user, and a safe-to-compact verdict. Installs no hooks."
+compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh is used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
 ---
 
 # Session harvest
@@ -11,12 +11,10 @@ or a dead session costs nothing. **The close-out** runs once, at the end: nothin
 only in the conversation, and nothing is left dangling. Checkpoints kept up leave the close-out
 little to capture.
 
-Installing hooks, wiring `settings.json`, or running on any schedule is out of scope
-([`references/rationale.md`](references/rationale.md)). The agent runs a checkpoint itself, as part
-of the work.
-
-**This file holds what every run needs. Each step's detail is a reference file: read it when you
-reach that step and something in it applies, not before.**
+It installs no hooks and runs on no schedule: the agent runs a checkpoint itself, as part of the
+work. This file is all a run needs. [`references/judging.md`](references/judging.md) says what a
+finding means when you are not sure of it, and [`references/rationale.md`](references/rationale.md)
+why the skill is as it is.
 
 ## The checkpoint
 
@@ -55,28 +53,25 @@ plan, never in an ignored folder.**
 
 ## What this skill reads, runs and writes
 
-- **Reads**: Claude Code's transcripts and background-job state under `~/.claude` (read-only,
-  another harness has nothing there); git state of every repo the session touched; CI runs through
-  `gh`; the process and listening-socket tables; docker images; both plans stores; the installed
-  skills hub and the source checkout `skills-state` resolves. The socket step checks whether
-  credential-named files (`.env`, `.netrc`, …) **exist** under a directory a listener serves — names
-  only, never contents. `plan-conveyor`'s config for its classification: `turns` **refuses** a
-  transcript from another project unless its content may reach the repo the harvest writes to — a
-  `public` root, the same client's root, anything on a corporate machine — so a client's or a
-  private repo's words are never lifted into another repo's plans. Harvest from that project's own
-  repo instead. An exported transcript named by path, outside `~/.claude/projects`, is the caller's
-  explicit choice and is not filtered. `closing.py old` reads the names, sizes and dates in every
-  session's scratch folder, and from each transcript whose folder it was; folders of sessions under
-  a client's root it only counts. It also reads `references/leaves-behind.toml` of the skills
-  installed beside this one and `.leaves-behind.toml` of the repo, and looks in the temp folder for
-  the names they declare.
+- **Reads**: Claude Code's transcripts, subagents' included, and background-job state under
+  `~/.claude` (read-only, another harness has nothing there); git state of every repo the session
+  touched; CI runs through `gh`; the process and listening-socket tables; both plans stores; the
+  installed copy of a skill this session changed. The socket step checks whether credential-named
+  files (`.env`, `.netrc`, …) **exist** under a directory a listener serves: names only, never
+  contents. `plan-conveyor`'s config for its classification: `turns` **refuses** a transcript from
+  another project unless its content may reach the repo the harvest writes to (a `public` root, the
+  same client's root, anything on a corporate machine), so a client's or a private repo's words are
+  never lifted into another repo's plans. Harvest from that project's own repo instead. An exported
+  transcript named by path, outside `~/.claude/projects`, is the caller's explicit choice and is not
+  filtered. `closing.py old` reads the names, sizes and dates in every session's scratch folder, and
+  from each transcript whose folder it was; folders of sessions under a client's root it only
+  counts. It also reads `references/leaves-behind.toml` of the skills installed beside this one and
+  `.leaves-behind.toml` of the repo, and looks in the temp folder for the names they declare.
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
   `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
-  and `docker` when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py`
-  read-only: `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public
-  repo. Nothing through a shell. **It never installs, re-installs or removes a skill**:
-  `skills-state` compares the installed copy with its source and reports the difference, and
-  deploying a fix is `skill-authoring-taudelta`'s sequence, not this skill's.
+  when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py` read-only:
+  `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public repo. Nothing
+  through a shell. **It never installs, re-installs or removes a skill.**
 - **Writes**: **`harvest.py` writes nothing.** `closing.py answer` writes a record under
   `~/.local/state/session-harvest/closings/`, and `closing.py apply` takes away the scratch, ignored
   and declared temp files answered for in it, and unasked what it can prove to be worth nothing:
@@ -85,13 +80,8 @@ plan, never in an ignored folder.**
   branches, by the proofs above, and add a line for each to
   `~/.local/state/session-harvest/leftovers.jsonl`. They read the working directory of every process
   they may, and from its environment the id of the session that started it, nothing else; on Windows
-  both come out of the process's memory, since Windows offers no other way. They stop no process.
-  The procedure writes, through the agent, only inside the set stated under "What a harvest may
-  write" — the session repo, its `plans/`, and the plans store through `plan-conveyor`. **It never
-  edits, moves or deletes a plan somebody else filed for a different repo**; evidence for one is
-  filed as a new plan that names it. Never a deployed instructions file, never an installed skill
-  copy, never another repo's tree. Killing an orphaned process the sweep found is the one non-file
-  side effect, and it is proposed, not done.
+  both come out of the process's memory, since Windows offers no other way. They stop no process:
+  that is proposed. The agent writes only where the next section allows.
 - **Network**: `git fetch` and `gh` only, to the repos' own remotes. Nothing is sent anywhere; every
   report goes to stdout.
 
@@ -105,36 +95,27 @@ deployed instructions file, an installed skill copy, any other repo's working tr
 of a generated `~/.agents/AGENTS.md` when they live in a repo the session is not in. A candidate for
 any of those is filed as a plan for the repo that owns it.
 
-## The close-out's script
-
-`scripts/harvest.py` carries every mechanical step of it. **Run it rather than composing the
-commands by hand.** Every subcommand is read-only and takes `--json`.
-
-```shell
-H=~/.agents/skills/session-harvest/scripts/harvest.py   # or <checkout>/skills/session-harvest/scripts/harvest.py
-python3 $H boundary                                     # step 0, first command of the run
-python3 $H transcript --expect '<a command this session ran>'
-python3 $H turns                                        # step 4
-python3 $H skills-state                                 # step 0
-python3 $H sweep --boundary <instant>                   # step 5
-python3 $H claims --until <instant>                     # audit only
-python3 $H filed --until <instant>                      # step 8
-```
-
-How each resolves the transcript, the window and the checkout, for when one of them prints something
-you don't expect: [`references/script.md`](references/script.md).
-
 ## The close-out
 
-**0. Take the boundary, then check this copy is current.** `boundary` first, and keep the value.
-Then `skills-state`. If the installed copy matches and nothing moved since the session started, say
-so in one line. **On any difference, or a `SKILL.md` that moved**, read
-[`references/installed-copy.md`](references/installed-copy.md): a difference has four causes, and
-only one is a stale install. A harvest reports install state and never deploys.
+**1. Look for what a later session needs.** Read the user's own words again, not a summary of them:
 
-**1–3. Keep what a later session would need.** For each candidate: _if this were lost, would a
-future session go wrong?_ If not, drop it. Check a convention is true before recording it. Then
-route it:
+```shell
+H=~/.agents/skills/session-harvest/scripts/harvest.py
+python3 $H turns --expect '<a command this session ran>'   # their messages and answers, mid-turn ones too
+```
+
+For each candidate: _if this were lost, would a later session go wrong?_ If not, drop it. Go through
+these by name, since they are what gets missed:
+
+- **What the user decided or stated as a rule**, in their meaning, where the rule belongs.
+- **What waits for the user**: each open question and choice, in a plan.
+- **What you found wrong** in a tool, a skill or an instruction: filed as a plan for the repo that
+  owns it, before the report. A finding that is only in the report is lost with it.
+- **What you promised and did not do**: do it now, or say that it is not done.
+- **What you called green or verified**: from a run after the last edit, whose own exit code you
+  saw? A pipe hides it. If not, run it again now.
+
+**2. Put each where it is found.** Check first that it is true, and that it is not written already.
 
 - **Work and its decisions** — the plan (`plan-conveyor`). Run the checkpoint above for the rest of
   the plans.
@@ -145,17 +126,13 @@ route it:
 - **How the user works in general** (principles, practices, research, tool verdicts) — their
   knowledge base, where a skill for one is installed.
 - **Another repo's** — `plans.py new <topic> --for <repo>`, committed in the store at once.
-- **Already written** — skip.
 
-**There is no memory tier**: a harness's own memory store is never a destination, for anything. A
-toss-up, a rule that was broken, or a destination being restructured:
-[`references/capturing.md`](references/capturing.md).
+**There is no memory tier**: a harness's own memory store is never a destination, for anything.
 
-**4. Look for loose ends.** `turns` prints every user turn, mid-turn message and question answer.
-Read those, not a summary of them, and confirm with `transcript --expect` that the transcript is
-yours.
+**Before it goes into a public repo, reread what you quoted.** A scan for names lets through a
+quote, a number or a story that gives a private project away. Write the meaning and the counts.
 
-**5. Review what this session made outside the project**, while you still know what it was: scratch
+**3. Review what this session made outside the project**, while you still know what it was: scratch
 files, its subagents' too, and ignored files in its worktree.
 
 ```shell
@@ -187,40 +164,41 @@ python3 $C apply
 declared. Those are for the user to decide on: look into them and propose. After their yes, `answer`
 and `apply` take `--folder <path>` for a folder and `--declared` for the rest.
 
-**Then sweep live state.** First
-`python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply`: it removes finished agents'
-worktrees and names what it kept and any process of an ended session, each with the command that
-settles it. Where `parallel-agents-taudelta` is installed, run its `sessions.py tidy` too: it closes
-sessions that another one started and nobody will close any more. What it names as still open goes
-to the next session that starts one in that repo, not to the user. Then
-`sweep --boundary <instant>`, even when the session felt tidy. Before judging a row you are not sure
-of, read [`references/sweep.md`](references/sweep.md). These hold whether or not you do:
+**4. Look at what is still open or running.**
 
-- A listening server: what it serves and to whom is the finding, not that it runs.
-- Never propose removing an artifact the session did not create.
-- A green gate run through a pipe is unverified: re-run it unpiped before repeating the claim.
-- Check CI for anything pushed. A green local gate is not a green run.
-- Work promised and never verified is either done now or retracted.
-- A row that looks like someone else's may be a parallel session's: report it, don't touch it.
+```shell
+python3 ~/.agents/skills/session-harvest/scripts/leftovers.py --apply
+python3 $H sweep
+```
 
-**8. Report.** `filed --until <instant>`, then [`references/reporting.md`](references/reporting.md).
-Bullets, never prose. Open with where everything went (code, a plan here, a plan elsewhere, only in
-this conversation), then least urgent to most, and end with one line: "safe to compact" or "not yet
-— needs a decision on X".
+`leftovers.py` removes finished agents' worktrees, and names what it kept and any process of an
+ended session, each with the command that settles it. Where `parallel-agents-taudelta` is installed,
+run its `sessions.py tidy` too: it closes sessions that another one started and nobody will close
+any more. What it names as still open goes to the next session that starts one in that repo, not to
+the user.
 
-**9. Print the next-session prompt**, every time, as a paste-ready block at most five items long,
-holding only what `plans.py absorb`, `plans.py list` and `git status` won't show
-([`references/reporting.md`](references/reporting.md)).
+`sweep` shows this session's rows in full and everybody else's as a count: uncommitted files,
+unpushed commits, the plans its commits changed, CI, the plans stores, plans filed for this repo
+since the session began, and a name scan of its commits to public repos. A row you are not sure of:
+[`references/judging.md`](references/judging.md). These hold always:
 
-## Only when asked, or when something went wrong
+- What may be another session's is reported, not touched, and never pushed along.
+- Never propose removing something this session did not make.
+- Stop what you started in the background and nobody needs. A server that stays: say what it serves
+  and to whom.
 
-- **Audit the session's rule adherence** — when the user asks, or you see you broke a rule
-  repeatedly: [`references/adherence.md`](references/adherence.md).
-- **6–7. Improve this skill** — when the run hit real friction: it was wrong or ambiguous, the user
-  corrected it, or the user asked for behavior it lacks. Not otherwise:
-  [`references/improving.md`](references/improving.md).
+**5. Report**, in bullets. Open with **what waits for the user**: each decision and each action only
+they can take, with the file that holds it. Then what went wrong or is not verified, where
+everything went (code, a plan here, a plan elsewhere), and last what is settled. A second report in
+one session says only what changed. End with one line: "safe to compact", or "not yet: needs a
+decision on X".
 
-## Full rationale
+- **In a session the user opened**, add how to go on, as a block to paste: the plan to open, its
+  next step, and what will be false within hours (a run in flight, a process left on), each with the
+  command that checks it. The rest is in the plan; if it isn't, put it there.
+- **In a session that another agent started**, the report is the message to that session, once.
 
-[`references/rationale.md`](references/rationale.md) has the prior-art survey and the reasoning
-behind the self-update mechanism and the split into a short core and references.
+## When the run itself went wrong
+
+This skill was wrong, unclear, or lacks what the user asked for: file a plan for the repo that holds
+its source, with what happened. Don't edit the installed copy.

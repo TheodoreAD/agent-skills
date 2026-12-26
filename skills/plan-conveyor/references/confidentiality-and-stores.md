@@ -77,6 +77,10 @@ Failure modes to handle correctly:
 - **A generic hit.** A work repo named `tools` or `settings` matches ordinary English. Put that one
   name in the config's `[private] ignore` list — never widen `public_roots`, which silences a whole
   organisation's worth of names to fix one word.
+- **A public project whose owner is also one of your work roots.** Naming the project is harmless,
+  and naming its owner tells who you work for, so the scan stops on it. Describe the project without
+  the owner, by its command or a phrase from its documentation, and say that a name is left out on
+  purpose. Never put it on `ignore`: that would silence every real hit on that organisation too.
 - **Writing about a hit reintroduces it.** A plan explaining what leaked, a rationale page using a
   real name as an example, a commit message quoting the offending line — each puts the term straight
   back into the tree the scan just cleared. Measured three times in one session, 2026-08-29, each

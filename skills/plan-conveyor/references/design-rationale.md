@@ -1455,6 +1455,20 @@ has a 1024-character cap, so naming the new reason cost a trim elsewhere.
   three, rather than one flat list at equal weight. Lifecycle order was the wrong axis: an agent
   does not read the file front to back, it arrives already knowing which moment it is in.
 
+## Why this is a skill and not an MCP server
+
+Settled 2026-08-29. The worth of it is judgement, not mechanism: what may not stand in a published
+repo, when a plan may be deleted, how content is sorted at retirement. An MCP tool carries no text
+that a model reads before it decides, so the skill would stay, and two things would have to be kept
+in step. The structured interface is there already, as `--json`. A third reason has grown weak
+since: that a server's tool descriptions load into every session. Claude Code holds them back until
+they are searched for.
+
+Any one of these reopens it: an agent without a shell; requests that keep missing the skill after
+its description was worked on (measured 2026-09-01, it was chosen 70 times by itself against 15
+typed); a second program that needs the state of plans. It would then be a thin wrapper around
+`plans.py` in a repo of its own.
+
 ## Prior art
 
 Checked how established communities solve "dated proposal document with a lifecycle" before settling

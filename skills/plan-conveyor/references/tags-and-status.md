@@ -36,6 +36,14 @@ gate that compares exactly). A status is one line; a line break is refused even 
 Not bare `TODO`/`FIXME` — those collide with code comments, making `rg TODO` useless in a repo that
 also contains source.
 
+**A cause that you did not test is `[UNVERIFIED: …]`; a tested one names what was run.** A guessed
+cause reads like a found one as soon as it stands in a file, and nobody looks at it again. Confirmed
+2026-08-30: one plan gave three causes for one broken environment in a row, the first two wrong,
+each written as a fact.
+
+**A number stands beside the command that produced it, and something put off beside what it takes to
+look again.** Later the claim is then checked by running a line and not by finding out how.
+
 **Tag the claim, not the section.** One tag per discrete, individually-extractable fact. A tag
 scoped to "everything below this heading" can't be migrated mechanically, which is the whole point.
 

@@ -549,7 +549,7 @@ any file, not a file inside a client's directory — an unscoped idea can easily
 not yours to disclose. Scan before pushing:
 
     python3 <path>/plans.py scan --mode history --path <this directory>   # before the FIRST push
-    python3 <path>/plans.py scan --mode staged  --path <this directory>   # before each commit after
+    python3 <path>/plans.py push                                          # every push after: it scans first
 
 Both exit non-zero on a hit. Redact, then push. Not `--mode tree`: a push ships history, and a plan
 that named a client and was later reworded leaves a clean tree behind a dirty history.
@@ -9143,11 +9143,10 @@ def _delete_sources(cfg: Config, plan: Path, offered: list[SourceVerdict], repo:
 def cmd_push(args: argparse.Namespace, ws: Workspace) -> int:
     """Push a plans store, after scanning exactly what the push would publish.
 
-    The store's own README prescribes this — `scan --mode history` before the first push, `staged`
-    before each one after — and a rule stated in a README is read once at install time and never
-    again at the moment it applies. Measured 2026-09-22 over the transcripts: **101 pushes to a
-    plans store, 32 of them (32%) with no `scan` anywhere in the eight preceding calls.** A third
-    of pushes is what a documented-but-unenforced gate looks like.
+    The store's own README once prescribed a scan by hand before each push, and a rule stated in a
+    README is read once at install time and never again at the moment it applies. Measured 2026-09-22
+    over the transcripts: **101 pushes to a plans store, 32 of them (32%) with no `scan` anywhere in the
+    eight preceding calls.** A third of pushes is what a documented-but-unenforced gate looks like.
 
     A command rather than a git hook, deliberately: an agent should know what to run, not be
     corrected behind its back by something it cannot see.

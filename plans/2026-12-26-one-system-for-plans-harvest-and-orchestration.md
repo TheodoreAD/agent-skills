@@ -99,14 +99,21 @@ plan, in herdr-tsukimori).
   `30-resources/knowledge-tooling/plans-harvest-and-orchestration-as-one-system.md` of the dev
   vault, with the tables, sources and what is weak. The verdict is below. No skill was changed.
 
+- 2026-12-26, later: the driver passed on the user's questions on compactions ("doesn't compacting
+  often lose data? do we save to plans just before and just let it happen? ..."). Answered on the
+  page, by `compactions.py` and four readers: **400k for Opus 5.6 and for Sonnet 5.6**; one real
+  loss in the long driver's 12 compactions, for $0.78; no plan written in 57 of 226 stretches
+  between compactions; what stays does not grow (+1k a step). The loss does not change the value.
+  Not read for losses: main-2, whose one compaction came a minute after its last save.
+
 ## Verdict, and what follows for this repo
 
 **Handing a driver over because it has grown is the wrong concept.** The rest holds: one driver, one
 level of workers, plain-file plans, closing with proof. Most valuable first, each with its number
 and the way back:
 
-1. **Opus compacts at 400k, not 600k**: 11 percent less for sessions that ran there (replayed), for
-   some 2.5 times as many compactions. Back: `/autocompact 600k`.
+1. **Opus compacts at 400k, not 600k, and every session is told to save at 75%**: 16 percent less
+   (replayed, with what is read again), for twice as many compactions. Back: `/autocompact 600k`.
 2. **No handover for size**: $102 against $78 for the same evening. A driver hands over when the job
    or the model changes, or when it goes wrong. Back: `hand-over-at-tokens`.
 3. **No handover file beside the plan**: 42 commits in under four hours. The user's words go to the
@@ -120,6 +127,12 @@ and the way back:
 
 What each would change here, none of it begun:
 
+- [ ] **First, and small**: `place_words` or the closing words of `start` say: "Run
+      `sessions.py wait --context "this session=75" --window 101` in the background. When it ends,
+      commit, make your plan true, and start it again." `context_marks` drops the 90 for a driver's
+      own context: at a setting of 400k it leaves 2 replies, and none in 19 of 90 cases; 75
+      leaves 16. No hook. Sessions the user opens get the same line in `session-harvest`'s
+      checkpoint.
 - [ ] `skills/parallel-agents-taudelta/scripts/sessions.py`: `room`, `wait` and `finish` stop
       telling a driver to hand over at `hand_over_at`; the default goes out of reach.
       `references/handing-over.md` says when a handover is right. `handover --succeed` and `dismiss`
@@ -161,3 +174,4 @@ What each would change here, none of it begun:
 - `overhead.py` — committed, 5 KB, attached 2026-12-26
 - `timeline.py` — committed, 2 KB, attached 2026-12-26
 - `trace.py` — committed, 4 KB, attached 2026-12-26
+- `compactions.py` — committed, 9 KB, attached 2026-12-26

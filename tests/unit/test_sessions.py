@@ -2385,6 +2385,10 @@ def test_what_the_user_typed_into_a_session_reaches_its_driver_word_for_word(
     begin(machine)
     queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "no tables,\nplease"}
     machine.say(job_session(), "attachment", "dddddddd", attachment=queued)
+    note = {**queued, "prompt": "<hc>t2 is blocked</hc>"}  # Herdr types that, and Claude Code cannot tell
+    machine.say(job_session(), "attachment", "dddddddd", attachment=note)
+    act(machine, "job")
+    assert "the user typed into it, 1 in all (`read` has them); last: no tables, please\n" in capsys.readouterr().out
     assert watched(machine, "--hours", "0.1")[0] == 0
     assert "USER, into job: no tables,\nplease" in capsys.readouterr().out
     assert watched(machine, "--hours", "0.1")[0] == 1

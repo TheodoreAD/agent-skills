@@ -5,7 +5,9 @@
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
-    sessions.py rest docs-fix --for "the user's answer on the port"     # it waits, so it is not named again
+    sessions.py rest docs-fix --until-merged pr/docs     # or --for "<what>": it waits, so it is not named again
+    sessions.py job                       # what this session started and how it stands, for after a compaction
+    sessions.py adopt docs-fix            # drive one whose own starter is gone
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
@@ -16,7 +18,7 @@
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
     sessions.py rivals                    # is something else already driving agents here?
     sessions.py room                      # how many agents run now, and whether one more expensive one may start
-    sessions.py watch                     # ends when the usage window or a session's context is nearly full
+    sessions.py wait                      # ends when a session needs this one, or a limit is near
     sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -75,22 +77,27 @@ expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]).
 start. It holds no place: two sessions that ask in the same second may both go ahead.
 
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
-session and of each it started is, where 100 % is the point of compaction. `watch` waits, in the background, and
-ends with one line when the 5-hour window passes --window (95) or has reset, or a context passes --context (85,
-this session's own 90; `--context <name>=93` for one session). With --reset it waits for the reset alone. Exit
-1: nothing happened in --hours (6). Both read what Claude Code gives to a status line command, which only a
-status line can write down: the whole JSON from its standard input, as <session id>.json in
-~/.cache/claude-status ($XDG_CACHE_HOME honoured). Without these files `room` leaves the lines out and `watch`
-has only the sessions to look at.
+session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
+with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
+(95) or has reset, or a context passes --context (85, this session's own 90; `--context <name>=93` for one
+session). It says a thing once, also when it is started again: what it said is in told/<session>.json beside the
+records, and --again passes over that. With --reset it waits for the reset alone. Exit 1: nothing happened in
+--hours (6). Both read what Claude Code gives to a status line command, which only a status line can write down:
+the whole JSON from its standard input, as <session id>.json in ~/.cache/claude-status ($XDG_CACHE_HOME
+honoured). Without these files `room` leaves the lines out and `wait` has only the sessions to look at.
 
-`room`, `list` and `watch` name a session of this job that nobody has settled, ten minutes after its last word:
-it ended its reply with the list headed LEFT and is not closed, it stopped without that list and without writing
-to anybody, or its process is gone. One that waits for its own background command or for an answer to a message
-is given two hours. `rest --for` says that it waits for something, until it delivers again or `rest --over`.
+A session works, asks, is finished, rests, has stopped or is gone. `room`, `list` and `wait` name one of this job
+that nobody has settled, ten minutes after its last word: it ended its reply with the list headed LEFT and is not
+closed, it stopped without that list and without writing to anybody, or its process is gone; and after one minute,
+if its last reply ends with a question that it sent to nobody. One that waits for its own background command or for
+an answer to a message is given two hours. `rest --for` says that it waits for something, until it delivers again
+or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
+once the remote's develop or default branch holds that branch, squashed or not.
 
-Runs `hc`, `herdr-app`, `claude agents`, `git` and a new worktree's setup command; reads session transcripts
+Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
+setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
-writes one JSON record per session and per question, and one settings file per session, under
+writes one JSON record per session and per question, one settings file per session and what `wait` has said, under
 ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
 
@@ -308,7 +315,7 @@ def typed_words(path: Path | None, after: int) -> list[str]:
             content = (row.get("attachment") or {}).get("prompt") or (row.get("message") or {}).get("content") or ""
             blocks = content if isinstance(content, list) else [{"text": content}]
             said.append("\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip())
-    return said[after:]
+    return [words for words in said[after:] if not words.startswith("<hc>")]  # those are notes of Herdr's own
 
 
 def reading(path: Path | None) -> tuple[str, str, int]:
@@ -901,7 +908,7 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         state += " merged" if (record.get("resting") or {}).get("merged") else ""
         words, key = typed_words(transcript(record["session"]), record["prompts"]), f"typed {record['session']}"
         if new := words[before.get(key) or 0 :]:
-            lines += [f"USER, into {record['name']}: {text}" for text in new]
+            lines += [f"USER, into {record['name']}: {text}" for text in new[-3:]]  # `read` has them all
             after[key] = len(words)
         if why and before.get(record["session"]) != state:
             lines.append(f"SESSION: {record['name']}: {why}")
@@ -1631,7 +1638,8 @@ def closing_words(answer_to: str) -> str:
         " if it is installed. Say of what you made outside the repo, scratch files included, what is worth keeping and"
         " why the rest may go (its `closing.py list` and `answer`): you cannot be closed before that. Leave the files"
         " where they are. Anything unfinished, untested or undecided goes into a plan. Send that last message to it"
-        " with SendMessage as well: a report that is only your reply is found by chance. End it with"
+        " with SendMessage as well: a report that is only your reply is found by chance. When you stop before that and"
+        " wait on purpose, end with a line `RESTING: <why>, until <what>`. End the last one with"
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
@@ -2179,23 +2187,21 @@ def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
 
 
 def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
-    """What a driver that remembers nothing has to know of one session."""
-    asked = record.get("brief") or record.get("task") or "unknown"
+    """What a driver that remembers nothing has to know of one session. A closed one is a line: `tree` says what
+    it left."""
+    if record["state"] != "open":
+        many = len(record.get("open_items") or [])
+        return [f"{record['name']}: closed, {record.get('verdict') or 'no verdict'}, {many or 'nothing'} left"]
+    path, stand = transcript(record["session"]), stands(record, running, time.time())
     lines = [f"{record['name']} ({record.get('title') or in_words(record['name'])}), in {record['folder']}"]
-    lines.append(f"  asked: {asked}")
-    if record["state"] == "open":
-        stand = stands(record, running, time.time())
-        lines.append(f"  {stand.word}{f': {stand.why}' if stand.why else ''}")
-        items = left_items(reading(transcript(record["session"]))[1])
-        if record.get("resting"):
-            lines.append(f"  {waiting_words(record)}")
-        lines += [
-            f"  the user typed: {words}" for words in typed_words(transcript(record["session"]), record["prompts"])
-        ]
-    else:
-        lines.append(f"  closed, {record.get('verdict') or 'no verdict'}: {record.get('left')}")
-        items = record.get("open_items")
-    return lines + [f"  left: {item}" for item in items or []]
+    lines.append(f"  asked: {record.get('brief') or record.get('task') or 'unknown'}")
+    lines.append(f"  {stand.word}{f': {stand.why}' if stand.why else ''}")
+    if record.get("resting"):
+        lines.append(f"  {waiting_words(record)}")
+    if words := typed_words(path, record["prompts"]):
+        last = " ".join(words[-1].split())
+        lines.append(f"  the user typed into it, {len(words)} in all (`read` has them); last: {last[:200]}")
+    return lines + [f"  left: {item}" for item in left_items(reading(path)[1]) or []]
 
 
 def job(args: argparse.Namespace, runner: Runner = run) -> int:

@@ -2072,6 +2072,32 @@ def test_wait_says_a_thing_once_and_again_when_it_is_another(machine: Machine, c
     assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines()] == ["WINDOW", "CONTEXT", "SESSION"]
 
 
+def compacted(machine: Machine, *, by_hand: bool) -> None:
+    """What a compaction writes: the summary it goes on from, and the command's own lines when one was typed."""
+    machine.say(job_session(), "user", "11111111", isCompactSummary=True, message={"content": "This session is..."})
+    for mark, words in (("22222222", "<command-name>/compact</command-name>"), ("33333333", "<local-command-stdout>")):
+        if by_hand:
+            machine.say(job_session(), "user", mark, message={"content": words})
+    last_word(machine, 15)  # long enough after the rest began, and after the ten minutes of grace
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_compaction_is_no_word_of_a_session(machine: Machine, capsys: pytest.CaptureFixture[str], by_hand: bool):
+    """A resting one was reported again after each, and the mark of the reply that was read no longer fitted."""
+    begin(machine)
+    stamp = sessions.datetime.fromtimestamp(NOW - HOUR, sessions.UTC).isoformat()
+    machine.say(job_session(), "assistant", "eeeeeeee", text=DONE, timestamp=stamp)
+    [record] = sessions.records()
+    sessions.save({**record, "resting": {"for": "the person", "since": NOW - 30 * 60}})
+
+    compacted(machine, by_hand=by_hand)
+
+    assert "not settled" not in room(machine, capsys)[1]
+    assert sessions.reading(sessions.transcript(job_session()))[0] == "eeeeeeee"
+    sessions.save({**record, "resting": None})
+    assert "not settled: job: delivered 60 minutes ago" in room(machine, capsys)[1]
+
+
 def test_wait_knows_this_session_by_its_own_name(machine: Machine):
     status("driver", 5, 9 * HOUR, context=91)
     assert watched(machine, "--hours", "0.1", "--context", "the driver=93")[0] == 1

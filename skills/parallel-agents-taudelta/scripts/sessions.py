@@ -318,23 +318,43 @@ def typed_words(path: Path | None, after: int) -> list[str]:
     return [words for words in said[after:] if not words.startswith("<hc>")]  # those are notes of Herdr's own
 
 
-def reading(path: Path | None) -> tuple[str, str, int]:
-    """The mark of the newest message, the last reply's text, and how many prompts a person typed.
+def said_or_told(row: dict[str, Any]) -> bool:
+    """Whether a line is a word of the session or one to it. What a compaction writes is neither: the summary
+    it goes on from, and the lines of a `/compact` typed as a command."""
+    if row.get("type") not in ("user", "assistant") or row.get("isCompactSummary"):
+        return False
+    content = (row.get("message") or {}).get("content")
+    return not (isinstance(content, str) and content.startswith(("<command-name>/compact<", "<local-command")))
+
+
+class Reading(NamedTuple):
+    mark: str  # of the newest message
+    reply: str  # the last reply's text
+    prompts: int  # how many a person typed
+    at: float  # when the newest message was written; 0 without a transcript
+
+
+def reading(path: Path | None) -> Reading:
+    """What a session's transcript says of it. A compaction changes none of this, though it writes to the file.
 
     The task a session starts with counts as typed: it arrives as a prompt on its command line.
     """
-    mark, reply, prompts = "", "", 0
+    mark, reply, prompts, when = "", "", 0, ""
     for record in turns(path) if path else ():
         prompts += typed(record)
-        if record.get("type") not in ("user", "assistant"):
+        if not said_or_told(record):
             continue
-        mark = str(record.get("uuid") or "")[:8]
+        mark, when = str(record.get("uuid") or "")[:8], str(record.get("timestamp") or "")
         if record["type"] == "assistant":
             content = (record.get("message") or {}).get("content")
             blocks = content if isinstance(content, list) else []
             text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             reply = text or reply
-    return mark, reply, prompts
+    try:
+        at = datetime.fromisoformat(when).timestamp()
+    except ValueError:  # a line without a time: the file's own is the best there is
+        at = path.stat().st_mtime if path else 0.0
+    return Reading(mark, reply, prompts, at)
 
 
 def left_items(reply: str) -> list[str] | None:
@@ -376,7 +396,7 @@ def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
     if terminal and terminal.get("status_ms"):
         return at - terminal["status_ms"] / 1000
     path = transcript(record["session"])
-    return at - (path.stat().st_mtime if path else datetime.fromisoformat(record["started"]).timestamp())
+    return at - (reading(path).at if path else datetime.fromisoformat(record["started"]).timestamp())
 
 
 # --- who else drives agents here ---------------------------------------------------------------------
@@ -557,7 +577,7 @@ def has_a_reason_to_wait(path: Path) -> bool:
         content = (row.get("message") or {}).get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
         kinds = {block.get("type") for block in blocks}
-        if row.get("type") == "user" and "tool_result" not in kinds:
+        if row.get("type") == "user" and "tool_result" not in kinds and said_or_told(row):
             wrote = False
         for call in (b for b in blocks if b.get("type") == "tool_use"):
             wrote |= call.get("name") == "SendMessage"
@@ -595,7 +615,8 @@ def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Sta
         waited = at - datetime.fromisoformat(record["started"]).timestamp()
         never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
         return Stand("rests" if rest else "stopped", never if waited >= UNNOTICED_SECONDS and not rest else "")
-    quiet, reply = at - path.stat().st_mtime, reading(path)[1]
+    _, reply, _, last = reading(path)
+    quiet = at - last
     ago = f"{quiet / 60:.0f} minutes ago" if quiet < STUCK_SECONDS else f"{quiet / 3600:.0f} hours ago"
     delivered = left_items(reply) is not None
     # Its answer to being told to wait ends with that list too, so only a later one counts.
@@ -1912,7 +1933,7 @@ def reasons_to_keep(
     else:
         reasons += terminal_reasons(runner, terminal)
     path = transcript(record["session"])
-    mark, _, prompts = reading(path)
+    mark, _, prompts, _ = reading(path)
     reasons += reply_reasons(path, mark, read)
     if prompts > record["prompts"] and not user_asked:
         reasons += typed_reasons(record, terminal, answered)
@@ -2043,7 +2064,7 @@ def nobody_closes(record: Record, running: dict[str, dict[str, Any]]) -> tuple[s
 
 def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
     """What speaks against closing a session whose result nobody is going to read."""
-    mark, reply, prompts = reading(transcript(record["session"]))
+    mark, reply, prompts, _ = reading(transcript(record["session"]))
     # Its owner is out of it, so that one does not count here, and the person's part is asked below.
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
     if left_items(reply) is None and not never_began(record, terminal_of(runner, record), running):
@@ -2154,7 +2175,7 @@ def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
     del runner
     record = pick(args.name, "open")
     path = transcript(record["session"])
-    mark, reply, _ = reading(path)
+    mark, reply, *_ = reading(path)
     for words in typed_words(path, record["prompts"]):
         print(f"the user typed into it:\n{re.sub('^', '> ', words, flags=re.MULTILINE)}\n")
     print(reply or "(it has not answered yet)")

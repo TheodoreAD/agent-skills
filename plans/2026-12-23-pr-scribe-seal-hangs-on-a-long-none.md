@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-23
+status: landed
+updated: 2026-12-26
 source_repo: personal/herdr-tsukimori
 source_session: 19c93ef0-7326-4e2a-9826-d76a594a40f1.jsonl
 source_moment: 2026-12-22T23:28:00Z
@@ -46,3 +46,9 @@ r"...None\.((?: [^\n]+)?(?:\n(?!\n|- |Dismissed)[^\n]+)*)"
   space in the first line.
 - Add a test that seals a `None.` of 60 words with a dismissed candidate.
 - Look for the same shape in the script's other patterns.
+
+## Migrated to
+
+The comment at `NOTHING_BREAKS` in `pr_scribe.py` and
+`test_a_long_reason_after_none_is_read_at_once` (commit 398d8d6). `GO_RE` was looked at for the same
+shape and does not have it.

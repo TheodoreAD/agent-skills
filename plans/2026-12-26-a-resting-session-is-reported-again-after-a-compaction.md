@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-26
 source_repo: personal/ataraxia
 source_session: dfdd6449-a4f3-4f4d-aeee-d966b59813dc.jsonl
@@ -37,3 +37,8 @@ Let resting end by what the session says or is told, not by any activity: a new 
 prompt from the user or a peer. A compaction, a status line or a title is neither. The same for the
 read mark, so that `close --read` is not refused after a compaction either. A test with a transcript
 that gets a compaction's lines after the mark.
+
+## Migrated to
+
+`skills/parallel-agents-taudelta/scripts/sessions.py`: `said_or_told()` and `reading()`, with their
+docstrings (commit 0069424); test `test_a_compaction_is_no_word_of_a_session`.

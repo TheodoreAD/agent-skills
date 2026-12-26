@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-22
+status: landed
+updated: 2026-12-26
 source_repo: personal/herdr-tsukimori
 source_session: 93c698c5-674f-49a2-81bf-c3f13596a70a.jsonl
 source_moment: 2026-12-22T15:30:00Z
@@ -31,9 +31,13 @@ fetches it. `gitflow.release-finalize` in repo-tasks passes `origin/<target>`, s
 
 ## Open questions
 
-[NEEDS CLARIFICATION: should `describe` contact the host by default? It runs offline today. A
+[DECISION: No. describe and seal stay offline and warn from the last fetch; open and update ask the
+host and refuse. Decided by the session that built it, 2026-12-26, not by the user. (decided
+2026-12-26)]
+
+The question as it stood: should `describe` contact the host by default? It runs offline today. A
 comparison with `origin/<base>` as last fetched needs no network, and would have caught #41, where
-`origin/develop` was current.]
+`origin/develop` was current.
 
 ## Recommended direction
 
@@ -46,3 +50,9 @@ comparison with `origin/<base>` as last fetched needs no network, and would have
    earlier change.
 
 Until then: `git fetch`, and pass `--base origin/develop`, or move the local branch first.
+
+## Migrated to
+
+`skills/pr-scribe/scripts/pr_scribe.py`: `warn_of_stale_base` and `refuse_base_behind_host`; the
+procedure in `skills/pr-scribe/SKILL.md` (commit 7be4366). The open question is settled: `describe`
+stays offline and warns from the last fetch, `open` and `update` ask the host.

@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-26
 source_repo: personal/power-user-linux-setup
 source_session: 6064be50-647e-4d6d-b16f-55427ad069dc.jsonl
@@ -37,3 +37,8 @@ Three small faults met while opening pull request 7 of `power-user-linux-setup` 
 1. Parse `gate run`'s own options before the command, and print one line when the command is not
    found.
 2. Look for the plan at the base as well as at the head.
+
+## Migrated to
+
+`cmd_gate`, `_check_trailers` and `lint_commit` in `pr_scribe.py`, `references/format.md` (commits
+6a1951f, ca951d7). The stale base of point 3 went with the plan of 2026-12-22.

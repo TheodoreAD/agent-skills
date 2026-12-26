@@ -217,6 +217,14 @@ The user, 2026-12-25: "do you have a way to monitor how much of the window we ha
 to also check your compaction windows from time to time and save plans before auto compaction". The
 marks 75, 95 and 85 are the driver's choice of that day, not measured.
 
+**A session saves at 75% of its own context** (2026-12-26). Measured on one machine: 6 of 12
+compactions of a long driver came 38 minutes or more after its last save. At a limit of 400,000
+tokens, 75% leaves some 16 replies and 90% leaves two. So the driver's own mark went from 90 to 75,
+and `start` has each session keep `wait --own` in the background. That wait looks at nothing but its
+own context, and `room` and `close` count it as no work: `claude agents` calls a session busy while
+any background command runs, Claude Code's own file of the process says `shell`, and Herdr calls it
+working.
+
 - **Within a 5-hour window the highest number of any session is the true one**: use only grows, and
   a session's file keeps the number of its own last answer.
 - **Right after a reset only the old window's numbers exist**, so `watch` waits for the new ones
@@ -380,6 +388,33 @@ the planning session counted from the transcripts:
   repository, notes cut the successor's prompt tokens by 42 to 63% and its steps by 20 to 46%. The
   raw log solved as many or more. Hence a plan to read whole, and a transcript to search.
 - **In git**: a handover in a scratch folder is gone when somebody needs it again.
+
+### A takeover that reads less (2026-12-26)
+
+The user: "see if you can do something about what you read on handover efficiency in the
+orchestration skill." Measured over four days on one machine:
+
+- **A takeover won little.** A handover starts at some 63,000 tokens, and after 20 replies five new
+  drivers stood at 142,000 to 238,000. An automatic compaction of an Opus session leaves 158,000
+  (median of 60).
+- **What one of them read**: this skill's SKILL.md (32,000 characters), 200 lines of a design page
+  (26,000), a repo's own skill for parallel work (21,000), a plan (20,000). The page and three plans
+  were read to write one worker's brief, and the worker read them again.
+- **So** SKILL.md keeps what a driver uses at every turn (32,887 characters before, 22,164 after),
+  and the brief, worktrees and merging, work across repos and handing over are pages of their own,
+  named in a table by the task that needs them. The first message of a successor says to run `job`
+  and to read nothing else until a task needs it. A brief names paths.
+- **`job` prints what a successor holds** beside an aim of 100,000 tokens. The aim is a guess from
+  61,000 fixed, a handover of 4,000 and two skills.
+
+**When a reader pays.** A subagent holds 52,000 to 54,000 tokens at its first reply on any model
+(medians of 665 subagents). A document the driver reads itself is written into its context once and
+read again at every later step: on Opus at list price, some $48 for each million tokens over 100
+more steps. A reader costs about $0.25 on Haiku and $0.60 on Sonnet, its report included. That
+breaks even near 4,500 and 9,000 tokens, some 20,000 and 40,000 characters. The same driver at 200
+more steps breaks even at about half that, so these are the cautious ends. List prices are a measure
+of shares here, not a bill. The sizes for pictures (three of a page) are an estimate and were not
+measured.
 
 ## Sessions you start
 

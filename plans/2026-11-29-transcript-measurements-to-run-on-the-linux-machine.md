@@ -30,10 +30,8 @@ result in its plan, in the shape that day used:
 
 ## The measurements
 
-1. **`2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases.md`, two blocks.** For the
-   narrower "checks pass" pattern, measure the candidate regexes over the transcripts as the
-   31-of-1,191 count did. For blanking quoted spans, re-run `claims` with spans blanked and count
-   the real claims lost. Use `session-harvest`'s `harvest.py claims`.
+1. Dropped on 2026-12-26: it measured patterns for `harvest.py claims`, a command that is gone (the
+   plan, `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases.md`, is retired).
 2. **`2026-09-12-harvest-should-ask-what-the-context-is-still-worth.md`:** how to detect a finding
    that reached no file. Run the "subagent finished, no commit followed" and "long turn, no write"
    heuristics over real transcripts, and count the false positives.
@@ -113,8 +111,8 @@ disk … the performance will be terrible otheriwse".
   `inv agents.install-skills` on Linux writes relative symlinks, and the plan's survey reports every
   one current. The shadowing probe is not run: it needs a logged-in Claude Code in WSL, and
   `claude auth status` there says `loggedIn: false`.
-- **Not reproducible in WSL:** harvest's store-mirror and CI rows
-  (`2026-11-27-harvest-open-plans-check-misses-store-mirror.md`,
+- **Not reproducible in WSL:** harvest's store-mirror and CI rows (the now retired
+  `2026-11-27-harvest-open-plans-check-misses-store-mirror.md`,
   `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`). Both need the real gitflow repo, its
   transcripts and an authenticated `gh`, so they stay with the Linux machine.
 

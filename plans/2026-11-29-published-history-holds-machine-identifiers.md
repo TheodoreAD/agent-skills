@@ -17,9 +17,9 @@ Neither value is written here. The commands below reprint them, and the evidence
    `c3453bd` added two. Four tracked files still carry it: `tests/unit/test_audit.py`,
    `plans/2026-09-26-sweep-has-no-row-for-public-commits-without-a-scan.md`,
    `plans/2026-11-25-harvest-ci-check-misses-pull-request-runs.md` and
-   `plans/2026-11-27-harvest-open-plans-check-misses-store-mirror.md`. `scan` cannot catch this from
-   the Windows machine, because the username belongs to the Linux machine. Only `[private] extra`
-   covers it here.
+   `plans/2026-11-27-harvest-open-plans-check-misses-store-mirror.md` (retired on 2026-12-26).
+   `scan` cannot catch this from the Windows machine, because the username belongs to the Linux
+   machine. Only `[private] extra` covers it here.
 2. **power-user-linux-setup: this Windows machine's hostname**, twice in its published history, as
    an SSH key's name in a sentence one commit added and a later one rewrote.
 

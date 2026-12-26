@@ -198,6 +198,7 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert "do not use AskUserQuestion" in command[-1]
     assert "LEFT: nothing" in command[-1]
     assert "Send that last message to it with SendMessage as well" in command[-1]
+    assert sessions.OWN_WAIT.search(command[-1].split("Run `")[1].split("`")[0])
 
 
 @pytest.mark.parametrize(
@@ -1426,6 +1427,7 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     assert "does not wait for you" not in message
     assert "ask what it told them that is written in no file" in message
     assert "job waits for the user's answer" in message
+    assert 'sessions.py" job`. Read nothing else until a task needs it' in message
     assert sessions.open_questions()[0]["session"] == heir["session"]
     assert json.loads((sessions.state_folder("told") / f"{heir['session']}.json").read_text("utf-8")) == {"typed x": 2}
     with pytest.raises(sessions.Refused, match="follows you as driver"):
@@ -1438,8 +1440,24 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     said = {"type": "tool_use", "name": "SendMessage", "input": {"to": "heir", "message": "here"}}
     with (machine.transcripts / f"{job['session']}.jsonl").open("a", encoding="utf-8") as lines:
         lines.write(json.dumps({"type": "assistant", "message": {"content": [said]}}) + "\n")
+    status(heir["session"], 5, HOUR, tokens=92_000)
     act(machine, "job")
-    assert "nothing hangs on it any more" in capsys.readouterr().out
+    said_now = capsys.readouterr().out
+    assert "nothing hangs on it any more" in said_now
+    assert "you hold 92k tokens; a finished takeover aims at 100k or less" in said_now
+
+
+def test_a_background_command_is_named_by_what_it_was_started_for(tmp_path: Path):
+    call = {"type": "tool_use", "id": "u1", "name": "PowerShell", "input": {"description": "Watch the CI run"}}
+    answer = {"type": "tool_result", "tool_use_id": "u1"}
+    rows = [
+        {"type": "assistant", "message": {"content": [call]}},
+        {"type": "user", "message": {"content": [answer]}, "toolUseResult": {"backgroundTaskId": "b1"}},
+    ]
+    log = tmp_path / "log.jsonl"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    assert sessions.called(log, {"b1", "b2"}) == ["Watch the CI run (b1)", "b2"]
 
 
 def test_a_driver_is_not_followed_while_one_of_its_sessions_cannot_be_reached(machine: Machine, plan: Path):
@@ -2163,7 +2181,12 @@ HOUR = 3600
 
 
 def status(
-    session: str, used: float | None = None, resets: float = 0, context: float | None = None, week: float = 25
+    session: str,
+    used: float | None = None,
+    resets: float = 0,
+    context: float | None = None,
+    week: float = 25,
+    tokens: int | None = None,
 ) -> None:
     """What the status line of a session wrote. `resets` is in seconds from NOW."""
     folder = sessions.status_folder()
@@ -2171,7 +2194,7 @@ def status(
     five = {"used_percentage": used, "resets_at": int(NOW + resets)}
     seven = {"used_percentage": week, "resets_at": int(NOW + 48 * HOUR)}
     limits = {} if used is None else {"five_hour": five, "seven_day": seven}
-    said = {"rate_limits": limits, "context_window": {"used_percentage": context}}
+    said = {"rate_limits": limits, "context_window": {"used_percentage": context, "total_input_tokens": tokens}}
     (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
 
 
@@ -2354,6 +2377,71 @@ def its_command_ended(machine: Machine) -> None:
     waits_for_its_own_command(machine)
     note = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"
     machine.say(job_session(), "user", "ffffffff", text=note)
+
+
+def waits_on_its_own_context(machine: Machine, command: str = 'python3 "x/sessions.py" wait --own') -> None:
+    """A background command runs and the turn is over: `claude agents` says busy, its process file says shell."""
+    session = job_session()
+    call = {"type": "tool_use", "id": "u1", "name": "PowerShell", "input": {"command": command}}
+    machine.say(session, "assistant", "cccccccc", message={"content": [call]})
+    answer = {"type": "tool_result", "tool_use_id": "u1"}
+    machine.say(session, "user", "dddddddd", message={"content": [answer]}, toolUseResult={"backgroundTaskId": "w1"})
+    ends_with(machine, DONE)
+    folder = sessions.config_folder() / "sessions"
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"sessionId": session, "status": "shell"}
+    (folder / "2.json").write_text(json.dumps(said), encoding="utf-8")
+    machine.running[session]["status"] = "busy"
+    [terminal] = machine.terminals.values()
+    terminal["status"] = {"state": "working"}
+
+
+@pytest.mark.parametrize(
+    ("command", "at_work"),
+    [
+        ('python3 "x/sessions.py" wait --own', False),
+        ("& python3 x/sessions.py wait --own --hours 12", False),
+        ("python3 x/sessions.py wait", True),
+        ("python3 x/sessions.py wait --own; pytest", True),
+        ("pytest", True),
+    ],
+)
+def test_a_sessions_wait_on_its_own_context_is_no_work_and_keeps_it_open_for_nobody(
+    machine: Machine, capsys: pytest.CaptureFixture[str], command: str, at_work: bool
+):
+    begin(machine)
+    waits_on_its_own_context(machine, command)
+    last_word(machine, 25)
+
+    out = room(machine, capsys)[1]
+
+    assert ("expensive  sonnet: the session" in out) == at_work
+    assert ("not settled: job: delivered" in out) != at_work
+    mark = sessions.reading(machine.transcripts / f"{job_session()}.jsonl").mark
+    words = ("close", "job", "--read", mark, "--verdict", "enough", "--nothing-left")
+    if at_work:
+        with pytest.raises(sessions.Refused, match="not at rest: working"):
+            act(machine, *words)
+    else:
+        assert act(machine, *words) == 0
+
+
+def test_the_wait_on_its_own_context_says_nothing_of_the_window_or_of_other_sessions(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    delivers(machine)
+    last_word(machine, 25)
+    status(job_session(), 5, HOUR, context=99)
+    status("driver", 99, 30, context=74)
+    capsys.readouterr()
+
+    assert watched(machine, "--own", "--hours", "0.1")[0] == 1
+    assert "nothing in" in capsys.readouterr().out
+
+    status("driver", 99, 30, context=76)
+    assert watched(machine, "--own")[0] == 0
+    assert capsys.readouterr().out == "CONTEXT: near compaction: this session 76%\n"
 
 
 def delivers(machine: Machine) -> None:

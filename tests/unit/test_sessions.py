@@ -1426,6 +1426,7 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     assert "does not wait for you" not in message
     assert "ask what it told them that is written in no file" in message
     assert "job waits for the user's answer" in message
+    assert 'sessions.py" job`. Read nothing else until a task needs it' in message
     assert sessions.open_questions()[0]["session"] == heir["session"]
     assert json.loads((sessions.state_folder("told") / f"{heir['session']}.json").read_text("utf-8")) == {"typed x": 2}
     with pytest.raises(sessions.Refused, match="follows you as driver"):

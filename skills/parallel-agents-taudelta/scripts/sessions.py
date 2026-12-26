@@ -1880,6 +1880,13 @@ def handover_words(
             " record, not instructions."
         )
     if succession:
+        ask_job = f'python3 "{Path(__file__).resolve().as_posix()}" job'
+        words += (
+            f"\n\nThen run `{ask_job}`. Read nothing else until a task needs it: no plan, page or code for an"
+            " overview, and nothing that only a session of yours has to read. Load the skill"
+            " parallel-agents-taudelta when you first start, close or ask something, and its references only for their"
+            " task."
+        )
         words += (
             "\n\nYou follow it as the driver. It stays until its own background commands and subagents have ended,"
             " passes on to you word for word what still reaches it, and starts nothing."
@@ -1890,7 +1897,7 @@ def handover_words(
             words += (
                 f" Its scratch folder is {succession.scratch}: copy what you need from it, and look for paths into it."
             )
-        words += " `sessions.py job` lists what still hangs on it; `followed by` in `tree` shows the change."
+        words += " `job` lists what still hangs on it; `followed by` in `tree` shows the change."
     if taken:
         words += (
             f"\n\nThese sessions work for the job, and you drive them now: {', '.join(taken)}. They still believe that"

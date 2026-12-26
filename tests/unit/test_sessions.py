@@ -17,6 +17,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -1449,6 +1450,30 @@ def test_a_driver_is_not_followed_while_one_of_its_sessions_cannot_be_reached(ma
         hand_over(machine, plan, "--succeed")
 
     assert len(machine.started) == 1
+
+
+def other_script(name: str, path: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, SCRIPT.parents[2] / path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("starting", [begin, hand_over], ids=["driven", "handed over"])
+def test_the_first_message_written_here_is_no_persons_words_to_the_harvest(
+    machine: Machine, plan: Path, starting: Callable[..., object]
+):
+    harvest = other_script("harvest_of_sessions", "session-harvest/scripts/harvest.py")
+    plans = other_script("plans_of_sessions", "plan-conveyor/scripts/plans.py")
+
+    starting(machine, plan) if starting is hand_over else starting(machine)
+    message = machine.started[-1][-1]
+
+    assert harvest.TASK_RE.search(message)
+    assert plans.TRANSCRIPT_TASK_RE.search(message)
 
 
 # --- a place that is ready ----------------------------------------------------------------------------

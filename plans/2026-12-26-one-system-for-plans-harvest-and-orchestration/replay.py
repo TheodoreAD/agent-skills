@@ -1,3 +1,4 @@
+# ruff: noqa: B007, C901, E501 - a measuring script, kept as it ran
 """Replay our sessions under other compaction limits, and show what a takeover read. Reads only.
 
 usage: replay.py <days>
@@ -62,13 +63,17 @@ def main():
             left[kind] += after
     for kind, sessions in sets.items():
         stays = int(st.median(left[kind]))
-        print(f"\n{kind}: {len(sessions)} sessions, {len(left[kind])} real compactions, each left {stays // 1000}k (median)")
+        print(
+            f"\n{kind}: {len(sessions)} sessions, {len(left[kind])} real compactions, each left {stays // 1000}k (median)"
+        )
         base = None
         for limit in LIMITS:
             got = [cost(g, limit * 1000, stays, h.PRICE[kind]) for g in sessions]
             total = sum(c for c, _ in got)
             base = base or total
-            print(f"  {limit}k: cost {total:.0f}, compactions {sum(n for _, n in got)}, sessions never compacted {sum(n == 0 for _, n in got)}")
+            print(
+                f"  {limit}k: cost {total:.0f}, compactions {sum(n for _, n in got)}, sessions never compacted {sum(n == 0 for _, n in got)}"
+            )
     print("\nWhat a driver took in during its first 25 replies (thousand characters)")
     for name in ("main-3", "main-4", "main-5", "main-6"):
         path = paths.get(name)
@@ -93,7 +98,18 @@ def main():
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_use":
                     i = block["input"]
-                    uses[block["id"]] = block["name"] + " " + str(i.get("file_path") or i.get("skill") or i.get("description") or i.get("pattern") or i.get("to") or "")[-70:]
+                    uses[block["id"]] = (
+                        block["name"]
+                        + " "
+                        + str(
+                            i.get("file_path")
+                            or i.get("skill")
+                            or i.get("description")
+                            or i.get("pattern")
+                            or i.get("to")
+                            or ""
+                        )[-70:]
+                    )
                     if block["name"] in ("Write", "Edit", "SendMessage"):
                         got.append((len(json.dumps(i)), "wrote: " + uses[block["id"]]))
                 elif block.get("type") == "tool_result":

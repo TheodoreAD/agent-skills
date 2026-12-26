@@ -25,7 +25,13 @@ for path in h.PROJECTS.glob("*/*.jsonl"):
         size = "" if kind == "handover" else (" near 367k" if before < 420000 else " near 567k")
         model = "opus" if "opus" in run[0][4] else "sonnet"
         key = kind + size + ", " + model
-        groups.setdefault(key, []).append((run[0][2] / 1000, run[10][2] / 1000, run[20][2] / 1000, sum(r[3] for r in run)))
+        groups.setdefault(key, []).append(
+            (run[0][2] / 1000, run[10][2] / 1000, run[20][2] / 1000, sum(r[3] for r in run))
+        )
 print("start | after 10 | after 20 (thousand tokens) | $ of those 21 replies, medians")
 for key, rows in sorted(groups.items()):
-    print(f"{key} (n={len(rows)}):", *(f"{st.median(r[i] for r in rows):.0f}" for i in range(3)), f"${st.median(r[3] for r in rows):.2f}")
+    print(
+        f"{key} (n={len(rows)}):",
+        *(f"{st.median(r[i] for r in rows):.0f}" for i in range(3)),
+        f"${st.median(r[3] for r in rows):.2f}",
+    )

@@ -549,6 +549,41 @@ def test_a_plan_trailer_must_name_a_tracked_file(toy: Path):
     assert any("does not track" in e for e in scribe.lint_commit(message, toy)[0])
 
 
+def test_a_plan_retired_by_the_change_that_carried_it_out_is_still_named(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "plans" / "done.md", "# done\n")
+    commit(toy, f"Plan it\n\nBody.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", "feature/carry-out")
+    git(toy, "rm", "-q", "plans/done.md")
+    message = f"Retire the plan\n\nBody.\n\nPlan: plans/done.md\n{MODEL}\n"
+    assert scribe.lint_commit(message, toy)[0] == []
+    write(toy / "docs" / "done.md", "done\n")
+    commit(toy, message)
+
+    text = fill(describe(toy, extra=["--from-commits"]))
+    text = sealed(toy, monkeypatch, text.replace("```\nCo-Authored", "```\nPlan: plans/done.md\nCo-Authored", 1))
+
+    assert "Plan: plans/done.md" in text
+    assert not [e for e in findings(toy, monkeypatch, text)[0] if "Plan" in e]
+
+
+@pytest.mark.parametrize("words", [["--help"], ["-h"]])
+def test_gate_run_asked_for_help_prints_it(words: list[str], capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as ended:
+        scribe.main(["gate", "run", *words])
+    assert ended.value.code == 0
+    assert "usage: pr_scribe.py gate" in capsys.readouterr().out
+
+
+def test_gate_run_of_a_program_that_is_not_there_is_one_line(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    assert scribe.main(["gate", "run", "--", "no-such-program-here"]) == 2
+    assert "cannot run `no-such-program-here`" in capsys.readouterr().err
+
+
 def test_gate_evidence_becomes_a_verified_trailer_only_for_a_clean_tree(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     args = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "print(1)"])

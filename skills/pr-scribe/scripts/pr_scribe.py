@@ -2603,10 +2603,20 @@ def _check_groups(sections: dict[str, str], found: Findings, *, claims_nothing: 
     return ran
 
 
+def _is_file(commit: str, path: str, cwd: str | Path | None) -> bool:
+    return git("cat-file", "-t", f"{commit}:{path}", cwd=cwd, check=False).strip() == "blob"
+
+
 def _check_trailers(
-    sections: dict[str, str], cwd: str | Path | None, head: str, ran: list[str], found: Findings, kind: str | None
+    sections: dict[str, str],
+    cwd: str | Path | None,
+    span: tuple[str, str],
+    ran: list[str],
+    found: Findings,
+    kind: str | None,
 ) -> None:
-    """`head` is the commit described: a plan is looked for there, whatever branch the folder stands on."""
+    """`span` is the base and the commit described: a plan is looked for in them, whatever branch the folder
+    stands on. In the base too, since a change may retire the plan it carried out."""
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
     if kind in CODE_WRITTEN:
@@ -2620,8 +2630,9 @@ def _check_trailers(
     for line in trailers:
         if line.startswith("Plan: ") and cwd is not None:
             plan = line.split(": ", 1)[1].strip()
-            if git("cat-file", "-t", f"{head}:{plan}", cwd=cwd, check=False).strip() != "blob":
-                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head[:8]}, the commit described")
+            if not any(_is_file(commit, plan, cwd) for commit in span):
+                head = span[1][:8]
+                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head}, the commit described")
     if ran and not any(t.startswith("Verified: ") for t in trailers):
         found.warnings.append("commands are listed under `Ran:` but no `Verified:` trailer carries them")
 
@@ -2679,7 +2690,7 @@ def check_text(
         _check_rollup(sections, list(data["rollup"]), cwd, found)
     _check_said(sections, kind, found)
     ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind in CODE_WRITTEN)
-    _check_trailers(sections, cwd, recorded["head"], ran, found, kind)
+    _check_trailers(sections, cwd, (recorded["base"], recorded["head"]), ran, found, kind)
 
     derived = derive_data(text, facts)
     stored = {k: data.get(k) for k in derived}
@@ -3311,16 +3322,21 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
 def cmd_gate(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
-    command = [c for c in args.command if c != "--"]
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if args.command[:1] in (["-h"], ["--help"]):  # taken as the command's first word, since it comes after `run`
+        build_parser().parse_args(["gate", "--help"])
     if not command:
         raise ToolError("name the command after `--`, for example: gate run -- inv quality.precommit")
     repo = resolve_repo(args.repo, cwd)
     tree = git("rev-parse", "HEAD^{tree}", cwd=cwd).strip()
     dirty = bool(git("status", "--porcelain", cwd=cwd).strip())
     started = time.monotonic()
-    done = subprocess.run(
-        command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
-    )
+    try:
+        done = subprocess.run(
+            command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+    except OSError as exc:  # there is no such program, or it cannot be run
+        raise ToolError(f"cannot run `{command[0]}`: {exc.strerror or exc}") from None
     seconds = round(time.monotonic() - started, 1)
     log = repo.state / "evidence-logs" / f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
     write(log, (done.stdout or "") + (done.stderr or ""))
@@ -3378,6 +3394,7 @@ def lint_commit(message: str, cwd: str | Path | None) -> tuple[list[str], list[s
         for line in block
         if line.startswith("Plan: ")
         and git("ls-files", "--error-unmatch", line.split(": ", 1)[1].strip(), cwd=cwd, check=False).strip() == ""
+        and not _is_file("HEAD", line.split(": ", 1)[1].strip(), cwd)  # the commit being written retires it
     )
     return errors, warnings
 

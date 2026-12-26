@@ -630,7 +630,12 @@ FOLDABLE = ("breaking", "actions", "review")
 FOLD_RE = re.compile(r"<!-- prs:folded -->\n.*?\n<!-- /prs:folded -->\n*", re.DOTALL)
 NO_ACTIONS = "Required:\n- None\n\nRecommended:\n- None"
 NO_REVIEW = "Look at first:\n- None\n\nSafe to skip:\n- nothing to skip"
-NOTHING_BREAKS = re.compile(r"Semver impact: \*\*(none|patch|minor)\*\*\n+None\.((?:[ \n](?!\n|- |Dismissed)[^\n]+)*)")
+# A space may start only the first line: where one could start another round of the group, a failed match tried
+# every way to split the sentence, twice as long for each word more.
+NOTHING_BREAKS = re.compile(
+    r"Semver impact: \*\*(none|patch|minor)\*\*\n+None\."
+    r"((?: (?!- |Dismissed)[^\n]+)?(?:\n(?!\n|- |Dismissed)[^\n]+)*)"
+)
 ONE_LINE_RE = re.compile(r"\*\*[^*\n]+\*\*: none\.(?: Semver impact: \*\*(\w+)\*\*\.(?: ([^\n]*))?)?")
 AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1 -->", re.DOTALL)
 

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -870,6 +871,17 @@ def test_none_may_be_followed_by_the_reason_the_author_is_sure():
     parsed = scribe.parse_breaking("Semver impact: **patch**\n\nNone. Only a documentation file is added.")
     assert parsed["none"]
     assert parsed["errors"] == []
+
+
+def test_a_long_reason_after_none_is_read_at_once():
+    """`seal` never ended on a `None.` sentence of 40 words with dismissed candidates after it: every word
+    doubled the time of the failed match. At 24 words the old pattern took seconds, so this fails and ends."""
+    reason = " ".join(["word"] * 24)
+    body = f"Semver impact: **patch**\n\nNone. {reason}\n\nDismissed candidates:\n- `abc123` it is internal"
+    started = time.monotonic()
+    assert scribe._one_line("breaking", body) is None
+    assert time.monotonic() - started < 1
+    assert scribe._one_line("breaking", f"Semver impact: **patch**\n\nNone. {reason}\nand more").endswith("and more")
 
 
 def test_a_missing_section_is_named_not_just_counted(toy: Path, monkeypatch: pytest.MonkeyPatch):

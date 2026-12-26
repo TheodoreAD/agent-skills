@@ -1476,6 +1476,63 @@ def test_the_first_message_written_here_is_no_persons_words_to_the_harvest(
     assert plans.TRANSCRIPT_TASK_RE.search(message)
 
 
+def test_who_started_a_session_stays_however_often_it_changes_hands(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    hand_over(machine, plan, "--take", "job")
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    act(
+        machine,
+        "handover",
+        "third",
+        "--folder",
+        str(machine.repo),
+        "--model",
+        "sonnet",
+        "--effort",
+        "medium",
+        "--file",
+        str(plan),
+        "--succeed",
+    )
+
+    job = next(r for r in sessions.records() if r["name"] == "job")
+    assert job["started_by"]["session"] == "driver"
+    assert [d["by"] for d in job["drivers"]] == ["start", "take", "succeed"]
+    assert job["drivers"][-1]["session"] == job["driver"]
+    assert list(sessions.state_folder("briefs").glob(f"{job['session']}.md"))
+
+
+def test_an_old_record_is_mended_from_what_the_person_who_runs_it_says(machine: Machine, plan: Path):
+    begin(machine)
+    hand_over(machine, plan, "--take", "job")
+    old = next(r for r in sessions.records() if r["name"] == "job")
+    for key in ("started_by", "drivers", "taken_from"):
+        del old[key]
+    sessions.save(old)
+
+    act(machine, "lineage", "--started-by", "driv", "--name", "Main", "--of", "job", "--apply")
+    mended = next(r for r in sessions.records() if r["name"] == "job")
+
+    assert mended["started_by"] == {"session": "driver", "name": "Main", "inferred": True}
+    assert [(d["session"], d["by"]) for d in mended["drivers"]] == [("driver", "start"), (old["driver"], "take")]
+    assert mended["taken_from"] == "driver"
+
+
+def test_the_driver_that_was_followed_is_ended_only_on_the_persons_word(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    hand_over(machine, plan)
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    machine.running["driver"]["name"] = "Main"
+
+    with pytest.raises(sessions.Refused, match="--user-asked"):
+        act(machine, "dismiss", "Main")
+
+
 # --- a place that is ready ----------------------------------------------------------------------------
 
 

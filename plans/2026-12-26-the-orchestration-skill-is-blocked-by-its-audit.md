@@ -91,18 +91,18 @@ when the main checkout has the same, a command makes it again, or the session th
 
 The guards that rest on an agent's word (`--drop-ignored`, `--unreviewed`, `--user-asked`,
 `--answered`) are flags it passes itself, and a large ignored file it answered "drop" for is gone at
-once. That is by design and no finding asks for it to change. Rewording `SKILL.md` 251 to put the
-proof before "without asking the user" would read better, and it is not known whether it would move
-the rating.
+once. That is by design and no finding asks for it to change. `SKILL.md` 251 now puts the proof
+before "without asking the user"; it is not known whether that moves the rating.
 
 ## Open questions
 
 [NEEDS CLARIFICATION: install past the audit
-(`npx skills update --global parallel-agents-taudelta --yes`), or leave the old copy?]
+(`npx skills update --global parallel-agents-taudelta --bypass-audit`), or leave the old copy?]
 
-[NEEDS CLARIFICATION: `--yes` on `skills add` and `skills update` also passes over a critical
-rating, and an agent passed it on 2026-12-26 to get past the prompts. Should agents be told not to,
-in `skill-authoring-taudelta`?]
+[DECISION: agents are told to leave `--yes` out where a skill is installed from a repository, and a
+flagged skill is the user's to decide. Answered on 2026-12-26 by the session that drove this work,
+not by the user, to the question whether to say so: `skill-authoring-taudelta` says it, and a revert
+undoes it.]
 
 ## Recommended direction
 

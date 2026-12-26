@@ -136,6 +136,14 @@ Built on branch `dismiss-sure`, after pull request 3. Two limits: a word counts 
 old driver has sent anything to its successor afterwards, whatever it said; and a session taken from
 the first of two old drivers that only wrote to the second keeps the first open.
 
+### Two more faults, from main-4
+
+6. [DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a
+   background command (a CI watch blocked a start for minutes; `claude agents --json` said busy,
+   ListAgents said shell). If the two cannot be told apart from the JSON, say so in the refusal.]
+7. [DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads
+   like a failure.]
+
 ### Where this stands (2026-12-26, 17:40 UTC)
 
 - Pull request 3 is merged (main a33e8a6).

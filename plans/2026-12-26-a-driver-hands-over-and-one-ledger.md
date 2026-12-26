@@ -107,3 +107,40 @@ and `hand over:` should name `--succeed`; then the full gate and the push.
 address `driver` prints works on Linux.]
 
 The trial's findings go below.
+
+### The trial by hand, first findings (from main-2, 2026-12-26, 17:15 to 17:40)
+
+1. `--take` moved all ten sessions, and all could be messaged by name. Nine answered or were at it;
+   one (`lease-run`) had not yet.
+2. The old driver could not be reached by its name: "Main" clashes with the harness's own "main",
+   and the `Main [ref]` the error proposes was refused too. Only the `from` address of its first
+   message worked. So the old driver writes first, or its address stands in the handover.
+3. Seven of ten sessions held something from the old driver that stood in no file (merge conditions,
+   what not to close, an install nobody owned). One question brought it out: "anything Main told you
+   that is not written down?" Make it a fixed step of a handover.
+4. The two texts contradict: the start text says the old session "does not wait for you and does not
+   check on you"; the handover says it lives on until its background commands have ended.
+5. Background commands were the real tie: a merge queue, a wait on a page the user was answering, a
+   measurement, a subagent. The page moved cleanly ("stop yours", "stopped", "started", under two
+   minutes). The queue, the measurement and the subagent stay with the old one until they end.
+6. The old driver's scratch folder held the tools and state, and a copied file still pointed into
+   it.
+7. `rest` notes had gone stale (one session marked as waiting for answers it had long had).
+8. `wait` repeated the old driver's news (what the user typed into a session a day before), because
+   what was said is kept per driver.
+9. The user asked the old driver nothing since. One thing had to be asked of it: which answers were
+   replied to but not recorded.
+
+More follows when the old driver closes.
+
+#### What I take from it for points 1 and 3 (not built yet)
+
+- `handover --succeed`: takes every open session of this one; puts the old driver's address
+  (`address_of`) into the new one's first message; hands over what `wait` has said
+  (`told/<session>.json`); clears or lists `rest` notes; names the old scratch folder.
+- A fixed step, in the new driver's first message: ask each taken session what the old driver told
+  it that stands in no file.
+- One text for the old driver's tail in `handover_words` (no "does not wait for you" for a
+  succession): it lives until its background commands and subagents have ended, writes first, then
+  is closed by the new one.
+- `tree`: `succeeded by`; `job`: what still hangs on the old one.

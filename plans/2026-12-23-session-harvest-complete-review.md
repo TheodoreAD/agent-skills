@@ -375,10 +375,10 @@ What to keep in mind when reading it:
   `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases`,
   `2026-09-28-harvest-research-store-record-vs-write-set`,
   `2026-09-28-sweep-fetch-failure-keeps-only-the-wrong-line`,
-  `2026-11-27-harvest-open-plans-check-misses-store-mirror`. Retire them once merged.
+  `2026-11-27-harvest-open-plans-check-misses-store-mirror`. Retired on 2026-12-26.
 - `2026-11-25-harvest-ci-check-misses-pull-request-runs` stays in progress for one case nobody has
   tried: a gitflow session on the Linux machine.
-- In the store, to be closed after the merge, since the installed skill has the faults until then:
+- From the store, closed and retired after the merge:
   `2026-12-10-harvest-filed-misses-quoted-boundary-call` (both commands are gone; its other finding
   is now `plans/2026-12-26-new-for-writes-an-absolute-source-repo.md`),
   `2026-12-22-harvest-sweep-of-another-session` (the process rows are gone) and

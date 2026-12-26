@@ -300,6 +300,17 @@ def typed(record: dict[str, Any]) -> bool:
     return isinstance(source, dict) and (source.get("origin") or {}).get("kind") == "human"
 
 
+def typed_words(path: Path | None, after: int) -> list[str]:
+    """What a person typed into a session, word for word, without the first so many prompts."""
+    said: list[str] = []
+    for row in turns(path) if path else ():
+        if typed(row):
+            content = (row.get("attachment") or {}).get("prompt") or (row.get("message") or {}).get("content") or ""
+            blocks = content if isinstance(content, list) else [{"text": content}]
+            said.append("\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip())
+    return said[after:]
+
+
 def reading(path: Path | None) -> tuple[str, str, int]:
     """The mark of the newest message, the last reply's text, and how many prompts a person typed.
 
@@ -888,6 +899,10 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         why = unsettled(record, running, at)
         state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
         state += " merged" if (record.get("resting") or {}).get("merged") else ""
+        words, key = typed_words(transcript(record["session"]), record["prompts"]), f"typed {record['session']}"
+        if new := words[before.get(key) or 0 :]:
+            lines += [f"USER, into {record['name']}: {text}" for text in new]
+            after[key] = len(words)
         if why and before.get(record["session"]) != state:
             lines.append(f"SESSION: {record['name']}: {why}")
             after[record["session"]] = state
@@ -2085,7 +2100,10 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
 def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
     del runner
     record = pick(args.name, "open")
-    mark, reply, _ = reading(transcript(record["session"]))
+    path = transcript(record["session"])
+    mark, reply, _ = reading(path)
+    for words in typed_words(path, record["prompts"]):
+        print(f"the user typed into it:\n{re.sub('^', '> ', words, flags=re.MULTILINE)}\n")
     print(reply or "(it has not answered yet)")
     print(f"\nread mark: {mark or 'none'}")
     return 0

@@ -2377,3 +2377,16 @@ def test_one_that_rests_until_a_merge_is_named_when_it_comes(
     git(machine.repo, "push", "-q")
     assert watched(machine, "--hours", "0.1")[0] == 0
     assert "SESSION: job: worktree-job is merged: `read` it and `close` it" in capsys.readouterr().out
+
+
+def test_what_the_user_typed_into_a_session_reaches_its_driver_word_for_word(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "no tables,\nplease"}
+    machine.say(job_session(), "attachment", "dddddddd", attachment=queued)
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "USER, into job: no tables,\nplease" in capsys.readouterr().out
+    assert watched(machine, "--hours", "0.1")[0] == 1
+    act(machine, "read", "job")
+    assert "the user typed into it:\n> no tables,\n> please\n" in capsys.readouterr().out

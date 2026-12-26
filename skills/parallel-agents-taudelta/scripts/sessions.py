@@ -5,7 +5,9 @@
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
-    sessions.py rest docs-fix --for "the user's answer on the port"     # it waits, so it is not named again
+    sessions.py rest docs-fix --until-merged pr/docs     # or --for "<what>": it waits, so it is not named again
+    sessions.py job                       # what this session started and how it stands, for after a compaction
+    sessions.py adopt docs-fix            # drive one whose own starter is gone
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
@@ -16,7 +18,7 @@
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
     sessions.py rivals                    # is something else already driving agents here?
     sessions.py room                      # how many agents run now, and whether one more expensive one may start
-    sessions.py watch                     # ends when the usage window or a session's context is nearly full
+    sessions.py wait                      # ends when a session needs this one, or a limit is near
     sessions.py usage                     # which models and efforts agents really got, and how they did
 
 Each session is an ordinary Claude Code session in its own tab, in the space of the repository it works
@@ -75,22 +77,27 @@ expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]).
 start. It holds no place: two sessions that ask in the same second may both go ahead.
 
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
-session and of each it started is, where 100 % is the point of compaction. `watch` waits, in the background, and
-ends with one line when the 5-hour window passes --window (95) or has reset, or a context passes --context (85,
-this session's own 90; `--context <name>=93` for one session). With --reset it waits for the reset alone. Exit
-1: nothing happened in --hours (6). Both read what Claude Code gives to a status line command, which only a
-status line can write down: the whole JSON from its standard input, as <session id>.json in
-~/.cache/claude-status ($XDG_CACHE_HOME honoured). Without these files `room` leaves the lines out and `watch`
-has only the sessions to look at.
+session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
+with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
+(95) or has reset, or a context passes --context (85, this session's own 90; `--context <name>=93` for one
+session). It says a thing once, also when it is started again: what it said is in told/<session>.json beside the
+records, and --again passes over that. With --reset it waits for the reset alone. Exit 1: nothing happened in
+--hours (6). Both read what Claude Code gives to a status line command, which only a status line can write down:
+the whole JSON from its standard input, as <session id>.json in ~/.cache/claude-status ($XDG_CACHE_HOME
+honoured). Without these files `room` leaves the lines out and `wait` has only the sessions to look at.
 
-`room`, `list` and `watch` name a session of this job that nobody has settled, ten minutes after its last word:
-it ended its reply with the list headed LEFT and is not closed, it stopped without that list and without writing
-to anybody, or its process is gone. One that waits for its own background command or for an answer to a message
-is given two hours. `rest --for` says that it waits for something, until it delivers again or `rest --over`.
+A session works, asks, is finished, rests, has stopped or is gone. `room`, `list` and `wait` name one of this job
+that nobody has settled, ten minutes after its last word: it ended its reply with the list headed LEFT and is not
+closed, it stopped without that list and without writing to anybody, or its process is gone; and after one minute,
+if its last reply ends with a question that it sent to nobody. One that waits for its own background command or for
+an answer to a message is given two hours. `rest --for` says that it waits for something, until it delivers again
+or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
+once the remote's develop or default branch holds that branch, squashed or not.
 
-Runs `hc`, `herdr-app`, `claude agents`, `git` and a new worktree's setup command; reads session transcripts
+Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
+setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
-writes one JSON record per session and per question, and one settings file per session, under
+writes one JSON record per session and per question, one settings file per session and what `wait` has said, under
 ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
 
@@ -113,6 +120,7 @@ import tomllib
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -299,6 +307,17 @@ def typed(record: dict[str, Any]) -> bool:
     return isinstance(source, dict) and (source.get("origin") or {}).get("kind") == "human"
 
 
+def typed_words(path: Path | None, after: int) -> list[str]:
+    """What a person typed into a session, word for word, without the first so many prompts."""
+    said: list[str] = []
+    for row in turns(path) if path else ():
+        if typed(row):
+            content = (row.get("attachment") or {}).get("prompt") or (row.get("message") or {}).get("content") or ""
+            blocks = content if isinstance(content, list) else [{"text": content}]
+            said.append("\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip())
+    return [words for words in said[after:] if not words.startswith("<hc>")]  # those are notes of Herdr's own
+
+
 def reading(path: Path | None) -> tuple[str, str, int]:
     """The mark of the newest message, the last reply's text, and how many prompts a person typed.
 
@@ -357,7 +376,7 @@ def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
     if terminal and terminal.get("status_ms"):
         return at - terminal["status_ms"] / 1000
     path = transcript(record["session"])
-    return at - path.stat().st_mtime if path else 0
+    return at - (path.stat().st_mtime if path else datetime.fromisoformat(record["started"]).timestamp())
 
 
 # --- who else drives agents here ---------------------------------------------------------------------
@@ -524,7 +543,9 @@ def limits() -> Limits:
     return Limits(**chosen)
 
 
-UNNOTICED_SECONDS, STUCK_SECONDS = 10 * 60, 2 * 60 * 60
+ASKED_SECONDS, UNNOTICED_SECONDS, STUCK_SECONDS = 60, 10 * 60, 2 * 60 * 60
+# What a session writes itself when it stops on purpose: "RESTING: <why>, until <what>".
+RESTING_LINE = re.compile(r"^[ \t#*_]*RESTING\b[*_ \t]*:[*_ \t]*(\S.*)$", re.MULTILINE)
 TASK_ENDED = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!</task-notification>).)*?<status>", re.DOTALL)
 
 
@@ -550,45 +571,107 @@ def has_a_reason_to_wait(path: Path) -> bool:
     return wrote or bool(tasks - ended)
 
 
-def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
-    """Why the session that started this one has to look at it now; "" when it need not."""
+class Stand(NamedTuple):
+    """How a session stands: works, asks, finished, rests, stopped or gone."""
+
+    word: str
+    why: str = ""  # what the session that started it has to look at now; "" when it need not
+
+
+def last_question(reply: str) -> str:
+    """The question a reply ends with. Said and not sent, it reaches nobody by itself."""
+    last = next((line.strip(" *_>") for line in reversed(reply.splitlines()) if line.strip()), "")
+    return last if last.endswith("?") else ""
+
+
+def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Stand:
     live, path = running.get(record["session"]), transcript(record["session"])
-    if record.get("handed_by") or record.get("finished") or (live or {}).get("status") == "busy":
-        return ""
+    rest = record.get("resting")
+    if (live or {}).get("status") == "busy":
+        return Stand("works")
+    if rest and rest.get("merged"):
+        return Stand("finished", f"{rest['branch']} is merged: `read` it and `close` it")
     if path is None:
         waited = at - datetime.fromisoformat(record["started"]).timestamp()
         never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
-        return never if waited >= UNNOTICED_SECONDS and not record.get("resting") else ""
-    quiet = at - path.stat().st_mtime
-    if quiet < UNNOTICED_SECONDS:
-        return ""
-    delivered = left_items(reading(path)[1]) is not None
-    # Its answer to being told to wait ends with that list too, so only a later one counts.
-    if (rest := record.get("resting")) and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
-        return ""
+        return Stand("rests" if rest else "stopped", never if waited >= UNNOTICED_SECONDS and not rest else "")
+    quiet, reply = at - path.stat().st_mtime, reading(path)[1]
     ago = f"{quiet / 60:.0f} minutes ago" if quiet < STUCK_SECONDS else f"{quiet / 3600:.0f} hours ago"
+    delivered = left_items(reply) is not None
+    # Its answer to being told to wait ends with that list too, so only a later one counts.
+    if rest and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
+        return Stand("rests")
     if live is None:
-        return f"its process is gone, its last word was {ago}, and it is not closed"
-    if delivered:
-        return f"delivered {ago}, not closed"
-    if has_a_reason_to_wait(path):
-        return "" if quiet < STUCK_SECONDS else f"waits since {ago} for an answer or a command of its own"
-    return f"stopped {ago}, says nothing"
+        stand = Stand("gone", f"its process is gone, its last word was {ago}, and it is not closed")
+    elif delivered:
+        stand = Stand("finished", f"delivered {ago}, not closed")
+    elif RESTING_LINE.search(reply):
+        return Stand("rests")
+    elif has_a_reason_to_wait(path):
+        return Stand(
+            "rests", "" if quiet < STUCK_SECONDS else f"waits since {ago} for an answer or a command of its own"
+        )
+    elif question := last_question(reply):
+        # Nobody was sent it, so there is nothing to wait for but the turn's own end.
+        return Stand("asks", f"asks, {ago}: {question[:200]}" if quiet >= ASKED_SECONDS else "")
+    else:
+        stand = Stand("stopped", f"stopped {ago}, says nothing")
+    return stand if quiet >= UNNOTICED_SECONDS else stand._replace(why="")
+
+
+def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
+    """Why the session that started this one has to look at it now; "" when it need not."""
+    return "" if record.get("handed_by") or record.get("finished") else stands(record, running, at).why
+
+
+def here() -> list[Record]:
+    """The open sessions that this one started."""
+    return [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
 
 
 def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
-    mine = [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
-    return [f"{record['name']}: {why}" for record in mine if (why := unsettled(record, running, at))]
+    return [f"{record['name']}: {why}" for record in here() if (why := unsettled(record, running, at))]
+
+
+def is_merged(runner: Runner, folder: str, branch: str) -> bool:
+    """Whether the remote's develop or default branch holds what a branch of this repository changed."""
+    try:
+        head = runner(["git", "-C", folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}"]).strip()
+    except Unavailable:
+        raise Refused(f"there is no branch {branch} in {folder}") from None
+    if merged_on_host(runner, folder, head):
+        return True
+    for name in ("develop", "HEAD", "main", "master"):
+        with suppress(Unavailable):  # no such branch, or it does not hold that commit
+            runner(["git", "-C", folder, "merge-base", "--is-ancestor", head, f"refs/remotes/origin/{name}"])
+            return True
+    return squashed(runner, folder, head, [f"refs/remotes/origin/{name}" for name in ("develop", "main", "master")])
+
+
+def look_for_merges(runner: Runner) -> None:
+    """Notes on the record of each session that rests until a merge whether that has come."""
+    for record in here():
+        rest = record.get("resting") or {}
+        if rest.get("branch") and not rest.get("merged"):
+            with suppress(Unavailable, Refused):  # its branch went without a merge, which `wait` cannot judge
+                if is_merged(runner, record["folder"], rest["branch"]):
+                    save({**record, "resting": {**rest, "merged": True}})
 
 
 def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
-    del runner
     record = pick(args.name, "open")
     if record.get("handed_by") or record["driver"] != this_session():
         raise Refused(f"this session does not drive {record['name']}")
     if args.over:
         save({**record, "resting": None})
         print(f"{record['name']} is named again when nobody settles it")
+        return 0
+    if args.until_merged:
+        if is_merged(runner, record["folder"], args.until_merged):
+            raise Refused(f"{args.until_merged} is merged already, or holds no commit of its own: `close` the session")
+        rest = {"for": f"the merge of {args.until_merged}", "since": time.time(), "branch": args.until_merged}
+        save({**record, "resting": rest})
+        print(f"{record['name']} rests until {args.until_merged} is merged; `wait` says when")
         return 0
     if not args.what.strip():
         raise Refused("say what it waits for")
@@ -695,6 +778,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
     say_usage(running, clock())
+    look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
     print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
@@ -806,11 +890,73 @@ def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float
     return marks | own
 
 
-def unsettled_now(runner: Runner, at: float) -> list[str]:
+def told_file() -> Path:
+    return state_folder("told") / f"{this_session() or 'nobody'}.json"
+
+
+def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], at: float) -> list[str]:
+    """What is new about the sessions of this job. Notes in `after` what it says."""
     try:
-        return unsettled_here(claude_sessions(runner), at)
+        running = claude_sessions(runner)
     except Unavailable:  # it is asked again in a minute
         return []
+    look_for_merges(runner)
+    lines: list[str] = []
+    for record in here():
+        why = unsettled(record, running, at)
+        state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
+        state += " merged" if (record.get("resting") or {}).get("merged") else ""
+        words, key = typed_words(transcript(record["session"]), record["prompts"]), f"typed {record['session']}"
+        if new := words[before.get(key) or 0 :]:
+            lines += [f"USER, into {record['name']}: {text}" for text in new[-3:]]  # `read` has them all
+            after[key] = len(words)
+        if why and before.get(record["session"]) != state:
+            lines.append(f"SESSION: {record['name']}: {why}")
+            after[record["session"]] = state
+    return lines
+
+
+def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status], runner: Runner | None, at: float):
+    """What this session has to act on and was not told yet. The sessions are looked at only with a runner."""
+    try:
+        before: dict[str, Any] = {} if args.again else json.loads(told_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    after, lines = dict(before), list[str]()
+    if window and window.used >= args.window:
+        resets, mark = before.get("window") or (0, 0)
+        if resets != window.resets or mark < args.window:
+            lines.append(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+            after["window"] = [window.resets, args.window]
+    job = of_this_job()  # looked up again: sessions start and close meanwhile
+    marks = context_marks([c for c in args.context if "=" not in c], job.values())
+    marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
+    for session, name in job.items():
+        share, key = (seen[session].context or 0 if session in seen else 0), f"context {session}"
+        last = before.get(key)
+        if share < marks[name]:
+            after.pop(key, None)  # it was compacted
+        elif last is None or share >= last + 5 or last < marks[name]:
+            lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%")
+            after[key] = share
+    if runner:
+        lines += session_news(runner, before, after, at)
+    if after != before:
+        write(told_file(), after)
+    return lines
+
+
+def by_its_own_name(given: Sequence[str], runner: Runner) -> list[str]:
+    """`Main=93` for `this session=93`, when Main is what this session is called."""
+    try:
+        own = claude_sessions(runner).get(this_session() or "", {}).get("name")
+    except Unavailable:
+        own = None
+    pairs = [(text.rpartition("=")[0], text.rpartition("=")[2]) for text in given]
+    return [
+        f"this session={mark}" if name and name == own else text
+        for text, (name, mark) in zip(given, pairs, strict=True)
+    ]
 
 
 def watch(
@@ -820,6 +966,7 @@ def watch(
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Waits for something the driver has to act on, says what, and ends."""
+    args.context = by_its_own_name(args.context, runner)
     context_marks(args.context, of_this_job().values())
     began = clock()
     seen = statuses()
@@ -839,21 +986,11 @@ def watch(
         if newest and newest.resets > clock():
             window = newest
         if not args.reset:
-            if window and window.used >= args.window:
-                print(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+            due = clock() >= looked + 60  # asking who runs and reading transcripts costs more than the files above
+            looked = clock() if due else looked
+            if lines := news(args, window, seen, runner if due else None, clock()):
+                print("\n".join(lines))
                 return 0
-            job = of_this_job()  # looked up again: sessions start and close meanwhile
-            marks = context_marks([c for c in args.context if "=" not in c], job.values())
-            marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
-            used = {name: seen[session].context or 0 for session, name in job.items() if session in seen}
-            if full := [f"{name} {share:.0f}%" for name, share in used.items() if share >= marks[name]]:
-                print(f"CONTEXT: near compaction: {', '.join(full)}")
-                return 0
-            if clock() >= looked + 60:  # asking who runs and reading transcripts costs more than the files above
-                looked = clock()
-                if lines := unsettled_now(runner, looked):
-                    print("\n".join(f"SESSION: {line}" for line in lines))
-                    return 0
         sleep(20)
     print(f"nothing in {args.hours:g} hours")
     return 1
@@ -1042,6 +1179,23 @@ def settings_for(record: Record) -> Path:
     return target
 
 
+def need_trust(folder: str) -> None:
+    """Claude Code asks a person whether it may trust a folder, and a session that waits there never gets its
+    task. It counts what lies in a trusted folder as trusted. Its record of that is only read here."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()
+    try:
+        known = json.loads((Path(home) / ".claude.json").read_text(encoding="utf-8"))["projects"]
+        yes = [parts(name) for name, said in known.items() if said.get("hasTrustDialogAccepted")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return  # it keeps that in another way, so nothing can be said
+    here = parts(folder)
+    if not any(here[: len(one)] == one for one in yes):
+        raise Refused(
+            f"Claude Code does not trust {folder} yet: the user has to start it there once and answer that"
+            " themselves. Nothing was started"
+        )
+
+
 def repository(runner: Runner, folder: str, for_worktree: bool) -> str:
     """The checkout a folder is in. A new worktree belongs to the main one, also when asked for from another."""
     if for_worktree:
@@ -1120,7 +1274,8 @@ def unsaved_work(runner: Runner, record: Record, drop_ignored: bool) -> list[str
     """What only its worktree holds, and what only a clone of its own holds. The clone is never removed."""
     problems: list[str] = []
     tree, clone = record["worktree"], record.get("clone")
-    if tree and Path(tree).is_dir():
+    # In a folder git does not know, it would answer for the checkout around it.
+    if tree and Path(tree).is_dir() and known_to_git(runner, record["folder"], tree):
         problems += uncommitted(runner, tree)
         if not drop_ignored and (alone := list(islice(ignored_only_copies(runner, tree, record["folder"]), 9))):
             problems.append(
@@ -1207,17 +1362,17 @@ def ignored_only_copies(runner: Runner, folder: str, main: str) -> Iterator[str]
 
 def unpushed(runner: Runner, folder: str, revision: str, elsewhere: Sequence[str]) -> list[str]:
     alone = runner(["git", "-C", folder, "log", "--format=%h %s", revision, "--not", *elsewhere]).splitlines()
-    if not alone or squashed(runner, folder, revision):
+    if not alone or squashed(runner, folder, revision) or merged_on_host(runner, folder, revision):
         return []
     return [f"commits in {folder} on no other branch and not pushed: {'; '.join(alone[:5])}"]
 
 
-def squashed(runner: Runner, folder: str, revision: str) -> bool:
+def squashed(runner: Runner, folder: str, revision: str, places: Sequence[str] = ("refs/remotes",)) -> bool:
     """Whether some remote branch already holds all this one changed: merging it in would change nothing.
 
     A squash-merged pull request leaves its commits on no branch once the remote one is deleted.
     """
-    listing = ["git", "-C", folder, "for-each-ref", "refs/remotes", "--format=%(refname) %(tree)"]
+    listing = ["git", "-C", folder, "for-each-ref", *places, "--format=%(refname) %(tree)"]
     for line in runner(listing).splitlines():
         ref, _, tree = line.partition(" ")
         try:
@@ -1229,33 +1384,151 @@ def squashed(runner: Runner, folder: str, revision: str) -> bool:
     return False
 
 
-def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], None]) -> str:
-    """Removes a checked worktree and its branch. What git refuses stays, and is said."""
-    folder, branch = record["worktree"], record["branch"]
-    if not folder or not Path(folder).is_dir():
-        return "no worktree to remove"
-    main = record["folder"]
-    # The second is Claude Code's own lock, on a worktree from before this script made them. That session is over.
+GITHUB = re.compile(r"(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?")
+
+
+def merged_on_host(runner: Runner, folder: str, revision: str) -> bool:
+    """Whether a merged pull request ended with this very commit. That holds also when others changed the same
+    lines since, where `squashed` sees a conflict. Without `gh`, or on another host, the answer is no."""
+    try:
+        origin = GITHUB.fullmatch(runner(["git", "-C", folder, "remote", "get-url", "origin"]).strip())
+        if origin is None:
+            return False
+        # An SSH alias for a second account, as in github.com-work, is that host too.
+        host = "github.com" if origin[1].startswith("github.com") else origin[1]
+        head = runner(["git", "-C", folder, "rev-parse", revision]).strip()
+        rows = ask(runner, "gh", "api", "--hostname", host, f"repos/{origin[2]}/commits/{head}/pulls")
+        return any(row["merged_at"] and row["head"]["sha"] == head for row in rows)
+    except (Unavailable, KeyError, TypeError):
+        return False
+
+
+def known_to_git(runner: Runner, main: str, folder: str) -> str:
+    """What `git worktree list` says of a folder; "" when it is no worktree."""
     listing = runner(["git", "-C", main, "worktree", "list", "--porcelain"]).split("\n\n")
-    own = next(
+    return next(
         (entry for entry in listing if parts(entry.split("\n")[0].removeprefix("worktree ")) == parts(folder)), ""
     )
-    locks = (f"\nlocked {LOCK.format(record['name'])}", f"\nlocked claude session {record['name']} ")
-    if any(lock in own for lock in locks):
-        runner(["git", "-C", main, "worktree", "unlock", folder])
+
+
+def long(path: Path) -> Path:
+    """A path Windows takes at any length."""
+    said = str(path.absolute())
+    if os.name != "nt" or said.startswith("\\\\"):
+        return path.absolute()
+    return Path("\\\\?\\" + said)
+
+
+def entries(folder: Path) -> tuple[list[Path], list[Path]]:
+    """The folders in a folder, itself first, and everything else. A link is one of the else, and not followed."""
+    folders, others = [folder], list[Path]()
+    for at in folders:  # it grows while it is read
+        with os.scandir(at) as rows:
+            for row in rows:
+                facts = row.stat(follow_symlinks=False)
+                own = stat.S_ISDIR(facts.st_mode) and not getattr(facts, "st_reparse_tag", 0)
+                (folders if own else others).append(Path(row.path))
+    return folders, others
+
+
+def delete(folder: Path) -> int:
+    """Deletes a folder and returns how many of its files could not be deleted."""
+    folders, others = entries(long(folder))
+    kept = 0
+    for path in others:
+        try:
+            try:
+                path.unlink()
+            except PermissionError:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    raise
+                path.chmod(stat.S_IWRITE | stat.S_IREAD)  # git writes its files read-only
+                path.unlink()
+        except OSError:
+            kept += 1
+    for at in reversed(folders):
+        with suppress(OSError):  # it holds one of those
+            at.rmdir()
+    return kept
+
+
+def users_of(folder: str) -> str:
+    """The processes that use a folder, by session-harvest's script where that is installed."""
+    said = ""
+    if LEFTOVERS.is_file():
+        with suppress(OSError, subprocess.TimeoutExpired):
+            command = [sys.executable, str(LEFTOVERS), "--who", folder]
+            done = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False
+            )
+            said = "; ".join(done.stdout.split("\n")).strip("; ") if done.returncode == 0 else ""
+    return said or "something uses it, and what could not be found out"
+
+
+def move_away(folder: Path, sleep: Callable[[float], None]) -> Path | None:
+    """Gives a folder another name, so that deleting it cannot stop halfway for somebody who uses it: Windows
+    refuses the name then. None if it still does after some seconds."""
+    going = folder.with_name(f".going-{folder.name}-{os.getpid()}")
     for attempt in range(5):
         try:
-            runner(["git", "-C", main, "worktree", "remove", folder])
-            break
-        except Unavailable as error:
-            if attempt == 4:
-                return f"worktree kept at {folder}: {error}"
-            sleep(1)  # Windows holds the folder until the ended session's last process is gone
+            return folder.rename(going)
+        except OSError:
+            if attempt < 4:
+                sleep(1)  # the ended session's last process may take a moment
+    return None
+
+
+def clear_folder(runner: Runner, record: Record, own: str, sleep: Callable[[float], None]) -> tuple[bool, str]:
+    """Takes away the folder of a checked worktree. Whether it is gone, and what is to be said about it. `own` is
+    what git says of it.
+
+    `git worktree remove` is not given the folder: where it cannot delete a file it has forgotten the worktree
+    all the same, and leaves the rest. Twice on 2026-12-26 that was gigabytes.
+    """
+    folder = Path(record["worktree"])
+    if not own:  # its session took it out of git itself
+        files = len(entries(long(folder))[1]) if folder.is_dir() else 0
+        if files:
+            return False, f"git does not know {folder} any more, and it holds {files} files: look at them"
+        if folder.is_dir():
+            delete(folder)
+        return True, ""
+    # The second is Claude Code's own lock, on a worktree from before this script made them. That session is over.
+    locks = (f"\nlocked {LOCK.format(record['name'])}", f"\nlocked claude session {record['name']} ")
+    if any(lock in own for lock in locks):
+        runner(["git", "-C", record["folder"], "worktree", "unlock", str(folder)])
+    elif lock := re.search(r"^locked.*", own, re.MULTILINE):
+        return False, f"worktree kept at {folder}: {lock[0]}"
+    if not folder.is_dir():
+        return True, ""
+    if changed := uncommitted(runner, str(folder)):
+        return False, f"worktree kept: {changed[0]}"
+    going = move_away(folder, sleep)
+    if going is None:
+        later = "A later `close` or `finish` takes it once nobody uses it and a day has passed"
+        return False, f"worktree kept, whole, at {folder}: {users_of(str(folder))}. {later}"
+    kept = delete(going)
+    return True, f"; {kept} files could not be deleted and are in {going}: {users_of(str(going))}" if kept else ""
+
+
+def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], None]) -> str:
+    """Removes a checked worktree and its branch. What is refused stays whole, and is said."""
+    folder, branch, main = record["worktree"], record["branch"], record["folder"]
+    if not folder:
+        return "no worktree to remove"
+    own = known_to_git(runner, main, folder)
+    gone, said = clear_folder(runner, record, own, sleep)
+    if not gone:
+        return said
+    if own:
+        runner(["git", "-C", main, "worktree", "remove", folder])  # its record alone: the folder is gone
+    if not runner(["git", "-C", main, "branch", "--list", branch]).strip():
+        return f"worktree {'removed, its branch was' if own else 'and branch were'} gone already{said}"
     # Not `-d`: that compares with what the main checkout has out, which may be older than the remote.
     if alone := unpushed(runner, main, branch, ("--remotes", f"--exclude={branch}", "--branches")):
-        return f"worktree removed, branch kept: {alone[0]}"
+        return f"worktree removed, branch kept: {alone[0]}{said}"
     runner(["git", "-C", main, "branch", "-D", branch])
-    return "worktree and branch removed"
+    return f"worktree and branch removed{said}"
 
 
 def closing_script(command: str, record: Record, seconds: int = LEFTOVERS_SECONDS) -> tuple[int, str]:
@@ -1365,7 +1638,8 @@ def closing_words(answer_to: str) -> str:
         " if it is installed. Say of what you made outside the repo, scratch files included, what is worth keeping and"
         " why the rest may go (its `closing.py list` and `answer`): you cannot be closed before that. Leave the files"
         " where they are. Anything unfinished, untested or undecided goes into a plan. Send that last message to it"
-        " with SendMessage as well: a report that is only your reply is found by chance. End it with"
+        " with SendMessage as well: a report that is only your reply is found by chance. When you stop before that and"
+        " wait on purpose, end with a line `RESTING: <why>, until <what>`. End the last one with"
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
@@ -1441,7 +1715,14 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if not task.strip():
         raise Refused("the task is empty")
     driver = this_session()
+    mine = next((r for r in records() if r["session"] == driver and r["state"] == "open"), None)
+    if mine and not mine.get("handed_by") and mine["driver"] in claude_sessions(runner):
+        raise Refused(
+            f'"{mine["driver_name"] or mine["driver"][:8]}" started you, and a started session starts none: file the'
+            " plan and ask that one for a session beside you, which it then owns and closes"
+        )
     owner = {"driver": driver, "clone": full(args.clone), "task": task.strip().splitlines()[0][:200]}
+    owner["brief"] = full(args.task_file)
 
     def message(answer_to: str | None, place: str) -> str:
         return task + place + (closing_words(answer_to) if answer_to else "")
@@ -1526,6 +1807,7 @@ def launch(
         raise Refused("--base says where a worktree starts: add --worktree")
     folder = repository(runner, str(Path(args.folder).expanduser()), args.worktree)
     same_side(folder)
+    need_trust(folder)
     session = str(uuid.uuid4())
     record: Record = {
         "session": session,
@@ -1591,6 +1873,12 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
     return []
 
 
+def never_began(record: Record, terminal: dict[str, Any] | None, running: dict[str, dict[str, Any]]) -> bool:
+    """It ended without a transcript, so it never got its task and there is nothing to read or to review."""
+    ended = record["session"] not in running and (terminal is None or terminal.get("state") != "live")
+    return ended and transcript(record["session"]) is None
+
+
 def reply_reasons(path: Path | None, mark: str, read: str | None) -> list[str]:
     if path is None:
         return ["its transcript was not found"]
@@ -1616,6 +1904,8 @@ def reasons_to_keep(
     if below := [r["name"] for r in records() if r["state"] == "open" and r["driver"] == record["session"]]:
         reasons.append(f"it has to close what it started first: {', '.join(below)}")
     terminal = terminal_of(runner, record)
+    if never_began(record, terminal, running):
+        return reasons
     if terminal is None:
         if record["session"] in running:
             reasons.append("it runs in a terminal this script did not start; close that tab by hand")
@@ -1629,14 +1919,54 @@ def reasons_to_keep(
     return reasons
 
 
+def left_nowhere(runner: Runner, record: Record, items: Iterable[str]) -> list[str]:
+    """The Markdown files that a list of what is left names and that no commit holds: they go with the session."""
+    tree, main = record["worktree"], record["folder"]
+    store = Path(os.environ.get("PLANS_HOME") or conveyor_config().get("store") or "~/plans").expanduser()
+    heads = [(tree, "HEAD")] if tree and Path(tree).is_dir() else []
+    heads += [(main, ref) for ref in ("HEAD", "origin/HEAD", "origin/develop")]
+    missing: list[str] = []
+    for name in dict.fromkeys(re.findall(r"[^\s`'\"()<>,;]+\.md\b", " ".join(items))):
+        path = Path(name).expanduser()
+        for folder in (tree, main):
+            if folder and path.is_absolute() and path.is_relative_to(folder):
+                path = path.relative_to(folder)
+        found = False
+        for folder, ref in () if path.is_absolute() else heads:
+            with suppress(Unavailable):
+                runner(["git", "-C", folder, "cat-file", "-e", f"{ref}:{path.as_posix().removeprefix('./')}"])
+                found = True
+                break
+        places = [path] if path.is_absolute() else [store / path, *store.glob(f"**/{path.name}")]
+        for place in places if not found else ():
+            with suppress(Refused):
+                held_by_git(runner, place)
+                found = True
+                break
+        if not found:
+            missing.append(f"it leaves {name}, which no commit holds: have it committed, or name the right file")
+    return missing
+
+
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     record = pick(args.name, "open")
+    if record["worktree"] and not args.keep_worktree and Path.cwd().is_relative_to(record["worktree"]):
+        raise Refused("this shell stands in its worktree, which cannot go then: change to your own folder first")
     if args.clone:
         record["clone"] = full(args.clone)
-    reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner), args.user_asked, bool(args.answered))
+    running = claude_sessions(runner)
+    reasons = reasons_to_keep(runner, record, args.read, running, args.user_asked, bool(args.answered))
+    items = args.left or []
+    if args.left_as_said:
+        said = left_items(reading(transcript(record["session"]))[1])
+        if said is None:
+            raise Refused("its last reply has no list headed LEFT: ask it for one, or name what is left with --left")
+        items = said
+    reasons += left_nowhere(runner, record, items)
     checked = {**record, "worktree": None} if args.keep_worktree else record
-    open_ones = [] if args.unreviewed else unreviewed(checked)
-    reviewed = CLOSING.is_file() and not (args.unreviewed or open_ones)
+    unasked = args.unreviewed or never_began(record, terminal_of(runner, record), running)
+    open_ones = [] if unasked else unreviewed(checked)
+    reviewed = CLOSING.is_file() and not (unasked or open_ones)
     # What was reviewed is taken away before the worktree goes, so its ignored files are no reason any more.
     reasons += open_ones + unsaved_work(runner, checked, args.drop_ignored or reviewed)
     if reasons:
@@ -1644,13 +1974,15 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if args.dry_run:
         print(f"would close {record['name']}: nothing speaks against it")
         return 0
-    ending = {"verdict": args.verdict, "note": args.note, "open_items": args.left or []}
+    ending = {"verdict": args.verdict, "note": args.note, "open_items": items}
     if args.answered:
         ending["answered"] = args.answered
     if args.unreviewed:
         ending["unreviewed"] = args.unreviewed
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    for item in items if args.left_as_said else ():
+        print(f"  left by {record['name']}: {item}")
     tidy_up(runner, sleep, record["folder"])
     clear_leftovers([record["folder"]])
     return 0
@@ -1667,14 +1999,15 @@ def end(
 ) -> str:
     """Ends a checked session: its program, its tab, the files it answered for, its worktree. Says what became
     of the worktree, which stays if the files in it could not be taken away first."""
-    if terminal_of(runner, record) is not None:
-        runner(["hc", "kill", record["terminal"], "--json"])
-        for _ in range(10):
-            if record["session"] not in claude_sessions(runner):
-                break
-            sleep(1)
-        else:
-            raise Refused("it was told to end and still runs; nothing else was touched")
+    if (terminal := terminal_of(runner, record)) is not None:
+        if terminal.get("state") == "live":
+            runner(["hc", "kill", record["terminal"], "--json"])
+            for _ in range(10):
+                if record["session"] not in claude_sessions(runner):
+                    break
+                sleep(1)
+            else:
+                raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
     rest: list[str] = []
@@ -1713,7 +2046,7 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     mark, reply, prompts = reading(transcript(record["session"]))
     # Its owner is out of it, so that one does not count here, and the person's part is asked below.
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
-    if left_items(reply) is None:
+    if left_items(reply) is None and not never_began(record, terminal_of(runner, record), running):
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
     if rest := record.get("resting"):
         reasons.append(f"it waits for {rest['for']}")
@@ -1820,7 +2153,10 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
 def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
     del runner
     record = pick(args.name, "open")
-    mark, reply, _ = reading(transcript(record["session"]))
+    path = transcript(record["session"])
+    mark, reply, _ = reading(path)
+    for words in typed_words(path, record["prompts"]):
+        print(f"the user typed into it:\n{re.sub('^', '> ', words, flags=re.MULTILINE)}\n")
     print(reply or "(it has not answered yet)")
     print(f"\nread mark: {mark or 'none'}")
     return 0
@@ -1830,9 +2166,64 @@ def waiting_words(record: Record) -> str:
     return f"rests: waits for {record['resting']['for']}" if record.get("resting") else ""
 
 
+def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Makes this session the starter of one whose own is gone. By hand what `start` and `close` do by themselves
+    for what rests in the same repository."""
+    record, running, mine = pick(args.name, "open"), claude_sessions(runner), this_session()
+    if record.get("handed_by"):
+        raise Refused(f"{record['name']} was handed its job, so nobody drives it")
+    if record["driver"] == mine:
+        raise Refused(f"{record['name']} is this session's already")
+    if record["driver"] in running:
+        raise Refused(f"the session that started {record['name']} still runs; it can give it away: `handover --take`")
+    if record["session"] == mine or not mine:
+        raise Refused("a session does not drive itself")
+    name = running.get(mine, {}).get("name")
+    record |= {"driver": mine, "driver_name": name, "taken_from": record["driver"], "finished": None}
+    save(record)
+    print("\n".join(on_one_job(record, running)))
+    print(f"yours now. Write to {record['name']} first: it still believes that the old session drives it")
+    return 0
+
+
+def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
+    """What a driver that remembers nothing has to know of one session. A closed one is a line: `tree` says what
+    it left."""
+    if record["state"] != "open":
+        many = len(record.get("open_items") or [])
+        return [f"{record['name']}: closed, {record.get('verdict') or 'no verdict'}, {many or 'nothing'} left"]
+    path, stand = transcript(record["session"]), stands(record, running, time.time())
+    lines = [f"{record['name']} ({record.get('title') or in_words(record['name'])}), in {record['folder']}"]
+    lines.append(f"  asked: {record.get('brief') or record.get('task') or 'unknown'}")
+    lines.append(f"  {stand.word}{f': {stand.why}' if stand.why else ''}")
+    if record.get("resting"):
+        lines.append(f"  {waiting_words(record)}")
+    if words := typed_words(path, record["prompts"]):
+        last = " ".join(words[-1].split())
+        lines.append(f"  the user typed into it, {len(words)} in all (`read` has them); last: {last[:200]}")
+    return lines + [f"  left: {item}" for item in left_items(reading(path)[1]) or []]
+
+
+def job(args: argparse.Namespace, runner: Runner = run) -> int:
+    """This session's whole job on one page, for after its context was compacted."""
+    del args
+    running, mine = claude_sessions(runner), this_session()
+    look_for_merges(runner)
+    rows = [r for r in records() if mine and r["driver"] == mine and not r.get("finished")]
+    for record in sorted(rows, key=lambda r: r["state"] != "open"):
+        print("\n".join(on_one_job(record, running)))
+    for question in (q for q in open_questions() if q["session"] == mine):
+        print(f"question {question['id']} is open: {question['question']}")
+    if not rows:
+        print("this session has no unfinished job")
+    say_usage(running, time.time())
+    return 0
+
+
 def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     running = claude_sessions(runner)
     known = [r for r in records() if args.all or not r.get("handed_by")]
+    look_for_merges(runner)
     mine = [r for r in known if args.all or (r["state"] == "open" and r["driver"] in (this_session(), None))]
     orphans = [r for r in known if r["state"] == "open" and r["driver"] not in running and r not in mine]
     for record in [*mine, *orphans]:
@@ -1842,7 +2233,10 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
             continue
         status = running.get(record["session"], {}).get("status") or "not running"
         owner = "  (the session that started it is gone)" if record in orphans else ""
-        print(f"{line}  {status}{owner}")
+        stand = stands(record, running, time.time())
+        print(f"{line}  {status}, {stand.word}{owner}")
+        if stand.word == "works" and not args.all:
+            continue
         for said in filter(None, (unsettled(record, running, time.time()), waiting_words(record))):
             print(f"    {said}")
         mark = reading(transcript(record["session"]))[0]
@@ -2202,6 +2596,9 @@ def build_parser() -> argparse.ArgumentParser:
     rest.add_argument(
         "--left", action="append", metavar="WHAT", help="something it leaves undone, with the file that says so"
     )
+    rest.add_argument(
+        "--left-as-said", action="store_true", help="what its last reply lists under LEFT, which you read and agree to"
+    )
     rest.add_argument("--nothing-left", action="store_true", help="its last reply says so and you agree")
     end.add_argument("--clone", metavar="FOLDER", help="a clone it worked in, when `start` was not told")
     end.add_argument("--keep-worktree", action="store_true", help="leave its worktree and branch, whatever they hold")
@@ -2227,6 +2624,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     stale = commands.add_parser("tidy", help="close what agents started and nobody will close any more")
     stale.set_defaults(act=tidy)
+
+    page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
+    page.set_defaults(act=job)
+
+    orphan = commands.add_parser("adopt", help="drive a session whose own starter is gone")
+    orphan.add_argument("name")
+    orphan.set_defaults(act=adopt)
 
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")
@@ -2282,12 +2686,14 @@ def build_parser() -> argparse.ArgumentParser:
     quiet.add_argument("name")
     until = quiet.add_mutually_exclusive_group(required=True)
     until.add_argument("--for", dest="what", metavar="WHAT", help="what it waits for")
+    until.add_argument("--until-merged", metavar="BRANCH", help="it waits for this branch of its to be merged")
     until.add_argument("--over", action="store_true", help="it waits no longer")
     quiet.set_defaults(act=let_rest)
 
     waits = commands.add_parser(
-        "watch", help="ends when a limit is near, the window reset, or a session is not settled"
+        "wait", aliases=["watch"], help="ends when a session needs this one, a limit is near or the window reset"
     )
+    waits.add_argument("--again", action="store_true", help="also say what an earlier `wait` has said")
     waits.add_argument("--window", type=float, default=95, metavar="PERCENT", help="of the 5-hour window (95)")
     waits.add_argument(
         "--context", action="append", default=[], metavar="[NAME=]PERCENT", help="of a session's context (85)"

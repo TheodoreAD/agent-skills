@@ -1158,6 +1158,40 @@ def test_scan_outgoing_reads_only_what_a_push_would_publish(ws, tmp_path, capsys
     assert "1 hit(s) over outgoing" in out
 
 
+@pytest.mark.parametrize("detached", [False, True])
+def test_a_branch_that_was_never_pushed_is_scanned_from_where_the_remote_ends(ws, tmp_path, capsys, detached):
+    """It read all of history on 2026-12-26: 134 s, and a failure on hits from long ago."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "old.md", "client.com-bitbucket, published long ago\n")
+    _published(ws, tmp_path)
+    where = ("--detach",) if detached else ("-b", "pr/new", "--no-track")
+    subprocess.run(["git", "checkout", "-q", *where], cwd=ws.personal, check=True)
+    scan = ["scan", "--mode", "outgoing", "--path", str(ws.personal)]
+    assert plans.main(scan) == 0
+
+    commit(ws.personal, "new.md", "nothing sensitive here\n")
+    assert plans.outgoing_range(ws.personal)[1] == 1
+    assert plans.main(scan) == 0
+    commit(ws.personal, "leak.md", "we mirror client.com-bitbucket/team/api here\n")
+    capsys.readouterr()
+    assert plans.main(scan) == 1
+    assert "1 hit(s) over outgoing" in capsys.readouterr().out
+
+
+def test_what_only_another_remote_holds_is_still_new_to_this_one(ws, tmp_path):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    commit(ws.personal, "old.md", "published\n")
+    _published(ws, tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "pr/new", "--no-track"], cwd=ws.personal, check=True)
+    commit(ws.personal, "leak.md", "client.com-bitbucket, on the private mirror only\n")
+    mirror = tmp_path / "mirror.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+    subprocess.run(["git", "remote", "add", "mirror", str(mirror)], cwd=ws.personal, check=True)
+    subprocess.run(["git", "push", "-q", "mirror", "HEAD"], cwd=ws.personal, check=True)
+
+    assert plans.main(["scan", "--mode", "outgoing", "--path", str(ws.personal)]) == 1
+
+
 def test_scan_history_range_reads_only_those_commits(ws, capsys):
     write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
     commit(ws.personal, "old.md", "client.com-bitbucket, from before the session\n")

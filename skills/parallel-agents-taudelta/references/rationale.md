@@ -437,6 +437,24 @@ the planning session counted from the transcripts:
   Orchestrator does not close a finished worker. None of the four was found to give the user one
   list of what a whole job left, which is what `finish` prints.
 
+**Settling what one started** (2026-12-26). The user: "i don't want to close the sessions myself. i
+want whichever session orchestrator started it to make sure somehow - by talking to its subordinate
+session i imagine - nothing is lost and close the subordinate session after the latter delivered all
+its proceeds to the former". What four hours with fifteen sessions showed of the first version:
+
+- **One waiter, which remembers.** Started again, it told the same again, unless each session was
+  given a new mark by hand. It runs as a background command, like `gh run watch`: that wakes an idle
+  driver, and it survived the driver's compaction, both seen that day.
+- **Waiting for a merge ends by itself.** It is the most common state of a session that delivered.
+- **A plan named as left has to be in a commit.** Of 71 items that 26 closed sessions left, 3 named
+  a file that could no longer be found, all moved since. Only Markdown files are looked for.
+- **One level.** Four of nine projects read for it stop there too: each level is a retelling, and a
+  grandchild's driver can end or be compacted itself.
+- **No list of what is left as a session's first act.** The brief has the deliverables, the record
+  now keeps its path, and a list at the beginning would read as "I am done" to every command here.
+- **A worktree is renamed before it is deleted.** `git worktree remove` forgets it even where a file
+  could not be deleted; 2.7 GB stayed that way, held by the driver's own shell.
+
 ## Questions for the user
 
 The user, 2026-12-22: "the most important next question, to me, is how questions are surfaced", and

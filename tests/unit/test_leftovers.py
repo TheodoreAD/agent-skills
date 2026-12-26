@@ -844,3 +844,50 @@ def test_all_leaves_out_what_lies_under_a_clients_root(
     monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
     assert leftovers.main(["--all", "--json"], place.world) == 0
     assert json.loads(capsys.readouterr().out)["repos_skipped"] == 1
+
+
+def test_who_uses_a_folder_names_the_shell_that_stands_in_it_and_not_the_command_that_asks(
+    place: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv(leftovers.SESSION, "s-mine")
+    here = leftovers.fold(place.tree)
+    asks = leftovers.as_written(f"python leftovers.py --who {place.tree}")
+    rows = [
+        _left(pid=leftovers.os.getpid(), parent=20, command="", cwd=here),
+        _left(pid=20, parent=21, command=asks),
+        _left(pid=21, parent=1, cwd=here, session="s-mine", args="pwsh.exe -NoProfile"),
+        _left(pid=30, parent=1, cwd="/elsewhere"),
+    ]
+
+    assert leftovers.main(["--who", str(place.tree)], _machine(*rows)) == 0
+
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.startswith("process 21 (pwsh.exe), started ")
+    assert line.endswith(", of this very session")
+
+
+def test_a_squash_merge_counts_as_merged_here_as_when_a_session_is_closed(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+):
+    place.commit("code.py", "changed\n")
+    head = git(place.tree, "rev-parse", "HEAD").strip()
+    refs = leftovers.default_refs(place.main)
+
+    def both() -> tuple[bool, bool]:
+        return leftovers.squashed_into(place.main, head, refs) is not None, not sessions.unpushed(
+            sessions.run, str(place.tree), "HEAD", ("--remotes",)
+        )
+
+    assert both() == (False, False)
+    git(place.main, "merge", "-q", "--squash", "worktree-agent-a1")
+    git(place.main, "commit", "-qm", "work (#1)")
+    git(place.main, "push", "-q", "origin", "HEAD")
+    assert both() == (True, True)
+
+    write(place.main / "code.py", "changed again\n")  # now merging it would conflict, and only the host knows
+    git(place.main, "commit", "-qam", "more")
+    git(place.main, "push", "-q", "origin", "HEAD")
+    assert both() == (False, False)
+    for script in (leftovers, sessions):
+        monkeypatch.setattr(script, "merged_on_host", lambda *_: True)
+    assert both() == (True, True)

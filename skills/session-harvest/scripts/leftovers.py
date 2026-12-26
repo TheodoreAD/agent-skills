@@ -5,12 +5,13 @@
     python3 leftovers.py --clean-up        # the same in one line, for another program to call
     python3 leftovers.py --repo <path>     # another one; may be given more than once
     python3 leftovers.py --all             # every repo under plan-conveyor's projects root
+    python3 leftovers.py --who <folder>    # the processes that use a folder, one a line
     python3 leftovers.py --json
 
 Three answers, and a thing gets the first only when every proof holds. What cannot be found out counts
 against removing it.
 
-    useless   merged, clean, unlocked, nobody's, untouched for a day, and ignored files only where the
+    useless   merged (squashed too), clean, unlocked, nobody's, untouched for a day, and ignored files only where the
               repo says they can be made again
     waits     somebody is at work in it, or was within a day: it settles itself
     named     something speaks against it, said in one line with the command that settles it
@@ -185,6 +186,37 @@ def default_refs(main: Path) -> list[str]:
 
 def merged_into(main: Path, head: str, refs: Sequence[str]) -> str | None:
     return next((ref for ref in refs if git_yes(main, "merge-base", "--is-ancestor", head, ref)), None)
+
+
+GITHUB = re.compile(r"(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?")
+
+
+def squashed_into(main: Path, head: str, refs: Sequence[str]) -> str | None:
+    """The branch that holds what these commits changed, though not the commits: a squash merge makes one new one.
+    `sessions.py` of parallel-agents-taudelta asks the same two questions, and a test keeps the answers equal."""
+    for ref in refs:
+        merged = git_ran(main, "merge-tree", "--write-tree", ref, head)
+        if merged.returncode == 0 and merged.stdout.split() == [
+            git(main, "rev-parse", f"{ref}^{{tree}}").strip().encode()
+        ]:
+            return ref
+    return refs[0] if refs and merged_on_host(main, head) else None
+
+
+def merged_on_host(main: Path, head: str) -> bool:
+    """Whether a merged pull request ended with this very commit. Without `gh`, or on another host, no."""
+    origin = GITHUB.fullmatch(git_ran(main, "remote", "get-url", "origin").stdout.decode("utf-8", "replace").strip())
+    program = shutil.which("gh")
+    if origin is None or program is None:
+        return False
+    # An SSH alias for a second account, as in github.com-work, is that host too.
+    host = "github.com" if origin[1].startswith("github.com") else origin[1]
+    command = [program, "api", "--hostname", host, f"repos/{origin[2]}/commits/{head}/pulls"]
+    try:
+        rows = json.loads(subprocess.run(command, capture_output=True, check=True, timeout=30).stdout)
+        return any(row["merged_at"] and row["head"]["sha"] == head for row in rows)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False
 
 
 def merged_at(main: Path, head: str, ref: str) -> float:
@@ -535,6 +567,29 @@ def agent_at_work(here: str, world: World) -> tuple[str, list[Why]]:
     return "", unknown
 
 
+def using(folder: Path, processes: Iterable[Process]) -> Iterator[Process]:
+    """Those that stand in a folder, or were started with its path."""
+    here = fold(folder)
+    # By the end of the path, so that a relative or a POSIX spelling of it counts too.
+    spelled = re.compile(re.escape(as_written(f"{PLACE}/{folder.name}")) + r"(?![\w.-])")
+    return (row for row in processes if inside(row.cwd, here) or spelled.search(row.command))
+
+
+def who(folder: Path, processes: Sequence[Process]) -> Iterator[str]:
+    """A line for each process that uses a folder, and whether this very session started it."""
+    by_pid = {process.pid: process for process in processes}
+    above, pid = set[int](), os.getpid()
+    while pid in by_pid and pid not in above:
+        above.add(pid)
+        pid = by_pid[pid].parent
+    # What led to this question names the folder in its command, so there only standing in it counts.
+    rows = [row._replace(command="") if row.pid in above else row for row in processes]
+    for row in using(folder, (row for row in rows if row.pid != os.getpid())):
+        started = datetime.fromtimestamp(row.started).astimezone().strftime("%Y-%m-%d %H:%M")
+        own = ", of this very session" if row.session and row.session == os.environ.get(SESSION) else ""
+        yield f"process {row.pid} ({program(row.args)}), started {started}{own}"
+
+
 def at_work(folder: Path, world: World) -> tuple[str, list[Why]]:
     """Who uses a folder, and what about that could not be found out."""
     here = fold(folder)
@@ -542,11 +597,8 @@ def at_work(folder: Path, world: World) -> tuple[str, list[Why]]:
         if inside(cwd, here):
             return f"the session {name} runs in it", []
     user, unknown = agent_at_work(here, world)
-    # By the end of the path, so that a relative or a POSIX spelling of it counts too.
-    spelled = re.compile(re.escape(as_written(f"{PLACE}/{folder.name}")) + r"(?![\w.-])")
-    for process in world.processes or ():
-        if not user and (inside(process.cwd, here) or spelled.search(process.command)):
-            user = f"process {process.pid} uses it: {process.command[:80]}"
+    if not user and (found := next(using(folder, world.processes or ()), None)):
+        user = f"process {found.pid} uses it: {found.command[:80]}"
     if world.sessions is None:
         unknown.append(Why("the running sessions could not be listed", "claude agents --json"))
     if world.processes is None:
@@ -694,7 +746,7 @@ def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) ->
         here = fold(tree.path)
         if inner := [t.path.name for t in repo.trees if t != tree and inside(fold(t.path), here)]:
             found.why.append(Why(f"other worktrees lie in it: {shown(inner)}"))
-        into = merged_into(repo.main, tree.head, repo.refs)
+        into = merged_into(repo.main, tree.head, repo.refs) or squashed_into(repo.main, tree.head, repo.refs)
         if not repo.refs:
             found.why.append(Why("no default branch is known", f"git -C {repo.main} remote set-head origin --auto"))
         elif into is None:
@@ -1045,13 +1097,14 @@ def main(argv: Sequence[str] | None = None, world: World | None = None) -> int:
     parser.add_argument("--apply", action="store_true", help="remove what is useless")
     parser.add_argument("--clean-up", action="store_true", help="like --apply, and say it in one line")
     parser.add_argument("--json", action="store_true", help="machine-readable, every row")
+    parser.add_argument("--who", type=Path, metavar="FOLDER", help="only name the processes that use this folder")
     args = parser.parse_args(argv)
     if (args.apply or args.clean_up) and args.rebuildable:
         parser.error(f"--rebuildable is for trying a line out: to remove by it, add it to {REBUILDABLE_FILE}")
-    skipped = 0
-    folders: list[Path] = args.repo or [Path()]
-    if args.all:
-        folders, skipped = repos_on_this_machine()
+    if args.who:
+        print("\n".join(who(args.who, (world.processes if world else running_processes()) or ())))
+        return 0
+    folders, skipped = repos_on_this_machine() if args.all else (args.repo or [Path()], 0)
     if args.clean_up:
         for line in filter(None, map(clean_up, folders)):
             print(line)

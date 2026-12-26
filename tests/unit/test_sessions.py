@@ -437,6 +437,42 @@ def test_work_that_was_squash_merged_is_not_the_only_copy(machine: Machine):
     assert not tree.exists()
 
 
+@pytest.mark.parametrize(
+    ("merged_at", "head", "closes"),
+    [("2026-12-26T00:20:23Z", None, True), (None, None, False), ("2026-12-26T00:20:23Z", "another", False)],
+    ids=["merged", "still-open", "merged-before-the-last-commit"],
+)
+def test_a_squash_merge_that_others_built_on_is_known_from_the_host(
+    machine: Machine, merged_at: str | None, head: str | None, closes: bool
+):
+    tree = begin(machine)
+    unpushed(machine, tree)  # adds new.txt
+    (machine.repo / "new.txt").write_text("y", encoding="utf-8")  # what it became after the squash
+    git(machine.repo, "add", ".")
+    git(machine.repo, "commit", "-q", "-m", "work (#1), and more")
+    git(machine.repo, "push", "-q")
+    tip = git(tree, "rev-parse", "HEAD").strip()
+    asked: list[Sequence[str]] = []
+
+    def with_host(command: Sequence[str]) -> str:
+        if command[0] == "gh":
+            asked.append(command)
+            return json.dumps([{"merged_at": merged_at, "head": {"sha": head or tip}}])
+        if list(command[3:]) == ["remote", "get-url", "origin"]:
+            return "git@github.com-work:acme/app.git\n"
+        return machine(command)
+
+    args = sessions.build_parser().parse_args(CLOSE)
+    if closes:
+        assert args.act(args, with_host, lambda _seconds: None) == 0
+        assert not tree.exists()
+        assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+    else:
+        with pytest.raises(sessions.Refused, match="not pushed"):
+            args.act(args, with_host, lambda _seconds: None)
+    assert list(asked[0][1:]) == ["api", "--hostname", "github.com", f"repos/acme/app/commits/{tip}/pulls"]
+
+
 @pytest.mark.parametrize("told_at", ["start", "close"])
 def test_work_only_its_own_clone_holds_keeps_a_session_open(machine: Machine, tmp_path: Path, told_at: str):
     clone = tmp_path / "clone"
@@ -603,7 +639,7 @@ def test_a_job_finishes_only_when_every_session_is_closed_or_left_to_the_user(
         act(machine, "finish")
     assert [reason.split()[0] for reason in refusal.value.args] == ["job", "other"]
 
-    item = "macOS untested: plans/ci.md"
+    item = "macOS is untested"
     assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--left", item) == 0
     with pytest.raises(sessions.Refused, match="say why"):
         act(machine, "finish", "--leave", "other")
@@ -621,9 +657,11 @@ def test_the_tree_shows_who_started_whom_until_the_job_is_finished(
     machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     begin(machine)
+    driver = machine.running.pop("driver")  # one whose starter runs may start none
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
     where = ("--folder", str(machine.repo), "--model", "haiku", "--effort", "medium", "--task", "look")
     act(machine, "start", "below", *where)
+    machine.running["driver"] = driver
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody-else")
     capsys.readouterr()
 
@@ -1520,7 +1558,8 @@ def typed_and_unseen(machine: Machine) -> None:
 
 def drives_another(machine: Machine) -> None:
     [record] = sessions.records()
-    below = {"session": "below", "name": "below", "driver": record["session"], "started": "2099", "prompts": 1}
+    below = {"session": "below", "name": "below", "driver": record["session"], "prompts": 1}
+    below["started"] = "2099-01-01T00:00:00+00:00"
     sessions.save({**record, **below, "terminal": "t8"})
 
 
@@ -1967,6 +2006,14 @@ def never_began(machine: Machine) -> None:
     del machine.running[record["session"]]
 
 
+def asks_in_its_reply(machine: Machine) -> None:
+    ends_with(machine, "Both work.\n\n**Which port should it use?**\n")
+
+
+def rests_by_its_own_word(machine: Machine) -> None:
+    ends_with(machine, "Pushed.\n\nRESTING: the pull request is open, until it is merged")
+
+
 def nothing_more(_machine: Machine) -> None:
     pass
 
@@ -1977,6 +2024,8 @@ def nothing_more(_machine: Machine) -> None:
         (delivers, 25, "delivered 25 minutes ago, not closed"),
         (delivers, 5, None),
         (nothing_more, 25, "stopped 25 minutes ago, says nothing"),
+        (asks_in_its_reply, 2, "asks, 2 minutes ago: Which port should it use?"),
+        (rests_by_its_own_word, 180, None),
         (writes_to_its_starter, 25, None),
         (writes_to_its_starter, 180, "waits since 3 hours ago"),
         (waits_for_its_own_command, 25, None),
@@ -1999,6 +2048,34 @@ def test_a_session_nobody_settled_is_named_by_room_and_ends_the_watch(
     if said:
         assert watched(machine) == (0, 0)
         assert f"SESSION: job: {said}" in capsys.readouterr().out
+
+
+def test_wait_says_a_thing_once_and_again_when_it_is_another(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    delivers(machine)
+    last_word(machine, 25)
+    status("driver", 5, 9 * HOUR, context=91)
+    short = ("--hours", "0.1")
+    assert watched(machine, *short)[0] == 0
+    said = capsys.readouterr().out
+    assert "SESSION: job: delivered" in said
+    assert "CONTEXT: near compaction: this session 91%" in said
+
+    assert watched(machine, *short)[0] == 1
+    assert watched(machine, *short, "--again")[0] == 0
+
+    status("driver", 96, 9 * HOUR, context=96)
+    machine.say(job_session(), "assistant", "ffffffff", text="LEFT: nothing")
+    last_word(machine, 20)
+    capsys.readouterr()
+    assert watched(machine, *short)[0] == 0
+    assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines()] == ["WINDOW", "CONTEXT", "SESSION"]
+
+
+def test_wait_knows_this_session_by_its_own_name(machine: Machine):
+    status("driver", 5, 9 * HOUR, context=91)
+    assert watched(machine, "--hours", "0.1", "--context", "the driver=93")[0] == 1
+    assert watched(machine, "--hours", "0.1", "--context", "the driver=91")[0] == 0
 
 
 def test_a_session_whose_task_never_arrived_is_named(machine: Machine, capsys: pytest.CaptureFixture[str]):
@@ -2089,3 +2166,305 @@ def test_a_session_that_only_tidies_takes_nothing_over(machine: Machine, another
     act(machine, "tidy")
 
     assert sessions.records()[0]["driver"] == "driver"
+
+
+# --- a session that never began ------------------------------------------------------------------------
+
+
+def trust(machine: Machine, folder: Path, accepted: bool) -> None:
+    home = Path(sessions.os.environ["CLAUDE_CONFIG_DIR"])
+    home.mkdir(parents=True, exist_ok=True)
+    said = {"projects": {folder.as_posix(): {"hasTrustDialogAccepted": accepted}}}
+    (home / ".claude.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_nothing_is_started_where_claude_code_would_first_ask_a_person(machine: Machine):
+    trust(machine, machine.repo, accepted=False)
+    with pytest.raises(sessions.Refused, match=r"does not trust .* yet: the user has to start it there once"):
+        begin(machine)
+    assert machine.started == []
+    assert sessions.records() == []
+    assert not (machine.repo / ".claude" / "worktrees").exists()
+
+
+def test_a_folder_inside_a_trusted_one_is_trusted(machine: Machine):
+    trust(machine, machine.repo.parent, accepted=True)
+    begin(machine)
+    assert len(machine.started) == 1
+
+
+def ended_before_it_began(machine: Machine, tab: bool) -> Path:
+    tree = begin(machine)
+    (machine.transcripts / f"{job_session()}.jsonl").unlink()
+    machine.running.pop(job_session())
+    machine.terminals["t1"]["state"] = "ended"
+    if not tab:
+        machine.terminals.clear()
+    return tree
+
+
+@pytest.mark.parametrize("tab", [True, False])
+def test_a_session_that_never_began_is_closed_without_a_reply_or_a_review(machine: Machine, tab: bool):
+    tree = ended_before_it_began(machine, tab)
+    closing_says(check="this session is not known here")
+
+    assert act(machine, "close", "job", "--verdict", "enough", "--nothing-left") == 0
+
+    assert not tree.exists()
+    assert machine.terminals == {}
+    assert sessions.records()[0]["state"] == "closed"
+
+
+def test_one_that_never_began_and_still_waits_in_its_tab_stays(machine: Machine):
+    ended_before_it_began(machine, tab=True)
+    machine.terminals["t1"]["state"] = "live"
+    with pytest.raises(sessions.Refused, match="transcript was not found"):
+        act(machine, "close", "job", "--verdict", "enough", "--nothing-left")
+
+
+def test_work_in_the_worktree_of_one_that_never_began_keeps_it(machine: Machine):
+    tree = ended_before_it_began(machine, tab=False)
+    uncommitted(machine, tree)
+    with pytest.raises(sessions.Refused, match="uncommitted"):
+        act(machine, "close", "job", "--verdict", "enough", "--nothing-left")
+
+
+def test_tidy_closes_one_that_never_began_when_its_starter_is_gone(machine: Machine, another: Callable[[], None]):
+    tree = ended_before_it_began(machine, tab=False)
+    record = sessions.records()[0]
+    sessions.save({**record, "started": "2026-12-01T00:00:00+00:00"})
+    another()
+    act(machine, "tidy")
+    assert not tree.exists()
+
+
+@pytest.mark.parametrize("files", [0, 2])
+def test_a_worktree_its_session_took_out_of_git_goes_when_no_file_is_in_it(machine: Machine, files: int):
+    tree = begin(machine)
+    git(machine.repo, "worktree", "unlock", str(tree))
+    git(machine.repo, "worktree", "remove", "--force", str(tree))
+    git(machine.repo, "branch", "-D", "worktree-job")
+    (tree / "deep" / "er").mkdir(parents=True)
+    for number in range(files):
+        (tree / "deep" / f"{number}.txt").write_text("x", encoding="utf-8")
+    (machine.repo / "new.txt").write_text("the user's own change in the checkout around it", encoding="utf-8")
+
+    assert act(machine, *CLOSE) == 0
+
+    assert tree.exists() is bool(files)
+    left = sessions.records()[0]["left"]
+    assert ("holds 2 files" in left) if files else (left == "worktree and branch were gone already")
+
+
+# --- a worktree that is in use --------------------------------------------------------------------------
+
+
+def test_a_worktree_somebody_uses_stays_whole_and_the_user_of_it_is_named(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    tree = begin(machine)
+    git(tree, "commit", "-q", "--allow-empty", "-m", "done")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+    sessions.LEFTOVERS.write_text("import sys\nprint(f'process 7 (pwsh.exe) of this session: {sys.argv[1]}')\n")
+    if sys.platform == "win32":
+        user = subprocess.Popen([sys.executable, "-c", "input()"], cwd=tree, stdin=subprocess.PIPE)
+    else:  # only Windows refuses by itself
+        user = None
+        monkeypatch.setattr(sessions, "move_away", lambda *_: None)
+    try:
+        assert act(machine, *CLOSE) == 0
+    finally:
+        if user:
+            user.communicate(b"\n")
+
+    said = capsys.readouterr().out
+    assert "worktree kept, whole, at" in said
+    assert "process 7 (pwsh.exe) of this session: --who" in said
+    assert (tree / ".gitignore").is_file()
+    assert git(tree, "status", "--porcelain") == ""
+    assert "locked" not in git(machine.repo, "worktree", "list", "--porcelain")  # so that a clean-up takes it later
+
+
+def test_what_cannot_be_deleted_is_counted_and_git_and_the_branch_are_done_with(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    (tree / ".venv").mkdir()
+    held = tree / ".venv" / "held.pyd"
+    held.write_text("x", encoding="utf-8")
+    unlink = Path.unlink
+
+    def refuses(path: Path, missing_ok: bool = False) -> None:
+        if path.name == held.name:
+            raise OSError("in use")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(sessions.Path, "unlink", refuses)
+
+    assert act(machine, *CLOSE) == 0
+
+    [left] = list(tree.parent.iterdir())
+    assert left.name.startswith(".going-job-")
+    assert [path.name for path in left.rglob("*") if path.is_file()] == ["held.pyd"]
+    assert "worktree and branch removed; 1 files could not be deleted" in sessions.records()[0]["left"]
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_deleting_takes_read_only_files_and_long_paths_and_follows_no_link(tmp_path: Path):
+    top, outside = tmp_path / "top", tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("x", encoding="utf-8")
+    deep = sessions.long(top.joinpath(*["a" * 60] * 5))
+    deep.mkdir(parents=True)
+    (deep / "locked.txt").write_text("x", encoding="utf-8")
+    (deep / "locked.txt").chmod(0o444)
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(top / "link"), str(outside)], check=True, capture_output=True)
+    else:
+        (top / "link").symlink_to(outside)
+
+    assert sessions.delete(top) == 0
+
+    assert not top.exists()
+    assert (outside / "keep.txt").is_file()
+
+
+def test_a_folder_that_is_gone_leaves_no_record_and_no_branch(machine: Machine):
+    tree = begin(machine)
+    shutil.rmtree(tree)
+
+    assert act(machine, *CLOSE) == 0
+
+    assert "worktrees/job" not in git(machine.repo, "worktree", "list", "--porcelain")
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_a_shell_inside_the_worktree_is_told_to_leave_it_before_anything_ends(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    monkeypatch.chdir(tree)
+    with pytest.raises(sessions.Refused, match="this shell stands in its worktree"):
+        act(machine, *CLOSE)
+    assert "t1" in machine.terminals
+
+
+# --- one level, one page, and what a merge ends ----------------------------------------------------------
+
+
+def test_one_that_rests_until_a_merge_is_named_when_it_comes(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    until = ("rest", "job", "--until-merged", "worktree-job")
+    with pytest.raises(sessions.Refused, match="holds no commit of its own"):
+        act(machine, *until)
+    with pytest.raises(sessions.Refused, match="there is no branch other"):
+        act(machine, "rest", "job", "--until-merged", "other")
+    unpushed(machine, tree)
+    git(tree, "push", "-q", "origin", "HEAD:pr/job")  # pushed is not merged
+    ends_with(machine, DONE)
+    last_word(machine, 25)
+    assert watched(machine)[0] == 0
+    monkeypatch.setattr(sessions.time, "time", lambda: NOW)
+    assert act(machine, *until) == 0
+    capsys.readouterr()
+
+    assert "not settled" not in room(machine, capsys)[1]
+    assert watched(machine, "--hours", "0.1")[0] == 1
+    git(machine.repo, "merge", "-q", "--squash", "worktree-job")
+    git(machine.repo, "commit", "-q", "-m", "work (#1)")
+    git(machine.repo, "push", "-q")
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "SESSION: job: worktree-job is merged: `read` it and `close` it" in capsys.readouterr().out
+
+
+def test_what_the_user_typed_into_a_session_reaches_its_driver_word_for_word(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "no tables,\nplease"}
+    machine.say(job_session(), "attachment", "dddddddd", attachment=queued)
+    note = {**queued, "prompt": "<hc>t2 is blocked</hc>"}  # Herdr types that, and Claude Code cannot tell
+    machine.say(job_session(), "attachment", "dddddddd", attachment=note)
+    act(machine, "job")
+    assert "the user typed into it, 1 in all (`read` has them); last: no tables, please\n" in capsys.readouterr().out
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "USER, into job: no tables,\nplease" in capsys.readouterr().out
+    assert watched(machine, "--hours", "0.1")[0] == 1
+    act(machine, "read", "job")
+    assert "the user typed into it:\n> no tables,\n> please\n" in capsys.readouterr().out
+
+
+def close_as_said(machine: Machine) -> int:
+    return act(machine, "close", "job", "--read", "eeeeeeee", "--verdict", "enough", "--left-as-said")
+
+
+def test_the_list_of_the_last_reply_is_taken_and_its_plans_have_to_be_committed(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    machine.say(job_session(), "assistant", "eeeeeeee", text="Built it.")
+    with pytest.raises(sessions.Refused, match="no list headed LEFT"):
+        close_as_said(machine)
+    ends_with(machine, "LEFT:\n- macOS: `plans/ci.md`\n- a name: names.md in the store\n- for you: merge")
+    with pytest.raises(sessions.Refused) as refusal:
+        close_as_said(machine)
+    assert [reason.split(",")[0] for reason in refusal.value.args] == [
+        "it leaves plans/ci.md",
+        "it leaves names.md",
+    ]
+
+    for folder, name in ((machine.repo, "plans/ci.md"), (tmp_path / "plans", "app/names.md")):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x", encoding="utf-8")
+        if folder != machine.repo:
+            git(folder, "init", "-q")
+        git(folder, "add", ".")
+        git(folder, "commit", "-q", "-m", "x")
+    assert close_as_said(machine) == 0
+    assert "left by job: for you: merge" in capsys.readouterr().out
+    assert len(sessions.records()[0]["open_items"]) == 3
+
+
+def test_a_started_session_starts_none_and_is_told_whom_to_ask(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    begin(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", job_session())
+    with pytest.raises(sessions.Refused, match=r'"the driver" started you, .* ask that one for a session beside you'):
+        begin_second(machine)
+    assert len(machine.started) == 1
+
+
+def test_a_job_is_one_page_and_can_be_adopted_when_its_driver_is_gone(
+    machine: Machine, another: Callable[[], None], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    brief = tmp_path / "brief.md"
+    brief.write_text("do it", encoding="utf-8")
+    where = ("--folder", str(machine.repo), "--model", "sonnet", "--effort", "medium")
+    act(machine, "start", "job", *where, "--task-file", str(brief))
+    ends_with(machine, DONE)
+    capsys.readouterr()
+    act(machine, "job")
+    page = capsys.readouterr().out
+    assert f"asked: {brief}" in page
+    assert "  finished" in page
+    assert "left: macOS is untested: plans/ci.md" in page
+
+    running = dict(machine.running)
+    another()
+    machine.running["driver"] = running["driver"]
+    with pytest.raises(sessions.Refused, match="still runs"):
+        act(machine, "adopt", "job")
+    del machine.running["driver"]
+    assert act(machine, "adopt", "job") == 0
+    assert "Write to job first" in capsys.readouterr().out
+    assert (sessions.records()[0]["driver"], sessions.records()[0]["taken_from"]) == ("other", "driver")
+
+
+def test_the_list_spends_one_line_on_a_session_at_work(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    has_unsaved = begin(machine)
+    uncommitted(machine, has_unsaved)
+    machine.running[job_session()]["status"] = "busy"
+    capsys.readouterr()
+    act(machine, "list")
+    assert capsys.readouterr().out == "job  sonnet/medium  app  busy, works\n"

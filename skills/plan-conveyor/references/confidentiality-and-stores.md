@@ -18,11 +18,12 @@ work root with a `<project>/<repo>` hierarchy", "a client repo under review pres
 specifics in the store, where they belong.
 
 **Run `python3 <path> scan --mode outgoing` before every push to a repo that is or might become
-public.** It reads exactly what the push would publish, `@{upstream}..HEAD`, or every branch on a
-first push. So a repo whose old, already-owned hits make `--mode history` fail on every run can
-still be checked for what is new. That is the one scan per push the user made the gate on
-2026-11-29: the per-commit `--mode staged` it replaces was skipped in two measured sessions of 13
-and 14 commits. `--mode staged` still checks one commit before it is made, and
+public.** It reads exactly what the push would publish, `@{upstream}..HEAD`, or for a branch without
+an upstream whatever no branch of that remote holds; every branch on a repo's first push. So a repo
+whose old, already-owned hits make `--mode history` fail on every run can still be checked for what
+is new. That is the one scan per push the user made the gate on 2026-11-29: the per-commit
+`--mode staged` it replaces was skipped in two measured sessions of 13 and 14 commits.
+`--mode staged` still checks one commit before it is made, and
 `--mode history --range <first>..HEAD` checks a session's own commits after the fact. Each exits
 non-zero on a hit. The terms come from the machine — every root, project and repo name under
 `projects_root` that is not under a `public_roots` entry, each root name also split into its
@@ -105,8 +106,8 @@ python3 <path> push --dry-run   # scan and report, publish nothing
 
 **It scans the range the push would publish — not the working tree.** A push ships commits, so a
 plan that named a client and was reworded afterwards leaves a clean tree behind a dirty history, and
-that is precisely what `--mode tree` cannot see. On a branch with no upstream the whole history is
-outgoing, so the first push scans `--all`.
+that is precisely what `--mode tree` cannot see. On a branch with no upstream, what no branch of the
+remote holds is outgoing, and a store's first push scans `--all`.
 
 **It publishes the commit it scanned, not whatever `HEAD` has become.** The tip is read once and
 pushed by SHA, so a commit another session lands mid-push stays local for the next push, which scans

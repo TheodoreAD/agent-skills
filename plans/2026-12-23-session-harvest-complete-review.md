@@ -5,13 +5,19 @@ updated: 2026-12-26
 
 # Session harvest complete review
 
-**Round two of the behaviour test is done and the cut skill passed it** (numbers under Progress).
-What is left:
+**Round two of the behaviour test is done, the cut skill passed it, and the driver has given its go
+for publishing** (2026-12-26; it stays valid when the driver changes). Its conditions: the full gate
+is green on the exact head that is published, and the outgoing scan exits 0. What is left:
 
-1. The driver's go for publishing. The full gate has to be green on the merged branch first.
-2. After the go: fast-forward main, scan, push, install the changed skills with the `skills` CLI,
-   compare the installed copies, see CI green, then close the three plans in the store and close
-   out.
+1. Fetch, fast-forward main, scan, push, install the changed skills with the `skills` CLI, compare
+   the installed copies, see CI green. If main has moved so that a merge is needed, the gate runs
+   again on the merged head. If an audit objects to a skill, leave that one out and tell the driver:
+   no bypass.
+2. **A filed plan can stay uncommitted in the store.** One of three closes with the cut skill filed
+   its plan for the other repo and did not commit it, though SKILL.md says "committed in the store
+   at once". Not mended: find out whether `plans.py new --for` should commit by itself, or the
+   sweep, which ran before the filing there, belongs after it.
+3. Close the three plans in the store, retire the closed ones here, and close out.
 
 ## Context
 

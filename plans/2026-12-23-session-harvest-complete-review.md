@@ -16,6 +16,10 @@ is still open has its own plan:
   scan.
 - `2026-12-26-new-for-writes-an-absolute-source-repo.md`.
 - `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`: one case, on the Linux machine.
+- For later, no plan of its own: skills.sh shows Snyk's rating "high" for `session-harvest`, for the
+  version of 2026-12-10 and not yet for this one: W007 (looks whether credential files exist, names
+  only), W011 (reads titles of CI runs that others may have written) and W013 (can end orphaned
+  processes; the scripts only propose it now). Snyk itself puts each at "low risk".
 
 This plan stays for its numbers until the method
 (`skills/skill-fitness/references/reviewing-one-skill.md`) has been used on a second skill. Then it

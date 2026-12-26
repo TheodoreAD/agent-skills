@@ -243,3 +243,153 @@ old.
 
 Large counting jobs over the transcripts suit a script; reading whole sessions suits many cheap
 agents that only read (`parallel-agents-taudelta`).
+
+## Progress
+
+- 2026-12-26: steps 1 to 3 done, own projects only, both machines. Results and verdicts below,
+  reported to the driver. **Nothing is cut or moved before the driver's go.**
+- Next, after the go: tell `settle` before touching `closing.py`, and `decision-ledger` before
+  moving `checkpoint.py`. Then cut in the order of the verdicts, one concern a commit, then steps 4
+  to 7.
+- For the move into plan-conveyor (from `decision-ledger`, 2026-12-26): the desk does not use
+  `drift` or `checkpoint.py`. It imports `git`, `Workspace`, `repo_root_of`, `remote_urls`,
+  `state_home` and `today` from `plans.py`: keep those names, or run `test_desk.py` and
+  `test_decisions.py`. The review of plan-conveyor in the store,
+  `2026-12-25-how-well-plan-conveyor-works-for-us`, also proposes that `drift` goes.
+
+## Results
+
+### How it was counted
+
+A script boiled 180 transcripts on Windows (November and December) and 341 on Linux (August to
+December) down to calls, texts and token counts, and found every stretch in which this skill or its
+scripts ran. 342 runs, 53 of them only tests of the script during its own development and left out
+below. Eight cheap agents read 48 runs whole, 24 from each machine, with six fixed questions. Two of
+their answers were checked against the same runs read by the reviewer and agreed. The evidence is
+local and private; only counts are here.
+
+Limits: the readers' "worth: high" is a cheap model's judgement. A sample of 48 says little about a
+row that appears once. Whether the next session goes better cannot be proven from history, since
+sessions with and without a harvest differ in more than that. Step 6 has to answer it.
+
+### What a harvest captured
+
+- 41 of 48 runs wrote something down that was in no file before, 119 things in all. In 29 of the 48
+  at least one was judged of high worth: findings that would have been done again, traps, a script
+  that lay in a scratch folder.
+- **Plans made in a harvest are used about as much as any other.** On Linux 69% of 127 were opened
+  later by another session at its work, against 73% of 467 plans made during the work. On Windows it
+  is 15% of 13 against 40% of 341: too few and too young to judge.
+- On Linux the session after a harvest opened a plan of the one before it in 61% of 174 cases,
+  against 20% of 74 without one. It did not start faster: 27 calls before the first edit against 24,
+  with more context read. On Windows there is no such effect (3 of 19 against 17 of 64), because
+  sessions there run side by side under a driver and seldom follow each other.
+- **What it missed**, in 11 of 48 runs: what waits for the user was not laid out (2), a finding was
+  reported and not filed, a rule the user had stated was not recorded, and quotes from a private
+  project passed a scan that knows only names.
+- **The scripts misled the agent** in about 16 of 48 runs: somebody else's commits, lines or
+  processes shown as this session's, and quoted text counted as a claim or a call.
+
+### What it cost
+
+| **Runs**                                     | **Median output tokens** | **Median minutes** | **Share of all output tokens** |
+| -------------------------------------------- | ------------------------ | ------------------ | ------------------------------ |
+| **Linux, August, before the script (106)**   | 13,700                   | 6.5                | 3.2%                           |
+| **Linux, with the script (117)**             | 18,700                   | 8.0                | 4.9%                           |
+| **Windows, close-outs since the split (32)** | 5,400                    | 2.4                | 0.5%                           |
+| **Windows, checkpoint and closing (29)**     | 2,700                    | 1.9                | 0.3%                           |
+
+Work on the skill itself took another 3% on Linux, and 76 of the 203 plans made in harvests there
+were about harvesting or auditing. So the split of 2026-12-10 cut the price to a third, and what was
+read whole from Windows was worth no less: 18 of 24 runs had something of high worth, against 11
+of 24.
+
+### Which references an agent opened
+
+In the 61 runs since the split: `reporting.md` 6 times, `rationale.md` 2, `sweep.md` 1.
+**`capturing.md`, `installed-copy.md`, `adherence.md`, `improving.md` and `script.md`: never.** That
+is about 65 KB nobody read in any run, and nothing got visibly worse.
+
+### What the parts found
+
+In the 48 runs read whole: how often a part's output was a real problem acted on, a false alarm or
+somebody else's, or printed and led to nothing.
+
+| **Part**                       | **Real** | **False** | **Nothing** |
+| ------------------------------ | -------- | --------- | ----------- |
+| **Unpushed commits**           | 18       | 2         | 2           |
+| **Installed copies of skills** | 15       | 3         | 2           |
+| **Plans store**                | 14       | 5         | 0           |
+| **Scratch files**              | 10       | 0         | 0           |
+| **Green claims**               | 8        | 3         | 4           |
+| **Worktrees**                  | 5        | 1         | 2           |
+| **Plans filed for this repo**  | 4        | 0         | 0           |
+| **Checkpoint**                 | 4        | 1         | 0           |
+| **Uncommitted files**          | 4        | 3         | 0           |
+| **Name scan**                  | 3        | 3         | 1           |
+| **Listening sockets**          | 3        | 9         | 6           |
+| **Processes**                  | 2        | 2         | 20          |
+| **Consumers of this repo**     | 2        | 0         | 1           |
+| **Stale plans elsewhere**      | 2        | 1         | 2           |
+| **`filed`**                    | 2        | 2         | 0           |
+| **CI**                         | 1        | 2         | 10          |
+| **`depends_on`**               | 1        | 0         | 1           |
+| **Research library**           | 1        | 2         | 1           |
+| **Docker images**              | 0        | 7         | 3           |
+| **Paths that do not exist**    | 0        | 2         | 0           |
+
+Over all runs, by script:
+
+- **Green claims**: called in 121 runs. Where a report says what running the gate again gave, it
+  held, 33 times. No false green was found.
+- **Installed copies**: 21 of 21 matched on Windows. On Linux 108 of 122 differed, mostly because
+  the skills themselves were being changed, and in 62 of those nothing followed.
+- **Checkpoint**: with `--since` it listed 136 plans in 21 runs of 12 sessions (repeats and first
+  tries included), and 5 of them were corrected afterwards. Eleven other plans, mostly the active
+  one, were edited after it: the reminder works better than the list.
+- **Closing**: 19 sessions answered for 440 entries of their own: 429 drop, 2 ask, no `keep`, 3.8
+  GB. What was worth keeping had been moved before.
+- **Next-session prompt**: 27% of the following sessions on Linux began with it, 1 of 19 on Windows.
+- **Who runs it**: 28 of 32 started sessions longer than 15 minutes, and 10 of 28 of the user's own
+  since 10 December.
+
+## Verdicts
+
+| **Part**                                                        | **Verdict**            | **Why**                                                                                                                 |
+| --------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Steps 1 to 3, keep and route**                                | keep, in SKILL.md      | 41 of 48 runs captured something new                                                                                    |
+| **`turns`**                                                     | keep                   | the only way back to the user's words after a compaction                                                                |
+| **Sweep: unpushed, uncommitted, store, filed plans, name scan** | keep                   | 43 real, 13 false                                                                                                       |
+| **Sweep: CI**                                                   | keep, one line         | print only red or running: 1 real, 10 times nothing                                                                     |
+| **Sweep: processes and sockets**                                | automate               | 5 real against 11 false and 26 nothing. `leftovers.py` already names what outlived its session; add its listeners there |
+| **Sweep: docker, missing paths, research library**              | cut                    | 1 real, 11 false                                                                                                        |
+| **Sweep: `depends_on`, stale plans elsewhere**                  | cut here               | plan-conveyor's question; 3 real in 48                                                                                  |
+| **Sweep: consumers**                                            | move                   | a rule for the `AGENTS.md` of the one repo it was ever right about                                                      |
+| **`claims`, `boundary`, `adherence.md`**                        | cut                    | 121 runs, no false green; `session-bash-audit` measures the same                                                        |
+| **`skills-state`, `installed-copy.md`**                         | cut from the close-out | 21 of 21 match; what remains is one sweep line in a session that changed a skill                                        |
+| **`filed`**                                                     | cut                    | saw 1 of 153 plans, 2 real and 2 false; the sweep lists this session's commits instead                                  |
+| **Report**                                                      | keep, shorter          | open with what waits for the user, which is what was missed. In a started session it is the message to the driver, once |
+| **Next-session prompt**                                         | on request             | 5% use where sessions run under a driver; what is next belongs in the plan                                              |
+| **`improving.md`, steps 6 and 7**                               | cut to a line          | "a fault in a tool or a rule: file a plan for the repo that owns it"                                                    |
+| **`capturing.md`, `script.md`**                                 | cut                    | never opened; a few lines of the first go into SKILL.md                                                                 |
+| **`sweep.md`, `reporting.md`**                                  | one page               | 51 KB to about 6: what a row means and what went wrong once                                                             |
+| **`rationale.md`**                                              | cut to about 5 KB      | 66 KB, opened twice; the decisions stay, git keeps the rest                                                             |
+| **`closing.py`, `leftovers.py`**                                | keep                   | 15 real, 1 false. The tests of `leftovers.py` write into the real log under the home directory: a fault to mend         |
+
+**Learning from many sessions: a separate, occasional run.** Self-improvement inside each harvest
+made the skill grow to 183 KB of references nobody opens, and more than a third of the plans it made
+were about itself. One count over all sessions found that in an afternoon. The method page (step 7)
+is enough for it until it has been used twice.
+
+**`checkpoint.py`: move the list into plan-conveyor, in place of `drift`.** It reads plans and git
+and nothing of a session. On the way there it should lead with strong events (a file is gone, a
+commit names the plan, a branch was merged, a wrong status) and only count "a file it names
+changed", because 5 of 136 is a list an agent learns to skip. The habit stays here: after a batch,
+bring the active plan to where a fresh session could go on.
+
+**What this leaves**: SKILL.md at about half, 183 KB of references down to about 11, `harvest.py`
+with `turns` and a smaller `sweep`.
+
+Where this departs from the direction above: step 2 cannot be settled from history (see the limits),
+so step 6 carries more weight, and it should compare three ways: without the skill, with today's,
+and with the cut one.

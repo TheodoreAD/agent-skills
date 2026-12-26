@@ -131,7 +131,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
 from datetime import UTC, date, datetime
-from itertools import islice
+from itertools import islice, pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -262,6 +262,48 @@ def write(target: Path, record: Record) -> None:
     part = target.with_suffix(".part")
     part.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     part.replace(target)
+
+
+# --- lineage: who started a session stays, and every driver it has had is kept --------------------------
+
+
+def with_lineage(record: Record, starter: str | None = None, name: str | None = None) -> Record:
+    """A record written before lineage was kept gets it from what it still says, marked as inferred."""
+    if "drivers" in record and not starter:
+        return record
+    now_driven = record.get("driver")
+    first = starter or record.get("taken_from") or record.get("handed_by") or now_driven
+    first_name = name if starter else (record.get("driver_name") if first == now_driven else None)
+    started_by = {"session": first, "name": first_name, "inferred": True}
+    drivers: list[Record] = []
+    if first and not record.get("handed_by"):
+        drivers.append({"session": first, "name": first_name, "since": record["started"], "by": "start"})
+    if now_driven and now_driven != first:
+        drivers.append({"session": now_driven, "name": record.get("driver_name"), "since": None, "by": "take"})
+    kept = record.get("started_by")
+    if kept and not kept.get("inferred"):
+        started_by = kept
+    return {**record, "started_by": started_by, "drivers": [{**d, "inferred": True} for d in drivers]}
+
+
+def drive(record: Record, session: str | None, name: str | None, by: str) -> Record:
+    """The record with another driver. Who drove it before is not lost."""
+    record = with_lineage(record)
+    drivers = [*record["drivers"], {"session": session, "name": name, "since": now(), "by": by}]
+    return {**record, "driver": session, "driver_name": name, "drivers": drivers}
+
+
+def before_me() -> list[str]:
+    """The sessions whose place this one took, the nearest first."""
+    by_session = {r["session"]: r for r in records()}
+    found: list[str] = []
+    at = this_session() or ""
+    while record := by_session.get(at):
+        at = record.get("succeeds") or record.get("handed_by") or ""
+        if not at or at in found:
+            break
+        found.append(at)
+    return found
 
 
 def records(kind: str = "sessions") -> list[Record]:
@@ -1926,7 +1968,8 @@ def still_hangs_on(before: str, running: dict[str, dict[str, Any]], at: float) -
     hanging = [
         f"{r['name']} has not written to you yet"
         for r in records()
-        if r["state"] == "open" and r["driver"] == mine and r.get("taken_from") == before
+        if r["state"] == "open" and r["driver"] == mine
+        if r.get("taken_from") == before or any(d["session"] == before for d in r.get("drivers", ()))
         if not wrote_to(transcript(r["session"]), names)
     ]
     if (path := transcript(before)) and (tasks := asked_and_running(path)[1]):
@@ -1999,7 +2042,8 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
         pass_on(before, new["session"])
     for record in taken:
         first = record.get("taken_from") or record["driver"]
-        save({**record, "driver": new["session"], "driver_name": new["name"], "taken_from": first})
+        how = "succeed" if succession else "take"
+        save({**drive(record, new["session"], new["name"], how), "taken_from": first})
     if succession:
         print(
             f"{new['name']} follows you as driver. Start nothing more. Pass on to it, word for word and with nothing"
@@ -2087,6 +2131,9 @@ def launch(
     if not args.over_limit:
         need_room(running, args.model, args.worktree, "handed_by" in owner)
     record["driver_name"] = running.get(this_session() or "", {}).get("name")
+    record["started_by"] = {"session": this_session(), "name": record["driver_name"]}
+    first = {"session": record.get("driver"), "name": record["driver_name"], "since": record["started"], "by": "start"}
+    record["drivers"] = [first] if record.get("driver") else []
     base = failed = None
     if args.worktree:
         base = make_worktree(runner, record, args.base)
@@ -2096,6 +2143,9 @@ def launch(
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     claude += ["--settings", str(settings_for(record))]
     words = message(record["driver_name"], place_words(record, base, failed))
+    brief = state_folder("briefs") / f"{record['session']}.md"  # for later study: scratch folders go
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(words, encoding="utf-8", newline="\n")
     bring_up(runner, record, [*claude, "--", words], sleep)
     print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
     if family(args.model) == "opus":
@@ -2205,6 +2255,62 @@ def left_nowhere(runner: Runner, record: Record, items: Iterable[str]) -> list[s
         if not found:
             missing.append(f"it leaves {name}, which no commit holds: have it committed, or name the right file")
     return missing
+
+
+def terminal_naming(runner: Runner, session: str) -> dict[str, Any] | None:
+    """The terminal a session runs in, by its label or its command line: the person may have opened it."""
+    for row in ask(runner, "hc", "ls", "--json")["terminals"]:
+        one = ask(runner, "hc", "get", row["address"], "--json")
+        labelled = (one.get("labels") or {}).get("worker") == session
+        if labelled or any(session in str(word) for word in one.get("argv") or ()):
+            return one | {"address": row["address"]}
+    return None
+
+
+def speaks_against_dismissing(
+    args: argparse.Namespace, runner: Runner, before: str, running: dict[str, dict[str, Any]], terminal: str | None
+) -> list[str]:
+    reasons = [] if args.user_asked else ["its tab may be the person's own: ask them, then add --user-asked"]
+    if running[before].get("status") == "busy":
+        reasons.append("it is working")
+    if not args.unreviewed:  # a command it killed itself may never have said that it ended
+        reasons += still_hangs_on(before, running, time.time())
+    if terminal is None:
+        reasons.append("no terminal names this session: the person closes its tab")
+    elif looked_at(runner, terminal):
+        reasons.append("the person is looking at it")
+    return reasons
+
+
+def dismiss(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Ends the driver this session followed: its program and its tab, nothing of its files."""
+    running, earlier = claude_sessions(runner), before_me()
+    before = next((b for b in earlier if b.startswith(args.name)), None)
+    before = before or next((b for b in earlier if (running.get(b) or {}).get("name") == args.name), None)
+    if not before:
+        raise Refused(f"{args.name} is no driver that this session followed; `tree` shows who followed whom")
+    if before not in running:
+        print("it has ended already")
+        return 0
+    found = terminal_naming(runner, before)
+    terminal = found["address"] if found else None
+    if reasons := speaks_against_dismissing(args, runner, before, running, terminal):
+        raise Refused(*reasons)
+    if args.dry_run or terminal is None:
+        print(f"would end {args.name} in {terminal}: nothing speaks against it")
+        return 0
+    runner(["hc", "kill", terminal, "--json"])
+    for _ in range(10):
+        if before not in claude_sessions(runner):
+            break
+        sleep(1)
+    else:
+        raise Refused("it was told to end and still runs; nothing else was touched")
+    runner(["hc", "rm", terminal, "--json"])
+    ending = {"session": before, "name": running[before].get("name"), "ended": now(), "by": this_session()}
+    write(state_folder("ended") / f"{before}.json", ending | {"unreviewed": args.unreviewed})
+    print(f"ended {args.name} and removed its tab; `claude --resume {before}` brings the conversation back")
+    return 0
 
 
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -2330,7 +2436,7 @@ def take_over(record: Record, running: dict[str, dict[str, Any]], drives_in: str
     if record["driver"] in running or record.get("finished"):
         return False
     name = running.get(mine, {}).get("name")
-    save({**record, "driver": mine, "driver_name": name, "taken_from": record["driver"]})
+    save({**drive(record, mine, name, "adopt"), "taken_from": record["driver"]})
     return True
 
 
@@ -2402,8 +2508,8 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     }
     if not record.get("handed_by"):  # that one stays its own
         driver = this_session()
-        record["driver"] = driver
-        record["driver_name"] = claude_sessions(runner).get(driver or "", {}).get("name")
+        if driver != record["driver"]:
+            record = drive(record, driver, claude_sessions(runner).get(driver or "", {}).get("name"), "reopen")
     record |= open_tab(runner, record, claude)
     save(record)
     name_tab(runner, record, sleep)
@@ -2428,6 +2534,37 @@ def waiting_words(record: Record) -> str:
     return f"rests: waits for {record['resting']['for']}" if record.get("resting") else ""
 
 
+def lineage(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Gives records written before lineage was kept what can be told of it, marked as inferred. --started-by with
+    --of says it for sessions that were taken over, which the record no longer shows. A dry run without --apply."""
+    del runner
+    known = records()
+    starter = args.started_by
+    if starter:
+        ids = {i for r in known for i in (r.get("driver"), r.get("handed_by"), r["session"]) if i}
+        matching = [i for i in ids if i.startswith(starter)]
+        if len(matching) != 1 or not args.of:
+            raise Refused("--started-by wants one session id or its start, and --of the sessions it started")
+        starter = matching[0]
+    if unknown := set(args.of or ()) - {r["name"] for r in known}:
+        raise Refused(f"no session named {', '.join(sorted(unknown))}")
+    changed = 0
+    for record in known:
+        named = bool(starter) and record["name"] in args.of and record.get("driver") != starter
+        mended = with_lineage(record, starter, args.name) if named else with_lineage(record)
+        if named and record.get("driver"):
+            mended.setdefault("taken_from", starter)
+        if mended == record:
+            continue
+        changed += 1
+        path = " > ".join(d["name"] or d["session"][:8] for d in mended["drivers"]) or "handed over"
+        print(f"{record['name']} ({record['session'][:8]}): {path}")
+        if args.apply:
+            save(mended)
+    print(f"{changed} records {'changed' if args.apply else 'would change; --apply writes them'}")
+    return 0
+
+
 def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
     """Makes this session the starter of one whose own is gone. By hand what `start` and `close` do by themselves
     for what rests in the same repository."""
@@ -2441,7 +2578,7 @@ def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
     if record["session"] == mine or not mine:
         raise Refused("a session does not drive itself")
     name = running.get(mine, {}).get("name")
-    record |= {"driver": mine, "driver_name": name, "taken_from": record["driver"], "finished": None}
+    record = {**drive(record, mine, name, "adopt"), "taken_from": record["driver"], "finished": None}
     save(record)
     print("\n".join(on_one_job(record, running)))
     print(f"yours now. Write to {record['name']} first: it still believes that the old session drives it")
@@ -2677,11 +2814,12 @@ def standing(record: Record, ledger: Ledger) -> list[str]:
         line += f"  open, {state_of(session, ledger.running, last, ledger.at)}"
     else:
         line += f"  closed, {record.get('verdict') or 'no verdict'}"
-    lines = [f"{line}  {days(record)}{ledger.share(session)}", *ledger.under(session)]
+    starter = record.get("started_by") or {}
+    moved = starter.get("session") and record.get("driver") and starter["session"] != record["driver"]
+    by = f"  started by {starter.get('name') or starter['session'][:8]}" if moved else ""
+    lines = [f"{line}  {days(record)}{ledger.share(session)}{by}", *ledger.under(session)]
     if ledger.why:
         lines.append(f"  in {Path(record['folder']).name}")
-        if before := record.get("taken_from"):
-            lines.append(f"  started by {before[:8]}, taken over")
         lines += [f"  why this model: {record['why']}"] if record.get("why") else []
         lines += [f"  verdict: {record['note']}"] if record.get("note") and record["state"] != "open" else []
         lines += [f"  {waiting_words(record)}"] if record["state"] == "open" and record.get("resting") else []
@@ -2720,6 +2858,11 @@ def who_followed(known: Sequence[Record]) -> dict[str, list[str]]:
     names = {r["session"]: r["name"] for r in known} | {r["driver"]: r.get("driver_name") for r in known}
     drivers = {r["driver"] for r in known}
     pairs = [(r["taken_from"], r["driver"]) for r in known if r.get("taken_from")]
+    for record in known:
+        chain = [d["session"] for d in record.get("drivers", ()) if d.get("by") in ("take", "succeed", "adopt")]
+        chain = [(record.get("started_by") or {}).get("session"), *chain]
+        pairs += [(a, b) for a, b in pairwise(chain) if a]
+    pairs += [(r["succeeds"], r["session"]) for r in known if r.get("succeeds")]
     pairs += [(r["handed_by"], r["session"]) for r in known if r.get("handed_by") and r["session"] in drivers]
     found: dict[str, list[str]] = {}
     for before, after in dict.fromkeys(pairs):
@@ -3033,6 +3176,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="the new one follows you as driver: it takes every open session of yours, and you start nothing more",
     )
     given.set_defaults(act=handover)
+
+    gone = commands.add_parser("dismiss", help="end the driver this session followed, once nothing hangs on it")
+    gone.add_argument("name", help="its name, or the start of its session id")
+    gone.add_argument("--user-asked", action="store_true", help="the person said to end it")
+    gone.add_argument("--unreviewed", metavar="WHY", help="end it although something seems to hang on it")
+    gone.add_argument("--dry-run", action="store_true")
+    gone.set_defaults(act=dismiss)
+
+    mend = commands.add_parser("lineage", help="give old records their starter and drivers; a dry run without --apply")
+    mend.add_argument("--started-by", help="the session that started those named with --of")
+    mend.add_argument("--name", help="its name")
+    mend.add_argument("--of", nargs="+", default=[], help="sessions that it started and others drive now")
+    mend.add_argument("--apply", action="store_true")
+    mend.set_defaults(act=lineage)
 
     every = commands.add_parser("list", help="the sessions this one started, and what keeps each open")
     every.add_argument("--all", action="store_true", help="closed ones and other sessions' too")

@@ -1406,6 +1406,51 @@ def test_a_session_of_the_job_goes_along_and_a_strangers_does_not(
         hand_over(machine, plan, "--take", "job")
 
 
+def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    act(machine, "rest", "job", "--for", "the user's answer")
+    act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
+    machine.running["driver"]["name"] = "Main"
+    sessions.write(sessions.told_file(), {"typed x": 2, "seam": True})
+    capsys.readouterr()
+
+    assert hand_over(machine, plan, "--succeed") == 0
+
+    assert "heir follows you as driver" in capsys.readouterr().out
+    job, heir = (next(r for r in sessions.records() if r["name"] == name) for name in ("job", "heir"))
+    assert (job["driver"], job["taken_from"], heir["succeeds"]) == (heir["session"], "driver", "driver")
+    message = machine.started[-1][-1]
+    assert "does not wait for you" not in message
+    assert "ask what it told them that is written in no file" in message
+    assert "job waits for the user's answer" in message
+    assert sessions.open_questions()[0]["session"] == heir["session"]
+    assert json.loads((sessions.state_folder("told") / f"{heir['session']}.json").read_text("utf-8")) == {"typed x": 2}
+    with pytest.raises(sessions.Refused, match="follows you as driver"):
+        begin(machine)
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    act(machine, "job")
+    assert "job has not written to you yet" in capsys.readouterr().out
+    machine.say(job["session"], "assistant", "eeeeeeee")
+    said = {"type": "tool_use", "name": "SendMessage", "input": {"to": "heir", "message": "here"}}
+    with (machine.transcripts / f"{job['session']}.jsonl").open("a", encoding="utf-8") as lines:
+        lines.write(json.dumps({"type": "assistant", "message": {"content": [said]}}) + "\n")
+    act(machine, "job")
+    assert "nothing hangs on it any more" in capsys.readouterr().out
+
+
+def test_a_driver_is_not_followed_while_one_of_its_sessions_cannot_be_reached(machine: Machine, plan: Path):
+    begin(machine)
+    machine.running.pop(job_session())
+
+    with pytest.raises(sessions.Refused, match="cannot be told who drives them: job"):
+        hand_over(machine, plan, "--succeed")
+
+    assert len(machine.started) == 1
+
+
 # --- a place that is ready ----------------------------------------------------------------------------
 
 

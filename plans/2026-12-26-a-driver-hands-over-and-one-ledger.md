@@ -108,6 +108,19 @@ address `driver` prints works on Linux.]
 
 The trial's findings go below.
 
+### State at about 84 % of the builder's context (2026-12-26)
+
+- Points 1 and 3 are written on `worktree-succession` (`handover --succeed`, `job`'s list of what
+  hangs on the old driver, the old driver starting nothing more). Commit follows its gate.
+- Left: the SKILL.md text and `references/rationale.md` (SKILL.md was 32808 bytes and must not grow;
+  the sentence about writing first to a driver called "Main" goes, `tree`/`job` item 7 and "Handing
+  a job over" change), then full gate, scan, push by SHA, pull request.
+- Also from main-2: after the handover, Herdr's notice that a session had ended came to the old
+  driver and not the new one, and the user still wrote one question into the old tab.
+- [DEFERRED: a test that reads `harvest.py`'s `TASK_RE` (and `plans.py`'s `TRANSCRIPT_TASK_RE`)
+  against the opening words `sessions.py` writes, and fails when they part. After pull request 2 is
+  merged into this branch.]
+
 ### The trial by hand, first findings (from main-2, 2026-12-26, 17:15 to 17:40)
 
 1. `--take` moved all ten sessions, and all could be messaged by name. Nine answered or were at it;

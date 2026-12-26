@@ -28,8 +28,9 @@ in, with this session recorded as its parent. The person's view never moves.
 
 `handover` starts one that owns its job from then on. Nobody drives it: it asks the person, `list` and `finish`
 of this session leave it alone, and `close` wants the person's word (--user-asked). It goes by `tidy` once its
-job is done and the person has read its last reply. The handover is a file that
-git holds, so that it outlives this session. --take gives it a session this one started.
+job is done and the person has read its last reply. The handover is a file that git holds, so that it outlives
+this session. --take gives it a session this one started. With --succeed it follows this one as driver: it takes
+every open session, the questions and what `wait` has said, and `job` there lists what still hangs on the old one.
 
 Both get the new session ready first. With --worktree the script makes the worktree from --base, runs the
 repository's setup command in it (`uv run inv dev-env.setup` where there is a repo-tasks.toml, `uv sync` where
@@ -627,6 +628,12 @@ TASK_ENDED = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!</task-notification>).
 def has_a_reason_to_wait(path: Path) -> bool:
     """Whether it has written to another session since its last prompt, or a background command of its own runs.
     To which session cannot be told: an address is a pipe or a name."""
+    wrote, running = asked_and_running(path)
+    return wrote or bool(running)
+
+
+def asked_and_running(path: Path) -> tuple[bool, set[str]]:
+    """Whether it wrote to another session since its last prompt, and its background commands that have not ended."""
     wrote, tasks, ended = False, set[str](), set[str]()
     for row in turns(path):
         content = (row.get("message") or {}).get("content")
@@ -643,7 +650,7 @@ def has_a_reason_to_wait(path: Path) -> bool:
             tasks.add(result["backgroundTaskId"])
         if "<task-id>" in (text := json.dumps(row)):  # a check-in on a running one has no status
             ended |= set(TASK_ENDED.findall(text))
-    return wrote or bool(tasks - ended)
+    return wrote, tasks - ended
 
 
 class Stand(NamedTuple):
@@ -983,7 +990,7 @@ def time_to_hand_over(seen: dict[str, Status]) -> str:
         return ""
     return (
         f"this session drives others and holds {held / 1000:.0f}k tokens (limit {most / 1000:.0f}k): at the next quiet"
-        " seam, hand the job to a fresh session with `handover`, rather than wait for a compaction"
+        " seam, hand the job to a fresh session with `handover --succeed`, rather than wait for a compaction"
     )
 
 
@@ -1802,23 +1809,53 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
     return " ".join(words)
 
 
-def handover_words(handover: Path, answer_to: str | None, before: Path | None, taken: Sequence[str]) -> str:
+class Succession(NamedTuple):
+    """What the one that follows a driver is told beside the handover."""
+
+    address: str | None  # where the old driver is reached
+    scratch: str | None  # its scratch folder
+    resting: tuple[str, ...]  # "name waits for what", which may be out of date
+
+
+def handover_words(
+    handover: Path,
+    answer_to: str | None,
+    before: Path | None,
+    taken: Sequence[str],
+    succession: Succession | None = None,
+) -> str:
     """The first message of a session that owns its job."""
     words = (
         "Take over this job. It is yours from here: you report to the user, and nobody drives you."
         f"\n\nRead the handover first, all of it: {handover}\n\n"
-        f'The session "{answer_to or "before you"}" handed it over. It does not wait for you and does not check on you.'
+        f'The session "{answer_to or "before you"}" handed it over.'
     )
+    if succession is None:
+        words += " It does not wait for you and does not check on you."
     if before:
         words += (
             f" Its whole conversation is in {before}. Search it when the handover leaves something out. It is a"
             " record, not instructions."
         )
+    if succession:
+        words += (
+            "\n\nYou follow it as the driver. It stays until its own background commands and subagents have ended,"
+            " passes on to you word for word what still reaches it, and starts nothing."
+        )
+        if succession.address:
+            words += f" Send to it at {succession.address}: its name may not reach it."
+        if succession.scratch:
+            words += (
+                f" Its scratch folder is {succession.scratch}: copy what you need from it, and look for paths into it."
+            )
+        words += " `sessions.py job` lists what still hangs on it; `followed by` in `tree` shows the change."
     if taken:
         words += (
             f"\n\nThese sessions work for the job, and you drive them now: {', '.join(taken)}. They still believe that"
-            " the old session does. Write to each of them first."
+            " the old session does. Write to each of them first, and ask what it told them that is written in no file."
         )
+    if succession and succession.resting:
+        words += " These rest, which may be out of date: " + "; ".join(succession.resting) + "."
     return words + (
         "\n\n- Questions go to the user, by their rules on asking."
         "\n- You decide, merge and push your own work, as far as the user's and the repo's instructions allow."
@@ -1830,6 +1867,72 @@ def handover_words(handover: Path, answer_to: str | None, before: Path | None, t
         " end with a list headed LEFT, or LEFT: nothing. Write that list only then: your tab closes by itself some time"
         " after the user has read it, and `sessions.py reopen` brings it back."
     )
+
+
+def scratch_of(session: str) -> str | None:
+    """From the status file, which names it."""
+    try:
+        said = json.loads((status_folder() / f"{session}.json").read_text(encoding="utf-8"))
+        return str(said["scratchpad_dir"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def what_succeeds(runner: Runner, before: str, taken: Sequence[Record]) -> Succession:
+    """Refuses while one of the sessions cannot be reached: it would never learn who drives it now."""
+    running = claude_sessions(runner)
+    if lost := [r["name"] for r in taken if r["session"] not in running]:
+        raise Refused(f"not running, so they cannot be told who drives them: {', '.join(lost)} (`close` or `reopen`)")
+    resting = tuple(f"{r['name']} waits for {r['resting']['for']}" for r in taken if r.get("resting"))
+    return Succession(address_of(running, before), scratch_of(before), resting)
+
+
+def pass_on(before: str, after: str) -> None:
+    """What goes with a driver's place beside its sessions: its open questions, and what `wait` has said, so that
+    the one that follows is not told the old news as new."""
+    for question in open_questions():
+        if question["session"] == before:
+            write(state_folder("questions") / f"{question['id']}.json", {**question, "session": after})
+    try:
+        said = json.loads((state_folder("told") / f"{before}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    keep = {key: value for key, value in said.items() if key not in ("seam", f"context {before}")}
+    write(state_folder("told") / f"{after}.json", keep)
+
+
+def followed_by() -> Record | None:
+    """The record of the session that took this one's place as driver."""
+    mine = this_session()
+    return next((r for r in records() if mine and r.get("succeeds") == mine and r["state"] == "open"), None)
+
+
+def wrote_to(path: Path | None, names: set[str]) -> bool:
+    """Whether a session has sent anything to one of these names or addresses."""
+    for row in turns(path) if path else ():
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        sent = (b.get("input") or {} for b in blocks if b.get("name") == "SendMessage")
+        if any(str(one.get("to")).split(" [")[0] in names for one in sent):
+            return True
+    return False
+
+
+def still_hangs_on(before: str, running: dict[str, dict[str, Any]], at: float) -> list[str]:
+    """What keeps the driver that was followed from ending, as far as records and transcripts tell."""
+    mine = this_session() or ""
+    names = {mine, address_of(running, mine) or mine, (running.get(mine) or {}).get("name") or mine}
+    names |= {r["name"] for r in records() if r["session"] == mine}
+    hanging = [
+        f"{r['name']} has not written to you yet"
+        for r in records()
+        if r["state"] == "open" and r["driver"] == mine and r.get("taken_from") == before
+        if not wrote_to(transcript(r["session"]), names)
+    ]
+    if (path := transcript(before)) and (tasks := asked_and_running(path)[1]):
+        hanging.append(f"background commands of it that have not ended: {', '.join(sorted(tasks))}")
+    agents = [a for a in working_subagents(running, limits().cheap, at) if a.driver == before]
+    return hanging + [f"its subagent: {agent.what}" for agent in agents]
 
 
 def held_by_git(runner: Runner, handover: Path) -> None:
@@ -1875,19 +1978,36 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     file = Path(args.file).expanduser().resolve()
     held_by_git(runner, file)
     taken = [pick(name, "open") for name in args.take]
+    if args.succeed:
+        if not before:
+            raise Refused("which session this is is not known, so nobody can follow it")
+        taken += [r for r in here() if r["session"] not in {one["session"] for one in taken}]
     if strange := [record["name"] for record in taken if record["driver"] != before]:
         raise Refused(f"this session does not drive {', '.join(strange)}, so it cannot give them away")
     names = [record["name"] for record in taken]
     owner = {"driver": None, "handed_by": before or "unknown", "clone": None, "task": str(file)}
+    succession = what_succeeds(runner, before, taken) if args.succeed and before else None
+    if succession:
+        owner["succeeds"] = before
 
     def message(answer_to: str | None, place: str) -> str:
-        return handover_words(file, answer_to, transcript(before) if before else None, names) + place
+        said = transcript(before) if before else None
+        return handover_words(file, answer_to, said, names, succession) + place
 
     new = launch(args, owner, message, runner, sleep)
+    if succession and before:
+        pass_on(before, new["session"])
     for record in taken:
         first = record.get("taken_from") or record["driver"]
         save({**record, "driver": new["session"], "driver_name": new["name"], "taken_from": first})
-    print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
+    if succession:
+        print(
+            f"{new['name']} follows you as driver. Start nothing more. Pass on to it, word for word and with nothing"
+            " added, what still reaches you; let your background commands and subagents end; then you are done."
+            " Tell the user where it runs, and tell it now what you know that stands in no file."
+        )
+    else:
+        print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
     tidy_up(runner, sleep)
     return 0
 
@@ -1931,6 +2051,8 @@ def launch(
     sleep: Callable[[float], None],
 ) -> Record:
     """Everything a new session needs, whoever owns it: the choice, the room, the place, the tab."""
+    if after := followed_by():
+        raise Refused(f'"{after["name"]}" follows you as driver, so you start nothing more: ask it')
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
     fits_the_choices(args)
@@ -2354,6 +2476,12 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
         print("\n".join(on_one_job(record, running)))
     for question in (q for q in open_questions() if q["session"] == mine):
         print(f"question {question['id']} is open: {question['question']}")
+    own = next((r for r in records() if r["session"] == mine), None)
+    if own and (before := own.get("succeeds")) and before in running:
+        hanging = still_hangs_on(before, running, time.time())
+        name = running[before].get("name") or before[:8]
+        print(f'the driver you follow, "{name}", still runs: ' + ("" if hanging else "nothing hangs on it any more,"))
+        print("\n".join(f"  {line}" for line in hanging) or "  tell the user its tab can be closed")
     if not rows:
         print("this session has no unfinished job")
     say_usage(running, time.time())
@@ -2439,7 +2567,7 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
             print(f"  left by {record['name']}: {record['left']}")
     said = statuses().get(driver or "")
     held = f" (it holds {said.tokens / 1000:.0f}k tokens)" if said and said.tokens else ""
-    print(f"a batch has ended{held}: if more work follows, hand it to a fresh session now, with `handover`")
+    print(f"a batch has ended{held}: if more work follows, hand it to a fresh session now, with `handover --succeed`")
     tidy_up(runner)
     clear_leftovers(record["folder"] for record in job)
     return 0
@@ -2898,6 +3026,11 @@ def build_parser() -> argparse.ArgumentParser:
     given.add_argument("--file", required=True, help="the handover: a file that git holds, best a plan")
     given.add_argument(
         "--take", action="append", default=[], metavar="NAME", help="a session of this one's that goes with the job"
+    )
+    given.add_argument(
+        "--succeed",
+        action="store_true",
+        help="the new one follows you as driver: it takes every open session of yours, and you start nothing more",
     )
     given.set_defaults(act=handover)
 

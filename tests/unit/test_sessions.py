@@ -639,7 +639,7 @@ def test_a_job_finishes_only_when_every_session_is_closed_or_left_to_the_user(
         act(machine, "finish")
     assert [reason.split()[0] for reason in refusal.value.args] == ["job", "other"]
 
-    item = "macOS untested: plans/ci.md"
+    item = "macOS is untested"
     assert act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--left", item) == 0
     with pytest.raises(sessions.Refused, match="say why"):
         act(machine, "finish", "--leave", "other")
@@ -657,9 +657,11 @@ def test_the_tree_shows_who_started_whom_until_the_job_is_finished(
     machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     begin(machine)
+    driver = machine.running.pop("driver")  # one whose starter runs may start none
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", str(machine.terminals["t1"]["session"]))
     where = ("--folder", str(machine.repo), "--model", "haiku", "--effort", "medium", "--task", "look")
     act(machine, "start", "below", *where)
+    machine.running["driver"] = driver
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody-else")
     capsys.readouterr()
 
@@ -2345,3 +2347,33 @@ def test_a_shell_inside_the_worktree_is_told_to_leave_it_before_anything_ends(
     with pytest.raises(sessions.Refused, match="this shell stands in its worktree"):
         act(machine, *CLOSE)
     assert "t1" in machine.terminals
+
+
+# --- one level, one page, and what a merge ends ----------------------------------------------------------
+
+
+def test_one_that_rests_until_a_merge_is_named_when_it_comes(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    until = ("rest", "job", "--until-merged", "worktree-job")
+    with pytest.raises(sessions.Refused, match="holds no commit of its own"):
+        act(machine, *until)
+    with pytest.raises(sessions.Refused, match="there is no branch other"):
+        act(machine, "rest", "job", "--until-merged", "other")
+    unpushed(machine, tree)
+    git(tree, "push", "-q", "origin", "HEAD:pr/job")  # pushed is not merged
+    ends_with(machine, DONE)
+    last_word(machine, 25)
+    assert watched(machine)[0] == 0
+    monkeypatch.setattr(sessions.time, "time", lambda: NOW)
+    assert act(machine, *until) == 0
+    capsys.readouterr()
+
+    assert "not settled" not in room(machine, capsys)[1]
+    assert watched(machine, "--hours", "0.1")[0] == 1
+    git(machine.repo, "merge", "-q", "--squash", "worktree-job")
+    git(machine.repo, "commit", "-q", "-m", "work (#1)")
+    git(machine.repo, "push", "-q")
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "SESSION: job: worktree-job is merged: `read` it and `close` it" in capsys.readouterr().out

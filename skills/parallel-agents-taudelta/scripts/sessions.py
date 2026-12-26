@@ -571,6 +571,8 @@ def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Sta
     rest = record.get("resting")
     if (live or {}).get("status") == "busy":
         return Stand("works")
+    if rest and rest.get("merged"):
+        return Stand("finished", f"{rest['branch']} is merged: `read` it and `close` it")
     if path is None:
         waited = at - datetime.fromisoformat(record["started"]).timestamp()
         never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
@@ -613,14 +615,45 @@ def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
     return [f"{record['name']}: {why}" for record in here() if (why := unsettled(record, running, at))]
 
 
+def is_merged(runner: Runner, folder: str, branch: str) -> bool:
+    """Whether the remote's develop or default branch holds what a branch of this repository changed."""
+    try:
+        head = runner(["git", "-C", folder, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}"]).strip()
+    except Unavailable:
+        raise Refused(f"there is no branch {branch} in {folder}") from None
+    if merged_on_host(runner, folder, head):
+        return True
+    for name in ("develop", "HEAD", "main", "master"):
+        with suppress(Unavailable):  # no such branch, or it does not hold that commit
+            runner(["git", "-C", folder, "merge-base", "--is-ancestor", head, f"refs/remotes/origin/{name}"])
+            return True
+    return squashed(runner, folder, head, [f"refs/remotes/origin/{name}" for name in ("develop", "main", "master")])
+
+
+def look_for_merges(runner: Runner) -> None:
+    """Notes on the record of each session that rests until a merge whether that has come."""
+    for record in here():
+        rest = record.get("resting") or {}
+        if rest.get("branch") and not rest.get("merged"):
+            with suppress(Unavailable, Refused):  # its branch went without a merge, which `wait` cannot judge
+                if is_merged(runner, record["folder"], rest["branch"]):
+                    save({**record, "resting": {**rest, "merged": True}})
+
+
 def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
-    del runner
     record = pick(args.name, "open")
     if record.get("handed_by") or record["driver"] != this_session():
         raise Refused(f"this session does not drive {record['name']}")
     if args.over:
         save({**record, "resting": None})
         print(f"{record['name']} is named again when nobody settles it")
+        return 0
+    if args.until_merged:
+        if is_merged(runner, record["folder"], args.until_merged):
+            raise Refused(f"{args.until_merged} is merged already, or holds no commit of its own: `close` the session")
+        rest = {"for": f"the merge of {args.until_merged}", "since": time.time(), "branch": args.until_merged}
+        save({**record, "resting": rest})
+        print(f"{record['name']} rests until {args.until_merged} is merged; `wait` says when")
         return 0
     if not args.what.strip():
         raise Refused("say what it waits for")
@@ -727,6 +760,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
     say_usage(running, clock())
+    look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
     print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
@@ -848,10 +882,12 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         running = claude_sessions(runner)
     except Unavailable:  # it is asked again in a minute
         return []
+    look_for_merges(runner)
     lines: list[str] = []
     for record in here():
         why = unsettled(record, running, at)
         state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
+        state += " merged" if (record.get("resting") or {}).get("merged") else ""
         if why and before.get(record["session"]) != state:
             lines.append(f"SESSION: {record['name']}: {why}")
             after[record["session"]] = state
@@ -1309,12 +1345,12 @@ def unpushed(runner: Runner, folder: str, revision: str, elsewhere: Sequence[str
     return [f"commits in {folder} on no other branch and not pushed: {'; '.join(alone[:5])}"]
 
 
-def squashed(runner: Runner, folder: str, revision: str) -> bool:
+def squashed(runner: Runner, folder: str, revision: str, places: Sequence[str] = ("refs/remotes",)) -> bool:
     """Whether some remote branch already holds all this one changed: merging it in would change nothing.
 
     A squash-merged pull request leaves its commits on no branch once the remote one is deleted.
     """
-    listing = ["git", "-C", folder, "for-each-ref", "refs/remotes", "--format=%(refname) %(tree)"]
+    listing = ["git", "-C", folder, "for-each-ref", *places, "--format=%(refname) %(tree)"]
     for line in runner(listing).splitlines():
         ref, _, tree = line.partition(" ")
         try:
@@ -2511,6 +2547,7 @@ def build_parser() -> argparse.ArgumentParser:
     quiet.add_argument("name")
     until = quiet.add_mutually_exclusive_group(required=True)
     until.add_argument("--for", dest="what", metavar="WHAT", help="what it waits for")
+    until.add_argument("--until-merged", metavar="BRANCH", help="it waits for this branch of its to be merged")
     until.add_argument("--over", action="store_true", help="it waits no longer")
     quiet.set_defaults(act=let_rest)
 

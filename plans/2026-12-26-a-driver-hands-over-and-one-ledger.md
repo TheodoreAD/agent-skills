@@ -123,6 +123,19 @@ none of it built:
 5. [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
    command or its description.]
 
+### The user on ending the old driver (2026-12-26, typed into main-3)
+
+"close the other main tab when it's released all of its dependents. this should be something our
+system can answer. once our system can reliably answer that, you may always close it without my
+confirmation and rename yourself Main. again, think of my UX at all times."
+
+[DECISION: `dismiss` asks for nobody's word and stays shut on anything it cannot tell for certain.
+"Main" is the tab's title only; the session keeps its own name, by which it is written to.]
+
+Built on branch `dismiss-sure`, after pull request 3. Two limits: a word counts as taken up once the
+old driver has sent anything to its successor afterwards, whatever it said; and a session taken from
+the first of two old drivers that only wrote to the second keeps the first open.
+
 ### State before the pull request (2026-12-26)
 
 - All six deliverables are written: points 1 to 6, `references/rationale.md`, and SKILL.md (5612

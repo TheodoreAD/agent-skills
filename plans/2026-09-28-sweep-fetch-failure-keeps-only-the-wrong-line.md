@@ -53,3 +53,8 @@ the machine's diagnostic — the script already knows the rule, since SKILL.md c
 
 `harvest.py sweep` prints the whole message of a failed fetch on one line, and adds a line about the
 key when it says `publickey`.
+
+## Migrated to
+
+- **The fix** - `skills/session-harvest/scripts/harvest.py` and its test.
+- Nothing else to migrate.

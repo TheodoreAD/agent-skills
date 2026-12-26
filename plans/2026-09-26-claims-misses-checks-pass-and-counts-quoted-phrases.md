@@ -79,3 +79,9 @@ the same question for `audit.py`: whether a word-list matcher is the right mecha
 Verdicts). In 121 runs it never found a false green. Eight claims it flagged were gates that had run
 with their exit code hidden by a pipe, and each held when run again. SKILL.md asks in one line for a
 run after the last edit whose own exit code was seen.
+
+## Migrated to
+
+- **Why `claims` went** - `skills/session-harvest/references/rationale.md`, "The review of
+  2026-12-26".
+- Not migrated: the candidate patterns, which served a command that is gone.

@@ -76,3 +76,8 @@ was built, so it is the one check left before this can land.]
 
 The check itself is gone from the sweep. Its question is `plans.py check`'s now, which reads the
 repo's `plans/` and its store folder alike (`plans/2026-12-23-session-harvest-complete-review.md`).
+
+## Migrated to
+
+- **The check** - `plans.py check`, which reads a repo's `plans/` and its store folder alike.
+- Nothing else to migrate.

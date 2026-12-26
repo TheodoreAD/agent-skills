@@ -54,3 +54,9 @@ The bullet that told a harvest to write into the research store went with `refer
 (`plans/2026-12-23-session-harvest-complete-review.md`, Verdicts), and the sweep no longer looks at
 that store. Recording a deepened clone is `library.py deepen`, research-library's own command, as
 settled above.
+
+## Migrated to
+
+- **The write set** - `skills/session-harvest/SKILL.md`; the sweep no longer looks at the research
+  store.
+- Nothing else to migrate.

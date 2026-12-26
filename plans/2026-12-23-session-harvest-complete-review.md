@@ -1,26 +1,26 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-26
 ---
 
 # Session harvest complete review
 
-**Round two of the behaviour test is done, the cut skill passed it, and the driver has given its go
-for publishing** (2026-12-26; it stays valid when the driver changes). Its conditions: the full gate
-is green on the exact head that is published, and the outgoing scan exits 0. What is left:
+**Done and published on 2026-12-26** as `c68c4a8`: the full gate was green on that head (3,117
+passed, 62 skipped), both name scans exited 0, and `session-harvest` and `plan-conveyor` are
+installed from it on the Windows machine, the copies equal to the checkout. What came out of it and
+is still open has its own plan:
 
-1. Fetch, fast-forward main, scan, push, install the changed skills with the `skills` CLI, compare
-   the installed copies, see CI green. If main has moved so that a merge is needed, the gate runs
-   again on the merged head. If an audit objects to a skill, leave that one out and tell the driver:
-   no bypass.
-2. **A filed plan can stay uncommitted in the store.** One of three closes with the cut skill filed
-   its plan for the other repo and did not commit it, though SKILL.md says "committed in the store
-   at once". Not mended: find out whether `plans.py new --for` should commit by itself, or the
-   sweep, which ran before the filing there, belongs after it.
-3. **The scan does not know the names of the user's own private repos, nor of the skills in them.**
-   One such word stood in three lines of this plan and passed every scan; it was taken out of the
-   unpushed commits before the push. To be filed as a plan for plan-conveyor's `scan`.
-4. Close the three plans in the store, retire the closed ones here, and close out.
+- `2026-12-26-filing-a-plan-faster-and-never-uncommitted.md`: one close of three left its filed plan
+  uncommitted; `absorb` and `commit` are slow.
+- `2026-12-26-scan-does-not-know-private-repo-names.md`: a word this plan held had passed every
+  scan.
+- `2026-12-26-new-for-writes-an-absolute-source-repo.md`.
+- `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`: one case, on the Linux machine.
+
+This plan stays for its numbers until the method
+(`skills/skill-fitness/references/reviewing-one-skill.md`) has been used on a second skill. Then it
+is retired; the decisions are in `skills/session-harvest/references/rationale.md`, and only the
+table of round two has no home there yet.
 
 ## Context
 

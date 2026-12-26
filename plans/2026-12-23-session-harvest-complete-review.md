@@ -1,26 +1,30 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-26
 ---
 
 # Session harvest complete review
 
-**Round two of the behaviour test is done, the cut skill passed it, and the driver has given its go
-for publishing** (2026-12-26; it stays valid when the driver changes). Its conditions: the full gate
-is green on the exact head that is published, and the outgoing scan exits 0. What is left:
+**Done and published on 2026-12-26** as `c68c4a8`: the full gate was green on that head (3,117
+passed, 62 skipped), both name scans exited 0, and `session-harvest` and `plan-conveyor` are
+installed from it on the Windows machine, the copies equal to the checkout. What came out of it and
+is still open has its own plan:
 
-1. Fetch, fast-forward main, scan, push, install the changed skills with the `skills` CLI, compare
-   the installed copies, see CI green. If main has moved so that a merge is needed, the gate runs
-   again on the merged head. If an audit objects to a skill, leave that one out and tell the driver:
-   no bypass.
-2. **A filed plan can stay uncommitted in the store.** One of three closes with the cut skill filed
-   its plan for the other repo and did not commit it, though SKILL.md says "committed in the store
-   at once". Not mended: find out whether `plans.py new --for` should commit by itself, or the
-   sweep, which ran before the filing there, belongs after it.
-3. **The scan does not know the names of the user's own private repos, nor of the skills in them.**
-   One such word stood in three lines of this plan and passed every scan; it was taken out of the
-   unpushed commits before the push. To be filed as a plan for plan-conveyor's `scan`.
-4. Close the three plans in the store, retire the closed ones here, and close out.
+- `2026-12-26-filing-a-plan-faster-and-never-uncommitted.md`: one close of three left its filed plan
+  uncommitted; `absorb` and `commit` are slow.
+- `2026-12-26-scan-does-not-know-private-repo-names.md`: a word this plan held had passed every
+  scan.
+- `2026-12-26-new-for-writes-an-absolute-source-repo.md`.
+- `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`: one case, on the Linux machine.
+- For later, no plan of its own: skills.sh shows Snyk's rating "high" for `session-harvest`, for the
+  version of 2026-12-10 and not yet for this one: W007 (looks whether credential files exist, names
+  only), W011 (reads titles of CI runs that others may have written) and W013 (can end orphaned
+  processes; the scripts only propose it now). Snyk itself puts each at "low risk".
+
+This plan stays for its numbers until the method
+(`skills/skill-fitness/references/reviewing-one-skill.md`) has been used on a second skill. Then it
+is retired; the decisions are in `skills/session-harvest/references/rationale.md`, and only the
+table of round two has no home there yet.
 
 ## Context
 
@@ -375,10 +379,10 @@ What to keep in mind when reading it:
   `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases`,
   `2026-09-28-harvest-research-store-record-vs-write-set`,
   `2026-09-28-sweep-fetch-failure-keeps-only-the-wrong-line`,
-  `2026-11-27-harvest-open-plans-check-misses-store-mirror`. Retire them once merged.
+  `2026-11-27-harvest-open-plans-check-misses-store-mirror`. Retired on 2026-12-26.
 - `2026-11-25-harvest-ci-check-misses-pull-request-runs` stays in progress for one case nobody has
   tried: a gitflow session on the Linux machine.
-- In the store, to be closed after the merge, since the installed skill has the faults until then:
+- From the store, closed and retired after the merge:
   `2026-12-10-harvest-filed-misses-quoted-boundary-call` (both commands are gone; its other finding
   is now `plans/2026-12-26-new-for-writes-an-absolute-source-repo.md`),
   `2026-12-22-harvest-sweep-of-another-session` (the process rows are gone) and
@@ -408,10 +412,11 @@ the one above):
 
 - Never put `Select-Object -First` behind a running program: it stops reading, and the program waits
   forever. Write to a log and read that.
-- The counting scripts are in the reviewing session's scratch folder: `extract.py` boils transcripts
-  down, `count.py` finds the runs, `refine.py`, `parts.py`, `follow.py` and `greens.py` ask one
-  question each, `render.py` writes a run out for reading, `tally.py` counts the readers' answers,
-  `score.py` is the table above. The method page says which of them the next review needs.
+- The counting scripts are kept on the Windows machine (Attachments, below): `extract.py` boils
+  transcripts down, `count.py` finds the runs, `refine.py`, `parts.py`, `follow.py` and `greens.py`
+  ask one question each, `render.py` writes a run out for reading, `tally.py` counts the readers'
+  answers, `score.py` is the table above, `score2.py` the same for `plans.py check`, and `show.py`
+  prints the behaviour test's results.
 - From `decision-ledger`: the desk does not use `drift` or `checkpoint.py`. It imports `git`,
   `Workspace`, `repo_root_of`, `remote_urls`, `state_home` and `today` from `plans.py`: keep those
   names, or run `test_desk.py` and `test_decisions.py`. The review of plan-conveyor in the store,
@@ -553,3 +558,39 @@ with `turns` and a smaller `sweep`.
 Where this departs from the direction above: step 2 cannot be settled from history (see the limits),
 so step 6 carries more weight, and it should compare three ways: without the skill, with today's,
 and with the cut one.
+
+## Attachments
+
+- `extract.py` — local only, 5 KB, sha256
+  bf54066548e1a72f239b7f1fbac612c51bd35f247caccbe9c895ccaf237d22aa, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `count.py` — local only, 10 KB, sha256
+  7264ede634c616246f2ecb7e44d330bd69d7a98cf934ba2c6b0cc26474ce8667, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `refine.py` — local only, 4 KB, sha256
+  0daaf06050d98be317082afe6a4bc9dd3a69f042300681d358c9e8a49735b933, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `parts.py` — local only, 3 KB, sha256
+  84d916849dc3f68eb063224c78f5542f7459a694fb6d748ceb5b72982df1110b, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `follow.py` — local only, 4 KB, sha256
+  54b9a4b58bc66645edeec6f287ccabb8e24e205f4654d28a1c32a87bded1ab80, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `greens.py` — local only, 2 KB, sha256
+  1c2c2d5657d07f9a12b47be03e816fd8e176064e64cd24eb415dbf35afbf1bec, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `render.py` — local only, 2 KB, sha256
+  78361621b8ce5e3e59c5e010d9f7f15e86855a301b5ede7458f57ed4972dc54e, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `tally.py` — local only, 2 KB, sha256
+  aa5e2df35a2bd444e7a9d7fea6df9cf8e5365f1a9361937328f2cd45c83218fe, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `score.py` — local only, 4 KB, sha256
+  ed1cee19ef675e44bba0f154a59fd0ae8a82d579c4d48bd59590f695407e90f6, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `score2.py` — local only, 2 KB, sha256
+  f0b6a7e57c5e48f0191940816debda4950df8a8aed306187971ca2c9a7b55fee, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review
+- `show.py` — local only, 423 B, sha256
+  d4a64586adbb7c5edd41540868dcf3ddb0f8b1e57620444d23afa8f8ba077ae7, attached 2026-12-26, in
+  ~/plans/_attachments/github.com/TheodoreAD/agent-skills/2026-12-23-session-harvest-complete-review

@@ -198,6 +198,7 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert "do not use AskUserQuestion" in command[-1]
     assert "LEFT: nothing" in command[-1]
     assert "Send that last message to it with SendMessage as well" in command[-1]
+    assert sessions.OWN_WAIT.search(command[-1].split("Run `")[1].split("`")[0])
 
 
 @pytest.mark.parametrize(
@@ -2376,6 +2377,71 @@ def its_command_ended(machine: Machine) -> None:
     waits_for_its_own_command(machine)
     note = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"
     machine.say(job_session(), "user", "ffffffff", text=note)
+
+
+def waits_on_its_own_context(machine: Machine, command: str = 'python3 "x/sessions.py" wait --own') -> None:
+    """A background command runs and the turn is over: `claude agents` says busy, its process file says shell."""
+    session = job_session()
+    call = {"type": "tool_use", "id": "u1", "name": "PowerShell", "input": {"command": command}}
+    machine.say(session, "assistant", "cccccccc", message={"content": [call]})
+    answer = {"type": "tool_result", "tool_use_id": "u1"}
+    machine.say(session, "user", "dddddddd", message={"content": [answer]}, toolUseResult={"backgroundTaskId": "w1"})
+    ends_with(machine, DONE)
+    folder = sessions.config_folder() / "sessions"
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"sessionId": session, "status": "shell"}
+    (folder / "2.json").write_text(json.dumps(said), encoding="utf-8")
+    machine.running[session]["status"] = "busy"
+    [terminal] = machine.terminals.values()
+    terminal["status"] = {"state": "working"}
+
+
+@pytest.mark.parametrize(
+    ("command", "at_work"),
+    [
+        ('python3 "x/sessions.py" wait --own', False),
+        ("& python3 x/sessions.py wait --own --hours 12", False),
+        ("python3 x/sessions.py wait", True),
+        ("python3 x/sessions.py wait --own; pytest", True),
+        ("pytest", True),
+    ],
+)
+def test_a_sessions_wait_on_its_own_context_is_no_work_and_keeps_it_open_for_nobody(
+    machine: Machine, capsys: pytest.CaptureFixture[str], command: str, at_work: bool
+):
+    begin(machine)
+    waits_on_its_own_context(machine, command)
+    last_word(machine, 25)
+
+    out = room(machine, capsys)[1]
+
+    assert ("expensive  sonnet: the session" in out) == at_work
+    assert ("not settled: job: delivered" in out) != at_work
+    mark = sessions.reading(machine.transcripts / f"{job_session()}.jsonl").mark
+    words = ("close", "job", "--read", mark, "--verdict", "enough", "--nothing-left")
+    if at_work:
+        with pytest.raises(sessions.Refused, match="not at rest: working"):
+            act(machine, *words)
+    else:
+        assert act(machine, *words) == 0
+
+
+def test_the_wait_on_its_own_context_says_nothing_of_the_window_or_of_other_sessions(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    delivers(machine)
+    last_word(machine, 25)
+    status(job_session(), 5, HOUR, context=99)
+    status("driver", 99, 30, context=74)
+    capsys.readouterr()
+
+    assert watched(machine, "--own", "--hours", "0.1")[0] == 1
+    assert "nothing in" in capsys.readouterr().out
+
+    status("driver", 99, 30, context=76)
+    assert watched(machine, "--own")[0] == 0
+    assert capsys.readouterr().out == "CONTEXT: near compaction: this session 76%\n"
 
 
 def delivers(machine: Machine) -> None:

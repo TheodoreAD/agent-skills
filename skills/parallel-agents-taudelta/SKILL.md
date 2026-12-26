@@ -78,11 +78,15 @@ and the other way round cannot.
   starts with, what `wait` has said, and one record per question for the user (its choices, what it
   holds up, the answer). `start` and `handover` make a worktree and a branch in the repo they are
   given. `start`, `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a
-  session it started, and removes its tab, worktree and branch once its checks pass. `tidy`, which
-  `start`, `handover`, `close` and `finish` run too, does the same to sessions that another one
-  started with this script and nobody closes any more. `close` and `finish` also have
-  `session-harvest` remove other agents' worktrees in that repo that are provably of no use, which
-  it logs. Sessions and agents write in their own repos and worktrees.
+  session it started and removes its tab. Its worktree and branch go too, only where nothing in them
+  is the only copy: no uncommitted change, no unpushed commit, and no ignored file that neither the
+  main checkout nor a command gives back, unless the caller passes `--drop-ignored`. Otherwise it
+  refuses, and it never passes `--force` to git. `tidy`, which `start`, `handover`, `close` and
+  `finish` run too, does the same, by the same checks, to sessions that another one started with
+  this script and nobody closes any more. `close` and `finish` also run `session-harvest`'s
+  clean-up, which removes other agents' worktrees in that repo that are merged, clean, unlocked,
+  used by nobody and a day old, and logs each. Sessions and agents write in their own repos and
+  worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -201,10 +205,10 @@ opened themselves stays, and no command here touches it. A session that was star
    - **The place is ready before the session is**: a worktree from `--base`, the repo's setup
      command run in it, the project's environment active. If the setup fails, the session is told to
      see to it.
-   - **Its file tools refuse to write outside its worktree**, apart from the plans store and the
-     folders under `writable` in the config's `[start]` table. Shell commands are not covered, so
-     the rule above still counts. The user can open one more folder in it with `/add-dir`. It
-     refuses an expensive one when `room` finds no place.
+   - **Its file tools write only in its worktree**, the plans store and the folders under `writable`
+     in the config's `[start]` table. That is Claude Code's own setting and it does not hold a shell
+     command: the session's permission mode does, and the rule above. The user can open one more
+     folder in it with `/add-dir`. `start` refuses an expensive session when `room` finds no place.
 2. **`read <name>`** prints what the user typed into it, its last reply, and the mark that says you
    read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have

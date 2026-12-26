@@ -225,6 +225,9 @@ rather than a call site.
 - Encapsulation: Python has no real privacy (PEP 8: single underscore is a "weak indicator," nothing
   more). Internal helper modules public-by-default; reserve `__all__` + underscore discipline for
   genuine package-public surfaces (MCP tool definitions, CLI entrypoints).
+- **A name that another module imports is not private**, and the underscore then costs a suppression
+  at every import. Two importers: ask which module owns it. Three: move it. Nor does an underscore
+  hide a name from a framework that collects your functions; look at what it really collects.
 - Loaded content (tables, a data file, a compiled document) is a parameter, and only its default
   calls the cached loader. Nothing loads at import time. A function that calls the loader in its
   body can only be tested against the real content.
@@ -340,6 +343,19 @@ rather than a call site.
 - Model default: **overrides.** Flat layout (package directory directly at repo root) is what most
   quick/tutorial code — and most models, absent instruction — default to; `src/` is a deliberate
   opt-in.
+
+### Several distributions in one repo
+
+- Default: they import each other **as installed**, an editable install or a wheel, and declare the
+  dependency. A uv workspace installs its members editable, so there is usually nothing to arrange.
+  No `sys.path.insert`, `site.addsitedir`, `PYTHONPATH` or `__path__` edit, and none in a conftest.
+- Why: a path edit makes the import work while the dependency stays undeclared. It is missing from
+  the lock and from the wheel, so it breaks for whoever installs it and not where it was written.
+- Exception: a framework that does it in its own code, such as pytest's `prepend` import mode. A
+  single script loaded by its path in a test is no distribution and not meant here.
+- ruff's `TID251` can ban `sys.path` and `site.addsitedir`. It cannot see `PYTHONPATH` or
+  `__path__`.
+- Model default: **overrides.** A model reaches for `sys.path.insert` as soon as an import fails.
 
 ## Async and concurrency
 

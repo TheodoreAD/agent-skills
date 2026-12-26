@@ -86,13 +86,17 @@ agent can run them over a module without reading it, which is the point — the 
 not a preamble to it. A diff-scoped review of the pilot file the same week found one bug and two
 cleanups and nothing structural, because a diff cannot show state threaded through 47 signatures.
 
-| what to count                                              | what it means when high                                   |
-| ---------------------------------------------------------- | --------------------------------------------------------- |
-| functions whose leading parameters are the same object(s)  | state constant for a whole invocation, passed by hand     |
-| bare `tuple[...]` returns, and the sites unpacking them    | the shape is real information and it was thrown away      |
-| `dict[str, X]` as a **field or parameter** type            | a record wearing a mapping's clothes                      |
-| stringly-keyed access into such a dict (`x.dirs["store"]`) | a typo is a runtime `KeyError` instead of a checker error |
-| `dict[str, object]` **returns**                            | usually fine — a serialisation boundary, not a defect     |
+| what to count                                                            | what it means when high                                    |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| functions whose leading parameters are the same object(s)                | state constant for a whole invocation, passed by hand      |
+| bare `tuple[...]` returns, and the sites unpacking them                  | the shape is real information and it was thrown away       |
+| `dict[str, X]` as a **field or parameter** type                          | a record wearing a mapping's clothes                       |
+| stringly-keyed access into such a dict (`x.dirs["store"]`)               | a typo is a runtime `KeyError` instead of a checker error  |
+| `dict[str, object]` **returns**                                          | usually fine — a serialisation boundary, not a defect      |
+| imports of another module's private name                                 | it is filed under whoever needed it first; ask who owns it |
+| the same question asked from several modules (one `git` call, one query) | shared plumbing without a home; an act is not a question   |
+| plain functions with a parameter they never use                          | the signature promises a dependency that is not there      |
+| test files that patch another module than their own                      | the production code reaches past its own seam              |
 
 Count parameters as well as returns. The pilot measured anonymous _returns_ and swept them to zero,
 and a `list[tuple[str, int]]` threaded through two functions as a **parameter** survived the pass

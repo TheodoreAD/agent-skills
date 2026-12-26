@@ -98,10 +98,19 @@ def test_what_happened_after_the_plans_last_edit_lists_it_and_an_edit_silences_i
         (plan("src/app/view.py"), None, commit("x", "src/app/view.py")),
         (plan("docs/design/view.md"), EDITED, commit("x", "docs/design/view.md")),
         (plan("on main"), EDITED, commit("Merge branch 'main'")),
+        (plan("from origin/develop"), EDITED, commit("Merge remote-tracking branch 'origin/develop' into x")),
         (plan("src/app/view.py"), EDITED, commit("x", "src/app/viewer.py")),
         (plan(), EDITED, commit(f"plans/{NAME}: next step", f"plans/{NAME}")),
     ],
-    ids=["closed", "being edited now", "prose", "a branch everybody names", "another file", "its own edit"],
+    ids=[
+        "closed",
+        "being edited now",
+        "prose",
+        "a branch everybody names",
+        "the trunk brought in",
+        "another file",
+        "its own edit",
+    ],
 )
 def test_what_is_no_news_about_a_plan_is_not_listed(a_plan, edited, later):
     assert reasons(a_plan, later, edited=edited) == []
@@ -111,6 +120,13 @@ def test_a_file_removed_and_written_again_changed_and_was_not_removed():
     newest = commit("back", "src/a.py", when=EDITED + 2, letter="A")
     gone = commit("gone", "src/a.py", letter="D")
     assert reasons(plan("src/a.py"), gone, newest) == ["a file it names changed since"]
+
+
+def test_a_branch_merged_many_times_is_one_entry():
+    """The first real run named one branch nine times and hid what else was there (2026-12-26)."""
+    merges = [commit(MERGE, when=EDITED + n) for n in (1, 2, 3)]
+    [finding] = found(plan("on worktree-agent-a80b9651"), *merges)
+    assert finding.reasons == {"a branch it names was merged since": ["worktree-agent-a80b9651 (abc1234, 3 times)"]}
 
 
 def test_a_changed_file_beside_a_strong_sign_is_shown_with_it():

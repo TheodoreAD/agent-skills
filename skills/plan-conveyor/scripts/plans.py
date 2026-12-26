@@ -5811,7 +5811,7 @@ def _reasons_against(plan: PlanFile, later: Sequence[CheckedCommit]) -> tuple[di
     events: dict[str, list[CheckedCommit]] = {}
     gone: set[str] = set()
     named: list[str] = []
-    merged: list[str] = []
+    merged: dict[str, list[str]] = {}
     for commit in later:  # newest first
         for letter, path in commit.files:
             if path in cited and not path.endswith(".md"):  # prose moves without the work moving
@@ -5822,14 +5822,17 @@ def _reasons_against(plan: PlanFile, later: Sequence[CheckedCommit]) -> tuple[di
         if plan.path.name in set(CHECK_PLAN_RE.findall(commit.message)) - touched:
             named.append(f"{commit.sha} {commit.message.splitlines()[0]}")
         if merge := CHECK_MERGE_RE.match(commit.message):
-            names = {merge[1], merge[1].removeprefix("worktree-")}
+            branch = merge[1].removeprefix("origin/")  # `origin/develop` merged is a branch brought up to date
+            names = {branch, branch.removeprefix("worktree-")}
             if any(len(name) >= SHORTEST_BRANCH and name in plan.text for name in names):
-                merged.append(f"{merge[1]} ({commit.sha})")
+                merged.setdefault(branch, []).append(commit.sha)
     reasons = {
         "a file it names was removed since": [f"{p} ({c[0].sha})" for p, c in sorted(events.items()) if p in gone],
         CHANGED: [_change_text(p, c) for p, c in sorted(events.items()) if p not in gone],
         "a commit named it and left it alone": named,
-        "a branch it names was merged since": merged,
+        "a branch it names was merged since": [
+            f"{branch} ({shas[0]}{f', {len(shas)} times' if len(shas) > 1 else ''})" for branch, shas in merged.items()
+        ],
     }
     kept = {why: rows for why, rows in reasons.items() if rows}
     return kept, _passing_mention(plan.text, events) if list(kept) == [CHANGED] else ""

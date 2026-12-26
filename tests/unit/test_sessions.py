@@ -1520,7 +1520,8 @@ def typed_and_unseen(machine: Machine) -> None:
 
 def drives_another(machine: Machine) -> None:
     [record] = sessions.records()
-    below = {"session": "below", "name": "below", "driver": record["session"], "started": "2099", "prompts": 1}
+    below = {"session": "below", "name": "below", "driver": record["session"], "prompts": 1}
+    below["started"] = "2099-01-01T00:00:00+00:00"
     sessions.save({**record, **below, "terminal": "t8"})
 
 
@@ -2089,3 +2090,73 @@ def test_a_session_that_only_tidies_takes_nothing_over(machine: Machine, another
     act(machine, "tidy")
 
     assert sessions.records()[0]["driver"] == "driver"
+
+
+# --- a session that never began ------------------------------------------------------------------------
+
+
+def trust(machine: Machine, folder: Path, accepted: bool) -> None:
+    home = Path(sessions.os.environ["CLAUDE_CONFIG_DIR"])
+    home.mkdir(parents=True, exist_ok=True)
+    said = {"projects": {folder.as_posix(): {"hasTrustDialogAccepted": accepted}}}
+    (home / ".claude.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_nothing_is_started_where_claude_code_would_first_ask_a_person(machine: Machine):
+    trust(machine, machine.repo, accepted=False)
+    with pytest.raises(sessions.Refused, match=r"does not trust .* yet: the user has to start it there once"):
+        begin(machine)
+    assert machine.started == []
+    assert sessions.records() == []
+    assert not (machine.repo / ".claude" / "worktrees").exists()
+
+
+def test_a_folder_inside_a_trusted_one_is_trusted(machine: Machine):
+    trust(machine, machine.repo.parent, accepted=True)
+    begin(machine)
+    assert len(machine.started) == 1
+
+
+def ended_before_it_began(machine: Machine, tab: bool) -> Path:
+    tree = begin(machine)
+    (machine.transcripts / f"{job_session()}.jsonl").unlink()
+    machine.running.pop(job_session())
+    machine.terminals["t1"]["state"] = "ended"
+    if not tab:
+        machine.terminals.clear()
+    return tree
+
+
+@pytest.mark.parametrize("tab", [True, False])
+def test_a_session_that_never_began_is_closed_without_a_reply_or_a_review(machine: Machine, tab: bool):
+    tree = ended_before_it_began(machine, tab)
+    closing_says(check="this session is not known here")
+
+    assert act(machine, "close", "job", "--verdict", "enough", "--nothing-left") == 0
+
+    assert not tree.exists()
+    assert machine.terminals == {}
+    assert sessions.records()[0]["state"] == "closed"
+
+
+def test_one_that_never_began_and_still_waits_in_its_tab_stays(machine: Machine):
+    ended_before_it_began(machine, tab=True)
+    machine.terminals["t1"]["state"] = "live"
+    with pytest.raises(sessions.Refused, match="transcript was not found"):
+        act(machine, "close", "job", "--verdict", "enough", "--nothing-left")
+
+
+def test_work_in_the_worktree_of_one_that_never_began_keeps_it(machine: Machine):
+    tree = ended_before_it_began(machine, tab=False)
+    uncommitted(machine, tree)
+    with pytest.raises(sessions.Refused, match="uncommitted"):
+        act(machine, "close", "job", "--verdict", "enough", "--nothing-left")
+
+
+def test_tidy_closes_one_that_never_began_when_its_starter_is_gone(machine: Machine, another: Callable[[], None]):
+    tree = ended_before_it_began(machine, tab=False)
+    record = sessions.records()[0]
+    sessions.save({**record, "started": "2026-12-01T00:00:00+00:00"})
+    another()
+    act(machine, "tidy")
+    assert not tree.exists()

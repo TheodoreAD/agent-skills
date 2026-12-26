@@ -357,7 +357,7 @@ def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
     if terminal and terminal.get("status_ms"):
         return at - terminal["status_ms"] / 1000
     path = transcript(record["session"])
-    return at - path.stat().st_mtime if path else 0
+    return at - (path.stat().st_mtime if path else datetime.fromisoformat(record["started"]).timestamp())
 
 
 # --- who else drives agents here ---------------------------------------------------------------------
@@ -1042,6 +1042,23 @@ def settings_for(record: Record) -> Path:
     return target
 
 
+def need_trust(folder: str) -> None:
+    """Claude Code asks a person whether it may trust a folder, and a session that waits there never gets its
+    task. It counts what lies in a trusted folder as trusted. Its record of that is only read here."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()
+    try:
+        known = json.loads((Path(home) / ".claude.json").read_text(encoding="utf-8"))["projects"]
+        yes = [parts(name) for name, said in known.items() if said.get("hasTrustDialogAccepted")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return  # it keeps that in another way, so nothing can be said
+    here = parts(folder)
+    if not any(here[: len(one)] == one for one in yes):
+        raise Refused(
+            f"Claude Code does not trust {folder} yet: the user has to start it there once and answer that"
+            " themselves. Nothing was started"
+        )
+
+
 def repository(runner: Runner, folder: str, for_worktree: bool) -> str:
     """The checkout a folder is in. A new worktree belongs to the main one, also when asked for from another."""
     if for_worktree:
@@ -1526,6 +1543,7 @@ def launch(
         raise Refused("--base says where a worktree starts: add --worktree")
     folder = repository(runner, str(Path(args.folder).expanduser()), args.worktree)
     same_side(folder)
+    need_trust(folder)
     session = str(uuid.uuid4())
     record: Record = {
         "session": session,
@@ -1591,6 +1609,12 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
     return []
 
 
+def never_began(record: Record, terminal: dict[str, Any] | None, running: dict[str, dict[str, Any]]) -> bool:
+    """It ended without a transcript, so it never got its task and there is nothing to read or to review."""
+    ended = record["session"] not in running and (terminal is None or terminal.get("state") != "live")
+    return ended and transcript(record["session"]) is None
+
+
 def reply_reasons(path: Path | None, mark: str, read: str | None) -> list[str]:
     if path is None:
         return ["its transcript was not found"]
@@ -1616,6 +1640,8 @@ def reasons_to_keep(
     if below := [r["name"] for r in records() if r["state"] == "open" and r["driver"] == record["session"]]:
         reasons.append(f"it has to close what it started first: {', '.join(below)}")
     terminal = terminal_of(runner, record)
+    if never_began(record, terminal, running):
+        return reasons
     if terminal is None:
         if record["session"] in running:
             reasons.append("it runs in a terminal this script did not start; close that tab by hand")
@@ -1633,10 +1659,12 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     record = pick(args.name, "open")
     if args.clone:
         record["clone"] = full(args.clone)
-    reasons = reasons_to_keep(runner, record, args.read, claude_sessions(runner), args.user_asked, bool(args.answered))
+    running = claude_sessions(runner)
+    reasons = reasons_to_keep(runner, record, args.read, running, args.user_asked, bool(args.answered))
     checked = {**record, "worktree": None} if args.keep_worktree else record
-    open_ones = [] if args.unreviewed else unreviewed(checked)
-    reviewed = CLOSING.is_file() and not (args.unreviewed or open_ones)
+    unasked = args.unreviewed or never_began(record, terminal_of(runner, record), running)
+    open_ones = [] if unasked else unreviewed(checked)
+    reviewed = CLOSING.is_file() and not (unasked or open_ones)
     # What was reviewed is taken away before the worktree goes, so its ignored files are no reason any more.
     reasons += open_ones + unsaved_work(runner, checked, args.drop_ignored or reviewed)
     if reasons:
@@ -1667,14 +1695,15 @@ def end(
 ) -> str:
     """Ends a checked session: its program, its tab, the files it answered for, its worktree. Says what became
     of the worktree, which stays if the files in it could not be taken away first."""
-    if terminal_of(runner, record) is not None:
-        runner(["hc", "kill", record["terminal"], "--json"])
-        for _ in range(10):
-            if record["session"] not in claude_sessions(runner):
-                break
-            sleep(1)
-        else:
-            raise Refused("it was told to end and still runs; nothing else was touched")
+    if (terminal := terminal_of(runner, record)) is not None:
+        if terminal.get("state") == "live":
+            runner(["hc", "kill", record["terminal"], "--json"])
+            for _ in range(10):
+                if record["session"] not in claude_sessions(runner):
+                    break
+                sleep(1)
+            else:
+                raise Refused("it was told to end and still runs; nothing else was touched")
         runner(["hc", "rm", record["terminal"], "--json"])
     (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
     rest: list[str] = []
@@ -1713,7 +1742,7 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     mark, reply, prompts = reading(transcript(record["session"]))
     # Its owner is out of it, so that one does not count here, and the person's part is asked below.
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
-    if left_items(reply) is None:
+    if left_items(reply) is None and not never_began(record, terminal_of(runner, record), running):
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
     if rest := record.get("resting"):
         reasons.append(f"it waits for {rest['for']}")

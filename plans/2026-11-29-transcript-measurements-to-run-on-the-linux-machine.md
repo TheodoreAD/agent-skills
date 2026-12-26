@@ -34,9 +34,8 @@ result in its plan, in the shape that day used:
    plan, `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases.md`, is retired).
 2. Dropped on 2026-12-27: its plan,
    `2026-09-12-harvest-should-ask-what-the-context-is-still-worth.md`, is retired.
-3. **`2026-09-05-piping-a-pty-command-deadlocks-after-it-succeeds.md`:** count
-   `inv … | head`/`| tail` hangs and timeouts across the Bash corpus. The plan decides only at a
-   second instance.
+3. Dropped on 2026-12-27: its plan,
+   `2026-09-05-piping-a-pty-command-deadlocks-after-it-succeeds.md`, is retired.
 4. Dropped on 2026-12-27: its plan, `2026-09-07-listing-budget-truncates-real-sessions.md`, is
    retired.
 5. **`2026-09-07-web-fetch-instead-of-clone-is-unmeasured.md`:** prototype the fetch-versus-clone
@@ -48,10 +47,8 @@ result in its plan, in the shape that day used:
 8. **`2026-09-07-research-md-table-prints-the-rates-it-corrects.md`:** where sample 8's row came
    from. Re-run `audit.py` over that transcript's window, if it still exists.
 9. Dropped on 2026-12-27: its plan, `2026-09-01-conventional-commits-and-emoji.md`, is retired.
-10. **`2026-08-29-scan-cannot-tell-citation-from-disclosure.md`:** how often a citation collides
-    with a work root. Run `plans.py scan` across every repo and the store there and classify the
-    hits. The work roots live on that machine, so the counts can name nothing. Report shapes and
-    numbers only.
+10. Dropped on 2026-12-27: its plan, `2026-08-29-scan-cannot-tell-citation-from-disclosure.md`, is
+    retired.
 11. **The heredoc rows added 2026-11-29**, in
     `2026-11-08-bash-audit-heredoc-row-counts-sanctioned-rewrites.md`: run `audit.py --days 30` and
     read the `heredoc-write`, `heredoc-rewrite` and `heredoc-rewrite-unread` samples.

@@ -182,12 +182,12 @@ a verdict for every item the pass flagged, in a `## Currency` section: still tru
 the commit), or changed (and how). `finish` refuses while a flagged item has no verdict.
 
 [DECISION: a worklist the agent resolves once, not a check that runs on every plan. The objection
-recorded in `plans/2026-09-08-stale-claims-in-live-plans-have-no-prompt.md` is that a `plans.py`
-symbol check has a 43% false-positive rate across 167 plans, which is the noise floor that gets a
-check switched off. That was measured for a **standing** detector firing on every live plan. Here
-the check runs once, at the moment someone is already rewriting the plan and has the context to
-judge each hit, and a false positive costs one "still true" line. The same measurement is the reason
-it must not become a standing check.]
+recorded in `plans/2026-09-08-stale-claims-in-live-plans-have-no-prompt.md` (retired 2026-12-27) is
+that a `plans.py` symbol check has a 43% false-positive rate across 167 plans, which is the noise
+floor that gets a check switched off. That was measured for a **standing** detector firing on every
+live plan. Here the check runs once, at the moment someone is already rewriting the plan and has the
+context to judge each hit, and a false positive costs one "still true" line. The same measurement is
+the reason it must not become a standing check.]
 
 **`finish` records the commit it verified against**, as `verified_at: <sha>` in the frontmatter,
 taken from BMAD's `bmad-project-context`. That skill writes "Verified <date> against <sha>" into its

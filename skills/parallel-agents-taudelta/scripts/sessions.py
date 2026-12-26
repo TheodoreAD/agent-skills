@@ -525,7 +525,9 @@ def limits() -> Limits:
     return Limits(**chosen)
 
 
-UNNOTICED_SECONDS, STUCK_SECONDS = 10 * 60, 2 * 60 * 60
+ASKED_SECONDS, UNNOTICED_SECONDS, STUCK_SECONDS = 60, 10 * 60, 2 * 60 * 60
+# What a session writes itself when it stops on purpose: "RESTING: <why>, until <what>".
+RESTING_LINE = re.compile(r"^[ \t#*_]*RESTING\b[*_ \t]*:[*_ \t]*(\S.*)$", re.MULTILINE)
 TASK_ENDED = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!</task-notification>).)*?<status>", re.DOTALL)
 
 
@@ -551,30 +553,55 @@ def has_a_reason_to_wait(path: Path) -> bool:
     return wrote or bool(tasks - ended)
 
 
-def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
-    """Why the session that started this one has to look at it now; "" when it need not."""
+class Stand(NamedTuple):
+    """How a session stands: works, asks, finished, rests, stopped or gone."""
+
+    word: str
+    why: str = ""  # what the session that started it has to look at now; "" when it need not
+
+
+def last_question(reply: str) -> str:
+    """The question a reply ends with. Said and not sent, it reaches nobody by itself."""
+    last = next((line.strip(" *_>") for line in reversed(reply.splitlines()) if line.strip()), "")
+    return last if last.endswith("?") else ""
+
+
+def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Stand:
     live, path = running.get(record["session"]), transcript(record["session"])
-    if record.get("handed_by") or record.get("finished") or (live or {}).get("status") == "busy":
-        return ""
+    rest = record.get("resting")
+    if (live or {}).get("status") == "busy":
+        return Stand("works")
     if path is None:
         waited = at - datetime.fromisoformat(record["started"]).timestamp()
         never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
-        return never if waited >= UNNOTICED_SECONDS and not record.get("resting") else ""
-    quiet = at - path.stat().st_mtime
-    if quiet < UNNOTICED_SECONDS:
-        return ""
-    delivered = left_items(reading(path)[1]) is not None
-    # Its answer to being told to wait ends with that list too, so only a later one counts.
-    if (rest := record.get("resting")) and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
-        return ""
+        return Stand("rests" if rest else "stopped", never if waited >= UNNOTICED_SECONDS and not rest else "")
+    quiet, reply = at - path.stat().st_mtime, reading(path)[1]
     ago = f"{quiet / 60:.0f} minutes ago" if quiet < STUCK_SECONDS else f"{quiet / 3600:.0f} hours ago"
+    delivered = left_items(reply) is not None
+    # Its answer to being told to wait ends with that list too, so only a later one counts.
+    if rest and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
+        return Stand("rests")
     if live is None:
-        return f"its process is gone, its last word was {ago}, and it is not closed"
-    if delivered:
-        return f"delivered {ago}, not closed"
-    if has_a_reason_to_wait(path):
-        return "" if quiet < STUCK_SECONDS else f"waits since {ago} for an answer or a command of its own"
-    return f"stopped {ago}, says nothing"
+        stand = Stand("gone", f"its process is gone, its last word was {ago}, and it is not closed")
+    elif delivered:
+        stand = Stand("finished", f"delivered {ago}, not closed")
+    elif RESTING_LINE.search(reply):
+        return Stand("rests")
+    elif has_a_reason_to_wait(path):
+        return Stand(
+            "rests", "" if quiet < STUCK_SECONDS else f"waits since {ago} for an answer or a command of its own"
+        )
+    elif question := last_question(reply):
+        # Nobody was sent it, so there is nothing to wait for but the turn's own end.
+        return Stand("asks", f"asks, {ago}: {question[:200]}" if quiet >= ASKED_SECONDS else "")
+    else:
+        stand = Stand("stopped", f"stopped {ago}, says nothing")
+    return stand if quiet >= UNNOTICED_SECONDS else stand._replace(why="")
+
+
+def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
+    """Why the session that started this one has to look at it now; "" when it need not."""
+    return "" if record.get("handed_by") or record.get("finished") else stands(record, running, at).why
 
 
 def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:

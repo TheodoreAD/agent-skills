@@ -2004,6 +2004,14 @@ def never_began(machine: Machine) -> None:
     del machine.running[record["session"]]
 
 
+def asks_in_its_reply(machine: Machine) -> None:
+    ends_with(machine, "Both work.\n\n**Which port should it use?**\n")
+
+
+def rests_by_its_own_word(machine: Machine) -> None:
+    ends_with(machine, "Pushed.\n\nRESTING: the pull request is open, until it is merged")
+
+
 def nothing_more(_machine: Machine) -> None:
     pass
 
@@ -2014,6 +2022,8 @@ def nothing_more(_machine: Machine) -> None:
         (delivers, 25, "delivered 25 minutes ago, not closed"),
         (delivers, 5, None),
         (nothing_more, 25, "stopped 25 minutes ago, says nothing"),
+        (asks_in_its_reply, 2, "asks, 2 minutes ago: Which port should it use?"),
+        (rests_by_its_own_word, 180, None),
         (writes_to_its_starter, 25, None),
         (writes_to_its_starter, 180, "waits since 3 hours ago"),
         (waits_for_its_own_command, 25, None),

@@ -787,6 +787,25 @@ def test_a_session_taken_from_a_driver_shows_who_followed_it(
     assert "followed by " in capsys.readouterr().out
 
 
+def test_an_opus_start_and_room_say_what_opus_took_and_how_sonnet_did(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    spent("driver", 3)
+    spent("another", 1, "claude-sonnet-5-6")
+    said = "models: opus had 75% of what the sessions of the last 24 h cost; sonnet was judged enough 1"
+    capsys.readouterr()
+
+    where = ("--folder", str(machine.repo), "--effort", "medium", "--task", "x")
+    act(machine, "start", "design", *where, "--model", "opus", "--why", "a design")
+    assert said in capsys.readouterr().out
+
+    for path in sessions.status_folder().glob("*.json"):
+        sessions.os.utime(path, (NOW, NOW))
+    assert said in room(machine, capsys)[1]
+
+
 def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
     [record] = sessions.records()

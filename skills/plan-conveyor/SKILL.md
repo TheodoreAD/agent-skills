@@ -116,7 +116,10 @@ command takes `--json`. `<command> --help` gives each one's flags.
    question, or a change finished in the same turn needs no plan.
 8. **Tag the claims that matter, one per line**, each opening its own line or list item:
    `[NEEDS CLARIFICATION: …]`, `[DECISION: …]`, `[PITFALL: …]`, `[DEFERRED: …]`, `[UNVERIFIED: …]`.
-   Five is the whole vocabulary. A tag inside a code fence is an example, not an open item.
+   **A question for the user has one home**: the decision record where the repo keeps them, else the
+   list of `sessions.py ask` where that skill is installed, else the plan. Everywhere else holds a
+   pointer to it, not a second text. Five is the whole vocabulary. A tag inside a code fence is an
+   example, not an open item.
 9. **Retire early, and carve the tail out.** An open plan costs every session that lists, searches
    or reads it, so retire as soon as the plan's main objective has landed and been pushed, not when
    its last bullet is done. What is not key to that objective (a later idea, a side finding, a

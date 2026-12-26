@@ -112,7 +112,9 @@ For each candidate: _if this were lost, would a later session go wrong?_ If not,
 these by name, since they are what gets missed:
 
 - **What the user decided or stated as a rule**, in their meaning, where the rule belongs.
-- **What waits for the user**: each open question and choice, in a plan.
+- **What waits for the user**: each open question and choice. **A question for the user has one
+  home**: the decision record where the repo keeps them, else the list of `sessions.py ask` where
+  that skill is installed, else the plan. Everywhere else holds a pointer to it, not a second text.
 - **What you found out or measured** and a later session would have to find out again: the result,
   and how you got it.
 - **What you found wrong** in a tool, a skill or an instruction: filed as a plan for the repo that

@@ -291,6 +291,10 @@ first, so that it has one text and one answer. `ask --decision <record>` then pu
 the list, with `--title` and `--blocks` as above. It leaves the list by itself once the record is
 answered, put off or withdrawn, so there is nothing to `settle`.
 
+**A question for the user has one home**: the decision record where the repo keeps them, else the
+list of `sessions.py ask` where that skill is installed, else the plan. Everywhere else holds a
+pointer to it, not a second text.
+
 With no session at work, use `AskUserQuestion`.
 
 **`questions`** lists what waits for the user over every session, also from sessions that have

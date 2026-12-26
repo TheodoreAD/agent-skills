@@ -2703,17 +2703,49 @@ def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
     return lines + [f"  left: {item}" for item in left_items(reading(path)[1]) or []]
 
 
+OPEN_BOX = re.compile(r"^[ \t]*[-*] \[ \] (.*(?:\n[ \t]+(?![-*] )\S.*)*)", re.MULTILINE)
+
+
+def own_plan(mine: str, own: Record | None, given: str | None) -> str | None:
+    """The plan this session works by: the one named with --plan, or the handover it was given."""
+    note = state_folder("plan") / f"{mine or 'nobody'}.json"
+    if given:
+        file = Path(given).expanduser().resolve()
+        if not file.is_file():
+            raise Refused(f"no plan at {file}")
+        write(note, {"plan": str(file)})
+    try:
+        return str(json.loads(note.read_text(encoding="utf-8"))["plan"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return own.get("task") if own and own.get("handed_by") else None
+
+
+def plan_lines(plan: str) -> list[str]:
+    """Where the plan is and its first unticked box, so that no second file has to say it."""
+    try:
+        text = Path(plan).read_text(encoding="utf-8")
+    except OSError:
+        return [f"your plan: {plan} (it cannot be read: name it again with `job --plan <file>`)"]
+    box = OPEN_BOX.search(text)
+    step = " ".join(box.group(1).split()) if box else ""
+    return [f"your plan: {plan}", *([f"next: {step[:300]}"] if step else [])]
+
+
 def job(args: argparse.Namespace, runner: Runner = run) -> int:
     """This session's whole job on one page, for after its context was compacted."""
-    del args
     running, mine = claude_sessions(runner), this_session()
+    own = next((r for r in records() if r["session"] == mine), None)
+    plan = own_plan(mine or "", own, args.plan)
     look_for_merges(runner)
     rows = [r for r in records() if mine and r["driver"] == mine and not r.get("finished")]
     for record in sorted(rows, key=lambda r: r["state"] != "open"):
         print("\n".join(on_one_job(record, running)))
     for question in (q for q in open_questions() if q["session"] == mine):
         print(f"question {question['id']} is open: {question['question']}")
-    own = next((r for r in records() if r["session"] == mine), None)
+    if plan:
+        print("\n".join(plan_lines(plan)))
+    elif rows:
+        print("no plan of yours is known: name it once, `job --plan <file>`")
     if own and (before := own.get("succeeds")) and before in running:
         hanging = still_hangs_on(before, running, time.time())
         name = running[before].get("name") or before[:8]
@@ -3340,6 +3372,7 @@ def build_parser() -> argparse.ArgumentParser:
     over_me.set_defaults(act=driver)
 
     page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
+    page.add_argument("--plan", metavar="FILE", help="the plan this session works by; kept, so name it once")
     page.set_defaults(act=job)
 
     orphan = commands.add_parser("adopt", help="drive a session whose own starter is gone")

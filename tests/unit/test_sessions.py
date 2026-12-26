@@ -1447,6 +1447,22 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     assert "you hold 92k tokens; a finished takeover aims at 100k or less" in said_now
 
 
+def test_job_names_the_plan_and_its_next_step(machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    act(machine, "job")
+    assert "name it once, `job --plan <file>`" in capsys.readouterr().out
+
+    plan = tmp_path / "plan.md"
+    plan.write_text("- [x] read it\n- [ ] build the\n      door\n- [ ] paint it\n", encoding="utf-8")
+    act(machine, "job", "--plan", str(plan))
+    assert f"your plan: {plan.resolve()}\nnext: build the door\n" in capsys.readouterr().out
+    act(machine, "job")
+    assert "next: build the door" in capsys.readouterr().out
+
+    with pytest.raises(sessions.Refused, match="no plan at"):
+        act(machine, "job", "--plan", str(tmp_path / "none.md"))
+
+
 def test_a_background_command_is_named_by_what_it_was_started_for(tmp_path: Path):
     call = {"type": "tool_use", "id": "u1", "name": "PowerShell", "input": {"description": "Watch the CI run"}}
     answer = {"type": "tool_result", "tool_use_id": "u1"}

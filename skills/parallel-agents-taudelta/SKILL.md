@@ -238,9 +238,10 @@ opened themselves stays, and no command here touches it. A session that was star
    - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
      are its starter from here. Settle the reason with it and `close` it, before `finish`. Never
      pass it to the user. `adopt <name>` takes one over by hand.
-7. **`job`** is your whole job on one page: run it after a compaction. **`tree`** is the ledger: who
-   worked for whom, finished jobs too (`--all`, `--since`), and at what cost. **`driver`** says
-   where whoever drives you is reached now.
+7. **`job`** is your whole job on one page: run it after a compaction. Name your own plan once
+   (`job --plan <file>`) and it says where the plan is and its next open step. **`tree`** is the
+   ledger: who worked for whom, finished jobs too (`--all`, `--since`), and at what cost.
+   **`driver`** says where whoever drives you is reached now.
 
 ### Taking in what they made
 

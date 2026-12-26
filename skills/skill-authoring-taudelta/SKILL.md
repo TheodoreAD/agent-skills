@@ -103,6 +103,16 @@ finding the source repo.
    npx skills add <owner>/<repo> --global --agent universal --agent claude-code --skill <name>  # a new one
    ```
 
+   [PITFALL: **`--yes` on `skills add` and `skills update` also goes past a critical security
+   rating.** Leave it out. An agent does not need it: the CLI sees that an agent is running it,
+   answers its own prompts and still refuses a rated skill with `SKILLS_AUDIT_BLOCKED`. A person at
+   a terminal is shown the rating and asked. Use `--yes` or `--bypass-audit` only when nothing is
+   flagged, or when the user has read the audit page the refusal links and said so: **a flagged
+   skill is the user's to decide.** (`npx --yes skills …` is another flag, npx's own, and is
+   harmless.) Read in the source of CLI 1.12.2 on 2026-12-26, and `update` seen to refuse. That
+   morning an `add … --yes`, passed to get past the prompts, had installed a skill that was rated
+   critical by the afternoon.]
+
    **Name both agents on `add`, and no others.** Since CLI 1.9.0 the install mode depends on how
    many skills directories the targets span: with Claude Code alone it copies straight into
    `~/.claude/skills/` and leaves `~/.agents/skills/` — the directory every other agent reads —
@@ -219,12 +229,13 @@ npx skills add <owner>/<repo> --global
 A skill that documents a repo's _own_ interface is authored in that repo under `skills/<name>/`, the
 same layout as a skills repo, and installed per clone with
 `npx skills add ./skills --agent universal claude-code --skill '*' --yes` (repo-tasks'
-`dev-env.setup` runs it as `agents.install-skills`). The install targets — `.agents/skills/`,
-`.claude/skills/` and `skills-lock.json` — are gitignored, so nothing installed is ever committed,
-no symlink is committed (a Windows checkout without Developer Mode turns one into a text file), and
-a developer can try another skill in the project with a plain `skills add` without changing anything
-git tracks. A cross-project convention skill belongs in a dedicated skills repo instead. Both are
-installed by the same CLI.
+`dev-env.setup` runs it as `agents.install-skills`; `--yes` passes over no rating here, since a
+local path is not audited). The install targets — `.agents/skills/`, `.claude/skills/` and
+`skills-lock.json` — are gitignored, so nothing installed is ever committed, no symlink is committed
+(a Windows checkout without Developer Mode turns one into a text file), and a developer can try
+another skill in the project with a plain `skills add` without changing anything git tracks. A
+cross-project convention skill belongs in a dedicated skills repo instead. Both are installed by the
+same CLI.
 
 ## The name is a primary key, and nothing warns you
 

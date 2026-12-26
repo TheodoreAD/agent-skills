@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-08
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/power-user-linux-setup
 source_moment: 2026-09-08
 ---
@@ -92,3 +92,10 @@ Re-cut the block to `python-conventions`' house shape — one default per questi
 overrides or confirms the model's instinct — and add it there. Nothing is owed to `~/AGENTS.md`; the
 placement question is closed. `power-user-linux-setup` needs no change either: it has one
 `pyproject.toml`, so the rule is inert there and lands for the repos with several.
+
+## Migrated to
+
+`skills/python-conventions-taudelta/SKILL.md`, "Several distributions in one repo". It names ruff's
+rule and copies no configuration.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

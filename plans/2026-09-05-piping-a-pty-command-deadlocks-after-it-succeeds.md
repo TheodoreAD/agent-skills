@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-05
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/ingesta
 source_moment: 2026-09-05T20:45:00Z
 source_session: 51a36fd5-b684-4cfb-8848-a1a5937b294c.jsonl
@@ -76,3 +76,9 @@ worst case rather than only the common one.]
    truncation.
 2. **Decide the counter question above** only if a second instance appears. One session losing 1.7
    hours is a story; two is a rate.
+
+## Migrated to
+
+`skills/session-bash-audit/references/research.md`. No row of its own: one case.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-29
+status: abandoned
+updated: 2026-12-27
 ---
 
 # `scan` cannot tell a citation of a public project from a disclosure of who you work for
@@ -68,3 +68,11 @@ together is the profile of something that should not earn a new config key.
 If it does earn one, prefer the scoped allow-list over widening `ignore`: `ignore` removes a term
 from the whole corpus, which is precisely the over-broad move `SKILL.md` already warns about for
 `public_roots`.
+
+## Migrated to
+
+`skills/plan-conveyor/references/confidentiality-and-stores.md`, the failure modes. Not built: a
+list of places where such a name is allowed. It happened once in four months; at the second time,
+`[private] allow_in` is the design.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

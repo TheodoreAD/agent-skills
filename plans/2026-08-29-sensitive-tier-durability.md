@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-29
+status: abandoned
+updated: 2026-12-27
 ---
 
 ## Context
@@ -85,3 +85,10 @@ entry may be a path (`/media/backup`, `~/drive`) precisely because `parse_remote
 local path — which is the shape the external drive above arrives in. So the mechanism this plan's
 recommendation asked for exists, and what is still open is the decision it was always about: which
 destination, and whether one answer covers every employer.
+
+## Migrated to
+
+The plan for one backup system, in the plans store, holds the choice of the drive, the encrypted
+remote and what happens when an engagement ends. `sanctioned_remotes` is built.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

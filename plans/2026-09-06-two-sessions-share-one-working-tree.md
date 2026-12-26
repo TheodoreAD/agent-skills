@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-10
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Two sessions in one working tree, which no filing convention can fix
@@ -157,3 +157,12 @@ and `plans.py commit` refuses to depend on one, which is the whole point of the 
 the scan itself; the second is the one that removes the decision rather than moving it. Filed here
 because this plan's measurement found it, but it is `plan-docs` work and wants its own file if it
 grows.]
+
+## Migrated to
+
+Sessions have worktrees of their own and one writer in a checkout
+(`skills/parallel-agents-taudelta`), the rows that count the rules are in `session-bash-audit`, and
+one scan stands before each push. The README of a new plans store, which still taught the older
+scan, is mended in `plans.py`; an existing store keeps its old README.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

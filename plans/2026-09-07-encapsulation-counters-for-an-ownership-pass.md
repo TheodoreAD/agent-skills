@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-07
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/repo-tasks
 source_session: 52905ee0-50ff-4376-bd19-5ab4d9ca0a24.jsonl
 source_moment: 2026-09-07T16:10:00Z
@@ -141,3 +141,11 @@ two do. The honest check for the table rows is the one the skill already sets: r
 reports 5 private imports, 1 duplicated question, 2 unused parameters and 2 cross-module patches —
 then at `4c48f7d` and confirm 0, 0, 2-documented and 1-legitimate. A counter that cannot reproduce
 the pass that motivated it is not worth shipping.
+
+## Migrated to
+
+Four rows in the table of `skills/python-refactor-audit/SKILL.md` and the rule on private names in
+`skills/python-conventions-taudelta/SKILL.md`. Not built: the script `find_boundaries.py`. One pass
+asked for it and none since; its four counts are described here.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

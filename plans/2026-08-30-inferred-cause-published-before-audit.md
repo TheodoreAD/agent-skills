@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-31
+status: abandoned
+updated: 2026-12-27
 ---
 
 # An inferred cause is written as fact, published, and audited too late
@@ -106,3 +106,11 @@ is one incident observed twice rather than two independent data points. Whether 
 claims are a general pattern across sessions is unmeasured — `rg -c 'because' plans/` across a few
 repos would say, and would also say whether the greppable-tell approach has a tolerable hit rate
 before anyone builds on it.]
+
+## Migrated to
+
+`skills/plan-conveyor/references/tags-and-status.md`: an untested cause is tagged, a tested one
+names what was run. Checking a rule before it is kept stands in `skills/session-harvest`. Not built:
+an audit of every claim at the close-out, which was cut short on purpose.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

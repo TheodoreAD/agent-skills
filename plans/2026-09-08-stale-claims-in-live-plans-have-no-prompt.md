@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-08
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/repo-tasks
 source_session: e0a0f092-e55e-4429-95e5-1882a6b773be.jsonl
 source_moment: 2026-09-08T00:00:00Z
@@ -168,3 +168,11 @@ section-citation grep stayed a documented grep rather than a flag.
 **Do not generalise from this one repo without a second.** The sample is 22 plans in the repo with
 by far the most plan churn in the family, measured on a day when several of its own changes had just
 landed. That is where the rot should be worst, and one repo is one repo.
+
+## Migrated to
+
+The prompt is `plans.py check` (9e8cd46). The rule for writing, a number beside its command and
+something put off beside what it takes to look again, stands in
+`skills/plan-conveyor/references/tags-and-status.md`.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

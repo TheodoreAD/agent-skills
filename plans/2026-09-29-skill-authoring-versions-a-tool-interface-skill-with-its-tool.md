@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-29
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/repo-tasks
 source_session: 0a32e30f-5e28-40f1-b57e-78968efbacdd.jsonl
 source_moment: 2026-09-28T20:37:04Z
@@ -75,3 +75,11 @@ must follow" split.
 2. Put the evidence and the rejected option (copy-install without a check) in
    `references/rationale.md`.
 3. Confirm whether `npx skills update` keeps a `#ref` pin before writing it down as the way to pin.
+
+## Migrated to
+
+`skills/skill-authoring-taudelta/SKILL.md`, "Publishing a skill repo", and its
+`references/rationale.md`. The open check is done: `skills update` keeps the ref (read in its
+source, 97dc068).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

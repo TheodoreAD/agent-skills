@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-29
+status: abandoned
+updated: 2026-12-27
 ---
 
 ## Context
@@ -79,3 +79,10 @@ argument rests on "every tool schema loads in every session", which is true of a
 registered MCP server but may not be true of every registration scope or of on-demand tool
 discovery. Worth measuring rather than asserting before this is ever reopened — the decision would
 not change lightly, but the stated reason should be accurate.]
+
+## Migrated to
+
+`skills/plan-conveyor/references/design-rationale.md`, "Why this is a skill and not an MCP server",
+with what would reopen it.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

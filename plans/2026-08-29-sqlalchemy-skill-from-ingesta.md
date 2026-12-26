@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-29
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Does the SQLAlchemy material warrant a skill of its own?
@@ -49,3 +49,11 @@ skill scoped to it would need to say so in its own description.]
 Wait for a second project. The `sqlite_strict` item is the argument for waiting rather than for
 hurrying: it survived a probe and was still wrong in the first draft that quoted it. One repo's
 experience is a good source for a skill's content and a bad source for its scope.
+
+## Migrated to
+
+`skills/db-defaults-taudelta/SKILL.md` holds all six traps. No skill of its own: one project is not
+enough for one. Probed again on 2026-12-27: the shared session did not hang on 2.1.10, and the text
+says so.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

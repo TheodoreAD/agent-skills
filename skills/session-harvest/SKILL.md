@@ -109,8 +109,11 @@ these by name, since they are what gets missed:
 
 - **What the user decided or stated as a rule**, in their meaning, where the rule belongs.
 - **What waits for the user**: each open question and choice, in a plan.
+- **What you found out or measured** and a later session would have to find out again: the result,
+  and how you got it.
 - **What you found wrong** in a tool, a skill or an instruction: filed as a plan for the repo that
-  owns it, before the report. A finding that is only in the report is lost with it.
+  owns it, before the report. A finding that is only in the report is lost with it. When the user
+  said to leave it, that means not mending it now: it is filed all the same.
 - **What you promised and did not do**: do it now, or say that it is not done.
 - **What you called green or verified**: from a run after the last edit, whose own exit code you
   saw? A pipe hides it. If not, run it again now.

@@ -274,7 +274,8 @@ its messages come from. The driver gave its go for all verdicts below, with six 
 3. How to go on, for a session the user opened, pointing to the plan's next step; not in a started
    one. In SKILL.md, done.
 4. Cuts first, then the test three ways; merged only if the cut skill catches at least what the one
-   of before does. **Running, see below.** The sentence on private quotes is in SKILL.md.
+   of before does. **First round equal, 22 of 24 each; the second round, on the mended text, waits
+   for a sign-in.** The sentence on private quotes is in SKILL.md.
 5. The checkpoint's list into plan-conveyor, last and in its own commits: **not begun, see "Next"**.
 6. Search for callers before a command goes: done for `harvest.py`, to be done for `drift`.
 
@@ -296,7 +297,21 @@ the other repo's tool: the user had said "leave that", and the agent took it as 
 SKILL.md should say that leaving a thing means not mending it now. That change waits until the three
 versions are compared on the text as it is.
 
-**Next, in this order**
+**First round, three closes each, 8 planted things a close**: without the skill 17 of 24, with the
+one of `3c57531` 22, with the cut one 22. The cut skill lost the measurement once and did not file
+the fault once; the old one did not file the fault twice. Two lines went into SKILL.md for those
+(what was measured; "leave it" means not mending it now). All runs shared one temp folder and one
+run deleted it under the others, so the test now gives each its own. Results:
+`/tmp/hv/first/*.jsonl` in WSL.
+
+**The second round waits for a sign-in in WSL.** Claude Code there is signed out since about 04:25
+on 2026-12-26, most likely through this test: it gave each run an invented home with a link to the
+sign-in, Claude Code replaced the links with copies it renewed, and those went with the folders. The
+test now uses the real home, swaps the two skills for the run and puts them back, and stops when the
+model gives no answer. Only the user can sign in (`claude auth login` in the Ubuntu distro; that
+sign-in would have ended by 2026-12-28 anyway). Then: one version after the other, never side by
+side, with the command above, `/tmp/hv/today` for the old skill, and the checkout copied to
+`/tmp/hv/src` again first. **Next, in this order**
 
 1. Read the nine results, the answers too and not only the grades. Fix what the cut skill misses and
    run it again. A grade that all versions pass or fail says nothing about the skill.

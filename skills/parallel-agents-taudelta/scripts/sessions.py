@@ -11,6 +11,7 @@
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
+    sessions.py tree --since 2026-12-01   # the ledger: finished jobs too (--why, --left for more)
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
@@ -94,6 +95,9 @@ an answer to a message is given two hours. `rest --for` says that it waits for s
 or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
 once the remote's develop or default branch holds that branch, squashed or not.
 
+`tree` is the ledger: who started whom, on what, how it did, its subagents, and its share of what the sessions
+shown cost, by the same status files, with the totals by model first.
+
 Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
 setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
@@ -121,7 +125,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -357,13 +361,22 @@ def reading(path: Path | None) -> Reading:
     return Reading(mark, reply, prompts, at)
 
 
+ITEM_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
+# A line that only heads the items under it: a Markdown heading, a whole line in bold, or prose that ends in a colon.
+SUBHEADING = re.compile(r"(?:#+[ \t].*|\*\*[^*]+\*\*:?|(?![-*+][ \t]|\d+[.)][ \t]).*:)")
+
+
 def left_items(reply: str) -> list[str] | None:
     """What a last reply lists under LEFT. None without such a list: then nobody knows that it is done."""
     heads = list(LEFT.finditer(reply))
     if not heads:
         return None
     lines = [heads[-1].group(1), *reply[heads[-1].end() :].splitlines()]
-    items = [line.strip().lstrip("-*0123456789. ").strip() for line in lines]
+    items = [
+        ITEM_MARKER.sub("", line).replace("**", "").strip()
+        for line in (line.strip() for line in lines)
+        if not SUBHEADING.fullmatch(line)
+    ]
     return [item for item in items if item and item.strip("*_.").casefold() not in ("nothing", "none")]
 
 
@@ -822,6 +835,10 @@ class Status(NamedTuple):
     five_hour: Window | None
     week: Window | None
     context: float | None  # per cent of what fits before a compaction
+    cost: float | None = None  # what Claude Code counted for the session, in dollars at list price
+    model: str = ""
+    effort: str = ""
+    written: float = 0.0
 
 
 def status_folder() -> Path:
@@ -842,14 +859,16 @@ def statuses() -> dict[str, Status]:
     found: dict[str, Status] = {}
     for path in status_folder().glob("*.json"):
         try:
-            said = json.loads(path.read_text(encoding="utf-8"))
+            said, written = json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
         except (OSError, ValueError):
             continue
         if not isinstance(said, dict):
             continue
         spent, context = said.get("rate_limits") or {}, said.get("context_window") or {}
         five, week = window_in(spent.get("five_hour")), window_in(spent.get("seven_day"))
-        found[path.stem] = Status(five, week, number(context.get("used_percentage")))
+        cost = number((said.get("cost") or {}).get("total_cost_usd"))
+        model, effort = (said.get("model") or {}).get("id") or "", (said.get("effort") or {}).get("level") or ""
+        found[path.stem] = Status(five, week, number(context.get("used_percentage")), cost, model, effort, written)
     return found
 
 
@@ -1774,7 +1793,8 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
 
     new = launch(args, owner, message, runner, sleep)
     for record in taken:
-        save({**record, "driver": new["session"], "driver_name": new["name"]})
+        first = record.get("taken_from") or record["driver"]
+        save({**record, "driver": new["session"], "driver_name": new["name"], "taken_from": first})
     print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
     tidy_up(runner, sleep)
     return 0
@@ -2153,9 +2173,12 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     if not record["worktree"] or not Path(record["worktree"]).is_dir():
         record = {**record, "worktree": None, "branch": None}
     claude += ["--settings", str(settings_for(record))]
+    counted = spent(record, statuses())
     record = {
         **record,
         "state": "open",
+        "reopened": time.time(),
+        "earlier_cost": None if counted.partial else counted.cost,
         "prompts": reading(path)[2],
         "finished": None,
         "kept_for": None,
@@ -2325,52 +2348,231 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
-def standing(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
-    """A session's line in the tree, and what is still to be settled about it."""
-    line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
+def subagents_by_session() -> dict[str, Counter[str]]:
+    """How many subagents each session started, by model, from the small records Claude Code keeps of them."""
+    found: dict[str, Counter[str]] = {}
+    projects = config_folder() / "projects"
+    for meta in projects.glob("*/*/subagents/**/agent-*.meta.json"):
+        try:
+            said = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        found.setdefault(meta.relative_to(projects).parts[1], Counter())[family(said.get("model"))] += 1
+    return found
+
+
+class Spent(NamedTuple):
+    cost: float | None
+    partial: bool  # only since it was reopened
+
+
+def spent(record: Record, seen: dict[str, Status]) -> Spent:
+    """What a session cost. Claude Code counts from zero again when a conversation is resumed, so `reopen` keeps what
+    was counted until then. One reopened before that was kept shows only the rest."""
+    said, reopened = seen.get(record["session"]), record.get("reopened")
+    now_counted = said.cost if said and said.written >= (reopened or 0) else None
+    if (earlier := record.get("earlier_cost")) is not None:
+        return Spent(earlier + (now_counted or 0), False)
+    again = bool(reopened) or (record["state"] == "open" and bool(record.get("closed")))
+    return Spent(now_counted, again and now_counted is not None)
+
+
+class Ledger(NamedTuple):
+    """What the lines of the tree are made from, beside the records."""
+
+    running: dict[str, dict[str, Any]]
+    costs: dict[str, Spent]
+    total: float  # what the sessions shown cost together, as far as it is known
+    why: bool
+    left: bool
+    subagents: dict[str, Counter[str]]
+    followers: dict[str, list[str]]  # who took a driver's place
+    at: float
+
+    def share(self, session: str | None) -> str:
+        cost, partial = self.costs.get(session or "", Spent(None, False))
+        if cost is None or not self.total:
+            return "  cost unknown" if self.total else ""
+        return f"  {cost / self.total:.0%}{' since reopened' if partial else ''}"
+
+    def under(self, session: str | None) -> list[str]:
+        """What belongs to a session whatever was asked for: its subagents and who followed it."""
+        given = self.subagents.get(session or "") or Counter[str]()
+        said = ", ".join(f"{count} {model}" for model, count in given.most_common())
+        after = self.followers.get(session or "")
+        return ([f"  subagents: {said}"] if said else []) + ([f"  followed by {', '.join(after)}"] if after else [])
+
+
+def span(seconds: float) -> str:
+    minutes = max(0, seconds) / 60
+    if minutes < 90:
+        return f"{minutes:.0f} min"
+    return f"{minutes / 60:.0f} h" if minutes < 48 * 60 else f"{minutes / 1440:.0f} days"
+
+
+def state_of(session: str, running: dict[str, dict[str, Any]], last: float, at: float) -> str:
+    """Working, or for how long nothing has happened: a session that rests costs nothing."""
+    status = (running.get(session) or {}).get("status")
+    if status == "busy":
+        return "working"
+    word = "resting" if session in running else "not running"
+    return f"{word} {span(at - last)}" if last else word
+
+
+def day_of(when: str | None) -> str:
+    try:
+        return clock_time(datetime.fromisoformat(when or "").timestamp(), "%m-%d")
+    except ValueError:
+        return "?" if when else ""
+
+
+def days(record: Record) -> str:
+    """The day it was started and, when that was another one, the day it was closed."""
+    first, last = (day_of(record.get(key)) for key in ("started", "closed"))
+    if record["state"] == "open":
+        return f"from {first}"
+    return f"{first}..{last}" if last and last != first else first
+
+
+def item_shown(item: str) -> str:
+    """An item as older records hold it: a sub-heading lost its first stars and is nothing to show."""
+    if item.count("**") != 1:
+        return item
+    return "" if item.endswith("**") else item.replace("**", "")
+
+
+def standing(record: Record, ledger: Ledger) -> list[str]:
+    """A session's line in the tree, and under it what was asked for."""
+    session = record["session"]
+    line = f"{record['name']}  {record['model']}/{record['effort']}"
     if record.get("handed_by"):
         line += "  handed over, the user's own"
     if record["state"] == "open":
-        kept = record.get("kept_for")
-        status = running.get(record["session"], {}).get("status") or "not running"
-        said = [f"left to the user: {kept}" if kept else "", waiting_words(record)]
-        return [f"{line}  open, {status}", *(f"  {words}" for words in said if words)]
-    items = record.get("open_items")
-    said = ["  nobody said what it leaves"] if items is None else [f"  left: {item}" for item in items]
-    return [f"{line}  closed, {record.get('verdict') or 'no verdict'}", *said]
-
-
-def branch(
-    driver: str | None, children: dict[str | None, list[Record]], running: dict[str, dict[str, Any]], every: bool
-) -> list[str]:
-    """The lines under one session: what it started, and what those started. Finished work only with every."""
-    lines: list[str] = []
-    for record in children.get(driver, []):
-        below = branch(record["session"], children, running, every)
-        done = record.get("finished") or record.get("handed_by")  # nobody finishes what was handed over
-        if every or below or not done or record["session"] in running:
-            lines += [f"  {line}" for line in (*standing(record, running), *below)]
+        last = reading(transcript(session)).at
+        line += f"  open, {state_of(session, ledger.running, last, ledger.at)}"
+    else:
+        line += f"  closed, {record.get('verdict') or 'no verdict'}"
+    lines = [f"{line}  {days(record)}{ledger.share(session)}", *ledger.under(session)]
+    if ledger.why:
+        lines.append(f"  in {Path(record['folder']).name}")
+        if before := record.get("taken_from"):
+            lines.append(f"  started by {before[:8]}, taken over")
+        lines += [f"  why this model: {record['why']}"] if record.get("why") else []
+        lines += [f"  verdict: {record['note']}"] if record.get("note") and record["state"] != "open" else []
+        lines += [f"  {waiting_words(record)}"] if record["state"] == "open" and record.get("resting") else []
+    if ledger.left:
+        if record["state"] == "open":
+            lines += [f"  left to the user: {record['kept_for']}"] if record.get("kept_for") else []
+        elif (items := record.get("open_items")) is None:
+            lines.append("  nobody said what it leaves")
+        else:
+            lines += [f"  left: {shown}" for item in items if (shown := item_shown(item))]
     return lines
+
+
+def below(
+    driver: str | None,
+    children: dict[str | None, list[Record]],
+    running: dict[str, dict[str, Any]],
+    every: bool,
+    since: str,
+    depth: int = 1,
+) -> list[tuple[int, Record]]:
+    """What one session started, and what those started, each with its depth. Finished work only with every."""
+    rows: list[tuple[int, Record]] = []
+    for record in children.get(driver, []):
+        under = below(record["session"], children, running, every, since, depth + 1)
+        done = record.get("finished") or record.get("handed_by")  # nobody finishes what was handed over
+        wanted = (every or not done or record["session"] in running) and record["started"][:10] >= since
+        if wanted or under:
+            rows += [(depth, record), *under]
+    return rows
+
+
+def who_followed(known: Sequence[Record]) -> dict[str, list[str]]:
+    """By the session whose place was taken: one that others were taken from, or one that handed its job to a session
+    that then drove others."""
+    names = {r["session"]: r["name"] for r in known} | {r["driver"]: r.get("driver_name") for r in known}
+    drivers = {r["driver"] for r in known}
+    pairs = [(r["taken_from"], r["driver"]) for r in known if r.get("taken_from")]
+    pairs += [(r["handed_by"], r["session"]) for r in known if r.get("handed_by") and r["session"] in drivers]
+    found: dict[str, list[str]] = {}
+    for before, after in dict.fromkeys(pairs):
+        if after and before != after:
+            found.setdefault(before, []).append(names.get(after) or after[:8])
+    return found
+
+
+def totals(sessions_shown: dict[str, str], drivers: set[str], costs: dict[str, Spent]) -> str:
+    """The first line: what share went to which model, and to the sessions that drive."""
+    by_model: dict[str, float] = {}
+    for session, model in sessions_shown.items():
+        by_model[model] = by_model.get(model, 0.0) + (costs[session].cost or 0)
+    total = sum(by_model.values())
+    known = sum(costs[session].cost is not None for session in sessions_shown)
+    if not total:
+        return f"no costs are known: no status line wrote one to {status_folder()}"
+    largest_first = sorted(by_model.items(), key=lambda pair: -pair[1])
+    models = ", ".join(f"{model} {cost / total:.0%}" for model, cost in largest_first if cost)
+    driving = sum(costs[session].cost or 0 for session in drivers)
+    return (
+        f"shares by list price, which is no bill: {models}; the driving sessions themselves {driving / total:.0%}."
+        f" ${total:.2f} in all, known for {known} of {len(sessions_shown)} sessions"
+    )
 
 
 def tree(args: argparse.Namespace, runner: Runner = run) -> int:
     """Every session under the one that started it. A session nobody recorded as started is at the top."""
     running = claude_sessions(runner)
+    since = args.since.isoformat() if args.since else ""
+    every = args.all or bool(since)
+    known = records()
     children: dict[str | None, list[Record]] = {}
-    for record in records():
+    for record in known:
         children.setdefault(record.get("handed_by") or record["driver"], []).append(record)
     started = {record["session"] for group in children.values() for record in group}
-    shown = False
-    for driver, group in children.items():
-        lines = [] if driver in started else branch(driver, children, running, args.all)
-        if lines:
-            shown = True
-            live = running.get(driver or "", {})
-            known = next((r["driver_name"] for r in group if r.get("driver_name")), None)
-            print(f"{live.get('name') or known or (driver or 'unknown')[:8]}  {live.get('status') or 'ended'}")
-            print("\n".join(lines))
-    if not shown:
-        print("no unfinished job")
+    jobs = [
+        (driver, group, rows)
+        for driver, group in children.items()
+        if driver not in started and (rows := below(driver, children, running, every, since))
+    ]
+    if not jobs:
+        print(f"no session was started since {since}" if since else "no unfinished job")
+        return 0
+    seen, at = statuses(), time.time()
+    shown = {record["session"]: record for *_, rows in jobs for _, record in rows}
+    models = {session: family(record["model"]) for session, record in shown.items()}
+    costs = {session: spent(record, seen) for session, record in shown.items()}
+    for driver, _, _ in jobs:
+        said = seen.get(driver or "")
+        models[driver or ""] = family(said.model if said else "")
+        costs[driver or ""] = Spent(said.cost if said else None, False)
+    followers = who_followed(known)
+    # A driver that was replaced may have nothing under it any more. It is named all the same, above the others.
+    taken = {r.get("taken_from") for r in shown.values()} - set(shown) - {driver for driver, _, _ in jobs}
+    for before in sorted(b for b in taken if b in followers):
+        jobs.insert(0, (before, [], []))
+        models[before] = family(seen[before].model if before in seen else "")
+        costs[before] = Spent(seen[before].cost if before in seen else None, False)
+    total = sum(cost for cost, _ in costs.values() if cost)
+    ledger = Ledger(running, costs, total, args.why, args.left, subagents_by_session(), followers, at)
+    if total or every:
+        drivers = {r.get("handed_by") or r["driver"] or "" for r in shown.values()} | {b for b in taken if b}
+        drivers &= set(models)
+        print(totals(models, drivers, costs))
+    for driver, group, rows in jobs:
+        live, said = running.get(driver or "", {}), seen.get(driver or "")
+        name = next((r["driver_name"] for r in group if r.get("driver_name")), None)
+        line = f"{live.get('name') or name or 'unnamed'}"
+        if said and said.model:
+            line += f"  {family(said.model)}/{said.effort or '?'}"
+        path = transcript(driver or "") if driver in running else None
+        state = state_of(driver or "", running, path.stat().st_mtime if path else 0, at) if live else "ended"
+        line += f"  {state}  {(driver or 'unknown')[:8]}{ledger.share(driver)}"
+        print("\n".join([line, *ledger.under(driver)]))
+        for depth, record in rows:
+            first, *more = standing(record, ledger)
+            print("\n".join(["  " * depth + first, *("  " * depth + words for words in more)]))
     return 0
 
 
@@ -2657,6 +2859,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")
+    graph.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD", help="as --all, started from that day")
+    graph.add_argument("--why", action="store_true", help="under each: its repository, why that model, how it did")
+    graph.add_argument("--left", action="store_true", help="under each: what it leaves undone")
     graph.set_defaults(act=tree)
 
     question = commands.add_parser("ask", help="put a question on the user's list and go on working")

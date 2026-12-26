@@ -183,6 +183,7 @@ REGENERATED = {
     ".hypothesis",
 }
 REBUILDABLE_FILE = ".worktree-rebuildable"  # what else a repository can make again, a line for each
+TAKEOVER_AIM = 100_000  # tokens a driver holds once it has taken over: a guess until more takeovers are measured
 
 
 class Unavailable(Exception):
@@ -1967,6 +1968,24 @@ def wrote_to(path: Path | None, names: set[str]) -> bool:
     return False
 
 
+def called(path: Path, tasks: set[str]) -> list[str]:
+    """Background commands by what they were started for, since an id says nothing to the one that follows."""
+    asked: dict[str, str] = {}
+    named: dict[str, str] = {}
+    for row in turns(path):
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        for block in blocks:
+            if block.get("type") == "tool_use":
+                given = block.get("input") or {}
+                asked[str(block.get("id"))] = str(given.get("description") or given.get("command") or "")
+        result = row.get("toolUseResult")
+        if isinstance(result, dict) and (task := result.get("backgroundTaskId")) in tasks:
+            answered = next((str(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"), "")
+            named[task] = " ".join(asked.get(answered, "").split())[:80]
+    return [f"{named[task]} ({task})" if named.get(task) else task for task in sorted(tasks)]
+
+
 def still_hangs_on(before: str, running: dict[str, dict[str, Any]], at: float) -> list[str]:
     """What keeps the driver that was followed from ending, as far as records and transcripts tell."""
     mine = this_session() or ""
@@ -1980,7 +1999,7 @@ def still_hangs_on(before: str, running: dict[str, dict[str, Any]], at: float) -
         if not wrote_to(transcript(r["session"]), names)
     ]
     if (path := transcript(before)) and (tasks := asked_and_running(path)[1]):
-        hanging.append(f"background commands of it that have not ended: {', '.join(sorted(tasks))}")
+        hanging.append(f"background commands of it that have not ended: {'; '.join(called(path, tasks))}")
     agents = [a for a in working_subagents(running, limits().cheap, at) if a.driver == before]
     return hanging + [f"its subagent: {agent.what}" for agent in agents]
 
@@ -2699,6 +2718,9 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
     if not rows:
         print("this session has no unfinished job")
     say_usage(running, time.time())
+    if own and own.get("succeeds") and (said := statuses().get(mine or "")) and said.tokens:
+        aim = TAKEOVER_AIM / 1000
+        print(f"you hold {said.tokens / 1000:.0f}k tokens; a finished takeover aims at {aim:.0f}k or less")
     return 0
 
 

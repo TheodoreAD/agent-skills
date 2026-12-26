@@ -1439,8 +1439,24 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     said = {"type": "tool_use", "name": "SendMessage", "input": {"to": "heir", "message": "here"}}
     with (machine.transcripts / f"{job['session']}.jsonl").open("a", encoding="utf-8") as lines:
         lines.write(json.dumps({"type": "assistant", "message": {"content": [said]}}) + "\n")
+    status(heir["session"], 5, HOUR, tokens=92_000)
     act(machine, "job")
-    assert "nothing hangs on it any more" in capsys.readouterr().out
+    said_now = capsys.readouterr().out
+    assert "nothing hangs on it any more" in said_now
+    assert "you hold 92k tokens; a finished takeover aims at 100k or less" in said_now
+
+
+def test_a_background_command_is_named_by_what_it_was_started_for(tmp_path: Path):
+    call = {"type": "tool_use", "id": "u1", "name": "PowerShell", "input": {"description": "Watch the CI run"}}
+    answer = {"type": "tool_result", "tool_use_id": "u1"}
+    rows = [
+        {"type": "assistant", "message": {"content": [call]}},
+        {"type": "user", "message": {"content": [answer]}, "toolUseResult": {"backgroundTaskId": "b1"}},
+    ]
+    log = tmp_path / "log.jsonl"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    assert sessions.called(log, {"b1", "b2"}) == ["Watch the CI run (b1)", "b2"]
 
 
 def test_a_driver_is_not_followed_while_one_of_its_sessions_cannot_be_reached(machine: Machine, plan: Path):
@@ -2164,7 +2180,12 @@ HOUR = 3600
 
 
 def status(
-    session: str, used: float | None = None, resets: float = 0, context: float | None = None, week: float = 25
+    session: str,
+    used: float | None = None,
+    resets: float = 0,
+    context: float | None = None,
+    week: float = 25,
+    tokens: int | None = None,
 ) -> None:
     """What the status line of a session wrote. `resets` is in seconds from NOW."""
     folder = sessions.status_folder()
@@ -2172,7 +2193,7 @@ def status(
     five = {"used_percentage": used, "resets_at": int(NOW + resets)}
     seven = {"used_percentage": week, "resets_at": int(NOW + 48 * HOUR)}
     limits = {} if used is None else {"five_hour": five, "seven_day": seven}
-    said = {"rate_limits": limits, "context_window": {"used_percentage": context}}
+    said = {"rate_limits": limits, "context_window": {"used_percentage": context, "total_input_tokens": tokens}}
     (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
 
 

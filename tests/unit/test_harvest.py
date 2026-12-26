@@ -316,6 +316,56 @@ def test_turns_reports_all_three_populations(tmp_path, monkeypatch):
     assert (counts["user"], counts["mid_turn"], counts["answers"]) == (1, 1, 2)
 
 
+def made_up_exchange() -> list[dict[str, object]]:
+    """A person, a person mid-turn, another session, and a compaction summary. Only the first two are the user's."""
+    human, peer = {"kind": "human"}, {"kind": "peer"}
+    roof = '<cross-session-message from="pipe" from-name="other">\nThe roof should be red.\n</cross-session-message>'
+
+    def enqueue(text: str, at: str) -> dict[str, object]:
+        return {"type": "queue-operation", "operation": "enqueue", "timestamp": at, "content": text}
+
+    def attached(text: str, at: str, origin: dict[str, str]) -> dict[str, object]:
+        attachment = {"type": "queued_command", "prompt": text, "commandMode": "prompt", "origin": origin}
+        return {"type": "attachment", "timestamp": at, "attachment": attachment}
+
+    def turn(text: str, at: str, **more: object) -> dict[str, object]:
+        return {"type": "user", "timestamp": at, "message": {"role": "user", "content": text}, **more}
+
+    return [
+        turn("Paint the door blue.", "2026-12-01T08:00:00Z", origin=human),
+        enqueue("Make the window green too.", "2026-12-01T08:02:00Z"),
+        attached("Make the window green too.", "2026-12-01T08:02:05Z", human),
+        enqueue(roof, "2026-12-01T08:03:00Z"),
+        attached(roof, "2026-12-01T08:03:05Z", peer),
+        turn("Continued: the user wants a blue door.", "2026-12-01T08:04:00Z", isCompactSummary=True),
+    ]
+
+
+def test_only_what_a_person_wrote_counts_as_theirs():
+    entries = made_up_exchange()
+
+    queued, _ = harvest.queued_messages(entries)
+
+    assert [t.kind for t in harvest.user_turns(entries)] == ["user", "summary"]
+    assert [(t.kind, t.text.splitlines()[0]) for t in queued] == [
+        ("mid-turn", "Make the window green too."),
+        ("peer", '<cross-session-message from="pipe" from-name="other">'),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ('<cross-session-message from="x">hello</cross-session-message>', "peer"),
+        ("[Cross-session idle notice] it went idle", "notification"),
+        ("Build it.\n\n---\nYou are at the root of your repo. Work here, and change no directory.", "task"),
+        ("Take over this job. It is yours from here: you report to the user.", "task"),
+    ],
+)
+def test_what_has_no_origin_or_a_persons_is_told_by_its_words(text: str, kind: str):
+    assert harvest.classify_turn(text) == kind
+
+
 def test_written_paths_ignore_reads():
     """A repo this session only read is not a repo it touched — the difference between a sweep
     reporting six repos and reporting the two that matter."""

@@ -19,7 +19,7 @@
   "cases": [
     {
       "prompt": "This module has grown for weeks and nobody has reviewed the whole thing. How do I go about cleaning up how its data is shaped?",
-      "expect": "python-conventions-taudelta"
+      "expect": "python-refactor-audit"
     },
     {
       "prompt": "Should this return a bare tuple or a NamedTuple?",

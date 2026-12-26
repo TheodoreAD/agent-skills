@@ -2421,3 +2421,11 @@ def test_the_list_of_the_last_reply_is_taken_and_its_plans_have_to_be_committed(
     assert close_as_said(machine) == 0
     assert "left by job: for you: merge" in capsys.readouterr().out
     assert len(sessions.records()[0]["open_items"]) == 3
+
+
+def test_a_started_session_starts_none_and_is_told_whom_to_ask(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    begin(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", job_session())
+    with pytest.raises(sessions.Refused, match=r'"the driver" started you, .* ask that one for a session beside you'):
+        begin_second(machine)
+    assert len(machine.started) == 1

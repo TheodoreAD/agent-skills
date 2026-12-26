@@ -1707,7 +1707,14 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if not task.strip():
         raise Refused("the task is empty")
     driver = this_session()
+    mine = next((r for r in records() if r["session"] == driver and r["state"] == "open"), None)
+    if mine and not mine.get("handed_by") and mine["driver"] in claude_sessions(runner):
+        raise Refused(
+            f'"{mine["driver_name"] or mine["driver"][:8]}" started you, and a started session starts none: file the'
+            " plan and ask that one for a session beside you, which it then owns and closes"
+        )
     owner = {"driver": driver, "clone": full(args.clone), "task": task.strip().splitlines()[0][:200]}
+    owner["brief"] = full(args.task_file)
 
     def message(answer_to: str | None, place: str) -> str:
         return task + place + (closing_words(answer_to) if answer_to else "")

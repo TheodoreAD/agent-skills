@@ -1284,8 +1284,35 @@ def test_a_driver_nobody_can_message_first_is_told_to_write_first(machine: Machi
 
     begin(machine)
 
-    assert "it writes to you" in machine.started[0][-1]
+    assert "It writes to you" in machine.started[0][-1]
     assert "write to it first" in capsys.readouterr().out
+
+
+def test_a_started_session_asks_where_to_reach_whoever_drives_it_now(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    machine.running["driver"]["name"] = "Main"
+    said = Path(sessions.os.environ["CLAUDE_CONFIG_DIR"]) / "sessions" / f"{machine.running['driver']['pid']}.json"
+    said.parent.mkdir(parents=True)
+    said.write_text(json.dumps({"sessionId": "driver", "messagingSocketPath": "/run/main.sock"}), encoding="utf-8")
+
+    begin(machine)
+
+    assert 'sessions.py" driver` first' in machine.started[0][-1]
+    assert "write to it first" not in capsys.readouterr().out
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", job_session())
+    act(machine, "driver")
+    assert capsys.readouterr().out.startswith('uds:/run/main.sock\nthat is "Main"')
+
+    [record] = sessions.records()
+    sessions.save({**record, "driver": "heir"})
+    machine.running["heir"] = {"sessionId": "heir", "pid": 77, "name": "Second"}
+    act(machine, "driver")
+    assert capsys.readouterr().out.startswith("Second\n")
+
+    del machine.running["heir"]
+    with pytest.raises(sessions.Refused, match="is not running"):
+        act(machine, "driver")
 
 
 # --- handing over --------------------------------------------------------------------------------------

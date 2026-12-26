@@ -55,6 +55,7 @@ def sandboxed_home(tmp_path_factory, monkeypatch):
     for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(scribe, "pause", lambda seconds: None)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "false")  # no test reaches a real host, whatever its remote says
     return home
 
 
@@ -1332,6 +1333,48 @@ def test_open_refuses_a_description_of_another_branch(opened: Origin, tmp_path: 
     git(opened.repo, "checkout", "-q", "-b", "pr/rename")
     assert scribe.main(["open", str(body), "--base", "main"]) == 2
     assert not any(c[1:3] == ["pr", "create"] for c in opened.gh.calls)
+
+
+def test_a_local_base_behind_the_host_is_said_and_never_opened(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """A pull request was merged on the host, the next branch started from there, and `--base main` was this clone's
+    own `main`: the description took in the merged change again, and so did the squash commit."""
+    origin.push("feature/rename")
+    git(origin.repo, "push", "-q", "origin", "feature/rename:main")
+    git(origin.repo, "checkout", "-q", "-b", "feature/next")
+    write(origin.repo / "docs" / "next.md", "next\n")
+    commit(origin.repo, f"Add a note\n\nBody.\n\n{MODEL}")
+    capsys.readouterr()
+
+    text = fill(resolve_all(describe(origin.repo), origin.repo)).replace("**minor**", "**major**")
+    assert "is behind `origin/main`" in capsys.readouterr().err
+    body = origin.repo / "desc.md"
+    sealed(origin.repo, monkeypatch, text)
+    out = capsys.readouterr()
+    assert "compared with `main` (" in out.out
+    assert "pass --base origin/main" in out.err
+
+    assert scribe.main(["open", str(body), "--base", "main"]) == 2
+    assert "run `seal" in capsys.readouterr().err
+    assert not any(c[1:3] == ["pr", "create"] for c in origin.gh.calls)
+
+    assert scribe.main(["seal", str(body), "--base", "origin/main"]) == 0
+    assert scribe.parse_data(body.read_text(encoding="utf-8"))["changes"]["files"] == 1
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_seal_says_when_the_base_was_recorded_for_another_branch(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    git(toy, "branch", "feature/other")
+    capsys.readouterr()
+
+    assert scribe.main(["seal", "desc.md", "--head", "feature/other"]) == 0
+
+    assert "the base `main` is the one recorded for `feature/rename`" in capsys.readouterr().err
 
 
 def test_refresh_follows_the_branch_and_keeps_the_words(opened: Origin, capsys: pytest.CaptureFixture[str]):

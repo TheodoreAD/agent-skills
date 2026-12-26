@@ -22,8 +22,9 @@ description records.
 
 - **Reads**: the repository's git history and diff (`git diff`, `git log`, `git merge-base`,
   `git rev-parse`, `git status`; `git ls-remote` and `git fetch` of the pull request's two branches
-  for `refresh` and `merge`), an optional `pr-scribe.toml` in its root, and through `gh` the pull
-  requests of the repository (`gh pr view`, `gh pr list`, and one `gh api` call for workflow files).
+  for `refresh` and `merge`, of the base branch for `open` and `update`), an optional
+  `pr-scribe.toml` in its root, and through `gh` the pull requests of the repository (`gh pr view`,
+  `gh pr list`, and one `gh api` call for workflow files).
 - **Runs**: `git` and `gh` with an argument list, never a shell; and, only through `gate run`, the
   command you name (the repository's own quality gate).
 - **Writes**: description drafts you ask for with `--out`; **cache** files, one Markdown page per
@@ -70,9 +71,13 @@ Two sections need judgement the code cannot supply:
 1. **Gate first.** Run the repository's own quality gate through `gate run -- <command>`. It records
    the command, its exit code and the git tree it ran on. `describe` turns the records for a clean
    tree into `Verified:` trailers, so a trailer cannot claim what did not run.
-2. **Describe.** `describe --base <integration branch> --title "<title>" --out <file>`, with
-   `--from-commits` to seed the summary from the commit bodies. The skeleton has the table and the
-   candidates filled, and a `<TODO: …>` where a sentence of yours goes.
+2. **Describe.** `git fetch`, then
+   `describe --base origin/<integration branch> --title "<title>"
+   --out <file>`: the clone's own
+   branch of that name stays behind while pull requests are merged on the host, and `open` and
+   `update` refuse a description that covers what is merged already. Add `--from-commits` to seed
+   the summary from the commit bodies. The skeleton has the table and the candidates filled, and a
+   `<TODO: …>` where a sentence of yours goes.
 3. **Write**, replacing every `<TODO>`. Write for the reader, in the words they would search for:
    what changed, by name; then what it is for, what it beat and what it cost.
 4. **Seal, then check.** `seal <file>` recomputes the table and the data block; `check <file>` must

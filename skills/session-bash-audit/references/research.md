@@ -879,11 +879,11 @@ examples. "The gate" is derived from a name list (`inv <ns>.(quality|test|check|
 The more general rule that had been preferred on paper, "was this command's output ever asserted
 about", was not needed and would have coupled the row to the claims matcher.
 
-[PITFALL: **`harvest.py claims` looked like it already answered this and does not.** It prints every
-green claim and then up to `--samples` masked calls as **two independent lists**: no claim is tied
-to the call it rests on, and the masked list is not gate-filtered. The assertion count exists; the
-correspondence does not. Checking that before building was the cheapest step in the plan and it
-changed the answer.]
+[PITFALL: **`harvest.py claims`, a command `session-harvest` had until 2026-12-26, looked like it
+already answered this and did not.** It prints every green claim and then up to `--samples` masked
+calls as **two independent lists**: no claim is tied to the call it rests on, and the masked list is
+not gate-filtered. The assertion count exists; the correspondence does not. Checking that before
+building was the cheapest step in the plan and it changed the answer.]
 
 **The same shape on a second row.** `rg-replace` mixes `-rn` (loses line numbers, rewrites the
 matched text) with `-ril` (turns a case-insensitive file-list search into a case-sensitive line

@@ -203,12 +203,8 @@ def test_this_repos_own_corpus_stays_within_its_baseline():
     exactly the residue this skill names as legitimate: an external CLI's own documented one-liner.
 
     The 2026-09-06 re-save adds a residue category the tool's own list does not name: **a check of
-    the agent's own shell, which a script cannot perform.** `session-harvest` gained
-    `setopt | rg pipefail`, the one-line question that decides whether a masked exit code cost
-    anything — and it has to run as a Bash call in the session being audited, because a subprocess
-    gets its own shell and `harvest.py` is Python besides. The measure sees a pipeline and counts
-    it, correctly; there is simply nothing to move into `scripts/`. Legitimate, and the reason it is
-    recorded here rather than argued each time it resurfaces.
+    the agent's own shell, which a script cannot perform**, such as `setopt | rg pipefail`: a
+    subprocess gets its own shell.
     """
     skills = fitness.load_skills([REPO_ROOT / "skills"])
     rows = fitness.scan_derivable(skills)

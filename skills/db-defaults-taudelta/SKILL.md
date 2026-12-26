@@ -86,6 +86,14 @@ facing recommendation. Each category's "Escalate to" line is the pick for that s
   `Decimal`/`datetime` `TypeDecorator`s above are what make the other two columns legal. Adopting
   STRICT and closing the two traps are therefore the same piece of work, which is the argument for
   doing both at once rather than neither.
+- **Three more traps**, the first two measured on 2.1.10:
+  - `DDL("… like 'x%'")` raises `ValueError` before the database sees it, because the text always
+    goes through `%`. Write `%%`.
+  - In async code `lazy="raise"` on a relationship makes a forgotten eager load name the attribute;
+    without it you get a `MissingGreenlet` that names nothing.
+  - One `AsyncSession` for several tasks at once is not safe, whatever it looks like: on 2.0.52 it
+    hung in a real project, on 2.1.10 with aiosqlite it answered and left a warning. One session for
+    each task.
 - **Alembic's SQLite batch mode is a data-integrity footgun.** On SQLite, `batch_alter_table`
   implements a change by recreating the table, which **drops that table's triggers** — and Alembic
   has no trigger awareness anywhere (a grep for "trigger" across the package returns one unrelated

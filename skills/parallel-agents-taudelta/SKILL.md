@@ -249,12 +249,13 @@ Pass `isolation: "worktree"` to the Agent tool.
 - **Stashes, branches, git config and hooks are shared** with the main checkout. One agent's stash
   shows up in another's list, and a branch can be checked out in only one place.
 - **A worktree with commits or changes stays behind** when the agent finishes. **The flows remove
-  it, without asking the user**: `sessions.py close` and `finish`, and the checkpoint of
-  `session-harvest`, take away one that is merged, clean, unlocked, used by nobody and a day old.
-  They name what they keep, with the reason. Settle that, and never go around it with `--force`.
-  Without `session-harvest`, list them with `git worktree list` after the merges and remove by the
-  same rule. **What an agent leaves in an ignored folder can go with it**, so have it commit or
-  report what is worth keeping.
+  one only on proof that nothing is lost with it, and then without asking the user**:
+  `sessions.py close` and `finish` a session's own, after the checks below, and the checkpoint of
+  `session-harvest` one that is merged, clean, unlocked, used by nobody and a day old. They name
+  what they keep, with the reason. Settle that, and never go around it with `--force`. Without
+  `session-harvest`, list them with `git worktree list` after the merges and remove by the same
+  rule. **What an agent leaves in an ignored folder can go with it**, so have it commit or report
+  what is worth keeping.
 
 ## Merging what they made
 

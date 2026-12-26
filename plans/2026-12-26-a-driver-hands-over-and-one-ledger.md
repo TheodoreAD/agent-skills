@@ -123,6 +123,36 @@ none of it built:
 5. [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
    command or its description.]
 
+### The user on ending the old driver (2026-12-26, typed into main-3)
+
+"close the other main tab when it's released all of its dependents. this should be something our
+system can answer. once our system can reliably answer that, you may always close it without my
+confirmation and rename yourself Main. again, think of my UX at all times."
+
+[DECISION: `dismiss` asks for nobody's word and stays shut on anything it cannot tell for certain.
+"Main" is the tab's title only; the session keeps its own name, by which it is written to.]
+
+Built on branch `dismiss-sure`, after pull request 3. Two limits: a word counts as taken up once the
+old driver has sent anything to its successor afterwards, whatever it said; and a session taken from
+the first of two old drivers that only wrote to the second keeps the first open.
+
+### Two more faults, from main-4
+
+6. [DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a
+   background command (a CI watch blocked a start for minutes; `claude agents --json` said busy,
+   ListAgents said shell). If the two cannot be told apart from the JSON, say so in the refusal.]
+7. [DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads
+   like a failure.]
+
+### Where this stands (2026-12-26, 17:40 UTC)
+
+- Pull request 3 is merged (main a33e8a6).
+- Branch `dismiss-sure`: `dismiss` without the user's word, and the tab titles. Found after its
+  first commit: it also accepted a session that had only handed one job over; now `--succeed` chains
+  only.
+- Next: the related gate and its commit; then, once decision-ledger's pin is on main, rebase, full
+  gate, scan, push, pull request to the driver. Until then the driver does not run `dismiss`.
+
 ### State before the pull request (2026-12-26)
 
 - All six deliverables are written: points 1 to 6, `references/rationale.md`, and SKILL.md (5612

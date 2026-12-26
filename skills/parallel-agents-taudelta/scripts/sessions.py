@@ -293,13 +293,13 @@ def drive(record: Record, session: str | None, name: str | None, by: str) -> Rec
     return {**record, "driver": session, "driver_name": name, "drivers": drivers}
 
 
-def before_me() -> list[str]:
-    """The sessions whose place this one took, the nearest first."""
+def before_me(by: Sequence[str] = ("succeeds",)) -> list[str]:
+    """The drivers this session followed, the nearest first. With "handed_by" too, whoever only handed it a job."""
     by_session = {r["session"]: r for r in records()}
     found: list[str] = []
     at = this_session() or ""
     while record := by_session.get(at):
-        at = record.get("succeeds") or record.get("handed_by") or ""
+        at = next((record[key] for key in by if record.get(key)), "")
         if not at or at in found:
             break
         found.append(at)
@@ -2032,6 +2032,9 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     succession = what_succeeds(runner, before, taken) if args.succeed and before else None
     if succession:
         owner["succeeds"] = before
+        own = next((r for r in records() if r["session"] == before), None)
+        live = claude_sessions(runner).get(before or "", {})
+        owner["inherits_title"] = (own or {}).get("inherits_title") or live.get("name")
 
     def message(answer_to: str | None, place: str) -> str:
         said = transcript(before) if before else None
@@ -2040,6 +2043,7 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     new = launch(args, owner, message, runner, sleep)
     if succession and before:
         pass_on(before, new["session"])
+        retitle(runner, tab_of(terminal_naming(runner, before)), f"Over, see {new['name']}")
     for record in taken:
         first = record.get("taken_from") or record["driver"]
         how = "succeed" if succession else "take"
@@ -2267,14 +2271,50 @@ def terminal_naming(runner: Runner, session: str) -> dict[str, Any] | None:
     return None
 
 
+def reached_and_not_passed_on(path: Path, since: str, successor: set[str]) -> str | None:
+    """The newest thing the person or another session told the old driver after the handover, unless it has sent
+    something to its successor since."""
+    start, left = datetime.fromisoformat(since), None
+    for row in turns(path):
+        stamp = row.get("timestamp")
+        if not stamp or datetime.fromisoformat(stamp) <= start:
+            continue
+        queued = row.get("attachment") or {}
+        kind = (row.get("origin") or queued.get("origin") or {}).get("kind")
+        content = (row.get("message") or {}).get("content")
+        if kind in ("human", "peer"):
+            words = str(queued.get("prompt") or content)
+            if not any(f'"{one}"' in words for one in successor):
+                left = "the person typed into it" if kind == "human" else "another session wrote to it"
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        sent = (b.get("input") or {} for b in blocks if b.get("name") == "SendMessage")
+        if any(str(one.get("to")).split(" [")[0] in successor for one in sent):
+            left = None
+    return f"{left} after the handover, and it has passed nothing on since" if left else None
+
+
+def uncertain(before: str, running: dict[str, dict[str, Any]]) -> list[str]:
+    """Why it cannot be told that the old driver has released everything. Empty only when each part was seen."""
+    mine = this_session() or ""
+    reasons = [f"it still drives {r['name']}" for r in records() if r["state"] == "open" and r.get("driver") == before]
+    reasons += [f"its question is still open: {q['question']}" for q in open_questions() if q["session"] == before]
+    reasons += still_hangs_on(before, running, time.time())
+    path = transcript(before)
+    heir = next((r for r in records() if before in (r.get("succeeds"), r.get("handed_by"))), None)
+    if path is None or heir is None:
+        return [*reasons, "what reached it cannot be read: its transcript or the handover's record is missing"]
+    names = {mine, address_of(running, mine) or mine, (running.get(mine) or {}).get("name") or mine, heir["name"]}
+    if left := reached_and_not_passed_on(path, heir["started"], names):
+        reasons.append(left)
+    return reasons
+
+
 def speaks_against_dismissing(
     args: argparse.Namespace, runner: Runner, before: str, running: dict[str, dict[str, Any]], terminal: str | None
 ) -> list[str]:
-    reasons = [] if args.user_asked else ["its tab may be the person's own: ask them, then add --user-asked"]
-    if running[before].get("status") == "busy":
-        reasons.append("it is working")
+    reasons = ["it is working"] if running[before].get("status") == "busy" else []
     if not args.unreviewed:  # a command it killed itself may never have said that it ended
-        reasons += still_hangs_on(before, running, time.time())
+        reasons += uncertain(before, running)
     if terminal is None:
         reasons.append("no terminal names this session: the person closes its tab")
     elif looked_at(runner, terminal):
@@ -2282,8 +2322,23 @@ def speaks_against_dismissing(
     return reasons
 
 
+def retitle(runner: Runner, tab: str | None, title: str) -> None:
+    """A tab's title only: the session keeps its name, by which it is written to. A failure costs only the title."""
+    if not tab:
+        return
+    try:
+        runner(["herdr-app", "do", "tab.rename", "--id", tab, "--name", title[:24]])
+    except Unavailable as error:
+        print(f"the tab has no new title: {error}", file=sys.stderr)
+
+
+def tab_of(terminal: dict[str, Any] | None) -> str | None:
+    return ((terminal or {}).get("labels") or {}).get("herdr.tab")
+
+
 def dismiss(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
-    """Ends the driver this session followed: its program and its tab, nothing of its files."""
+    """Ends the driver this session followed: its program and its tab, nothing of its files. It needs no word of
+    the person, so anything that cannot be told for certain keeps it open."""
     running, earlier = claude_sessions(runner), before_me()
     before = next((b for b in earlier if b.startswith(args.name)), None)
     before = before or next((b for b in earlier if (running.get(b) or {}).get("name") == args.name), None)
@@ -2310,7 +2365,22 @@ def dismiss(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[flo
     ending = {"session": before, "name": running[before].get("name"), "ended": now(), "by": this_session()}
     write(state_folder("ended") / f"{before}.json", ending | {"unreviewed": args.unreviewed})
     print(f"ended {args.name} and removed its tab; `claude --resume {before}` brings the conversation back")
+    take_title(runner, running)
     return 0
+
+
+def take_title(runner: Runner, running: dict[str, dict[str, Any]]) -> None:
+    """Once nothing it followed still runs, the successor's tab gets the title the first of them had."""
+    own = next((r for r in records() if r["session"] == this_session()), None)
+    if not own or any(b in running and b in claude_sessions(runner) for b in before_me()):
+        return
+    first = before_me(("succeeds", "handed_by"))[-1]
+    try:
+        ended = json.loads((state_folder("ended") / f"{first}.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError):
+        ended = None
+    if title := ended or own.get("inherits_title"):
+        retitle(runner, own.get("tab"), title)
 
 
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -3179,7 +3249,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     gone = commands.add_parser("dismiss", help="end the driver this session followed, once nothing hangs on it")
     gone.add_argument("name", help="its name, or the start of its session id")
-    gone.add_argument("--user-asked", action="store_true", help="the person said to end it")
     gone.add_argument("--unreviewed", metavar="WHY", help="end it although something seems to hang on it")
     gone.add_argument("--dry-run", action="store_true")
     gone.set_defaults(act=dismiss)

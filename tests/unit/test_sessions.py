@@ -1521,16 +1521,72 @@ def test_an_old_record_is_mended_from_what_the_person_who_runs_it_says(machine: 
     assert mended["taken_from"] == "driver"
 
 
-def test_the_driver_that_was_followed_is_ended_only_on_the_persons_word(
+def later(machine: Machine, session: str, row: dict[str, object]) -> None:
+    with (machine.transcripts / f"{session}.jsonl").open("a", encoding="utf-8") as lines:
+        lines.write(json.dumps({"timestamp": "2099-01-01T00:00:00Z"} | row) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("kept_by", "reason"),
+    [
+        ("working", "it is working"),
+        ("a session it drives", "it still drives job"),
+        ("a question", "its question is still open"),
+        ("the person's words", "the person typed into it"),
+        ("another session's words", "another session wrote to it"),
+        ("no transcript", "what reached it cannot be read"),
+    ],
+)
+def test_a_followed_driver_stays_open_while_anything_is_uncertain(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch, kept_by: str, reason: str
+):
+    machine.say("driver", "assistant", "eeeeeeee")
+    begin(machine)
+    if kept_by == "a question":
+        act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
+    hand_over(machine, plan, "--succeed")
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    if kept_by == "a session it drives":
+        job = next(r for r in sessions.records() if r["name"] == "job")
+        sessions.save({**job, "driver": "driver"})
+    if kept_by == "a question":  # the handover passed it on; this is one asked since
+        asked = sessions.open_questions()[0]
+        sessions.write(sessions.state_folder("questions") / f"{asked['id']}.json", {**asked, "session": "driver"})
+    if kept_by == "working":
+        machine.running["driver"]["status"] = "busy"
+    if kept_by.endswith("words"):
+        kind = "human" if kept_by.startswith("the person") else "peer"
+        later(machine, "driver", {"type": "user", "origin": {"kind": kind}, "message": {"content": "also this"}})
+    if kept_by == "no transcript":
+        (machine.transcripts / "driver.jsonl").unlink()
+
+    with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "dismiss", "driv")
+
+
+def test_a_session_that_only_handed_over_a_job_is_not_dismissed(
     machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
 ):
     hand_over(machine, plan)
     heir = next(r for r in sessions.records() if r["name"] == "heir")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
-    machine.running["driver"]["name"] = "Main"
 
-    with pytest.raises(sessions.Refused, match="--user-asked"):
-        act(machine, "dismiss", "Main")
+    with pytest.raises(sessions.Refused, match="no driver that this session followed"):
+        act(machine, "dismiss", "driv")
+
+
+def test_words_that_were_passed_on_keep_nothing_open(machine: Machine):
+    said = {"type": "tool_use", "name": "SendMessage", "input": {"to": "heir", "message": "they said this"}}
+    machine.say("driver", "assistant", "eeeeeeee")
+    later(machine, "driver", {"type": "user", "origin": {"kind": "human"}, "message": {"content": "also this"}})
+    path = machine.transcripts / "driver.jsonl"
+    since = "2098-01-01T00:00:00+00:00"
+    assert sessions.reached_and_not_passed_on(path, since, {"heir"})
+
+    later(machine, "driver", {"type": "assistant", "message": {"content": [said]}})
+
+    assert sessions.reached_and_not_passed_on(path, since, {"heir"}) is None
 
 
 # --- a place that is ready ----------------------------------------------------------------------------

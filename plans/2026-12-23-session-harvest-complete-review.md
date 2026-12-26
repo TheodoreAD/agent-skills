@@ -1,0 +1,245 @@
+---
+status: in-progress
+updated: 2026-12-26
+---
+
+# Session harvest complete review
+
+## Context
+
+Asked for by the user on 2026-12-23: a complete review of `session-harvest`, a core tool that had
+been neglected, now that there is far more session data, from Windows too. The data is to improve
+all skills and practices.
+
+So this is two jobs, in this order: review `session-harvest` as a whole against what sessions
+actually did, and make the way of doing it repeatable, so that the other skills and practices get
+the same treatment from the same data.
+
+The skill's text was restructured on 2026-12-10 (`6a199f0`: `SKILL.md` from about 1,350 lines to
+137, the rest moved **unchanged** into seven references), with two things left open in that commit:
+pruning the moved text was put off on purpose, and "that an agent opens the right reference when it
+needs it" was not verified. Nobody has gone back to either.
+
+**The second half of the request, keeping all session data for good, is a separate plan**, filed for
+`power-user-linux-setup` as `2026-12-23-keep-every-harness-session-indefinitely`. The review does
+not have to wait for it: Claude Code already keeps sessions for 365 days on both machines.
+
+## Evidence
+
+Measured on the Windows machine on 2026-12-23, counts only:
+
+- **The skill**: 187 commits; `harvest.py` is 256 KB; the references are about 180 KB, of which
+  `rationale.md` is 64 KB, `sweep.md` 35 KB and `capturing.md` 21 KB.
+- **The data**: 1,183 Claude Code transcripts, 7.7 GB, 996 of them last written in December. 241 are
+  main sessions, the rest subagents. When the measuring plan of 2026-11-29 was written, Windows had
+  "little activity compared to the linux machine". That is no longer so.
+- **Use**: 12 transcripts here hold a call to `harvest.py boundary`, 1 in November and 11 in
+  December. A text search, so close to the number of harvests and not exact.
+
+From the harvest that ran in the source session just before this plan was written:
+
+- **`filed` called the first harvest the second.** It printed "harvest #2 of this session; step-0
+  boundaries at: 2026-12-23T10:57:22.578Z, " with nothing after the comma, and told the agent to
+  correct figures from an earlier harvest that never happened. One `boundary` call had been made.
+  The cause was not looked into; a later call held `sweep --boundary <instant>` and may have been
+  counted.
+- **`sweep` printed 59 KB** for a session that had made five commits: 368 unpushed commits, nearly
+  all other sessions', one line each, and 983 changed research-library entries of which it named
+  none as this session's. The lines worth reading were about ten.
+- The session had been resumed after two idle days, which the script says plainly ("expect most of
+  what moved there to be another session's") and then prints everything anyway.
+
+### A second session, the same day: whether plans are true
+
+That evening the user wanted the harvest worked into the daily flow of one project, to keep its
+plans up to date by checkpoints. They suspected that it does too many things, and saw using it there
+as the way to find out.
+
+That evening one repo with 193 plans had every plan checked against its code by eight agents,
+because the user asked for it. So there is an answer key: 148 plans needed a correction, 69 of them
+had a wrong status and 144 a wrong sentence. The state before and after are two commits in that
+repo.
+
+**What the tools of today say about it:**
+
+- `harvest.py sweep` in the driving session (four hours, 160 commits with its agents' work): 95 KB,
+  of which 80 KB is one line for each of 611 unpushed commits. Listening sockets of Windows itself
+  took 5.5 KB, each marked EXPOSED, and the harness's own language server is listed as eight
+  surviving children. The lines worth reading were about five.
+- **"This repo's open plans naming a file this session changed: none."** Those commits changed 331
+  code and content files, and 55 plans name one of them. The check reads edit-tool writes only. The
+  session wrote through scripts and its agents through their own transcripts, so it saw nothing. The
+  commits would have told it.
+- `harvest.py filed` lists 1 plan file written by the session; its commits changed 153.
+- `plans.py drift`, applied to the plans as they were that morning: 18 flagged, 11 rightly, 7% of
+  the wrong plans and **1% of the wrong statuses**. It reads only `Plan:` trailers, and it asks for
+  `in-progress` on an idea as soon as the commit that filed the idea carries the trailer.
+
+**What cheap checks find in the same plans**, by text and git history alone, a few seconds for all.
+About three plans in four were wrong that morning (one in three had a wrong status), so a flag
+thrown at random is right 77% of the time: read the last column, not the first.
+
+| **Check**                                                  | **Flagged** | **Rightly** | **Of the wrong statuses it finds** |
+| ---------------------------------------------------------- | ----------- | ----------- | ---------------------------------- |
+| **The status is not one of the convention's words**        | 50          | 50          | 72%                                |
+| **Names an agent's branch that is merged**                 | 28          | 27          | 28%                                |
+| **Says "nothing is built" or "paper only" and is no idea** | 28          | 27          | 26%                                |
+| **A later commit names the plan and did not touch it**     | 20          | 17          | 20%                                |
+| **These four together**                                    | 84          | 79          | 87%                                |
+| **... and names a file that is gone**                      | 105         | 97          | 94%                                |
+| **`drift` today**                                          | 18          | 11          | 1%                                 |
+
+One repo and one day, and the agents who corrected the plans saw the same text, so the numbers
+flatter the checks somewhat. The plans the checks miss are those whose work moved to another plan:
+superseded and landed ones.
+
+**Three of those checks nag.** "Names a merged branch", "nothing is built" and "a file that is gone"
+went on firing on 26, 30 and 63 of the _corrected_ plans, because a plan rightly mentions its
+history. Made into events later than the plan's own last edit, all the checks together find 96% of
+the wrong statuses and list 10 of the corrected plans.
+
+### Built the same evening, in this repo
+
+On being told, the user allowed changing the skill freely to fit today's way of working: it was
+written when agents needed far more help and exact orders on tools, and now they mostly choose tools
+well by themselves. Plans have to be kept up to date all the time, so that work survives a
+compaction while nobody watches and related plans don't fall behind. The aim is agents that work as
+much as possible by themselves, with everything captured for analysis and skills and methods
+improving from it.
+
+- `16fe41c`: the sweep counts what is not this session's. 95 KB became 12 KB for the same session.
+- `182c1ee`: `checkpoint.py` and "The checkpoint" in SKILL.md, for after each finished batch. It
+  replaces the sweep's own plan check, which read edit-tool calls only. The new description selected
+  the skill in 9 of 9 requests (`evals/checkpoint-boundary.json`, Sonnet, one run each).
+
+**Being tried in the repo of the answer key**, whose instructions have the agents run it after each
+batch. What to look at after a week: how many plans each checkpoint lists, how many of them needed a
+correction, how many wrong plans a hand check still finds, and whether agents run it without being
+told.
+
+**What this changes in the direction below:**
+
+1. **Three jobs, not one skill's**: the checkpoint (built), the close-out, and learning over many
+   sessions. The first and second stay together for now, since the close-out begins with a
+   checkpoint; the third is step 3's question.
+2. **Whether `checkpoint.py` belongs in `plan-conveyor`**, in place of `drift`, which finds little
+   and asks for `in-progress` on every idea whose filing commit carries a `Plan:` trailer. Decide
+   after the trial.
+3. **Pruning is now asked for by the user, not only allowed**: the references tell an agent which
+   tool to call and how, about 180 KB of it. Keep what an agent cannot know (what a finding means,
+   where a thing belongs, what once went wrong and would again); cut how to use git, `gh` and the
+   shell. Step 3 still decides by evidence: first what no harvest ever opened.
+4. **Left from the evidence**: `filed` lists plan files by edit-tool calls too (1 of 153), and
+   should read commits; the leftover children of the harness itself; the `docker` row where docker
+   is not running.
+
+Open plans that are parts of this review, to be absorbed or answered by it rather than done one by
+one:
+
+- `2026-09-07-session-harvest-across-harnesses`: its main unknown, what each harness puts on disk,
+  is partly answered now (below).
+- `2026-09-12-harvest-should-ask-what-the-context-is-still-worth`
+- `2026-09-28-harvest-research-store-record-vs-write-set`
+- `2026-11-25-harvest-ci-check-misses-pull-request-runs`
+- `2026-11-27-harvest-open-plans-check-misses-store-mirror`
+- `2026-12-10-harvest-filed-misses-quoted-boundary-call`, which may be the same counter as the first
+  point above
+- `2026-12-22-harvest-sweep-of-another-session`
+- `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases`,
+  `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan` and
+  `2026-11-29-transcript-measurements-to-run-on-the-linux-machine`
+
+Where the other harnesses keep sessions, seen on the Windows machine on 2026-12-23 (format not
+read): Codex in `~/.codex/sessions`, Copilot CLI in `~/.copilot/session-state` and
+`session-store.db`, Antigravity CLI in `~/.gemini/antigravity-cli/conversations`. All three hold
+only a few days of light use, so they show the format and cannot yet show habits.
+
+### Every open idea that names these skills
+
+Listed 2026-12-26 by their file name or first lines, so a plan that mentions `session-harvest` or
+`session-bash-audit` only further down is not here. Read them before the review settles anything:
+most report a fault or a wrong count.
+
+In the repo's `plans/`:
+
+- `2026-08-29-plan-docs-cross-repo-work-is-a-filed-plan`
+- `2026-08-30-inferred-cause-published-before-audit`
+- `2026-09-04-session-rule-adherence-evidence`
+- `2026-09-05-piping-a-pty-command-deadlocks-after-it-succeeds`
+- `2026-09-07-research-md-table-prints-the-rates-it-corrects`
+- `2026-09-07-session-harvest-across-harnesses`
+- `2026-09-09-stale-script-remedy-differs-for-writing-commands`
+- `2026-09-12-harvest-should-ask-what-the-context-is-still-worth`
+- `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan`
+- `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases`
+- `2026-09-28-harvest-research-store-record-vs-write-set`
+- `2026-09-28-session-view-omits-sed-i`
+- `2026-09-28-sweep-fetch-failure-keeps-only-the-wrong-line`
+- `2026-09-29-session-bash-audit-measures-rg-grep-letter-collisions`
+
+In the store:
+
+- `2026-12-10-harvest-filed-misses-quoted-boundary-call`
+- `2026-12-22-harvest-sweep-of-another-session`
+- `2026-12-23-session-harvest-how-it-works-and-speed`
+
+The user asked for, raised or chose to keep two of them:
+`2026-09-07-session-harvest-across-harnesses` and
+`2026-09-12-harvest-should-ask-what-the-context-is-still-worth`. Whether old ideas of agents are put
+away is question 1 on the desk, still open. Until it is answered none of these is retired for being
+old.
+
+## What is already decided
+
+- [DECISION: split it, and automate as much as possible.] The user, 2026-12-10: it grew to do too
+  many things.
+- The same day, on its auditing of the global instructions: perhaps too much now. Weigh its value
+  against its cost, and lean towards capturing practices, ideals and workflows, and towards
+  objecting when something went against them.
+- [DECISION: on demand only, no hooks; exporting a transcript is a last resort, by hand.] The user,
+  2026-11-29, in `2026-09-07-session-harvest-across-harnesses`.
+- Capturing how we work now belongs to the user's knowledge base, plans to `plan-conveyor`. The review must not
+  grow those jobs back.
+
+## Open questions
+
+- [DECISION: The review looks at it; nothing is settled beforehand. The user, asked whether the
+  harvest itself should learn from many sessions, wanted that looked at in this review. (decided
+  2026-12-23)]
+  - The question as it stood: which direction wins where the two pull apart? On 2026-12-10 the user
+    wanted less auditing of rules by the harvest, for cost; on 2026-12-23 they want the data used to
+    improve all skills and practices. Proposed: the harvest stays a short close-out, and learning
+    from many sessions becomes its own occasional run, with `session-bash-audit` and
+    `skill-fitness`.
+- [DECISION: Own projects only, for now. To be looked at again when there are client projects. The
+  review comes before the other wishes for the skills, because it affects everything else. Decisions
+  2 and 3 in docs/decisions/. (decided 2026-12-26)]
+  - The question as it stood: may the review read sessions from client or employer roots? The skill
+    refuses today to lift their words into another repo. Proposed: they are counted on the machine
+    they live on, and nothing but totals leaves.
+- Answered 2026-12-26 in "Results" below: what the past harvests were worth, on both machines.
+
+## Recommended direction
+
+1. **Judge it by its results first.** For each past harvest on both machines: what it captured,
+   where that went, whether a later session used it, what it cost in tokens, what the user
+   corrected, and what was lost that it should have caught. Read a sample whole and count over the
+   rest. Few of the harvests are on Windows, so the Linux machine's share has to be measured there.
+2. **Compare sessions with and without a harvest**: did the next session repeat work, ask something
+   already answered, or go wrong for want of something the earlier one knew? This is the only step
+   that says whether the skill earns its place.
+3. **Take each step and each reference on that evidence**: keep, automate in the script, move to the
+   skill that owns the job, or cut. Start with `rationale.md` and with what no harvest ever opened.
+   **Settle here whether the harvest itself learns from many sessions** or stays a short close-out
+   beside a separate, occasional run, and put the finding to the user.
+4. **Make the script's output fit the session**: this session's own rows in full, everyone else's as
+   a count, with a flag for the rest. Fix the counter and the smaller faults in the plans above.
+5. **Check it on Windows properly**: PowerShell calls, quoted paths, process and socket rows,
+   resumed sessions.
+6. **Add a behaviour test**: the same close-out given to a fresh session with the skill and without
+   it, as the global instructions now ask of any skill. If it makes no difference, cut it down.
+7. **Write down the method as it was done**, one page, then use it on the next skill. Only build a
+   tool for it after the second one.
+
+Large counting jobs over the transcripts suit a script; reading whole sessions suits many cheap
+agents that only read (`parallel-agents-taudelta`).

@@ -125,7 +125,9 @@ and the way back:
    branches that shorten the skills; build nothing more for succession.
 7. **Count subagents**: 31 percent of the cost was in no count of ours. Nothing to take back.
 
-What each would change here, none of it begun:
+What each would change here. Begun: the saving part of the first, on 2026-12-26, on the branch
+`worktree-lean-driver` (`sessions.py wait --own`, told by `start`; the driver's own mark is 75). The
+line in `session-harvest`'s checkpoint for sessions the user opens is not built.
 
 - [ ] **First, and small**: `place_words` or the closing words of `start` say: "Run
       `sessions.py wait --context "this session=75" --window 101` in the background. When it ends,
@@ -150,6 +152,19 @@ What each would change here, none of it begun:
 - [ ] `tree` adds the cost of a session's subagents, from their transcripts.
 - [ ] plans/2026-12-26-harvest-takes-other-agents-words-for-the-users.md still says in-progress,
       though 490fe2d is on main: retire it.
+
+## Counting later whether sessions really save
+
+Two weeks after the text is installed, from this plan's folder:
+
+    python3 events.py 14 <an empty folder>
+    python3 compactions.py <that folder>
+
+Read the block "the plan at the moment of a compaction": how many compactions had no plan written
+since the one before (57 of 226 on 2026-12-26), and how many minutes and replies lay between the
+last write and the compaction. Saving works when the first falls towards none and nine in ten of the
+minutes lie well under the 38 of the long driver. To see that the wait was started at all, search
+the extract's calls for `--own`.
 
 ## Open questions
 

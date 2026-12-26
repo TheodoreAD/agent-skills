@@ -6,6 +6,7 @@
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
     sessions.py rest docs-fix --until-merged pr/docs     # or --for "<what>": it waits, so it is not named again
+    sessions.py driver                    # run by a started session: where its driver is reached now
     sessions.py job                       # what this session started and how it stands, for after a compaction
     sessions.py adopt docs-fix            # drive one whose own starter is gone
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
@@ -282,6 +283,41 @@ def pick(name: str, state: str) -> Record:
 
 def this_session() -> str | None:
     return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+def address_of(running: dict[str, dict[str, Any]], session: str) -> str | None:
+    """Where SendMessage reaches a running session, whatever it is called. Claude Code keeps it in a small file of
+    each process, which it does not document: None where that is not so."""
+    pid = (running.get(session) or {}).get("pid")
+    try:
+        said = json.loads((config_folder() / "sessions" / f"{pid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or said.get("sessionId") != session:
+        return None
+    return f"uds:{said['messagingSocketPath']}" if said.get("messagingSocketPath") else None
+
+
+def driver(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Who drives this session now, as the record says: run by a started session before it reports."""
+    del args
+    mine = this_session()
+    record = next((r for r in records() if r["session"] == mine and r["state"] == "open"), None)
+    if record is None:
+        raise Refused("no session started this one with this script, so nobody drives it")
+    if record.get("handed_by"):
+        raise Refused("this session owns its job, so nobody drives it: report to the user")
+    running, over = claude_sessions(runner), record["driver"] or ""
+    if over not in running:
+        raise Refused("the session that drives this one is not running: finish, and end with your LEFT list")
+    name = running[over].get("name") or record.get("driver_name") or over[:8]
+    if address := address_of(running, over):
+        print(address)
+        print(f'that is "{name}" ({over[:8]}), which drives you now: send to that address with SendMessage')
+    else:
+        print(name)
+        print(f"that session ({over[:8]}) drives you now; its address could not be read, so send to its name")
+    return 0
 
 
 # --- transcripts -------------------------------------------------------------------------------------
@@ -1680,15 +1716,19 @@ def unreachable(name: str | None) -> bool:
 
 def closing_words(answer_to: str) -> str:
     """What every started session is told about the one that started it."""
+    ask_who = f'python3 "{Path(__file__).resolve().as_posix()}" driver'
     wait = (
-        " SendMessage takes that name for your own conversation, so you cannot write to it first: it writes to you, and"
-        " you answer to the address that message came from. Until then, put a question in your last reply."
+        " If it prints no address: SendMessage takes that name for your own conversation, so you cannot write to it"
+        " first. It writes to you, and you answer to the address that message came from. Until then, put a question in"
+        " your last reply."
         if unreachable(answer_to)
         else ""
     )
     return (
         f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
-        f" SendMessage: for a question, when a piece is merged, and when you are stuck or finished.{wait} Send it every"
+        " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Each time, run"
+        f" `{ask_who}` first and send to the address it prints: it names whoever drives you at that moment, and another"
+        f" session can take over.{wait} Send it every"
         " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
         " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
         " your last message with how to undo it. Ask about"
@@ -1788,7 +1828,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         return task + place + (closing_words(answer_to) if answer_to else "")
 
     record = launch(args, owner, message, runner, sleep)
-    if unreachable(record["driver_name"]):
+    if unreachable(record["driver_name"]) and not address_of(claude_sessions(runner), driver or ""):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
     tidy_up(runner, sleep, record["folder"])
@@ -2869,6 +2909,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     stale = commands.add_parser("tidy", help="close what agents started and nobody will close any more")
     stale.set_defaults(act=tidy)
+
+    over_me = commands.add_parser("driver", help="run by a started session: the address of whoever drives it now")
+    over_me.set_defaults(act=driver)
 
     page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
     page.set_defaults(act=job)

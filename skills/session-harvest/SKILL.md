@@ -1,7 +1,7 @@
 ---
 name: session-harvest
 description: "Use when invoked as /session-harvest; when the user asks what is worth saving before compacting or ending a session ('harvest this session', 'anything dangling before I stop', 'is it safe to compact'); and in long or unattended work, after each finished batch, as a checkpoint: which plans has the work since made untrue ('checkpoint', 'are the plans still true'), and could a fresh session go on from the active plan alone. The close-out reviews the conversation and routes what a later session needs to plain files every agent reads: plans/*.md (per the plan-conveyor skill), the repo's AGENTS.md or docs, ~/.agents/AGENTS.md; never a harness's own memory store. Then it sweeps live state the conversation can't show: processes left running, unpushed commits, CI on what was pushed, work promised and never verified. Ends with a report, a safe-to-compact verdict and a next-session prompt. Installs no hooks."
-compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI.
+compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's transcript store; on another harness the transcript half is unavailable. Processes and sockets need ps and ss on Linux, PowerShell and netstat on Windows. gh and docker are used when present. Network access only for git fetch to each repo's own upstream (--no-fetch to skip) and gh for CI and merged pull requests.
 ---
 
 # Session harvest
@@ -46,12 +46,12 @@ python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the comm
 Commit the plans. No sweep and no report: a line to the user where one is due anyway.
 
 **The script also cleans up after agents**, and its last line says what went: a worktree under
-`.claude/worktrees` that is merged, clean, unlocked, used by nobody and a day old, with its
-`worktree-*` branch. Don't ask the user first. What it names, `scripts/leftovers.py` explains, each
-with the command that settles it, and among it any process whose session has ended. Most often that
-is an ignored folder git has no copy of: look into it, and if a command makes it again, add it to
-`.worktree-rebuildable` at the repo's root. **An agent's file worth keeping belongs in a commit or a
-plan, never in an ignored folder.**
+`.claude/worktrees` that is merged, squashed or not, clean, unlocked, used by nobody and a day old,
+with its `worktree-*` branch. Don't ask the user first. What it names, `scripts/leftovers.py`
+explains, each with the command that settles it, and among it any process whose session has ended.
+Most often that is an ignored folder git has no copy of: look into it, and if a command makes it
+again, add it to `.worktree-rebuildable` at the repo's root. **An agent's file worth keeping belongs
+in a commit or a plan, never in an ignored folder.**
 
 ## What this skill reads, runs and writes
 

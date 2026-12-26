@@ -73,7 +73,8 @@ and the other way round cannot. See "Handing a job over".
   and nobody closes any more. `close` and `finish` also have `session-harvest` remove other agents'
   worktrees in that repo that are provably of no use, which it logs. Sessions and agents write in
   their own repos and worktrees.
-- **Network**: none of its own; `git fetch` and the setup command use it.
+- **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
+  merged.
 
 ## One driver at a time
 

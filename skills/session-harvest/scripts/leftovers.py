@@ -11,7 +11,7 @@
 Three answers, and a thing gets the first only when every proof holds. What cannot be found out counts
 against removing it.
 
-    useless   merged, clean, unlocked, nobody's, untouched for a day, and ignored files only where the
+    useless   merged (squashed too), clean, unlocked, nobody's, untouched for a day, and ignored files only where the
               repo says they can be made again
     waits     somebody is at work in it, or was within a day: it settles itself
     named     something speaks against it, said in one line with the command that settles it
@@ -186,6 +186,37 @@ def default_refs(main: Path) -> list[str]:
 
 def merged_into(main: Path, head: str, refs: Sequence[str]) -> str | None:
     return next((ref for ref in refs if git_yes(main, "merge-base", "--is-ancestor", head, ref)), None)
+
+
+GITHUB = re.compile(r"(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?")
+
+
+def squashed_into(main: Path, head: str, refs: Sequence[str]) -> str | None:
+    """The branch that holds what these commits changed, though not the commits: a squash merge makes one new one.
+    `sessions.py` of parallel-agents-taudelta asks the same two questions, and a test keeps the answers equal."""
+    for ref in refs:
+        merged = git_ran(main, "merge-tree", "--write-tree", ref, head)
+        if merged.returncode == 0 and merged.stdout.split() == [
+            git(main, "rev-parse", f"{ref}^{{tree}}").strip().encode()
+        ]:
+            return ref
+    return refs[0] if refs and merged_on_host(main, head) else None
+
+
+def merged_on_host(main: Path, head: str) -> bool:
+    """Whether a merged pull request ended with this very commit. Without `gh`, or on another host, no."""
+    origin = GITHUB.fullmatch(git_ran(main, "remote", "get-url", "origin").stdout.decode("utf-8", "replace").strip())
+    program = shutil.which("gh")
+    if origin is None or program is None:
+        return False
+    # An SSH alias for a second account, as in github.com-work, is that host too.
+    host = "github.com" if origin[1].startswith("github.com") else origin[1]
+    command = [program, "api", "--hostname", host, f"repos/{origin[2]}/commits/{head}/pulls"]
+    try:
+        rows = json.loads(subprocess.run(command, capture_output=True, check=True, timeout=30).stdout)
+        return any(row["merged_at"] and row["head"]["sha"] == head for row in rows)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False
 
 
 def merged_at(main: Path, head: str, ref: str) -> float:
@@ -715,7 +746,7 @@ def judge_worktree(repo: Repo, tree: Tree, world: World, brief: bool = False) ->
         here = fold(tree.path)
         if inner := [t.path.name for t in repo.trees if t != tree and inside(fold(t.path), here)]:
             found.why.append(Why(f"other worktrees lie in it: {shown(inner)}"))
-        into = merged_into(repo.main, tree.head, repo.refs)
+        into = merged_into(repo.main, tree.head, repo.refs) or squashed_into(repo.main, tree.head, repo.refs)
         if not repo.refs:
             found.why.append(Why("no default branch is known", f"git -C {repo.main} remote set-head origin --auto"))
         elif into is None:

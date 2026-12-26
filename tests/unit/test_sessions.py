@@ -437,6 +437,42 @@ def test_work_that_was_squash_merged_is_not_the_only_copy(machine: Machine):
     assert not tree.exists()
 
 
+@pytest.mark.parametrize(
+    ("merged_at", "head", "closes"),
+    [("2026-12-26T00:20:23Z", None, True), (None, None, False), ("2026-12-26T00:20:23Z", "another", False)],
+    ids=["merged", "still-open", "merged-before-the-last-commit"],
+)
+def test_a_squash_merge_that_others_built_on_is_known_from_the_host(
+    machine: Machine, merged_at: str | None, head: str | None, closes: bool
+):
+    tree = begin(machine)
+    unpushed(machine, tree)  # adds new.txt
+    (machine.repo / "new.txt").write_text("y", encoding="utf-8")  # what it became after the squash
+    git(machine.repo, "add", ".")
+    git(machine.repo, "commit", "-q", "-m", "work (#1), and more")
+    git(machine.repo, "push", "-q")
+    tip = git(tree, "rev-parse", "HEAD").strip()
+    asked: list[Sequence[str]] = []
+
+    def with_host(command: Sequence[str]) -> str:
+        if command[0] == "gh":
+            asked.append(command)
+            return json.dumps([{"merged_at": merged_at, "head": {"sha": head or tip}}])
+        if list(command[3:]) == ["remote", "get-url", "origin"]:
+            return "git@github.com-work:acme/app.git\n"
+        return machine(command)
+
+    args = sessions.build_parser().parse_args(CLOSE)
+    if closes:
+        assert args.act(args, with_host, lambda _seconds: None) == 0
+        assert not tree.exists()
+        assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+    else:
+        with pytest.raises(sessions.Refused, match="not pushed"):
+            args.act(args, with_host, lambda _seconds: None)
+    assert list(asked[0][1:]) == ["api", "--hostname", "github.com", f"repos/acme/app/commits/{tip}/pulls"]
+
+
 @pytest.mark.parametrize("told_at", ["start", "close"])
 def test_work_only_its_own_clone_holds_keeps_a_session_open(machine: Machine, tmp_path: Path, told_at: str):
     clone = tmp_path / "clone"

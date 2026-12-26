@@ -1226,7 +1226,7 @@ def ignored_only_copies(runner: Runner, folder: str, main: str) -> Iterator[str]
 
 def unpushed(runner: Runner, folder: str, revision: str, elsewhere: Sequence[str]) -> list[str]:
     alone = runner(["git", "-C", folder, "log", "--format=%h %s", revision, "--not", *elsewhere]).splitlines()
-    if not alone or squashed(runner, folder, revision):
+    if not alone or squashed(runner, folder, revision) or merged_on_host(runner, folder, revision):
         return []
     return [f"commits in {folder} on no other branch and not pushed: {'; '.join(alone[:5])}"]
 
@@ -1246,6 +1246,25 @@ def squashed(runner: Runner, folder: str, revision: str) -> bool:
         if merged.split() == [tree]:
             return True
     return False
+
+
+GITHUB = re.compile(r"(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?")
+
+
+def merged_on_host(runner: Runner, folder: str, revision: str) -> bool:
+    """Whether a merged pull request ended with this very commit. That holds also when others changed the same
+    lines since, where `squashed` sees a conflict. Without `gh`, or on another host, the answer is no."""
+    try:
+        origin = GITHUB.fullmatch(runner(["git", "-C", folder, "remote", "get-url", "origin"]).strip())
+        if origin is None:
+            return False
+        # An SSH alias for a second account, as in github.com-work, is that host too.
+        host = "github.com" if origin[1].startswith("github.com") else origin[1]
+        head = runner(["git", "-C", folder, "rev-parse", revision]).strip()
+        rows = ask(runner, "gh", "api", "--hostname", host, f"repos/{origin[2]}/commits/{head}/pulls")
+        return any(row["merged_at"] and row["head"]["sha"] == head for row in rows)
+    except (Unavailable, KeyError, TypeError):
+        return False
 
 
 def known_to_git(runner: Runner, main: str, folder: str) -> str:

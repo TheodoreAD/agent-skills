@@ -876,3 +876,30 @@ def test_who_uses_a_folder_names_the_shell_that_stands_in_it_and_not_the_command
     [line] = capsys.readouterr().out.splitlines()
     assert line.startswith("process 21 (pwsh.exe), started ")
     assert line.endswith(", of this very session")
+
+
+def test_a_squash_merge_counts_as_merged_here_as_when_a_session_is_closed(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+):
+    place.commit("code.py", "changed\n")
+    head = git(place.tree, "rev-parse", "HEAD").strip()
+    refs = leftovers.default_refs(place.main)
+
+    def both() -> tuple[bool, bool]:
+        return leftovers.squashed_into(place.main, head, refs) is not None, not sessions.unpushed(
+            sessions.run, str(place.tree), "HEAD", ("--remotes",)
+        )
+
+    assert both() == (False, False)
+    git(place.main, "merge", "-q", "--squash", "worktree-agent-a1")
+    git(place.main, "commit", "-qm", "work (#1)")
+    git(place.main, "push", "-q", "origin", "HEAD")
+    assert both() == (True, True)
+
+    write(place.main / "code.py", "changed again\n")  # now merging it would conflict, and only the host knows
+    git(place.main, "commit", "-qam", "more")
+    git(place.main, "push", "-q", "origin", "HEAD")
+    assert both() == (False, False)
+    for script in (leftovers, sessions):
+        monkeypatch.setattr(script, "merged_on_host", lambda *_: True)
+    assert both() == (True, True)

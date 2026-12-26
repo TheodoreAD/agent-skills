@@ -73,3 +73,9 @@ follows. A red PR run that the session ignored before merging would be reported 
 
 [UNVERIFIED: the original repro, a gitflow hekate session's sweep on the Linux machine, after
 `skills update -g` there. That repo is not cloned on the Windows machine where this was built.]
+
+## Answered 2026-12-26
+
+Kept through the cuts of the review: `ci_runs` still finds runs on other branches by the commits
+this session made, and those commits are now found by the time of the call that made them,
+`git commit -q` included.

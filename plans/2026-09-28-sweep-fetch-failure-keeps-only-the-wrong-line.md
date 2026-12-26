@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-28
+status: landed
+updated: 2026-12-26
 source_repo: github.com-personal/scaffoldapy
 source_session: a2333e68-f91a-4b94-845c-ec78a74cfc3a.jsonl
 source_moment: 2026-09-27T22:34:30Z
@@ -48,3 +48,8 @@ and the next unfamiliar failure is truncated the same way.
 
 Keep all of stderr, joined, and when it contains `Permission denied (publickey)` add one line naming
 the machine's diagnostic — the script already knows the rule, since SKILL.md carries it.
+
+## Answered 2026-12-26
+
+`harvest.py sweep` prints the whole message of a failed fetch on one line, and adds a line about the
+key when it says `publickey`.

@@ -74,11 +74,14 @@ Added on the driver's word the same day: the saving step of
 `2026-12-26-one-system-for-plans-harvest-and-orchestration.md` (`wait --own`, the driver's mark 75).
 It also answers fault 6 of the handover plan for this one wait: `room` no longer counts it.
 
-Not done: the full gate, which waits until harvest-review has published and `origin/main` is merged;
-then `pr-scribe` `seal` again and the pull request, which is the driver's. `reader_cost.py` beside
-this plan gives the reader's start size again (`python3 reader_cost.py <days>`). The count of
-characters by `replay.py` takes a picture as its base64 text, so it is no measure where screenshots
-were read.
+Merged as pull request 5 (`5f74295`) on 2026-12-26, after the full gate on `efab548`. **Not
+installed**: `npx skills update` refused it with `SKILLS_AUDIT_BLOCKED` (Snyk, critical), which is
+`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md`. The older installed copy stays, so
+nothing above reaches a session that loads the installed skill.
+
+`reader_cost.py` beside this plan gives the reader's start size again
+(`python3 reader_cost.py <days>`). The count of characters by `replay.py` takes a picture as its
+base64 text, so it is no measure where screenshots were read.
 
 ## Proof
 

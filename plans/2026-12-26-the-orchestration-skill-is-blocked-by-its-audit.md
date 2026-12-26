@@ -94,6 +94,21 @@ The guards that rest on an agent's word (`--drop-ignored`, `--unreviewed`, `--us
 once. That is by design and no finding asks for it to change. `SKILL.md` 251 now puts the proof
 before "without asking the user"; it is not known whether that moves the rating.
 
+## herdr-remote is refused too
+
+The same day `skills update --global herdr-remote`, for one changed line (`-y` gone from a printed
+command), was refused:
+
+```text
+[SKILLS_AUDIT_FLAGGED] Security audits on skills.sh flag herdr-remote: Socket: 1 alert, Snyk: medium risk
+Error: [SKILLS_AUDIT_BLOCKED] Blocked due to critical security audit findings on skills.sh: herdr-remote
+```
+
+The Socket alert, analyzed 2026-11-28, is about `scripts/hc-via-b64`: it "decodes its sole argument
+and executes it as shell code", which is its purpose as the WSL bridge, and Socket finds no malware.
+The installed copy (commit 8762fb8) holds that script too. It differs from `main` by the one line,
+so leaving it costs nothing.
+
 ## Open questions
 
 [NEEDS CLARIFICATION: install past the audit

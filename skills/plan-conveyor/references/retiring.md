@@ -132,6 +132,10 @@ Code contracts and verification logs are usually the bulk of the deletable volum
    On an untagged legacy plan, grep prose instead
    (`deferred|not yet|follow-up|TODO|known
    limitation`) and read what it finds.
+
+   **A loose end gets an owner or a no.** Don't only move a `[DEFERRED:]` line along. List those you
+   moved by the file or tool each one names, and give that list to whoever drives the work, or to
+   the user where nobody does: each line is given to somebody or struck.
 3. **Find inbound references before starting, not after** — `python3 <path> refs <file>.md`, which
    also warns if the repo has **unpushed commits**, and names the attachments the plan holds. The
    count decides whether this is one commit or several. The committed attachments go with the plan;

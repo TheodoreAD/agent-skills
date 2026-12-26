@@ -44,6 +44,15 @@ python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the comm
 
 Commit the plans. No sweep and no report: a line to the user where one is due anyway.
 
+**A long session saves before it is compacted, and does not hand over for its size.** Where
+`parallel-agents-taudelta` is installed, run its `sessions.py wait --own` in the background: it ends
+at 75% of the context. Then commit, run this checkpoint, start it again, and let the compaction
+come.
+
+**Loose ends, when you run the checkpoint as a batch ends:** `plans.py tags --tag DEFERRED` lists
+what was put off. List the lines the batch added or touched by the file or tool each names, for
+whoever drives the work to give away or strike.
+
 **The script also cleans up after agents**, and its last line says what went: a worktree under
 `.claude/worktrees` that is merged, squashed or not, clean, unlocked, used by nobody and a day old,
 with its `worktree-*` branch. Don't ask the user first. What it names, `scripts/leftovers.py`

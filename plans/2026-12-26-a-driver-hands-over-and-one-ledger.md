@@ -108,6 +108,21 @@ address `driver` prints works on Linux.]
 
 The trial's findings go below.
 
+### The second handover, with `--succeed` (2026-12-26)
+
+The first real run, by main-2 to main-3, after `lineage` and `dismiss` were added. What main-3 saw,
+none of it built:
+
+1. [DEFERRED: a process that stays while the wait on it changes hands (the decision page's listener)
+   has no place in the handover.]
+2. [DEFERRED: Herdr's exit notices still go to the old driver.]
+3. [DEFERRED: the user wrote three times into the old tab; a sign there, "handed over to X, write
+   there", would help.]
+4. [DEFERRED: a time written from memory was wrong five times in an evening; print the clock where a
+   time gets written down.]
+5. [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
+   command or its description.]
+
 ### State before the pull request (2026-12-26)
 
 - All six deliverables are written: points 1 to 6, `references/rationale.md`, and SKILL.md (5612

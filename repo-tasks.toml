@@ -98,6 +98,16 @@ tests = ["tests/unit/test_herald.py", "tests/unit/test_pr_scribe.py"]
 why = "load herald.py"
 
 [[test.couplings]]
+changed = "skills/session-harvest/scripts/harvest.py"
+tests = ["tests/unit/test_sessions.py"]
+why = "its TASK_RE has to match the first messages sessions.py writes"
+
+[[test.couplings]]
+changed = "skills/plan-conveyor/scripts/plans.py"
+tests = ["tests/unit/test_sessions.py"]
+why = "its TRANSCRIPT_TASK_RE has to match the first messages sessions.py writes"
+
+[[test.couplings]]
 changed = "skills/parallel-agents-taudelta/scripts/**"
 tests = ["tests/unit/test_leftovers.py", "tests/unit/test_sessions.py"]
 why = "loads sessions.py, whose list of rebuildable folders leftovers.py shares"

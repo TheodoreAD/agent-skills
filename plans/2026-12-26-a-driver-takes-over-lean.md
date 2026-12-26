@@ -70,6 +70,12 @@ Sentences that a command makes needless were cut from SKILL.md: what `close` ask
 refuses (the LEFT list, `--answered`, `--unreviewed`, `.worktree-rebuildable`), what the old driver
 does after `--succeed`, and where the status files are.
 
+Not done: the full gate, which waits until harvest-review has published and `origin/main` is merged;
+then `pr-scribe` `seal` again and the pull request, which is the driver's. `reader_cost.py` beside
+this plan gives the reader's start size again (`python3 reader_cost.py <days>`). The count of
+characters by `replay.py` takes a picture as its base64 text, so it is no measure where screenshots
+were read.
+
 ## Proof
 
 Open until the next real `handover --succeed` made with this text installed. Whoever next works on

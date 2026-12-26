@@ -467,8 +467,9 @@ def test_paths_beyond_what_windows_takes_are_read(place: Place):
 # --- removing --------------------------------------------------------------------------------------
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """For every test, asked for or not: one that removes more than it should must not write to the real log."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return tmp_path / "state" / "session-harvest" / "leftovers.jsonl"
 
@@ -510,7 +511,6 @@ def test_a_forgotten_folder_goes_and_the_worktree_beside_it_stays(place: Place, 
     assert log.is_file()
 
 
-@pytest.mark.usefixtures("log")
 @pytest.mark.parametrize("spoil", [Place.commit, _edited, _linked, lambda p: p.agent(finished=False)])
 def test_what_is_named_or_waits_is_not_touched(place: Place, spoil: Callable[[Place], object]):
     spoil(place)
@@ -527,7 +527,6 @@ def _symlink(link: Path, target: Path) -> None:
         pytest.skip(f"this machine may not make symlinks: {error}")
 
 
-@pytest.mark.usefixtures("log")
 @pytest.mark.parametrize("make", [link_folder, _symlink], ids=["junction", "symlink"])
 def test_a_link_goes_and_what_it_leads_to_stays(place: Place, make: Callable[[Path, Path], None]):
     make(place.tree / ".venv" / "elsewhere", place.outside)
@@ -537,7 +536,6 @@ def test_a_link_goes_and_what_it_leads_to_stays(place: Place, make: Callable[[Pa
     assert (place.outside / "precious.txt").read_text(encoding="utf-8") == "text\n"
 
 
-@pytest.mark.usefixtures("log")
 def test_links_to_the_inside_go_with_it_also_when_they_lead_nowhere(place: Place):
     """What `git worktree remove` left standing of a real one: no files, and junctions to a folder that
     was deleted before them (2026-12-25)."""
@@ -551,7 +549,6 @@ def test_links_to_the_inside_go_with_it_also_when_they_lead_nowhere(place: Place
     assert list((place.main / ".claude" / "worktrees").iterdir()) == []
 
 
-@pytest.mark.usefixtures("log")
 def test_a_flow_leaves_the_rest_to_the_next_run(place: Place, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(leftovers, "look", lambda: place.world)
     monkeypatch.setattr(leftovers, "PATIENCE", -1)
@@ -559,7 +556,6 @@ def test_a_flow_leaves_the_rest_to_the_next_run(place: Place, monkeypatch: pytes
     assert place.tree.is_dir()
 
 
-@pytest.mark.usefixtures("log")
 def test_long_paths_and_read_only_files_go_too(place: Place):
     deep = place.tree / ".venv" / "/".join(["a-folder-with-quite-a-long-name"] * 9) / "module.py"
     write(deep).chmod(0o444)
@@ -567,7 +563,6 @@ def test_long_paths_and_read_only_files_go_too(place: Place):
     assert list((place.main / ".claude" / "worktrees").iterdir()) == []
 
 
-@pytest.mark.usefixtures("log")
 def test_only_a_branch_made_for_an_agent_goes(place: Place, capsys: pytest.CaptureFixture[str]):
     git(place.tree, "switch", "-qc", "feature")
     assert apply(place) == 0
@@ -576,7 +571,6 @@ def test_only_a_branch_made_for_an_agent_goes(place: Place, capsys: pytest.Captu
     assert "its branch feature was not made for an agent and stays" in capsys.readouterr().out
 
 
-@pytest.mark.usefixtures("log")
 def test_it_is_judged_again_right_before(place: Place):
     """Between the listing and the removal another session may have taken the worktree up."""
     repo = leftovers.open_repo(place.main)
@@ -588,7 +582,6 @@ def test_it_is_judged_again_right_before(place: Place):
     assert place.tree.is_dir()
 
 
-@pytest.mark.usefixtures("log")
 def test_a_look_at_what_runs_does_not_stay_good_for_long(place: Place, monkeypatch: pytest.MonkeyPatch):
     repo = leftovers.open_repo(place.main)
     found, _ = leftovers.judge(repo, place.world)
@@ -600,7 +593,6 @@ def test_a_look_at_what_runs_does_not_stay_good_for_long(place: Place, monkeypat
     assert place.tree.is_dir()
 
 
-@pytest.mark.usefixtures("log")
 def test_what_was_written_to_while_it_was_moved_comes_back(place: Place, monkeypatch: pytest.MonkeyPatch):
     repo = leftovers.open_repo(place.main)
     found = place.judge()
@@ -618,7 +610,6 @@ def test_what_was_written_to_while_it_was_moved_comes_back(place: Place, monkeyp
     assert git(place.tree, "status", "--porcelain") == "?? late.txt"
 
 
-@pytest.mark.usefixtures("log")
 @pytest.mark.skipif(not WINDOWS, reason="elsewhere an open file does not hold its folder")
 def test_a_folder_that_windows_holds_stays_whole(place: Place):
     with (place.tree / "code.py").open(encoding="utf-8"):
@@ -628,7 +619,6 @@ def test_a_folder_that_windows_holds_stays_whole(place: Place):
     assert (place.tree / ".venv" / "lib" / "module.py").is_file()
 
 
-@pytest.mark.usefixtures("log")
 def test_a_removal_that_was_cut_short_is_finished_by_the_next(place: Place, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(leftovers, "delete", lambda _: ["code.py: busy"])
     after = leftovers.remove(leftovers.open_repo(place.main), place.judge())
@@ -648,7 +638,6 @@ def test_a_line_that_is_only_tried_removes_nothing(place: Place):
     assert place.tree.is_dir()
 
 
-@pytest.mark.usefixtures("log")
 def test_another_program_gets_one_line(
     place: Place, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
@@ -659,7 +648,6 @@ def test_another_program_gets_one_line(
     assert not place.tree.exists()
 
 
-@pytest.mark.usefixtures("log")
 def test_the_flows_get_one_line(place: Place, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(leftovers, "look", lambda: place.world)
     _only_copy(place, place.forgotten())

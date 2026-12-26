@@ -796,6 +796,23 @@ def need_room(running: dict[str, dict[str, Any]], model: str, own_tree: bool, ha
         )
 
 
+def say_models(at: float) -> None:
+    """A number at the moment somebody chooses a model. It refuses nothing."""
+    by_model: dict[str, float] = {}
+    for said in statuses().values():
+        if said.cost and said.model and said.written >= at - 24 * 3600:
+            by_model[family(said.model)] = by_model.get(family(said.model), 0.0) + said.cost
+    judged = Counter(r["verdict"] for r in records() if r.get("verdict") and family(r["model"]) == "sonnet")
+    words: list[str] = []
+    if total := sum(by_model.values()):
+        share = by_model.get("opus", 0.0) / total
+        words.append(f"opus had {share:.0%} of what the sessions of the last 24 h cost")
+    if judged:
+        words.append(f"sonnet was judged {', '.join(f'{verdict} {count}' for verdict, count in judged.most_common())}")
+    if words:
+        print(f"models: {'; '.join(words)}")
+
+
 def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], float] = time.time) -> int:
     """What runs now, whose it is, and whether one more expensive agent may start."""
     del args
@@ -812,6 +829,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
     say_usage(running, clock())
+    say_models(clock())
     look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
@@ -1884,6 +1902,8 @@ def launch(
     words = message(record["driver_name"], place_words(record, base, failed))
     bring_up(runner, record, [*claude, "--", words], sleep)
     print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
+    if family(args.model) == "opus":
+        say_models(time.time())
     return record
 
 

@@ -5,6 +5,17 @@ updated: 2026-12-26
 
 # Session harvest complete review
 
+**After the user has signed in to Claude Code in WSL**, a fresh session does this:
+
+1. Copy this checkout to `/tmp/hv/src` in `Ubuntu-24.04` and run the behaviour test for the three
+   versions, one after the other, with the command under Progress. Read the answers, not only the
+   grades.
+2. Send the driver the numbers and the head, and wait for its go. It comes only if the cut skill
+   catches at least what the one of before does.
+3. After the go: fast-forward main, scan, push, install the changed skills with the `skills` CLI,
+   compare the installed copies, see CI green, then close the three plans in the store and close
+   out.
+
 ## Context
 
 Asked for by the user on 2026-12-23: a complete review of `session-harvest`, a core tool that had

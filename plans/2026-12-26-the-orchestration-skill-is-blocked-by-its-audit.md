@@ -7,29 +7,108 @@ updated: 2026-12-26
 
 ## Context
 
-On 2026-12-26 `skills update --global parallel-agents-taudelta pr-scribe` refused the first skill:
-skills.sh's Snyk audit rates it critical (`SKILLS_AUDIT_BLOCKED`). pr-scribe (rated medium)
-installed. The installed `sessions.py` therefore lacks the two fixes of commits 0069424 and 193d6a3,
-which are pushed.
+On 2026-12-26 `npx skills update --global parallel-agents-taudelta pr-scribe` installed pr-scribe
+and refused the other skill. Its installed `sessions.py` therefore lacks the fixes of commits
+0069424 and 193d6a3, which are pushed. Whether to overrule the refusal is the user's to decide, and
+nothing waits for it.
 
-The findings, from
-<https://skills.sh/TheodoreAD/agent-skills/parallel-agents-taudelta/security/snyk>:
+## The refusal, word for word
 
-- **E004, critical** — "removes worktrees without asking and its write block does not cover shell
-  commands".
-- **W011, medium** — a session it starts may fetch web pages when a brief asks for research.
-- **W013, medium** — starts and kills sessions, removes worktrees and branches, deletes ignored
-  files.
+```text
+[SKILLS_AUDIT_FLAGGED] Security audits on skills.sh flag parallel-agents-taudelta: Snyk: critical risk
+  fix: Review the findings before an agent uses it: https://skills.sh/TheodoreAD/agent-skills/parallel-agents-taudelta
+  Snyk · 3 issues
+Error: [SKILLS_AUDIT_BLOCKED] Blocked due to critical security audit findings on skills.sh: parallel-agents-taudelta
+  fix: Review the findings at https://skills.sh/TheodoreAD/agent-skills/parallel-agents-taudelta. Re-run with --bypass-audit (or --yes on add/update) to proceed anyway.
+```
 
-All three describe what the skill did before these two fixes.
+## What is new: not the text
+
+- `SKILL.md` and every other file but `scripts/sessions.py` are the same in the installed copy
+  (commit ecc8c51) and on `main`. `sessions.py` differs only in reading transcripts and `--context`
+  names, which no finding is about.
+- The installed copy was put there on 2026-12-26 at 02:44 UTC by
+  `npx --yes skills add … --global … --yes`. The refusal says that `--yes` proceeds past it. The
+  command kept only the last six lines of its output, so whether a rating was printed and passed
+  over is not known.
+- skills.sh says Snyk analyzed the skill on Dec 26, 2026, 02:44 AM (time zone not given), Socket at
+  02:45. Read as UTC, the analysis is of the minute of that install, so there may have been no
+  rating yet. Whether the scanner or its rules changed is not known. Gen Agent Trust Hub rates the
+  skill SAFE.
+
+So the text that is refused is the text already installed and in use. Keeping the old copy protects
+against nothing the findings name.
+
+## Each finding, from its page
+
+<https://skills.sh/TheodoreAD/agent-skills/parallel-agents-taudelta/security/snyk>. The page names
+no lines: the ones below are those of commit 9d6a166.
+
+### E004, critical, "Prompt injection detected"
+
+> Potential prompt injection detected (medium risk: 0.30). The skill is a legitimate multi-agent
+> orchestration guide with disclosed behavior, but it removes worktrees without asking and its write
+> block does not cover shell commands, which weakens protections around the user's resources beyond
+> what the task needs.
+
+No injected instruction is named. Two behaviours are.
+
+- **Removes worktrees without asking** (`SKILL.md` 251-257, `clear_folder` and `remove_worktree` in
+  `sessions.py`). True. The user asked for it on 2026-12-25 ("we need a way to make sure zombie
+  processes or worktrees that are merged and useless … get cleaned up autoamtically through our
+  flows", `plans/2026-12-25-leftovers-clean-themselves-up.md`). Guards of `close`: the mark of the
+  reply that was read; the session at rest, nothing it started open, not pinned, not looked at; for
+  one the user typed into, their having seen the answer and half an hour; nothing uncommitted,
+  nothing unpushed, no ignored file that is the only copy; another's lock is left; no `--force`. The
+  folder is moved away whole before it is deleted, and the branch goes by `-D` only after the
+  unpushed check.
+- **The write block does not cover shell commands** (`SKILL.md` 345-347, `settings_for`). True and
+  said in the skill. It is Claude Code's own `permissions.blockWritesOutsideWorkingDirectories`,
+  which the script only turns on. It adds a limit that a session would not otherwise have.
+
+### W011, medium, "Third-party content exposure"
+
+> Third-party content exposure detected (low risk: 0.10). The skill's own runtime reads only the
+> user's transcripts, plans, status files and local records, plus agent replies from sessions it
+> started; the only outsider-reachable path is that a started session may fetch arbitrary web pages
+> when a brief directs research, which is an active fetch rather than forced delivery.
+
+True of any session that is asked to research. Nothing here to mend.
+
+### W013, medium, "Attempt to modify system services"
+
+> Attempt to modify system services in skill instructions detected (medium risk: 0.30). The skill
+> starts, closes and kills Herdr/Claude sessions, creates and removes worktrees and local branches
+> (`git branch -D`), and deletes ignored files, which passes the operational-change gate.
+> Irreversible loss of ignored state is supported only for local worktrees on the user's own
+> machine, so scope is localized rather than shared and the tier is medium.
+
+True, and it is what the skill is for. It touches sessions it started. An ignored file goes only
+when the main checkout has the same, a command makes it again, or the session that made it answered
+"drop" for it (or `--drop-ignored`).
+
+## A fair point in them
+
+The guards that rest on an agent's word (`--drop-ignored`, `--unreviewed`, `--user-asked`,
+`--answered`) are flags it passes itself, and a large ignored file it answered "drop" for is gone at
+once. That is by design and no finding asks for it to change. Rewording `SKILL.md` 251 to put the
+proof before "without asking the user" would read better, and it is not known whether it would move
+the rating.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: install past the audit this once
-(`skills update --global parallel-agents-taudelta --yes`), or change the skill until the audit
-passes? Advice: install past it, since the findings describe what the skill is for, and look at
-E004's two points later.]
+[NEEDS CLARIFICATION: install past the audit
+(`npx skills update --global parallel-agents-taudelta --yes`), or leave the old copy?]
+
+[NEEDS CLARIFICATION: `--yes` on `skills add` and `skills update` also passes over a critical
+rating, and an agent passed it on 2026-12-26 to get past the prompts. Should agents be told not to,
+in `skill-authoring-taudelta`?]
 
 ## Recommended direction
 
-The user decides. Until then the fixed script runs from a checkout of this repo, by its path.
+Install past it this once, because the refused text is the installed text and only two fixes to
+`sessions.py` come with it.
+
+To undo: `npx skills remove -g --skill parallel-agents-taudelta -y` removes it altogether. To go
+back to the copy of this morning, run
+`npx skills add <a checkout of ecc8c51> --global --agent universal claude-code --skill parallel-agents-taudelta`.

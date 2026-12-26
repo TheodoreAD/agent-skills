@@ -166,8 +166,8 @@ one of the four: run it at the end of a long job, and correct the brief or the r
   Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
   limit. The user's word changes the limits, and the config file keeps them.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
-  next step in its plan, stop) **and wake them after the reset. Have a session save its plan at 85%
-  of its context**, yourself at 90%. `room` shows both, and `wait` says when.
+  next step in its plan, stop) **and wake them after the reset. Sessions save their plan at 75% of
+  context**, you too. `room` shows both, and `wait` says when.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file

@@ -217,6 +217,14 @@ The user, 2026-12-25: "do you have a way to monitor how much of the window we ha
 to also check your compaction windows from time to time and save plans before auto compaction". The
 marks 75, 95 and 85 are the driver's choice of that day, not measured.
 
+**A session saves at 75% of its own context** (2026-12-26). Measured on one machine: 6 of 12
+compactions of a long driver came 38 minutes or more after its last save. At a limit of 400,000
+tokens, 75% leaves some 16 replies and 90% leaves two. So the driver's own mark went from 90 to 75,
+and `start` has each session keep `wait --own` in the background. That wait looks at nothing but its
+own context, and `room` and `close` count it as no work: `claude agents` calls a session busy while
+any background command runs, Claude Code's own file of the process says `shell`, and Herdr calls it
+working.
+
 - **Within a 5-hour window the highest number of any session is the true one**: use only grows, and
   a session's file keeps the number of its own last answer.
 - **Right after a reset only the old window's numbers exist**, so `watch` waits for the new ones

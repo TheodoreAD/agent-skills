@@ -85,7 +85,7 @@ hand-over-at-tokens (300000, in [limits] too), and by `finish`, at the end of a 
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
 session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
 with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
-(95) or has reset, or a context passes --context (85, this session's own 90; `--context <name>=93` for one
+(95) or has reset, or a context passes --context (85, this session's own 75; `--context <name>=93` for one
 session). It says a thing once, also when it is started again: what it said is in told/<session>.json beside the
 records, and --again passes over that. With --reset it waits for the reset alone. Exit 1: nothing happened in
 --hours (6). Both read what Claude Code gives to a status line command, which only a status line can write down:
@@ -167,6 +167,9 @@ SETUP_SECONDS = 600
 LOCK = "sessions.py: {}"  # why a worktree made here is locked
 TAB_TITLE_LENGTH = 24  # for a new session; about 14 letters show in Herdr. Older records may hold longer ones
 RESTING = ("idle", "done")
+OWN_MARK = 75.0  # per cent of what fits before a compaction, at which a session saves
+# The wait a session keeps on its own context. Alone on its line: chained to other work, it is that work.
+OWN_WAIT = re.compile(r"""^[^;&|\n]*(?:& )?[^;&|\n]*sessions\.py["']?\s+(?:wait|watch)\s[^;&|\n]*--own\b[^;&|\n]*$""")
 # How long a session has rested before it is closed: after an answer to the person, when nobody is left to close
 # it, and when the one that started it still runs but may have forgotten it.
 ANSWERED_SECONDS, ABANDONED_SECONDS, FORGOTTEN_SECONDS = 30 * 60, 60 * 60, 24 * 60 * 60
@@ -230,7 +233,29 @@ def ask(runner: Runner, *command: str) -> Any:
 def claude_sessions(runner: Runner) -> dict[str, dict[str, Any]]:
     """The sessions with a running process, by session id."""
     rows = ask(runner, "claude", "agents", "--json")
-    return {row["sessionId"]: row for row in rows if row.get("sessionId") and row.get("pid")}
+    found = {row["sessionId"]: row for row in rows if row.get("sessionId") and row.get("pid")}
+    for session, row in found.items():
+        if row.get("status") == "busy" and only_waits_for_itself(session, row):
+            found[session] = {**row, "status": "idle", "own_wait": True}
+    return found
+
+
+def process_file(row: dict[str, Any], session: str) -> dict[str, Any]:
+    """The small file Claude Code keeps of each process, which it does not document: empty where that is not so."""
+    try:
+        said = json.loads((config_folder() / "sessions" / f"{row.get('pid')}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return said if isinstance(said, dict) and said.get("sessionId") == session else {}
+
+
+def only_waits_for_itself(session: str, row: dict[str, Any]) -> bool:
+    """`claude agents` calls a session busy while any background command runs; its own file says `shell` then.
+    One whose only command is the wait on its own context has nothing left to do."""
+    if process_file(row, session).get("status") != "shell" or (path := transcript(session)) is None:
+        return False
+    _, running, own = commands_of(path)
+    return bool(own) and running <= own
 
 
 def spaces(runner: Runner) -> list[dict[str, Any]]:
@@ -335,13 +360,7 @@ def this_session() -> str | None:
 def address_of(running: dict[str, dict[str, Any]], session: str) -> str | None:
     """Where SendMessage reaches a running session, whatever it is called. Claude Code keeps it in a small file of
     each process, which it does not document: None where that is not so."""
-    pid = (running.get(session) or {}).get("pid")
-    try:
-        said = json.loads((config_folder() / "sessions" / f"{pid}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(said, dict) or said.get("sessionId") != session:
-        return None
+    said = process_file(running.get(session) or {}, session)
     return f"uds:{said['messagingSocketPath']}" if said.get("messagingSocketPath") else None
 
 
@@ -676,8 +695,16 @@ def has_a_reason_to_wait(path: Path) -> bool:
 
 
 def asked_and_running(path: Path) -> tuple[bool, set[str]]:
-    """Whether it wrote to another session since its last prompt, and its background commands that have not ended."""
+    """Whether it wrote to another session since its last prompt, and its background commands that have not ended.
+    The wait on its own context is none of them: it waits for nothing that anybody else has to know of."""
+    wrote, running, own = commands_of(path)
+    return wrote, running - own
+
+
+def commands_of(path: Path) -> tuple[bool, set[str], set[str]]:
+    """As `asked_and_running`, with all background commands, and which of them are waits on its own context."""
     wrote, tasks, ended = False, set[str](), set[str]()
+    asked, own = dict[str, str](), set[str]()
     for row in turns(path):
         content = (row.get("message") or {}).get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
@@ -686,14 +713,18 @@ def asked_and_running(path: Path) -> tuple[bool, set[str]]:
             wrote = False
         for call in (b for b in blocks if b.get("type") == "tool_use"):
             wrote |= call.get("name") == "SendMessage"
+            asked[str(call.get("id"))] = str((call.get("input") or {}).get("command") or "")
             if call.get("name") == "TaskStop":
                 ended.add(str((call.get("input") or {}).get("task_id")))
         result = row.get("toolUseResult")
         if isinstance(result, dict) and result.get("backgroundTaskId"):
             tasks.add(result["backgroundTaskId"])
+            answered = next((str(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"), "")
+            if OWN_WAIT.search(asked.get(answered, "")):
+                own.add(result["backgroundTaskId"])
         if "<task-id>" in (text := json.dumps(row)):  # a check-in on a running one has no status
             ended |= set(TASK_ENDED.findall(text))
-    return wrote, tasks - ended
+    return wrote, tasks - ended, own - ended
 
 
 class Stand(NamedTuple):
@@ -1051,8 +1082,8 @@ def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float
         else:
             general = value
     marks = dict.fromkeys(names, general)
-    if "this session" in marks:  # the driver has the least to save: its job is in the plan already
-        marks["this session"] = max(general, 90)
+    if "this session" in marks:  # early enough to save: from 90 an automatic compaction is two replies away
+        marks["this session"] = min(general, OWN_MARK)
     return marks | own
 
 
@@ -1103,7 +1134,8 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
         if resets != window.resets or mark < args.window:
             lines.append(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
             after["window"] = [window.resets, args.window]
-    job = of_this_job()  # looked up again: sessions start and close meanwhile
+    # looked up again: sessions start and close meanwhile
+    job = {this_session() or "": "this session"} if args.own else of_this_job()
     marks = context_marks([c for c in args.context if "=" not in c], job.values())
     marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
     for session, name in job.items():
@@ -1114,7 +1146,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
         elif last is None or share >= last + 5 or last < marks[name]:
             lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%")
             after[key] = share
-    lines += seam_news(seen, before, after)
+    lines += [] if args.own else seam_news(seen, before, after)
     if runner:
         lines += session_news(runner, before, after, at)
     if after != before:
@@ -1154,7 +1186,7 @@ def watch(
     if (not seen and len(of_this_job()) < 2) or (args.reset and not known):
         raise Refused(f"nothing to watch: no status line writes to {status_folder()} (--help says what it takes)")
     # Without a running window, what is known is the old one, and it has reset already.
-    window = known if known and (args.reset or known.resets > began) else None
+    window = known if known and not args.own and (args.reset or known.resets > began) else None
     looked = 0.0
     while clock() < began + args.hours * 3600:
         seen = statuses()
@@ -1163,10 +1195,10 @@ def watch(
         if window and (clock() > window.resets + 60 or (newest and newest.resets > window.resets)):
             print(f"RESET: the 5-hour window ended at {clock_time(window.resets)}")
             return 0
-        if newest and newest.resets > clock():
+        if newest and newest.resets > clock() and not args.own:
             window = newest
         if not args.reset:
-            due = clock() >= looked + 60  # asking who runs and reading transcripts costs more than the files above
+            due = not args.own and clock() >= looked + 60  # these cost more than the files above
             looked = clock() if due else looked
             if lines := news(args, window, seen, runner if due else None, clock()):
                 print("\n".join(lines))
@@ -1808,6 +1840,7 @@ def closing_words(answer_to: str) -> str:
         if unreachable(answer_to)
         else ""
     )
+    own_wait = f'python3 "{Path(__file__).resolve().as_posix()}" wait --own'
     return (
         f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
         " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Each time, run"
@@ -1827,6 +1860,7 @@ def closing_words(answer_to: str) -> str:
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
+        f"\n\nRun `{own_wait}` in the background now. When it ends, commit, make your plan true, and start it again."
     )
 
 
@@ -2183,10 +2217,10 @@ def launch(
     return record
 
 
-def terminal_reasons(runner: Runner, terminal: dict[str, Any]) -> list[str]:
+def terminal_reasons(runner: Runner, terminal: dict[str, Any], own_wait: bool = False) -> list[str]:
     reasons: list[str] = []
     status = (terminal.get("status") or {}).get("state")
-    if status not in RESTING:
+    if status not in RESTING and not (own_wait and status == "working"):  # Herdr counts the shell as work
         reasons.append(f"it is not at rest: {status or 'status unknown'}")
     others = ask(runner, "hc", "ls", "--json")["terminals"]
     if any(t.get("parent") == terminal["address"] and t.get("state") == "live" for t in others):
@@ -2249,7 +2283,7 @@ def reasons_to_keep(
         if record["session"] in running:
             reasons.append("it runs in a terminal this script did not start; close that tab by hand")
     else:
-        reasons += terminal_reasons(runner, terminal)
+        reasons += terminal_reasons(runner, terminal, bool(running.get(record["session"], {}).get("own_wait")))
     path = transcript(record["session"])
     mark, _, prompts, _ = reading(path)
     reasons += reply_reasons(path, mark, read)
@@ -3414,6 +3448,7 @@ def build_parser() -> argparse.ArgumentParser:
     waits.add_argument(
         "--context", action="append", default=[], metavar="[NAME=]PERCENT", help="of a session's context (85)"
     )
+    waits.add_argument("--own", action="store_true", help="only this session's own context: no window, no sessions")
     waits.add_argument("--reset", action="store_true", help="wait for the reset of the 5-hour window alone")
     waits.add_argument("--hours", type=float, default=6, help="give up after so many (6)")
     waits.set_defaults(act=watch)

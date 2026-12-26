@@ -31,7 +31,10 @@ is not repeated here.
 Eight agents checked every plan of one repo that day: 148 of 193 needed a correction and 69 had a
 wrong status. Against that answer key, checks on a plan's text alone ("names a file that does not
 exist") went on firing on corrected plans, which rightly mention their history. So a plan is listed
-for events later than its own last edit: 96% of the wrong statuses, where `plans.py drift` found 1%.
+for events later than its own last edit. The list moved to `plan-conveyor` as `plans.py check` on
+2026-12-26, in place of a command that compared a plan's status with the commits citing it and found
+1% of the wrong statuses. Without the plans that only name a changed file it lists 69 of 193, 66 of
+them rightly, with 90% of the wrong statuses; with them 113, 102 rightly, with 97%.
 
 What the checkpoint asks for by name comes from eight automatic compactions read by hand: the
 summaries kept every statement of the user, but 71% of the promises, 64% of the failed attempts, 61%

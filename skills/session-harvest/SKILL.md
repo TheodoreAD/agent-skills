@@ -25,12 +25,13 @@ unattended work nobody warns you of a compaction, so this is what survives it.
 python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the commit the batch began at>
 ```
 
-1. **Correct the plans it lists.** It names each open plan contradicted by something later than the
-   plan's own last edit: a file it names changed or went, a commit named it, a branch it waits for
-   was merged, its status is no word `plan-conveyor` knows. Open the plan and what it names, and
-   correct what is no longer true. A passing mention comes with the plan's line and the size of the
-   change: judge by those. **A plan that still holds needs no edit.** Without `--since` it covers
-   everything since each plan's last edit: once a day, and a long list is a job of its own.
+1. **Correct the plans it lists.** The list is `plans.py check` of `plan-conveyor`: each open plan
+   contradicted by something later than the plan's own last edit. A file it names was removed, a
+   commit named it and left it alone, a branch it waits for was merged, or its status is no word the
+   convention knows. Open the plan and what it names, and correct what is no longer true. **A plan
+   that still holds needs no edit.** Plans that only name a file that changed are a number: `--all`
+   lists them, each with its line and the size of the change. Without `--since` it covers everything
+   since each plan's last edit: once a day, and a long list is a job of its own.
 2. **Think of what it cannot see**: work that moved to another plan, a question the user has
    answered, an idea now partly built.
 3. **Bring the active plan to where a fresh session could go on from it alone**: what is done, what
@@ -70,8 +71,8 @@ plan, never in an ignored folder.**
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
   `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
   when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py` read-only:
-  `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public repo. Nothing
-  through a shell. **It never installs, re-installs or removes a skill.**
+  `check`, `absorb`, `where`, `repos`, and `scan` over the session's own commits to each public
+  repo. Nothing through a shell. **It never installs, re-installs or removes a skill.**
 - **Writes**: **`harvest.py` writes nothing.** `closing.py answer` writes a record under
   `~/.local/state/session-harvest/closings/`, and `closing.py apply` takes away the scratch, ignored
   and declared temp files answered for in it, and unasked what it can prove to be worth nothing:

@@ -89,8 +89,13 @@ why = "loads fitness.py or trigger.py"
 
 [[test.couplings]]
 changed = "skills/plan-conveyor/scripts/**"
-tests = ["tests/unit/test_plan_*.py", "tests/unit/test_decisions.py", "tests/unit/test_desk.py"]
-why = "loads plans.py, or a script beside it that imports it"
+tests = [
+  "tests/unit/test_plan_*.py",
+  "tests/unit/test_checkpoint.py",
+  "tests/unit/test_decisions.py",
+  "tests/unit/test_desk.py",
+]
+why = "loads plans.py, or a script that imports or calls it"
 
 [[test.couplings]]
 changed = "skills/release-herald/scripts/**"

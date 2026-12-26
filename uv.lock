@@ -79,7 +79,7 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "pyyaml", specifier = ">=6" },
-    { name = "repo-tasks", git = "https://github.com/TheodoreAD/repo-tasks?rev=a0517fdb9ccc018348c8491937650ac2c3ce53a0" },
+    { name = "repo-tasks", git = "https://github.com/TheodoreAD/repo-tasks?tag=v0.16.1" },
     { name = "ruff" },
     { name = "shellcheck-py" },
     { name = "shfmt-py" },
@@ -962,8 +962,8 @@ wheels = [
 
 [[package]]
 name = "repo-tasks"
-version = "0.15.0"
-source = { git = "https://github.com/TheodoreAD/repo-tasks?rev=a0517fdb9ccc018348c8491937650ac2c3ce53a0#a0517fdb9ccc018348c8491937650ac2c3ce53a0" }
+version = "0.16.1"
+source = { git = "https://github.com/TheodoreAD/repo-tasks?tag=v0.16.1#9c6e1c71409716ff016d76eadd77ed88b155a5df" }
 dependencies = [
     { name = "bump-my-version" },
     { name = "dunamai" },

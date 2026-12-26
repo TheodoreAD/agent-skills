@@ -1415,7 +1415,7 @@ def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
     act(machine, "rest", "job", "--for", "the user's answer")
     act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
     machine.running["driver"]["name"] = "Main"
-    sessions.write(sessions.told_file(), {"typed x": 2, "seam": True})
+    sessions.write(sessions.told_file(), {"typed x": 2})
     capsys.readouterr()
 
     assert hand_over(machine, plan, "--succeed") == 0
@@ -2262,20 +2262,13 @@ def holds(session: str, tokens: int) -> None:
     (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
 
 
-def test_a_driver_past_the_limit_is_told_to_hand_over(
-    machine: Machine, limits_file: Path, capsys: pytest.CaptureFixture[str]
-):
-    holds("driver", 320_000)
-    assert "hand over:" not in room(machine, capsys)[1]  # it drives nobody
-
+def test_a_full_driver_is_not_told_to_hand_over(machine: Machine, capsys: pytest.CaptureFixture[str]):
     begin(machine)
+    holds("driver", 900_000)
 
-    assert "hand over: this session drives others and holds 320k tokens (limit 300k)" in room(machine, capsys)[1]
-    assert watched(machine) == (0, 0)
-    assert "HAND OVER: " in capsys.readouterr().out
-
-    limits_file.write_text("[limits]\nhand-over-at-tokens = 400000\n", encoding="utf-8")
-    assert "hand over:" not in room(machine, capsys)[1]
+    assert "hand" not in room(machine, capsys)[1]
+    watched(machine, "--hours", "0.1")
+    assert "HAND" not in capsys.readouterr().out
 
 
 def test_room_does_not_take_the_old_windows_number_for_the_new_one(
@@ -2441,7 +2434,8 @@ def test_the_wait_on_its_own_context_says_nothing_of_the_window_or_of_other_sess
 
     status("driver", 99, 30, context=76)
     assert watched(machine, "--own")[0] == 0
-    assert capsys.readouterr().out == "CONTEXT: near compaction: this session 76%\n"
+    said = "CONTEXT: near compaction: this session 76%: commit, make your plan true, and let it come\n"
+    assert capsys.readouterr().out == said
 
 
 def delivers(machine: Machine) -> None:

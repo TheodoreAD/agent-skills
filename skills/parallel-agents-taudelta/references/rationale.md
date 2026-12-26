@@ -505,9 +505,26 @@ with `handover --take` showed what `--succeed` had to do:
 
 **The ledger and the line** (2026-12-26). `tree` shows shares by list price, which is no bill: the
 status line's figure is what the same tokens cost at API rates, and it starts from zero again when a
-conversation is reopened. The line at which a driver is told to hand over, 300,000 tokens
-(`hand-over-at-tokens`), is a first guess to revise from use. It is said at the end of a batch too,
-where a handover costs least.
+conversation is reopened.
+
+**A full driver compacts** (2026-12-27). Until then `room`, `wait` and `finish` told a driver to
+hand over to a fresh session once it held 300,000 tokens (`hand-over-at-tokens`), and again at the
+end of each batch. The reason: every step reads the whole context again, and a session of the user's
+that compacted from 568,000 tokens had lost much of it. Measured on 2026-12-26 over four to five
+days on the author's machine, at list prices as a measure of shares:
+
+- A handover cost $2.70 to $5.10 beyond the work, a compaction about $1.30. A driver after a
+  handover saved 1 to 3 cents a reply and lived 54 to 83 replies, so it never earned that back.
+- One evening's 472 replies, replayed: handing over at 300,000, $102; one session compacting at
+  400,000, $78; at 600,000, $97.
+- One driver ran about 35 hours over 12 compactions. One real loss was found in them, for $0.78.
+- Drivers reached the line in half an hour to an hour: five followed each other within some three
+  hours.
+
+The user, 2026-12-27: "yes, drop the hand over at 300k rule". A driver saves its plan at 75% of its
+context and lets the compaction come. Not known: whether quality suffers from more compactions,
+since the replay priced tokens only. `handover --succeed` stays, for a job that changes its machine
+or its kind, or when the user asks.
 
 ## Questions for the user
 

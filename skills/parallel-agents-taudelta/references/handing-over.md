@@ -16,10 +16,11 @@
    close.
 5. **Tell the user where it runs, and stop.** Don't wait for it, check on it or go on with its work.
 
-**Grown too full to drive?** `room`, `wait` and `finish` say so. Add **`--succeed`**: the new
-session drives all your open sessions. Stop first what it can restart, such as a page the user is
-answering on. The command then prints what is left for you to do, and the new one ends you with
-`dismiss`.
+**Another session to drive the job?** Never because yours has grown: save your plan at 75% of
+context and let the compaction come. Only when the job changes its machine or its kind, or the user
+asks. Then add **`--succeed`**: the new session drives all your open sessions. Stop first what it
+can restart, such as a page the user is answering on. The command then prints what is left for you
+to do, and the new one ends you with `dismiss`.
 
 A session that was handed a job **ends its last reply with the LEFT list only when the whole job is
 done**: `tidy` then closes it once read, `close --user-asked` sooner.

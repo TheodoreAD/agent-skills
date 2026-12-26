@@ -16,12 +16,12 @@ runs the full gate, pushes and keeps the plan.
 **Every step reads again all that you hold, so open a page only when you are about to do its task.**
 A driver that took over reads its handover, runs `job`, and reads nothing else to get an overview.
 
-| About to                                          | Read first                                                 |
-| ------------------------------------------------- | ---------------------------------------------------------- |
-| **Write a brief**, or start many cheap agents     | [`references/briefs.md`](references/briefs.md)             |
-| **Let an agent write**, or merge what one made    | [`references/worktrees.md`](references/worktrees.md)       |
-| **Run one job across several repos**              | [`references/across-repos.md`](references/across-repos.md) |
-| **Hand a job over**, or hand over because of size | [`references/handing-over.md`](references/handing-over.md) |
+| About to                                       | Read first                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------- |
+| **Write a brief**, or start many cheap agents  | [`references/briefs.md`](references/briefs.md)             |
+| **Let an agent write**, or merge what one made | [`references/worktrees.md`](references/worktrees.md)       |
+| **Run one job across several repos**           | [`references/across-repos.md`](references/across-repos.md) |
+| **Hand a job over**, or your driving of one    | [`references/handing-over.md`](references/handing-over.md) |
 
 ## Every agent stays in its repo
 
@@ -167,7 +167,8 @@ one of the four: run it at the end of a long job, and correct the brief or the r
   limit. The user's word changes the limits, and the config file keeps them.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
   next step in its plan, stop) **and wake them after the reset. Sessions save their plan at 75% of
-  context**, you too. `room` shows both, and `wait` says when.
+  context**, you too, and let the compaction come: **a full driver does not hand over**. `room`
+  shows both, and `wait` says when.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file

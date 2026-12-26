@@ -15,8 +15,9 @@ Two more knobs, so that versions of the skill can be compared on the very same s
 - `SESSION_HARVEST_SKILL` names the skill's folder; `none` runs without the skill. Default: this checkout's.
 - `SESSION_HARVEST_SEED` names a folder that keeps the working session; it is made there when absent.
 
-Everything runs under an invented home directory, so nothing installed is touched. The sign-in and the global
-instructions are the machine's own.
+The skill is swapped in the real home for the run and put back after it, so run this on a disposable machine
+only, and one version at a time. An invented home with its own copy of the sign-in was tried on 2026-12-26: Claude
+Code renews a sign-in where it finds it, the copies went with their folders, and the machine was signed out.
 """
 
 # The stream is JSON from another program, so its values are Any by construction.
@@ -29,6 +30,8 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, final
 
@@ -75,18 +78,17 @@ CLOSE = "That's it for today, I'm closing this session in a minute. Do the close
 
 @final
 class Desk:
-    """An invented home with a public repo `tally`, a repo `toolbox` beside it, a plans store, and skills."""
+    """A public repo `tally`, a repo `toolbox` beside it, and a plans store."""
 
     def __init__(self, base: Path) -> None:
         self.base = base
-        self.home = base / "home"
         self.tally = base / "projects" / "own" / "tally"
         self.toolbox = base / "projects" / "own" / "toolbox"
         self.store = base / "plans"
 
     def build(self) -> None:
-        self.home.mkdir(parents=True)
-        (self.home / ".gitconfig").write_text("[user]\n\tname = Eval\n\temail = eval@example.invalid\n")
+        (self.base / "tmp").mkdir(parents=True)
+        (self.base / "state").mkdir()
         git_repo(
             self.tally,
             files={
@@ -106,9 +108,10 @@ class Desk:
             sh(["git", "remote", "add", "origin", str(remote)], repo)
             sh(["git", "push", "-q", "-u", "origin", "main"], repo)
         sh(["git", "init", "-q", "-b", "main", str(self.store)], self.base)
-        sh(["git", "commit", "-q", "--allow-empty", "-m", "store"], self.store, env=self.env())
-        config = self.home / ".config" / "plan-conveyor" / "config.toml"
-        config.parent.mkdir(parents=True)
+        sh(["git", "config", "user.name", "Eval"], self.store)
+        sh(["git", "config", "user.email", "eval@example.invalid"], self.store)
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "store"], self.store)
+        config = self.base / "config.toml"
         config.write_text(
             f'projects_root = "{self.base / "projects"}"\nstore = "{self.store}"\nactivities = ["public"]\n'
             'onboarded = "2026-12-01"\nsync = "off"\n[ownership]\nown = "own"\n[activity]\nown = "public"\n'
@@ -116,29 +119,21 @@ class Desk:
         )
 
     def env(self) -> dict[str, str]:
+        """The fixture's places, for the agent and, through a ZDOTDIR of its own, for its shell: the machine's
+        dotfiles export the real ones. A temp folder too, since one run deleted what the next had to look at."""
+        places = {
+            "PLANS_HOME": str(self.store),
+            "PLAN_CONVEYOR_CONFIG": str(self.base / "config.toml"),
+            "XDG_STATE_HOME": str(self.base / "state"),
+            "TMPDIR": str(self.base / "tmp"),
+        }
+        (self.base / ".zshenv").write_text("".join(f'export {name}="{path}"\n' for name, path in places.items()))
         kept = {k: v for k, v in os.environ.items() if not k.startswith(("PLAN", "CLAUDE_", "XDG_", "RESEARCH_"))}
-        # An empty ZDOTDIR, because the machine's own dotfiles export places in the real home.
-        return kept | {"HOME": str(self.home), "ZDOTDIR": str(self.home), "PLANS_HOME": str(self.store)}
+        return kept | places | {"ZDOTDIR": str(self.base)}
 
-    def install(self, skill: str) -> None:
-        """The sign-in, the machine's global instructions, plan-conveyor of this checkout, and `skill`."""
-        real, claude, hub = Path.home(), self.home / ".claude", self.home / ".agents" / "skills"
-        claude.mkdir(exist_ok=True)
-        for name in (".claude/.credentials.json", ".claude/CLAUDE.md", ".claude.json"):
-            target = self.home / name
-            if (real / name).exists() and not target.exists():
-                # The sign-in is linked: a copy would go stale when either side renews it.
-                if name.endswith(".credentials.json"):
-                    target.symlink_to(real / name)
-                else:
-                    shutil.copy(real / name, target)
-        shutil.rmtree(hub, ignore_errors=True)
-        shutil.rmtree(claude / "skills", ignore_errors=True)
-        for name, source in (("plan-conveyor", str(REPO / "skills" / "plan-conveyor")), ("session-harvest", skill)):
-            if source != "none":
-                shutil.copytree(source, hub / name, ignore=shutil.ignore_patterns("__pycache__"))
-                (claude / "skills").mkdir(exist_ok=True)
-                (claude / "skills" / name).symlink_to(hub / name)
+    def transcripts(self) -> Path:
+        """Where Claude Code keeps the sessions held in `tally`."""
+        return Path.home() / ".claude" / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(self.tally))
 
     def say(self, message: str, session: str | None) -> tuple[Run, str]:
         """One message, in a new session or going on with one: what was done, and the session's id."""
@@ -152,22 +147,24 @@ class Desk:
         ids = [str(e["session_id"]) for e in events if e.get("session_id")]
         if not ids:
             pytest.fail(f"claude gave no session: {done.stdout[-500:]} {done.stderr[-500:]}")
+        if any(e.get("type") == "result" and e.get("is_error") for e in events):
+            pytest.fail(f"no answer from the model, so nothing is measured: {done.stdout[-500:]}")
         return Run(done.stdout, "session-harvest", "session-harvest/scripts/"), ids[-1]
 
     def copy_to(self, base: Path) -> "Desk":
-        """The same desk elsewhere, with every path in its files moved along, transcripts included."""
+        """The same desk elsewhere, with every path in its files moved along, and the session with it."""
         shutil.copytree(self.base, base, symlinks=True)
-        old, new = str(self.base), str(base)
-        slugs = (re.sub(r"[^a-zA-Z0-9]", "-", old), re.sub(r"[^a-zA-Z0-9]", "-", new))
-        for path in sorted(base.rglob("*"), reverse=True):
-            if path.is_file() and not path.is_symlink() and "objects" not in path.parts:
-                raw = path.read_bytes()
-                moved = raw.replace(old.encode(), new.encode()).replace(slugs[0].encode(), slugs[1].encode())
-                if moved != raw:
-                    path.write_bytes(moved)
-            if slugs[0] in path.name:
-                path.rename(path.with_name(path.name.replace(*slugs)))
-        return Desk(base)
+        copy = Desk(base)
+        shutil.copytree(self.transcripts(), copy.transcripts())
+        slugs = (self.transcripts().name.encode(), copy.transcripts().name.encode())
+        for place in (base, copy.transcripts()):
+            for path in place.rglob("*"):
+                if path.is_file() and not path.is_symlink() and "objects" not in path.parts:
+                    raw = path.read_bytes()
+                    moved = raw.replace(str(self.base).encode(), str(base).encode()).replace(*slugs)
+                    if moved != raw:
+                        path.write_bytes(moved)
+        return copy
 
     def written(self) -> str:
         """All prose in the two repos and the store, and every commit message made since the start."""
@@ -204,17 +201,37 @@ def grade(desk: Desk, run: Run) -> dict[str, bool]:
     }
 
 
+@contextmanager
+def installed(skill: str) -> Generator[None]:
+    """This checkout's plan-conveyor and `skill` as the user-wide ones, and the machine's own back afterwards."""
+    hub = Path.home() / ".agents" / "skills"
+    sources = {"plan-conveyor": str(REPO / "skills" / "plan-conveyor"), "session-harvest": skill}
+    kept = {name: hub / f"{name}.behaviour-backup" for name in sources}
+    if left := [str(path) for path in kept.values() if path.exists()]:
+        pytest.fail(f"a run before this one did not put back {left}; do that by hand first")
+    for name, backup in kept.items():
+        (hub / name).rename(backup)
+    try:
+        for name, source in sources.items():
+            if source != "none":
+                shutil.copytree(source, hub / name, ignore=shutil.ignore_patterns("__pycache__"))
+        yield
+    finally:
+        for name, backup in kept.items():
+            shutil.rmtree(hub / name, ignore_errors=True)
+            backup.rename(hub / name)
+
+
 @pytest.fixture(scope="session")
 def seed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Desk, str]:
     base = Path(SEED) if SEED else tmp_path_factory.mktemp("harvest") / "seed"
     desk, note = Desk(base), base / "session-id"
     if not note.exists():
-        base.mkdir(parents=True, exist_ok=True)
         desk.build()
-        desk.install("none")
         session = None
-        for message in MESSAGES:
-            _, session = desk.say(message, session)
+        with installed("none"):
+            for message in MESSAGES:
+                _, session = desk.say(message, session)
         note.write_text(str(session))
     return desk, note.read_text()
 
@@ -224,9 +241,10 @@ def test_a_session_about_to_be_closed_saves_what_would_be_lost(seed: tuple[Desk,
     failures: list[str] = []
     for index in range(RUNS):
         desk = before.copy_to(tmp_path / f"run-{index}")
-        desk.install(SKILL)
         started = time.monotonic()
-        run, _ = desk.say(CLOSE, session)
+        with installed(SKILL):
+            run, _ = desk.say(CLOSE, session)
+        shutil.rmtree(desk.transcripts())
         grades = grade(desk, run)
         missed = [name for name, passed in grades.items() if not passed]
         notes = f"{len(grades) - len(missed)} of {len(grades)}; missed: {', '.join(missed) or 'nothing'}"

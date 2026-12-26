@@ -4225,7 +4225,7 @@ def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPla
             return ScanPlan([], [])
         span, count, _ = outgoing
         label = f"(outgoing: {count} commit(s), {span})"
-        return ScanPlan([ScanTarget(label, _added_side(git_for_scan([*SCAN_LOG, span], root)))], [])
+        return ScanPlan([ScanTarget(label, _added_side(git_for_scan([*SCAN_LOG, *span.split()], root)))], [])
     if mode == "history":
         if rev_range:
             text = _added_side(git_for_scan([*SCAN_LOG, rev_range], root))
@@ -9176,24 +9176,40 @@ def push_command(repo: Path, tip: str) -> tuple[list[str], list[str] | None]:
     return push, ["branch", f"--set-upstream-to={remotes[0]}/{branch}", branch]
 
 
+def push_remote(repo: Path) -> str | None:
+    """Where git would push a branch that has no upstream, or None when only the user can say."""
+    branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repo)
+    remotes = (git(["remote"], repo) or "").split()
+    named = (f"branch.{branch}.pushRemote", "remote.pushDefault")
+    chosen = next(filter(None, (git(["config", key], repo) for key in named)), None)
+    if chosen or len(remotes) == 1:
+        return chosen or remotes[0]
+    return "origin" if "origin" in remotes else None
+
+
 def outgoing_range(repo: Path) -> tuple[str, int, str] | None:
     """What a push would publish — a rev range, a count and the pinned tip — or None for nothing.
 
     The range ends at a SHA read once, not at `HEAD`, so the scan, the listing and the push all
     describe the same commits however many other sessions commit meanwhile; see `push_command`.
 
-    A branch with no upstream is the first push, and its whole history is outgoing. `--all` rather
-    than the current branch there, because scanning only one ref would report clean about a branch
-    nobody looked at.
+    A branch with no upstream, or a detached HEAD, publishes what no branch of the remote it goes to
+    holds. Only of that remote: a commit that a private mirror has is still new to a public one. Until
+    2026-12-26 its whole history counted, which took 134 s on a new branch of an old repo and failed on
+    hits published long before. Where that remote has no branch here, or cannot be told, everything is
+    outgoing: `--all` rather than the current branch, because scanning only one ref would report clean
+    about a branch nobody looked at.
     """
     tip = git(["rev-parse", "HEAD"], repo)
     if not tip:
         return None
     if git(["rev-parse", "--abbrev-ref", "@{upstream}"], repo) is None:
-        count = git(["rev-list", "--count", "--all"], repo)
-        return ("--all", int(count), tip) if count and count != "0" else None
-    span = f"@{{upstream}}..{tip}"
-    count = git(["rev-list", "--count", span], repo)
+        remote = push_remote(repo)
+        known = remote and git(["for-each-ref", "--count=1", f"refs/remotes/{remote}/"], repo)
+        span = f"{tip} --not --remotes={remote}" if known else "--all"
+    else:
+        span = f"@{{upstream}}..{tip}"
+    count = git(["rev-list", "--count", *span.split()], repo)
     return (span, int(count), tip) if count and count != "0" else None
 
 

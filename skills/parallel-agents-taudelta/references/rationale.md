@@ -455,6 +455,25 @@ its proceeds to the former". What four hours with fifteen sessions showed of the
 - **A worktree is renamed before it is deleted.** `git worktree remove` forgets it even where a file
   could not be deleted; 2.7 GB stayed that way, held by the driver's own shell.
 
+**A driver that is followed** (2026-12-26). One driver ran a job past the point where each turn was
+expensive, with ten sessions under it, and could only hand the whole job away. A handover by hand
+with `handover --take` showed what `--succeed` had to do:
+
+- All ten moved, and all could be written to by name. The old driver could not: its name, "Main",
+  clashes with the harness's own "main". So its address goes into the successor's first message.
+- Seven of ten sessions held something from the old driver that stood in no file. Asking each one is
+  a step of the first message.
+- Background commands were the real tie (a merge queue, a wait on a page, a measurement, a
+  subagent). They end with the session that started them, so the old driver stays until they have.
+  It is not closed by a command.
+- `wait` told the successor old news, because what was said is kept per driver. It is passed on.
+
+**The ledger and the line** (2026-12-26). `tree` shows shares by list price, which is no bill: the
+status line's figure is what the same tokens cost at API rates, and it starts from zero again when a
+conversation is reopened. The line at which a driver is told to hand over, 300,000 tokens
+(`hand-over-at-tokens`), is a first guess to revise from use. It is said at the end of a batch too,
+where a handover costs least.
+
 ## Questions for the user
 
 The user, 2026-12-22: "the most important next question, to me, is how questions are surfaced", and

@@ -903,8 +903,6 @@ def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float
             own[name] = value
         else:
             general = value
-    if unknown := own.keys() - set(names):
-        raise Refused(f"no open session of this job is called {', '.join(sorted(unknown))}")
     marks = dict.fromkeys(names, general)
     if "this session" in marks:  # the driver has the least to save: its job is in the plan already
         marks["this session"] = max(general, 90)
@@ -988,7 +986,11 @@ def watch(
 ) -> int:
     """Waits for something the driver has to act on, says what, and ends."""
     args.context = by_its_own_name(args.context, runner)
-    context_marks(args.context, of_this_job().values())
+    job = of_this_job().values()
+    named = context_marks(args.context, job)  # a number that is none is refused here, not after hours
+    if unknown := sorted(named.keys() - set(job)):  # it may have been closed: the others are still to be watched
+        who = ", ".join(unknown)
+        print(f"--context: no open session of this job is called {who}; watching without that mark", flush=True)
     began = clock()
     seen = statuses()
     known = latest(status.five_hour for status in seen.values())

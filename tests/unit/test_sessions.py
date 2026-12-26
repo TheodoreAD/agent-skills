@@ -1960,11 +1960,26 @@ def test_watch_gives_up_after_its_hours(machine: Machine, capsys: pytest.Capture
 
 @pytest.mark.parametrize(
     ("words", "why"),
-    [((), "nothing to watch"), (("--context", "lots"), "takes a number"), (("--context", "jbo=90"), "is called jbo")],
+    [((), "nothing to watch"), (("--context", "lots"), "takes a number")],
 )
 def test_watch_refuses_what_could_never_end_it(machine: Machine, words: tuple[str, ...], why: str):
     with pytest.raises(sessions.Refused, match=why):
         watched(machine, *words)
+
+
+def test_watch_goes_on_past_a_mark_for_a_session_that_is_not_open(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    """Closing one session ended the watching of all the others, which were named on the same command line."""
+    begin(machine)
+    status("driver", 5, HOUR, context=10)
+    status(job_session(), 5, HOUR, context=80)
+    last_word(machine, 0)
+    capsys.readouterr()
+
+    assert watched(machine, "--context", "closed=90", "--context", "job=75") == (0, 0)
+
+    out = capsys.readouterr().out
+    assert out.count("no open session of this job is called closed;") == 1
+    assert "CONTEXT: near compaction: job 80%" in out
 
 
 # --- a session of the job that nobody has settled -------------------------------------------------------

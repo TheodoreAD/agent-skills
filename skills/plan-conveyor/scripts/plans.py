@@ -79,8 +79,8 @@ import tempfile
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -5711,79 +5711,196 @@ def _print_about(hit: AboutPlan) -> None:
     print(f"    {'; '.join(why)}")
 
 
-def plan_trailer_work(repo: Path) -> dict[str, list[str]]:
-    """Commit dates per plan, from `Plan: plans/<file>.md` trailers, newest first.
+# --- check: which open plans has later work made untrue ---------------------------------------------------
 
-    Only commits touching something outside `plans/` count: the commit that writes or edits the plan
-    itself often carries the trailer too, and counting it would call every freshly filed idea
-    "worked on". One `git log` for the whole repo, filtered by git rather than by Python.
-    """
-    out = git(
-        [
-            "log",
-            "--extended-regexp",
-            "--grep=^Plan: ",
-            "--name-only",
-            "--format=%x1d%cs%x1f%(trailers:key=Plan,valueonly,separator=%x1e)",
+CHECK_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)+")
+CHECK_PLAN_RE = re.compile(r"\d{4}-\d{2}-\d{2}-[\w.-]+?\.md")
+CHECK_MERGE_RE = re.compile(r"^Merge (?:remote-tracking )?branch '([^']+)'")
+CHECK_SHOWN = 4  # events named per reason; the rest are a count
+CHECK_LINE = 160  # characters of a plan's line quoted beside a passing mention
+CHECK_TINY = 2  # lines changed: a reworded comment or a moved reference
+SHORTEST_BRANCH = 8  # `main` or `dev` in a sentence is no reference to a branch
+CHANGED = "a file it names changed since"
+
+
+@dataclass(frozen=True)
+class CheckedCommit:
+    sha: str
+    when: int
+    message: str
+    files: tuple[tuple[str, str], ...]  # (git's status letter, path)
+    lines: dict[str, int]  # added and deleted, by path; none for a binary
+
+
+@dataclass
+class CheckFinding:
+    plan: str
+    status: str
+    reasons: dict[str, list[str]] = field(default_factory=dict)
+    # The plan's line and the commit, where all there is is one changed file that the plan names once, or that
+    # hardly changed.
+    passing: str = ""
+
+    @property
+    def strong(self) -> bool:
+        """Whether more than a changed file speaks against the plan. On the 193 plans that were corrected by
+        hand on 2026-12-23 these were 69, 66 of them rightly, with 90% of the wrong statuses. In runs after a
+        batch of work, 5 of 136 plans listed with the changed files among the reasons were corrected."""
+        return set(self.reasons) != {CHANGED}
+
+
+def _checked_git(repo: Path, *args: str) -> str:
+    out = git(["-c", "core.quotepath=off", *args], repo, timeout=60)
+    if out is None:
+        raise PlanError(f"check could not read the history: git {args[0]} failed in {repo}")
+    return out
+
+
+def _commits_to_check(repo: Path, since: str | None, not_before: int | None) -> list[CheckedCommit]:
+    window = [f"{since}..HEAD" if since else "HEAD"]
+    window += [f"--since={not_before}"] if not_before is not None else []
+    log = _checked_git(repo, "log", *window, "--no-renames", "--raw", "--numstat", "--format=%x01%h%x02%ct%x02%B%x02")
+    found: list[CheckedCommit] = []
+    for block in log.split("\x01")[1:]:
+        sha, when, message, files = block.split("\x02", 3)
+        rows = [line.split("\t") for line in files.splitlines() if "\t" in line]
+        # `--raw` rows start with a colon and end in the status letter; `--numstat` rows are two counts.
+        letters = tuple((row[0][-1], row[1]) for row in rows if row[0].startswith(":"))
+        lines = {row[2]: int(row[0]) + int(row[1]) for row in rows if len(row) == 3 and row[0].isdigit()}
+        found.append(CheckedCommit(sha, int(when), message.strip(), letters, lines))
+    return sorted(found, key=lambda commit: -commit.when)
+
+
+def _last_edits(plans: Sequence[PlanFile]) -> dict[Path, int]:
+    """When each plan was last committed, in whichever repository holds it. A plan that is uncommitted or being
+    edited is left out: it is newer than any commit."""
+    edits: dict[Path, int] = {}
+    for folder in {plan.path.parent for plan in plans}:
+        top = Path(_checked_git(folder, "rev-parse", "--show-toplevel"))
+        for block in _checked_git(folder, "log", "--format=%x01%ct", "--name-only", "--", ".").split("\x01")[1:]:
+            when, *names = block.splitlines()
+            for name in filter(None, names):
+                edits.setdefault((top / name).resolve(), int(when))
+        for name in _checked_git(folder, "diff", "--name-only", "HEAD", "--", ".").splitlines():
+            edits.pop((top / name).resolve(), None)
+    return edits
+
+
+def _change_text(path: str, touched: Sequence[CheckedCommit]) -> str:
+    """`path (newest commit, how much)`: a reworded comment and a rewrite read alike without it."""
+    size = sum(commit.lines.get(path, 0) for commit in touched)
+    amount = f", {size} line{'s' * (size != 1)}" if size else ""
+    return f"{path} ({touched[0].sha}{amount}{f' in {len(touched)} commits' if len(touched) > 1 else ''})"
+
+
+def _passing_mention(text: str, events: Mapping[str, Sequence[CheckedCommit]]) -> str:
+    if len(events) != 1:
+        return ""
+    ((path, touched),) = events.items()
+    if text.count(path) != 1 and not 0 < sum(c.lines.get(path, 0) for c in touched) <= CHECK_TINY:
+        return ""
+    number, line = next((n, line) for n, line in enumerate(text.splitlines(), 1) if path in line)
+    at = max(0, min(line.index(path) - CHECK_LINE // 3, len(line) - CHECK_LINE))
+    subject = touched[0].message.splitlines()[0]
+    return f"line {number}: {line[at : at + CHECK_LINE].strip()}\n  {_change_text(path, touched)}: {subject}"
+
+
+def _reasons_against(plan: PlanFile, later: Sequence[CheckedCommit]) -> tuple[dict[str, list[str]], str]:
+    """What the commits after a plan's last edit say against it, and its line where that is one passing mention."""
+    cited = {path.rstrip(".") for path in CHECK_PATH_RE.findall(plan.text)}  # one may end a sentence
+    events: dict[str, list[CheckedCommit]] = {}
+    gone: set[str] = set()
+    named: list[str] = []
+    merged: dict[str, list[str]] = {}
+    for commit in later:  # newest first
+        for letter, path in commit.files:
+            if path in cited and not path.endswith(".md"):  # prose moves without the work moving
+                if path not in events and letter == "D":
+                    gone.add(path)
+                events.setdefault(path, []).append(commit)
+        touched = {Path(path).name for _, path in commit.files}
+        if plan.path.name in set(CHECK_PLAN_RE.findall(commit.message)) - touched:
+            named.append(f"{commit.sha} {commit.message.splitlines()[0]}")
+        if merge := CHECK_MERGE_RE.match(commit.message):
+            branch = merge[1].removeprefix("origin/")  # `origin/develop` merged is a branch brought up to date
+            names = {branch, branch.removeprefix("worktree-")}
+            if any(len(name) >= SHORTEST_BRANCH and name in plan.text for name in names):
+                merged.setdefault(branch, []).append(commit.sha)
+    reasons = {
+        "a file it names was removed since": [f"{p} ({c[0].sha})" for p, c in sorted(events.items()) if p in gone],
+        CHANGED: [_change_text(p, c) for p, c in sorted(events.items()) if p not in gone],
+        "a commit named it and left it alone": named,
+        "a branch it names was merged since": [
+            f"{branch} ({shas[0]}{f', {len(shas)} times' if len(shas) > 1 else ''})" for branch, shas in merged.items()
         ],
-        repo,
-        timeout=60,
-    )
-    work: dict[str, list[str]] = {}
-    for record in (out or "").split("\x1d"):
-        head, _, names = record.partition("\n")
-        date, _, trailers = head.partition("\x1f")
-        touched = [name for name in names.split("\n") if name.strip()]
-        if not date or not any(not name.startswith("plans/") for name in touched):
-            continue
-        for value in trailers.split("\x1e"):
-            if name := Path(value.strip()).name:
-                work.setdefault(name, []).append(date)
-    return work
+    }
+    kept = {why: rows for why, rows in reasons.items() if rows}
+    return kept, _passing_mention(plan.text, events) if list(kept) == [CHANGED] else ""
 
 
-def drift_findings(plans: list[PlanFile], work: dict[str, list[str]], quiet_days: int) -> list[dict[str, str]]:
-    """Where a plan's status disagrees with the commits that cite it."""
-    found = []
+def check_findings(
+    plans: Iterable[PlanFile], commits: Sequence[CheckedCommit], edits: Mapping[Path, int]
+) -> list[CheckFinding]:
+    """The open plans that disagree with `commits`, most reasons first. Every reason but the status is an event
+    later than the plan's own last commit, so correcting a plan silences it. A check on the text alone ("names a
+    file that does not exist") goes on firing on a correct plan that mentions its history."""
+    found: list[CheckFinding] = []
     for plan in plans:
-        if finding := _drift_of(plan, work.get(plan.path.name, []), quiet_days):
-            kind, why = finding
-            found.append({"kind": kind, "plan": plan.path.name, "status": plan.status, "why": why})
-    return found
+        finding = CheckFinding(plan.path.name, plan.status)
+        if not status_is_known(plan.status):
+            finding.reasons["status is not one of the convention's words"] = [plan.status or "(none)"]
+        edited = edits.get(plan.path.resolve())
+        if edited is not None and plan.group not in TERMINAL_STATUSES:
+            against, finding.passing = _reasons_against(plan, [c for c in commits if c.when > edited])
+            finding.reasons |= against
+        if finding.reasons:
+            found.append(finding)
+    return sorted(found, key=lambda finding: (-len(finding.reasons), finding.plan))
 
 
-def _drift_of(plan: PlanFile, dates: list[str], quiet_days: int) -> tuple[str, str] | None:
-    latest = dates[0] if dates else ""
-    if plan.group in ("idea", "planned") and dates:
-        return "started", f"{len(dates)} commit(s) cite it, the latest {latest}; set-status in-progress?"
-    if plan.group == "in-progress":
-        age = age_in_days(latest or plan.updated)
-        if age is not None and age < quiet_days:
-            return None
-        if latest:
-            return "quiet", f"the last commit citing it is from {latest}; still in progress, or blocked?"
-        return "quiet", f"no commit cites it, and it was last updated {plan.updated or '?'}; still in progress?"
-    if plan.group in TERMINAL_STATUSES and plan.updated and latest > plan.updated:
-        return "after-close", f"a commit dated {latest} cites it after it went {plan.status} on {plan.updated}"
-    return None
+def _ready_to_retire(repo: Path, plans: Iterable[PlanFile], edits: Mapping[Path, int]) -> list[str]:
+    """Closed plans whose closing is on the remote. Without an upstream to ask, none is named."""
+    ahead = git(["log", "@{upstream}..HEAD", "--format=", "--name-only"], repo)
+    if ahead is None:
+        return []
+    held = {Path(path).name for path in ahead.splitlines()}
+    closed = [plan.path for plan in plans if plan.group in TERMINAL_STATUSES and plan.path.resolve() in edits]
+    return [path.name for path in closed if path.name not in held]
 
 
-def cmd_drift(args: argparse.Namespace, ws: Workspace) -> int:
-    """Plans whose status disagrees with the commits that carry them out (beads' `orphans`)."""
+def cmd_check(args: argparse.Namespace, ws: Workspace) -> int:
+    """The open plans that later commits speak against."""
     routing = ws.require_routable()
     if routing.repo_root is None:
-        raise PlanError("drift reads this repo's history; run it inside a repository")
-    repo_plans = [plan for plan in plan_files(routing) if plan.where == "repo"]
-    findings = drift_findings(repo_plans, plan_trailer_work(routing.repo_root), args.quiet_days)
+        raise PlanError("check reads this repo's history; run it inside a repository")
+    every = plan_files(routing)
+    edits = _last_edits(every)
+    commits = _commits_to_check(routing.repo_root, args.since, min(edits.values(), default=None))
+    findings = check_findings(every, commits, edits)
+    listed = [finding for finding in findings if finding.strong or args.all]
+    changed = [finding.plan for finding in findings if not finding.strong]
+    retire = _ready_to_retire(routing.repo_root, every, edits)
     if args.json:
-        print(json.dumps(findings, indent=2))
+        payload = {"repo": str(routing.repo_root), "since": args.since, "plans": len(every), "commits": len(commits)}
+        payload |= {"findings": [asdict(f) for f in listed], "only_a_file_changed": changed, "ready_to_retire": retire}
+        print(json.dumps(payload, indent=2))
         return 0
-    for finding in findings:
-        print(f"{finding['kind']:<12} {finding['plan']}  [{finding['status']}]")
-        print(f"             {finding['why']}")
-    print(f"\n{len(findings)} plan(s) drifted from their commits, of {len(repo_plans)} in plans/")
-    if findings:
-        print("each is a question for the user, not a status to set on your own — plans.py guide tags")
+    print(f"{len(listed)} of {len(every)} plans to look at, against {len(commits)} commits")
+    for finding in listed:
+        print(f"\n{finding.plan}  [{finding.status[:60]}]")
+        if finding.passing:
+            print(f"  {finding.passing}")
+            continue
+        for why, rows in finding.reasons.items():
+            more = f", +{len(rows) - CHECK_SHOWN} more" if len(rows) > CHECK_SHOWN else ""
+            print(f"  {why}: {', '.join(rows[:CHECK_SHOWN])}{more}")
+    if changed and not args.all:
+        print(f"\n{len(changed)} more name a file that changed, and nothing else speaks against them: --all lists them")
+    if listed:
+        print("\nEach is a question: is the plan still true? Correct it if not; one that holds needs no edit.")
+        print("Not seen here: work that moved to another plan, and a question that has been answered.")
+    if retire:
+        print(f"\nclosed and pushed, ready to retire ({len(retire)}): {', '.join(retire)}")
     return 0
 
 
@@ -12572,7 +12689,7 @@ COMMAND_GUIDES = {
     "tags": "tags",
     "set-status": "tags",
     "resolve": "tags",
-    "drift": "tags",
+    "check": "tags",
     "absorb": "cross-repo",
     "link": "setup",
     "links": "setup",
@@ -12749,12 +12866,11 @@ def build_parser() -> argparse.ArgumentParser:
     about.add_argument("--json", action="store_true")
     about.set_defaults(func=cmd_about)
 
-    drift = add("drift", "plans whose status disagrees with the commits citing them in Plan: trailers")
-    drift.add_argument(
-        "--quiet-days", type=int, default=30, help="an in-progress plan with no work this long is flagged (30)"
-    )
-    drift.add_argument("--json", action="store_true")
-    drift.set_defaults(func=cmd_drift)
+    check = add("check", "open plans that later commits speak against, in the repo's plans/ and its store folder")
+    check.add_argument("--since", metavar="COMMIT", help="only what came after this commit (not a date)")
+    check.add_argument("--all", action="store_true", help="also plans that only name a file that changed")
+    check.add_argument("--json", action="store_true")
+    check.set_defaults(func=cmd_check)
 
     tags = add("tags", "anchored search for the five plan-conveyor tags")
     tags.add_argument("--tag", type=tag_name, choices=TAG_NAMES, help="one tag (default: all five)")

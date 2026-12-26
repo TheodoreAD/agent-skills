@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-28
+status: landed
+updated: 2026-12-26
 source_repo: github.com-personal/repo-tasks
 source_session: 44be2918-1669-4d16-9f77-56535cc6ddeb.jsonl
 source_moment: 2026-09-28T09:25:00Z
@@ -47,3 +47,10 @@ say report the divergence, and record it through research-library's own command 
 Prefer routing through research-library: if `library.py` has, or grows, a way to annotate or
 re-normalise an entry, step 5 names that command, and the write set stays as stated. A harvest then
 never hand-edits a store another skill owns.
+
+## Answered 2026-12-26
+
+The bullet that told a harvest to write into the research store went with `references/`
+(`plans/2026-12-23-session-harvest-complete-review.md`, Verdicts), and the sweep no longer looks at
+that store. Recording a deepened clone is `library.py deepen`, research-library's own command, as
+settled above.

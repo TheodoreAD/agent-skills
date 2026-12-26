@@ -76,11 +76,13 @@ where the measurement lives. The sections don't change:
 - `superseded by plans/<file>.md` — a landed plan whose decision was later reversed by another.
   `new <topic> --supersedes <old>` writes both links and this status in one step.
 
-**`drift` checks statuses against the history**: it reads the `Plan: plans/<file>.md` trailers and
-names an `idea` or `planned` plan that commits already carry out, an `in-progress` one no commit has
-cited for 30 days (`--quiet-days`), and a finished one cited after it closed. A commit touching only
-`plans/` is not counted as work. Each finding is a question for the user, not a status to set
-unasked.
+**`check` names the open plans that later work speaks against**, in the repo's `plans/` and in its
+store folder: the status is not one of these words, or since the plan's own last commit a file it
+names was removed, a commit named it and left it alone, or a branch it names was merged. Plans that
+only name a file that changed are a number, and `--all` lists them. Run it after a batch of work
+with `--since <commit>`. Each one is a question, is the plan still true?, and correcting the plan
+silences it. A plan that holds needs no edit. For an in-progress plan nobody has touched for long:
+`list --status in-progress --stale 30`.
 
 **Resolving a question** is `resolve <file> [<line or words>] --answer '<decision>'`: the
 `[NEEDS CLARIFICATION:]` becomes a dated `[DECISION:]` with the question kept underneath, and the

@@ -42,40 +42,33 @@ the rest with the reason.
 - Files what survives in a plain file where it belongs: a plan in `plans/` (through
   [plan-conveyor](../plan-conveyor/)), the repo's `AGENTS.md` or docs, or your personal
   `~/.agents/AGENTS.md`. Never a harness memory store.
-- Sweeps what the conversation can't show. That means processes the session left running and what
-  they serve, unpushed commits in every repo it touched, CI on what it pushed, and whether plans it
-  filed for other repos arrived.
-- Ends with a report, least urgent first, a one-line verdict ("safe to compact", or "not yet, needs
-  a decision on X"), and a short prompt to paste into your next session.
-
-On request it also audits how well the session followed its own rules.
+- Looks at what the conversation can't show: unpushed commits in every repo it touched, CI on what
+  it pushed, plans left uncommitted, processes of ended sessions and what they serve, and the
+  scratch files the session made.
+- Ends with a report that opens with what waits for you, and a one-line verdict ("safe to compact",
+  or "not yet: needs a decision on X"). In a session you opened yourself it adds how to go on, to
+  paste into the next one.
 
 ## What it looks like
 
-An abridged example of the report's shape. The two findings under "needs action" are real, and each
-comes from a harvest described in the skill:
+An abridged example of the report's shape. The two findings under "waits for you" are real:
 
 ```
-Where everything went
-  To code             3 commits on main, pushed
-  To a plan here      plans/2026-09-28-store-mirror-keyed-by-repository.md
-  To another repo     1 plan filed for power-user-linux-setup
-  Only in this chat   why the store is keyed by remote, not path: not yet written down
-
-Settled
-  CI green on the last pushed commit (checked, not assumed)
-
-Needs action now
-  4 CI-polling loops, 36 hours old, whose exit condition can never become true
+Waits for you
+  4 CI-polling loops, 36 hours old, whose exit condition can never become true: may I stop them?
   python3 -m http.server over the repo root, 24 hours up, bound to 0.0.0.0,
     serving the repo's .env and .git to the whole network
 
-Verdict: not yet. Write down the keying decision and stop the two leftovers.
-```
+Not verified
+  the Windows path of the new command: plans/2026-09-28-store-mirror-keyed-by-repository.md
 
-The next-session prompt that follows holds only what the next session can't discover for itself:
-what to do first and why, anything with a short fuse, and a command to re-check each item before
-acting on it.
+Where everything went
+  To code             3 commits on main, pushed, CI green
+  To a plan here      plans/2026-09-28-store-mirror-keyed-by-repository.md
+  To another repo     1 plan filed for power-user-linux-setup
+
+Not yet: needs a decision on the two leftovers.
+```
 
 ## Why not something you already have
 
@@ -101,7 +94,7 @@ It routes plans through plan-conveyor, so install both:
 npx skills add TheodoreAD/agent-skills --global --skill plan-conveyor
 ```
 
-Needs Python 3.11 or newer and git. It uses `gh` and `docker` when they are present.
+Needs Python 3.11 or newer and git. It uses `gh` when it is present.
 
 ## What it touches
 
@@ -114,7 +107,7 @@ in [`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
 
 ## Read more
 
-- [`SKILL.md`](SKILL.md): the procedure your agent follows, with each step's detail in
-  [`references/`](references/).
-- [`references/rationale.md`](references/rationale.md): the prior art considered, and why there is
-  no memory tier at all.
+- [`SKILL.md`](SKILL.md): the procedure your agent follows, and
+  [`references/judging.md`](references/judging.md): what its findings mean.
+- [`references/rationale.md`](references/rationale.md): the decisions behind it, and what counting
+  342 runs of it showed.

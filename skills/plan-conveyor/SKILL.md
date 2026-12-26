@@ -66,6 +66,7 @@ to follow it.
 | what is open? what should I work on?                 | `list` (`--scope family` for every repo, `--ready` for unblocked)   |
 | which plans mention X?                               | `search <words>` (`--scope family`)                                 |
 | about to edit a file: which plans concern it?        | `about <file>`                                                      |
+| which plans has the work since made untrue?          | `check` (`--since <commit>`)                                        |
 | write a new plan                                     | `new <topic>`                                                       |
 | something belongs to a repo you are not in           | `new <topic> --for <repo>` — never edit that repo                   |
 | change a plan's status                               | `set-status <file> <status>`                                        |

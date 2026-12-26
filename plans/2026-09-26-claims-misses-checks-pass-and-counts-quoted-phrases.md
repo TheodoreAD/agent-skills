@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-29
+status: abandoned
+updated: 2026-12-26
 ---
 
 # `claims` still misses "checks pass", and counts a quoted phrase as a claim
@@ -72,3 +72,10 @@ happens to quote a command's output.]
 
 Decide together with `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan.md`, which owns
 the same question for `audit.py`: whether a word-list matcher is the right mechanism at all.
+
+## Answered 2026-12-26
+
+`claims` is gone, both matchers with it (`plans/2026-12-23-session-harvest-complete-review.md`,
+Verdicts). In 121 runs it never found a false green. Eight claims it flagged were gates that had run
+with their exit code hidden by a pipe, and each held when run again. SKILL.md asks in one line for a
+run after the last edit whose own exit code was seen.

@@ -82,15 +82,15 @@ directories; `plan-conveyor` writes plan files in your repo and in its stores (`
 sensitive sibling, for work repos that can't hold their own plans) and commits only to the store;
 `session-bash-audit` reads Claude Code's own transcripts and writes only a baseline you ask for;
 `session-harvest`'s checkpoint deletes agents' merged and unused worktrees and logs each under the
-XDG directories, its other scripts write nothing, and its sweep reads transcripts, processes,
-listening sockets, container images and both stores; `skill-fitness` writes nothing but a baseline
-you name; `release-herald` writes only its own config, cache and drafts under the XDG directories,
-and only when asked creates a GitHub release — a draft unless told otherwise — or keeps its one
-comment on a release pull request. `pr-scribe` writes a cache of pull-request pages and a state
-folder of description history and gate evidence under the XDG directories, and pushes a branch,
-opens, edits or squash-merges a pull request only when asked. `plan-conveyor` also syncs the
-shareable half of its store across your machines through a git remote you confirm, when you turn
-that on — every push behind a content scan, and never the half holding employer or client work.
+XDG directories, its other scripts write nothing, and they read transcripts, processes, listening
+sockets, git state and both stores; `skill-fitness` writes nothing but a baseline you name;
+`release-herald` writes only its own config, cache and drafts under the XDG directories, and only
+when asked creates a GitHub release — a draft unless told otherwise — or keeps its one comment on a
+release pull request. `pr-scribe` writes a cache of pull-request pages and a state folder of
+description history and gate evidence under the XDG directories, and pushes a branch, opens, edits
+or squash-merges a pull request only when asked. `plan-conveyor` also syncs the shareable half of
+its store across your machines through a git remote you confirm, when you turn that on — every push
+behind a content scan, and never the half holding employer or client work.
 
 **Python 3.11 or newer** is the one requirement every script shares, run by your own `python3` with
 nothing to install. Below it a script exits with a sentence saying so rather than a traceback.
@@ -104,10 +104,11 @@ left there while the new location is empty, and says so. The unit suite runs on 
 well as a Linux one — so what the tests cover is measured on both, and what they cannot cover is
 declared. Two skills assume more than a path. `session-bash-audit` measures POSIX-shell idioms
 (`&&`, `;`, `|`, `cd`, `sed -n`), so it describes a Git Bash or WSL session and says nothing useful
-about a PowerShell one; `session-harvest`'s sweep reads processes and sockets through `ps`/`ss` on
-Linux and PowerShell's `Win32_Process`/`netstat` on Windows, where the parsers are tested against
-documented output and have never seen a live machine. Both say so in their own bodies. A `0700` mode
-set at creation is accepted and ignored on Windows, so no skill here treats one as protection.
+about a PowerShell one; `session-harvest`'s `leftovers.py` reads processes and sockets through
+`ps`/`ss` on Linux and PowerShell's `Win32_Process`/`netstat` on Windows, where the parsers are
+tested against documented output and run live on the Windows CI leg. Both say so in their own
+bodies. A `0700` mode set at creation is accepted and ignored on Windows, so no skill here treats
+one as protection.
 
 ## Layout
 

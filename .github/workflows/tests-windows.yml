@@ -43,11 +43,6 @@ jobs:
       - uses: astral-sh/setup-uv@v10.2.0
       - run: uv sync --locked --all-groups
       - run: uv run --no-sync pytest
-      # The one live measurement a runner can make of the sweep's Windows arms: the suite pins the
-      # PowerShell and netstat parsers to documented output, and this runs the two commands for
-      # real. Without a transcript the sweep degrades and says so; both sections must still answer
-      # `available: true`, which is the whole assertion.
-      - run: >-
-          uv run --no-project python skills/session-harvest/scripts/harvest.py
-          sweep --only processes --only sockets --json
-          | uv run --no-project python tests/ci/assert_sweep_available.py
+      # The one live measurement a runner can make of the Windows arms: the suite pins the PowerShell
+      # and netstat parsers to documented output, and this runs the two commands for real.
+      - run: uv run --no-project python tests/ci/assert_process_listing.py

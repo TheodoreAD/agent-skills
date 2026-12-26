@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-11-29
+status: abandoned
+updated: 2026-12-26
 source_repo: github.com-personal/hekate
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-27T18:49:00Z
@@ -71,3 +71,8 @@ Also flag an own plan whose `updated:` is older than this session's last write t
 [UNVERIFIED: the original repro, `harvest.py sweep --only plans` in a hekate session on the Linux
 machine after `skills update -g` there. That repo is not cloned on the Windows machine where this
 was built, so it is the one check left before this can land.]
+
+## Answered 2026-12-26
+
+The check itself is gone from the sweep. Its question is `plans.py check`'s now, which reads the
+repo's `plans/` and its store folder alike (`plans/2026-12-23-session-harvest-complete-review.md`).

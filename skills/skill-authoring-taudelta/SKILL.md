@@ -88,7 +88,6 @@ finding the source repo.
    always on one — that is what it is for — and nothing in the working tree says so. Claude Code's
    `EnterWorktree` puts one at `.claude/worktrees/<name>` inside the repo; VS Code's worktree
    support puts one in a sibling `<repo>.worktrees/` by default, with no setting to change it.
-   `session-harvest`'s `skills-state` prints a `worktree:` line naming it, and
    `git rev-parse --git-common-dir` pointing somewhere other than this checkout's `.git` is the
    direct test.]
 

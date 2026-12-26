@@ -29,6 +29,10 @@ failed; [`references/research.md`](references/research.md) for published work an
 tools — SkillsBench, the quality rubric, `skill-creator`, and what the scanners in this space do and
 do not detect.
 
+**Asked whether one skill is worth what it costs, or what to cut from it**, read
+[`references/reviewing-one-skill.md`](references/reviewing-one-skill.md): the analyzer sees whether
+a skill fires, not what its runs were good for.
+
 ## What this skill reads, runs and writes
 
 - **Reads**: skills directories — `./skills` in a checkout, `~/.agents/skills`, `~/.claude/skills`,

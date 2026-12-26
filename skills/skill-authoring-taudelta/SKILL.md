@@ -105,13 +105,14 @@ finding the source repo.
 
    [PITFALL: **`--yes` on `skills add` and `skills update` also goes past a critical security
    rating.** Leave it out. An agent does not need it: the CLI sees that an agent is running it,
-   answers its own prompts and still refuses a rated skill with `SKILLS_AUDIT_BLOCKED`. A person at
-   a terminal is shown the rating and asked. Use `--yes` or `--bypass-audit` only when nothing is
-   flagged, or when the user has read the audit page the refusal links and said so: **a flagged
-   skill is the user's to decide.** (`npx --yes skills …` is another flag, npx's own, and is
-   harmless.) Read in the source of CLI 1.12.2 on 2026-12-26, and `update` seen to refuse. That
-   morning an `add … --yes`, passed to get past the prompts, had installed a skill that was rated
-   critical by the afternoon.]
+   answers its own prompts and still refuses a **critical** rating with `SKILLS_AUDIT_BLOCKED`. **A
+   high or medium rating stops nothing**: `update` prints it and installs (seen 2026-12-26), so read
+   what was printed. A person at a terminal is shown the rating and asked. Use `--yes` or
+   `--bypass-audit` only when nothing is flagged, or when the user has read the audit page the
+   refusal links and said so: **a flagged skill is the user's to decide.** (`npx --yes skills …` is
+   another flag, npx's own, and is harmless.) Read in the source of CLI 1.12.2 on 2026-12-26, and
+   `update` seen to refuse. That morning an `add … --yes`, passed to get past the prompts, had
+   installed a skill that was rated critical by the afternoon.]
 
    **Name both agents on `add`, and no others.** Since CLI 1.9.0 the install mode depends on how
    many skills directories the targets span: with Claude Code alone it copies straight into

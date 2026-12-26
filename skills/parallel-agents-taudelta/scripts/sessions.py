@@ -604,9 +604,13 @@ def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> 
     return "" if record.get("handed_by") or record.get("finished") else stands(record, running, at).why
 
 
+def here() -> list[Record]:
+    """The open sessions that this one started."""
+    return [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
+
+
 def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
-    mine = [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
-    return [f"{record['name']}: {why}" for record in mine if (why := unsettled(record, running, at))]
+    return [f"{record['name']}: {why}" for record in here() if (why := unsettled(record, running, at))]
 
 
 def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
@@ -834,11 +838,67 @@ def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float
     return marks | own
 
 
-def unsettled_now(runner: Runner, at: float) -> list[str]:
+def told_file() -> Path:
+    return state_folder("told") / f"{this_session() or 'nobody'}.json"
+
+
+def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], at: float) -> list[str]:
+    """What is new about the sessions of this job. Notes in `after` what it says."""
     try:
-        return unsettled_here(claude_sessions(runner), at)
+        running = claude_sessions(runner)
     except Unavailable:  # it is asked again in a minute
         return []
+    lines: list[str] = []
+    for record in here():
+        why = unsettled(record, running, at)
+        state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
+        if why and before.get(record["session"]) != state:
+            lines.append(f"SESSION: {record['name']}: {why}")
+            after[record["session"]] = state
+    return lines
+
+
+def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status], runner: Runner | None, at: float):
+    """What this session has to act on and was not told yet. The sessions are looked at only with a runner."""
+    try:
+        before: dict[str, Any] = {} if args.again else json.loads(told_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    after, lines = dict(before), list[str]()
+    if window and window.used >= args.window:
+        resets, mark = before.get("window") or (0, 0)
+        if resets != window.resets or mark < args.window:
+            lines.append(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+            after["window"] = [window.resets, args.window]
+    job = of_this_job()  # looked up again: sessions start and close meanwhile
+    marks = context_marks([c for c in args.context if "=" not in c], job.values())
+    marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
+    for session, name in job.items():
+        share, key = (seen[session].context or 0 if session in seen else 0), f"context {session}"
+        last = before.get(key)
+        if share < marks[name]:
+            after.pop(key, None)  # it was compacted
+        elif last is None or share >= last + 5 or last < marks[name]:
+            lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%")
+            after[key] = share
+    if runner:
+        lines += session_news(runner, before, after, at)
+    if after != before:
+        write(told_file(), after)
+    return lines
+
+
+def by_its_own_name(given: Sequence[str], runner: Runner) -> list[str]:
+    """`Main=93` for `this session=93`, when Main is what this session is called."""
+    try:
+        own = claude_sessions(runner).get(this_session() or "", {}).get("name")
+    except Unavailable:
+        own = None
+    pairs = [(text.rpartition("=")[0], text.rpartition("=")[2]) for text in given]
+    return [
+        f"this session={mark}" if name and name == own else text
+        for text, (name, mark) in zip(given, pairs, strict=True)
+    ]
 
 
 def watch(
@@ -848,6 +908,7 @@ def watch(
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Waits for something the driver has to act on, says what, and ends."""
+    args.context = by_its_own_name(args.context, runner)
     context_marks(args.context, of_this_job().values())
     began = clock()
     seen = statuses()
@@ -867,21 +928,11 @@ def watch(
         if newest and newest.resets > clock():
             window = newest
         if not args.reset:
-            if window and window.used >= args.window:
-                print(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
+            due = clock() >= looked + 60  # asking who runs and reading transcripts costs more than the files above
+            looked = clock() if due else looked
+            if lines := news(args, window, seen, runner if due else None, clock()):
+                print("\n".join(lines))
                 return 0
-            job = of_this_job()  # looked up again: sessions start and close meanwhile
-            marks = context_marks([c for c in args.context if "=" not in c], job.values())
-            marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
-            used = {name: seen[session].context or 0 for session, name in job.items() if session in seen}
-            if full := [f"{name} {share:.0f}%" for name, share in used.items() if share >= marks[name]]:
-                print(f"CONTEXT: near compaction: {', '.join(full)}")
-                return 0
-            if clock() >= looked + 60:  # asking who runs and reading transcripts costs more than the files above
-                looked = clock()
-                if lines := unsettled_now(runner, looked):
-                    print("\n".join(f"SESSION: {line}" for line in lines))
-                    return 0
         sleep(20)
     print(f"nothing in {args.hours:g} hours")
     return 1
@@ -2464,8 +2515,9 @@ def build_parser() -> argparse.ArgumentParser:
     quiet.set_defaults(act=let_rest)
 
     waits = commands.add_parser(
-        "watch", help="ends when a limit is near, the window reset, or a session is not settled"
+        "wait", aliases=["watch"], help="ends when a session needs this one, a limit is near or the window reset"
     )
+    waits.add_argument("--again", action="store_true", help="also say what an earlier `wait` has said")
     waits.add_argument("--window", type=float, default=95, metavar="PERCENT", help="of the 5-hour window (95)")
     waits.add_argument(
         "--context", action="append", default=[], metavar="[NAME=]PERCENT", help="of a session's context (85)"

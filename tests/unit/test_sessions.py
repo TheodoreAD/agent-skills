@@ -2048,6 +2048,34 @@ def test_a_session_nobody_settled_is_named_by_room_and_ends_the_watch(
         assert f"SESSION: job: {said}" in capsys.readouterr().out
 
 
+def test_wait_says_a_thing_once_and_again_when_it_is_another(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    delivers(machine)
+    last_word(machine, 25)
+    status("driver", 5, 9 * HOUR, context=91)
+    short = ("--hours", "0.1")
+    assert watched(machine, *short)[0] == 0
+    said = capsys.readouterr().out
+    assert "SESSION: job: delivered" in said
+    assert "CONTEXT: near compaction: this session 91%" in said
+
+    assert watched(machine, *short)[0] == 1
+    assert watched(machine, *short, "--again")[0] == 0
+
+    status("driver", 96, 9 * HOUR, context=96)
+    machine.say(job_session(), "assistant", "ffffffff", text="LEFT: nothing")
+    last_word(machine, 20)
+    capsys.readouterr()
+    assert watched(machine, *short)[0] == 0
+    assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines()] == ["WINDOW", "CONTEXT", "SESSION"]
+
+
+def test_wait_knows_this_session_by_its_own_name(machine: Machine):
+    status("driver", 5, 9 * HOUR, context=91)
+    assert watched(machine, "--hours", "0.1", "--context", "the driver=93")[0] == 1
+    assert watched(machine, "--hours", "0.1", "--context", "the driver=91")[0] == 0
+
+
 def test_a_session_whose_task_never_arrived_is_named(machine: Machine, capsys: pytest.CaptureFixture[str]):
     """Its tab waited at a question of Claude Code's, twice on 2026-12-25."""
     begin(machine)

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-28
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Epics and stories drafted as plans before they become tracker tickets
@@ -416,3 +416,10 @@ depends on it.]
    the private terms **minus the destination's own** — a new mode for `scan`, since today it only
    knows public versus private. The skill itself is published, so its templates and fixtures use
    invented names only.
+
+## Migrated to
+
+`docs/decisions/9.md`: it waits until a job needs it. The design is finished but for four questions,
+so start from this file then and not from nothing.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

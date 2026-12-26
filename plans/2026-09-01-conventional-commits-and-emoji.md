@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-01
+status: abandoned
+updated: 2026-12-27
 ---
 
 ## Context
@@ -119,3 +119,10 @@ A plausible shape to test against the research rather than assume:
 - No commitlint hook, no CI gate. `~/AGENTS.md` is explicit that agent behaviour is corrected by
   teaching the agent what to run, not by a mechanism that fires behind its back; a commit-message
   linter is exactly the mechanism that rule names.
+
+## Migrated to
+
+`docs/decisions/8.md`: commits go on without a kind in front. This takes back the choice of
+2026-11-29 for a text prefix.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

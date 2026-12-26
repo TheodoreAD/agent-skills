@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-03
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Whether a skill may depend on another, and whether skills come in bundles
@@ -123,3 +123,11 @@ which leaves the field with no job to do.]
 Refuse dependency detection. Duplicate the resolver. Fix rule 9 to say **config, not call**. Keep
 agent-mediated optional invocation, with the skip stated out loud. Ship no bundles, and consider one
 README sentence naming sets that work well together.
+
+## Migrated to
+
+`skills/skill-authoring-taudelta/SKILL.md`: skills cannot depend on each other, a place is shared as
+configuration, and the agent calls another skill and says when it is missing. No bundles. Not done:
+counting which skills are used together. The user let it go on 2026-12-27 (`docs/decisions/7.md`).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

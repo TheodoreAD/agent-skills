@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-29
+status: abandoned
+updated: 2026-12-27
 ---
 
 ## Context
@@ -43,3 +43,9 @@ all. The user has said this is not worth solving now, so it should not be guesse
 [DEFERRED: nothing in the current implementation needs it. `plan-docs` derives collection-ness from
 the tree (not a repo, has repos beneath it) and reads policy from its own config, so no marker is
 required for anything that exists today. This is a nice-to-have whose absence costs nothing.]
+
+## Migrated to
+
+Nowhere: the user parked it on 2026-11-29 and let it go on 2026-12-27 (`docs/decisions/7.md`).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

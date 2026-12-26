@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-02
+status: abandoned
+updated: 2026-12-27
 ---
 
 # `python-conventions` misses a prompt containing a word its own description contains
@@ -85,3 +85,11 @@ wording of either — `python-conventions` owning "what should this value be" an
 `python-refactor-audit` owning "this module grew, what is wrong with its shape" was the measured
 split when the audit skill was created, and it is worth re-checking that the split still holds now
 that both have been edited.
+
+## Migrated to
+
+The finding stands in `skills/skill-fitness/references/measurements.md`, item 6. The one wrong
+expectation it named is mended in `skills/skill-fitness/evals/broad-request-shape.json`. Not
+repeated: it was measured on older models and would settle nothing.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

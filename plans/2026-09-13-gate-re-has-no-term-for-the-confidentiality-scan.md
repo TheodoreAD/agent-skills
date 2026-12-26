@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-26
+status: abandoned
+updated: 2026-12-27
 ---
 
 # `GATE_RE` has no term for the confidentiality scan, so a masked one reports as a listing
@@ -120,3 +120,11 @@ boundary, `exit-masked 3 (5%) — 0 wrapped a gate, 3 a listing`, and the three 
 underneath it are all `plans.py scan`. `setopt` confirmed `pipefail` in force, and an unpiped re-run
 of the scan against the same content returned `0 hit(s)`, so nothing was published that should not
 have been — the finding is the classification, not a leak.
+
+## Migrated to
+
+The scan is a term of `GATE_RE` in `skills/session-bash-audit/scripts/audit.py` (93e2c41).
+Re-scoring old zeros and taking the words from each repo have no use any more: `harvest.py claims`,
+which read them, is gone (37ddc2d).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-08-30
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Work that belongs to another repo is filed as a plan, not performed
@@ -189,3 +189,12 @@ edited into their repos: this one, `power-user-linux-setup`'s
 to plans this repo had already absorbed, which is the shape the rule handles worst if it is
 optional: the session that finds the error is never the session that owns the file. All five were
 absorbed by the owning repos' own sessions, unprompted, within a day.
+
+## Migrated to
+
+The rule stands in `skills/plan-conveyor/SKILL.md` (rule 3) and
+`references/cross-repo-and-absorb.md`, and with sessions in
+`skills/parallel-agents-taudelta/SKILL.md`. The open point, a repo that never gets a session, is
+answered there too: say what waits and for whom.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

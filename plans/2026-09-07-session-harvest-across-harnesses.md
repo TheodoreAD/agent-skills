@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-08
+status: abandoned
+updated: 2026-12-27
 ---
 
 # `session-harvest` beyond Claude Code: detect the harness, then get at the transcript
@@ -180,3 +180,11 @@ Rough, and deliberately not prescriptive — this is what to test in the explori
 The honest framing for the exploring session: **this is mostly a research task, not an
 implementation one.** The code seam is small and already isolated. What is unknown is what four
 vendors put on disk, and no amount of design settles that.
+
+## Migrated to
+
+`plans/2026-12-27-our-skills-with-other-agents.md`, step 4, which covers all skills:
+`docs/decisions/11.md`. What each agent keeps on disk is answered there. Its idea of taking the
+agent's name from `AI_AGENT` stands there as a point to check.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

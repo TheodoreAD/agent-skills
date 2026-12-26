@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-26
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Agent plugins, and how this repo's skills reach Claude Code
@@ -138,3 +138,11 @@ Investigate before changing anything, in this order:
 
 [DEFERRED: Report the vercel `skills` README/code mismatch on marketplace `source` paths upstream,
 once step 1 re-confirms it against the current release.]
+
+## Migrated to
+
+`AGENTS.md`, "What this repo is", keeps plugin manifests out; the user said no to the format on
+2026-11-29. Not done: comparing a plugin with `skills add` in other agents. The user let it go on
+2026-12-27 (`docs/decisions/7.md`).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

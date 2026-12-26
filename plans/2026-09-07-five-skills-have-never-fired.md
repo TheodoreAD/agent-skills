@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-12
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Five of fourteen skills have never been invoked, and two of them were used by hand the same day
@@ -134,3 +134,11 @@ scanner-verdict monitor and should not be duplicated. What has no home is the co
 apparatus, parked at `$RESEARCH_HOME/measurements/2026-09-12-pitch-and-skill-corpora/` outside
 version control. If the answer above is that user-only skills are viable, that apparatus is the
 obvious first tenant.]
+
+## Migrated to
+
+Why they had never fired stands in `skills/skill-fitness/references/measurements.md`: nobody had
+asked for them. Skills that only the user can start are not built: in 119 trials no skill took
+another one's request. The user let it go on 2026-12-27 (`docs/decisions/7.md`).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

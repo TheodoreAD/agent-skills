@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-01
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Is a tracker in the loop at all?
@@ -102,3 +102,11 @@ The case this was waiting for arrived on 2026-09-28, and closing it as (a) is of
 stays dead. What remains is the import sketched above, designed after the drafting format in
 `2026-09-28-tracker-bound-epics-and-stories.md` settles, and bounded as a one-way import unless the
 open question above deliberately chooses otherwise.
+
+## Migrated to
+
+`docs/decisions/9.md`: taking existing tickets in waits together with drafting them
+(`2026-09-28-tracker-bound-epics-and-stories.md`, retired the same day). Settled: a tracker is never
+the store, and an import goes one way.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

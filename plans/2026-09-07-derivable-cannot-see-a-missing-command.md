@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-07
+status: abandoned
+updated: 2026-12-27
 ---
 
 # The derivable measure scores a skill clean when the command is missing entirely
@@ -86,3 +86,10 @@ Whatever comes of it, the honest short-term fix is a sentence in `skill-authorin
 `derivable` score is evidence about the commands a skill prints, not about the operations it
 describes.** That costs nothing and stops the next reader trusting a zero the way this one nearly
 did.
+
+## Migrated to
+
+`skills/skill-fitness/SKILL.md` says that a zero is no certificate, since only fenced commands are
+read (3f19091). A measure of its own is not built: one real case in 196 sections.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

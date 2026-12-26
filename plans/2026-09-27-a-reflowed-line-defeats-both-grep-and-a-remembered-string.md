@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-27
+status: abandoned
+updated: 2026-12-27
 ---
 
 # A reflowed line defeats both a grep and a remembered string, and the gate reflows on every run
@@ -91,3 +91,11 @@ and names why a phrase grep is not a substitute. One or two sentences, with the 
 the evidence.
 
 Then decide the general rule's home against the tier test rather than by where it was noticed.
+
+## Migrated to
+
+The rule stands in `skills/skill-authoring-taudelta/SKILL.md`, step 7: compare the files, never
+search for the sentence. It does not go into the rules that every session reads, which are to get
+shorter (`plans/2026-12-26-one-system-for-plans-harvest-and-orchestration.md`, verdict 5).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

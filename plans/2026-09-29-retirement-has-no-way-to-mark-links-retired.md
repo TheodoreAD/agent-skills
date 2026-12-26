@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-29
+status: landed
+updated: 2026-12-27
 source_repo: github.com-personal/ingesta
 source_session: e15f97a5-8323-4308-8b25-c2648bc833a4.jsonl
 source_moment: 2026-09-28T20:59:00Z
@@ -35,3 +35,11 @@ A `refs --mark-retired "<note>"` (or `retire` subcommand) that rewrites each inb
 to plain text plus a note, using a capture that cannot cross a bracket, and leaves prose mentions
 and section citations alone — the judgement step 5 already describes. Same review stance as
 `--update-refs`: print every rewrite, apply only when asked.
+
+## Migrated to
+
+Built as `plans.py refs <plan> --to <page> --apply` (ba73055), described in
+`skills/plan-conveyor/references/retiring.md`, step 5. Not built: a swap without a page to point to,
+since a retired plan names where its content went.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

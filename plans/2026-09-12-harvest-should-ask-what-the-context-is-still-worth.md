@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-12
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Harvest asks what to save; nothing asks what the context is still worth
@@ -113,3 +113,12 @@ with the inventory and mentions fullness as the constraint on what can still be 
    than only here.
 4. **Do not** make it a pitch. Harvest's job is saving; this is one short section that a reader can
    dismiss in a line, and its default outcome is "nothing to spend, carry on".
+
+## Migrated to
+
+Sessions now read how full they are and save in time (`sessions.py wait --context` in
+`skills/parallel-agents-taudelta`), and the close-out of `skills/session-harvest` lists files
+outside every repo. Not built: finding what reached no file. The user let it go on 2026-12-27
+(`docs/decisions/7.md`).
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

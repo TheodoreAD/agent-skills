@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-05
+status: abandoned
+updated: 2026-12-27
 ---
 
 # Restating a published figure needs old and new patterns over one corpus, and that is hand-rolled
@@ -111,3 +111,11 @@ Smallest useful version first: one flag that takes a git ref, prints the per-row
 prints a capped sample of the commands the two tables disagree about. Leave the classification by
 cause as the reader's judgement — it needed knowing that `bash -c` bodies are exempt under a rule
 living in another repo's instructions file, which no script here should be deciding.
+
+## Migrated to
+
+Nowhere. It was needed once, in September, and its second case is gone with `harvest.py claims`. If
+a published figure has to be restated again, the way is here: `--patterns-from <git ref>` in
+`audit.py`.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

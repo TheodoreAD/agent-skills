@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-07
+status: abandoned
+updated: 2026-12-27
 ---
 
 # The skill listing has already truncated in real sessions, not only in the model
@@ -58,3 +58,11 @@ verdict is sensitive to that constant in a way the observed truncations are not.
 Answer the second question first, from the two real truncated listings already in the store — it is
 free and it decides whether the rest is worth doing. Only then consider a measured trim of the
 longest descriptions, and only through `trigger.py candidate`.
+
+## Migrated to
+
+The measurements stand in `skills/skill-fitness/references/measurements.md`. Two real cases, both on
+a small window. Making the list shorter belongs to
+`plans/2026-12-26-one-system-for-plans-harvest-and-orchestration.md`, verdict 5.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

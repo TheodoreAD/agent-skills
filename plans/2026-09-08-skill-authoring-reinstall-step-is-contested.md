@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-08
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/power-user-linux-setup
 source_moment: 2026-09-08
 ---
@@ -126,3 +126,10 @@ Decide the first open question, then make step 6 say it — including the condit
 "both, at different times". Report the decision back to `power-user-linux-setup`'s portability plan,
 which is blocked on it: that plan's step 2 is this question and its steps 3 and 4 do not get priced
 until this is answered.
+
+## Migrated to
+
+`skills/skill-authoring-taudelta/SKILL.md`, step 6: the machine's own mechanism where there is one,
+else `skills update` or `skills add`.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

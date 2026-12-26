@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-26
+status: abandoned
+updated: 2026-12-27
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 81f41ac7-aec7-45e2-8d84-aad642024a13.jsonl
 source_moment: 2026-09-13T16:14:15Z
@@ -1027,3 +1027,10 @@ half that still has no deterministic checker.
    should know it has somewhere to send them.
 5. **Second pilot: scaffoldapy's banner.** It already has seven prompts and a rejected batch with no
    recorded reason — the exact case the rejection record exists for.
+
+## Migrated to
+
+`docs/decisions/10.md`: no banner pictures for now. The process, the sizes, the comparison of
+generators and the prior art are here, for the day it is wanted.
+
+Everything else stays here, in git: `plans.py archive --show <this file>`.

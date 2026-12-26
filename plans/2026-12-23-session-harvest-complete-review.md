@@ -337,6 +337,11 @@ side, with the command above, `/tmp/hv/today` for the old skill, and the checkou
 
 **Done since the first round**
 
+- The full gate, `inv quality.check`, is green on `5e22ac1` (Windows, 2026-12-26): 3,079 passed, 62
+  skipped, 30 minutes. It counts for the merge as long as only this plan's text changes after it; a
+  change to a skill or a test needs it again.
+- `plans.py check` had its first real use, over 203 plans of another repo: 15 listed, 13 of them in
+  need of a correction. It also counted merges of `origin/develop`, which is mended.
 - Main is merged, `settle`'s batch with it. `leftovers.py --who` works.
 - The checkpoint's list is `plans.py check`, named so on `decision-ledger`'s advice (`list --stale`
   means the opposite). `drift` is gone. `checkpoint.py` calls it and cleans up.

@@ -6531,6 +6531,44 @@ def test_migrate_ledger_writes_in_only_what_the_user_said(ws, capsys, tmp_path):
     assert "Decisions — what was chosen, what it beat, and why" in payload["empty_sections"]
 
 
+def made_up_exchange() -> list[dict[str, object]]:
+    """A person, a person mid-turn, another session, and a compaction summary. Only the first two are the user's."""
+    human, peer = {"kind": "human"}, {"kind": "peer"}
+    roof = '<cross-session-message from="pipe" from-name="other">\nThe roof should be red.\n</cross-session-message>'
+
+    def enqueue(text: str, at: str) -> dict[str, object]:
+        return {"type": "queue-operation", "operation": "enqueue", "timestamp": at, "content": text}
+
+    def attached(text: str, at: str, origin: dict[str, str]) -> dict[str, object]:
+        attachment = {"type": "queued_command", "prompt": text, "commandMode": "prompt", "origin": origin}
+        return {"type": "attachment", "timestamp": at, "attachment": attachment}
+
+    def turn(text: str, at: str, **more: object) -> dict[str, object]:
+        return {"type": "user", "timestamp": at, "message": {"role": "user", "content": text}, **more}
+
+    return [
+        turn("Paint the door blue.", "2026-12-01T08:00:00Z", origin=human),
+        enqueue("Make the window green too.", "2026-12-01T08:02:00Z"),
+        attached("Make the window green too.", "2026-12-01T08:02:05Z", human),
+        enqueue(roof, "2026-12-01T08:03:00Z"),
+        attached(roof, "2026-12-01T08:03:05Z", peer),
+        turn("Continued: the user wants a blue door.", "2026-12-01T08:04:00Z", isCompactSummary=True),
+    ]
+
+
+def test_migrate_ledger_never_takes_another_sessions_words_for_the_users():
+    task = "Build it.\n\n---\nYou are at the root of your repo. Work here, and change no directory."
+    entries = [said_by_user(task, origin={"kind": "human"}), *made_up_exchange()]
+
+    said = plans.transcript_user_messages(entries)
+
+    assert sorted((one.kind, one.text.splitlines()[0]) for one in said) == [
+        ("mid-turn", "Make the window green too."),
+        ("task", "Build it."),
+        ("user", "Paint the door blue."),
+    ]
+
+
 def test_the_ledger_is_gated_carried_and_kept_beside_the_plan(ws, capsys, monkeypatch, tmp_path):
     """The whole path. A decision noted during the session must reach the plan or be named as dropped;
     the user's verbatim words are evidence, not gated, and survive whole in the attached ledger; and

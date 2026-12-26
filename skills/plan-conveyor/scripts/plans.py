@@ -8387,13 +8387,18 @@ def empty_ledger_sections(text: str) -> list[str]:
 TRANSCRIPT_NOISE_RE = re.compile(
     r"<command-(?:name|message|args)>|<local-command-(?:caveat|stdout)>|<task-notification>"
     r"|^\[Request interrupted by user|^<agent-message from=|^\[Subagent hand-back\]"
+    r"|^<cross-session-message|^\[Cross-session idle notice|^<hc>"
+)
+# The first message of a session that another one started is marked as typed, though its words are the starter's.
+TRANSCRIPT_TASK_RE = re.compile(
+    r"^Take over this job\. It is yours from here|\n---\nYou are at the root of your repo\. Work here"
 )
 SYSTEM_REMINDER_BLOCK_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 EDITING_TOOLS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 
 
 class Said(NamedTuple):
-    kind: str  # user | mid-turn | answer
+    kind: str  # user | mid-turn | answer | task
     timestamp: str
     text: str
 
@@ -8425,12 +8430,15 @@ def transcript_user_messages(entries: list[dict[str, object]]) -> list[Said]:
     """Everything the user said in a Claude Code transcript, in order, and nothing else.
 
     Three populations, because the user speaks in three places: a turn (`type: user` text), a
-    message typed while a turn was running (`queue-operation` enqueue), and an `AskUserQuestion`
-    answer (the tool result for that tool's call id — never a string match on its preamble, which
-    a grep's own output can quote).
+    message typed while a turn was running (a `queued_command` attachment, or the `queue-operation`
+    of one that was never delivered), and an `AskUserQuestion` answer (the tool result for that
+    tool's call id — never a string match on its preamble, which a grep's own output can quote).
+    Claude Code writes who sent a message as `origin.kind`, and only `human` is the user: another
+    session's words must not be carried on as theirs. A session's first task is kept as `task`.
     """
     asked: set[str] = set()
     said: list[Said] = []
+    elsewhere = Counter(_delivered(entries))
     for entry in entries:
         kind, stamp = entry.get("type"), str(entry.get("timestamp", ""))
         blocks = _content_blocks(entry)
@@ -8446,15 +8454,45 @@ def transcript_user_messages(entries: list[dict[str, object]]) -> list[Said]:
                 for b in blocks
                 if b.get("type") == "tool_result" and b.get("tool_use_id") in asked
             )
-            if not entry.get("isMeta") and (text := _spoken(_block_text(_content(entry)))):
-                said.append(Said("user", stamp, text))
-        elif (
-            kind == "queue-operation"
-            and entry.get("operation") == "enqueue"
-            and (text := _spoken(str(entry.get("content", ""))))
-        ):
-            said.append(Said("mid-turn", stamp, text))
-    return said
+            plain = not entry.get("isMeta") and not entry.get("isCompactSummary") and _from_the_user(entry)
+            if plain and (text := _spoken(_block_text(_content(entry)))):
+                said.append(Said(_kind_of(text, "user"), stamp, text))
+        elif queued := _queued_command(entry):
+            if _from_the_user(queued) and (text := _spoken(_block_text(queued.get("prompt")))):
+                said.append(Said(_kind_of(text, "mid-turn"), stamp, text))
+        elif kind == "queue-operation" and entry.get("operation") == "enqueue":
+            raw = _unreminded(str(entry.get("content", "")))
+            if elsewhere[raw]:
+                elsewhere[raw] -= 1
+            elif text := _spoken(raw):
+                said.append(Said(_kind_of(text, "mid-turn"), stamp, text))
+    return sorted(said, key=lambda one: one.timestamp)
+
+
+def _delivered(entries: list[dict[str, object]]) -> Iterator[str]:
+    """The words of each message that arrived, as a turn or as an attachment, whoever sent it."""
+    for entry in entries:
+        if queued := _queued_command(entry):
+            yield _unreminded(_block_text(queued.get("prompt")))
+        elif entry.get("type") == "user":
+            yield _unreminded(_block_text(_content(entry)))
+
+
+def _queued_command(entry: dict[str, object]) -> dict[str, object] | None:
+    attached = entry.get("attachment")
+    if entry.get("type") != "attachment" or not isinstance(attached, dict) or attached.get("type") != "queued_command":
+        return None
+    return attached
+
+
+def _from_the_user(said: dict[str, object]) -> bool:
+    """By its `origin`, where one is written. Without one the text has to tell."""
+    origin = said.get("origin")
+    return not isinstance(origin, dict) or origin.get("kind") in (None, "human")
+
+
+def _kind_of(text: str, otherwise: str) -> str:
+    return "task" if TRANSCRIPT_TASK_RE.search(text) else otherwise
 
 
 def _content(entry: dict[str, object]) -> object:
@@ -8469,8 +8507,12 @@ def _content_blocks(entry: dict[str, object]) -> list[dict[str, object]]:
 
 def _spoken(text: str) -> str:
     """The text with the harness's reminders removed, or empty when what is left is not the user."""
-    cleaned = SYSTEM_REMINDER_BLOCK_RE.sub("", text).strip()
+    cleaned = _unreminded(text)
     return "" if TRANSCRIPT_NOISE_RE.search(cleaned) else cleaned
+
+
+def _unreminded(text: str) -> str:
+    return SYSTEM_REMINDER_BLOCK_RE.sub("", text).strip()
 
 
 def transcript_written_files(entries: list[dict[str, object]]) -> list[str]:

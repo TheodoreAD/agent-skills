@@ -185,8 +185,8 @@ on one line, because the host shows every line end as a break.
 - **verification**: `Ran:` (command and result) and `Not run:` (what and why). Each has a bullet or
   `- None`. Never claim more than ran.
 - **trailers**: a fenced `text` block, one `Key: value` per line. `Co-Authored-By:` names the model
-  and its version with an address. `Plan:` names a file this repository tracks. `Verified:` lines
-  come from `gate run`, not from memory.
+  and its version with an address. `Plan:` names a file this repository tracks, or one the change
+  itself deletes. `Verified:` lines come from `gate run`, not from memory.
 
 ## The data block
 

@@ -603,6 +603,7 @@ TITLE_RE = re.compile(r"<!-- prs:title (.*?) -->")
 VERSION_RE = re.compile(r"<!-- prs:v(\d+) -->")
 AUTO_MARK_RE = re.compile(r"(?m)^<!-- /?prs:auto [\w-]+ -->\n?")
 KIND_LINE_RE = re.compile(rf"^\*\*(?:{'|'.join(CHANGE_KINDS.values())})\*\*: `[^`\n]*` into `[^`\n]*`$")
+KIND_TARGET_RE = re.compile(rf"(?m)^\*\*(?:{'|'.join(CHANGE_KINDS.values())})\*\*: `[^`\n]*` into `([^`\n]*)`$")
 
 
 def dump_data(data: dict[str, Any]) -> str:
@@ -629,7 +630,12 @@ FOLDABLE = ("breaking", "actions", "review")
 FOLD_RE = re.compile(r"<!-- prs:folded -->\n.*?\n<!-- /prs:folded -->\n*", re.DOTALL)
 NO_ACTIONS = "Required:\n- None\n\nRecommended:\n- None"
 NO_REVIEW = "Look at first:\n- None\n\nSafe to skip:\n- nothing to skip"
-NOTHING_BREAKS = re.compile(r"Semver impact: \*\*(none|patch|minor)\*\*\n+None\.((?:[ \n](?!\n|- |Dismissed)[^\n]+)*)")
+# A space may start only the first line: where one could start another round of the group, a failed match tried
+# every way to split the sentence, twice as long for each word more.
+NOTHING_BREAKS = re.compile(
+    r"Semver impact: \*\*(none|patch|minor)\*\*\n+None\."
+    r"((?: (?!- |Dismissed)[^\n]+)?(?:\n(?!\n|- |Dismissed)[^\n]+)*)"
+)
 ONE_LINE_RE = re.compile(r"\*\*[^*\n]+\*\*: none\.(?: Semver impact: \*\*(\w+)\*\*\.(?: ([^\n]*))?)?")
 AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1 -->", re.DOTALL)
 
@@ -1078,6 +1084,46 @@ def gather_facts(
         "surface_files": [c.path for c in changes if is_surface(c.path, settings)],
         "hotspots": hotspots(changes, rows, settings),
     }
+
+
+def warn_of_stale_base(base_ref: str, head: str, cwd: str | Path | None) -> None:
+    """A base named without `origin/` is this clone's own branch, which stays behind while pull requests are merged
+    on the host. The description then covers those changes again, and agrees with itself while it does."""
+    local, tracked = f"refs/heads/{base_ref}", f"refs/remotes/origin/{base_ref}"
+    if not all(git("rev-parse", "--verify", "--quiet", ref, cwd=cwd, check=False).strip() for ref in (local, tracked)):
+        return
+    used = git("merge-base", local, head, cwd=cwd, check=False).strip()
+    there = git("merge-base", tracked, head, cwd=cwd, check=False).strip()
+    if used and there and used != there and _contains(there, used, cwd):
+        count = git("rev-list", "--count", f"{used}..{there}", cwd=cwd).strip()
+        print(
+            f"warning: the local `{base_ref}` ({used[:8]}) is behind `origin/{base_ref}` ({there[:8]}), so this "
+            f"describes {count} commit(s) that are there already: pass --base origin/{base_ref}",
+            file=sys.stderr,
+        )
+
+
+def refuse_base_behind_host(text: str, base_name: str, cwd: Path, file: str) -> None:
+    """A description compared with an older commit than the branch on the host holds says too much, and `merge`
+    would write it into the squash commit."""
+    data = parse_data(text) or {}
+    changes = data.get("changes") or {}
+    if data.get("synthetic") or not changes.get("base"):
+        return
+    try:
+        tip = remote_tips(cwd, base_name).get(base_name)
+    except ToolError:
+        return  # the host cannot be asked; `gh` says so itself in a moment
+    if not tip:
+        return
+    if git("cat-file", "-t", tip, cwd=cwd, check=False).strip() != "commit":
+        git("fetch", "origin", f"refs/heads/{base_name}", cwd=cwd, check=False)
+    there = git("merge-base", tip, changes["head"], cwd=cwd, check=False).strip()
+    if there and there != changes["base"] and _contains(there, changes["base"], cwd):
+        raise ToolError(
+            f"this description is compared with {changes['base'][:8]}, and `{base_name}` on the host already has "
+            f"what came after it, up to {there[:8]}: run `seal {file} --base origin/{base_name}`, read it again"
+        )
 
 
 def gate_trailers(cwd: str | Path | None, repo: Repo | None, head: str = "HEAD") -> list[str]:
@@ -2166,6 +2212,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
     kind = "release" if args.rollup else description_kind(args.kind, head_name)
     facts = gather_facts(args.base, args.head, cwd, synthetic=args.synthetic, kind=kind)
     ch = facts["changes"]
+    warn_of_stale_base(args.base, ch["head"], cwd)
     try:
         repo: Repo | None = resolve_repo(args.repo, cwd)
     except ToolError:
@@ -2292,14 +2339,31 @@ def seal_text(
 
 def cmd_seal(args: argparse.Namespace) -> int:
     path = Path(args.file)
-    text = seal_text(path.read_text(encoding="utf-8"), Path.cwd(), args.base, args.head)
+    before = path.read_text(encoding="utf-8")
+    recorded = (parse_data(before) or {}).get("changes") or {}
+    named = KIND_TARGET_RE.search(before)
+    text = seal_text(before, Path.cwd(), args.base, args.head)
     path.write_text(text, encoding="utf-8", newline="\n")
     data = parse_data(text) or {}
     ch = data["changes"]
     print(
-        f"sealed {path}: {ch['files']} files +{ch['added']} -{ch['removed']} at {ch['head'][:8]}; "
-        f"{len(data['candidates'])} candidate(s)"
+        f"sealed {path}: {ch['files']} files +{ch['added']} -{ch['removed']} at {ch['head'][:8]}, "
+        f"compared with `{ch['base_ref']}` ({ch['base'][:8]}); {len(data['candidates'])} candidate(s)"
     )
+    # A base recorded for one branch is taken again for the next one, which may have started somewhere else.
+    was_head = recorded.get("head_ref")
+    if not args.base and args.head and was_head and bare_ref(was_head) != bare_ref(ch["head_ref"]):
+        print(
+            f"note: the base `{ch['base_ref']}` is the one recorded for `{was_head}`, another head: pass --base "
+            "if this branch is compared with something else",
+            file=sys.stderr,
+        )
+    if named and named.group(1) != bare_ref(ch["base_ref"]):
+        print(
+            f"note: compared with `{ch['base_ref']}`, though the **Change** line named `{named.group(1)}`",
+            file=sys.stderr,
+        )
+    warn_of_stale_base(ch["base_ref"], ch["head"], Path.cwd())
     return 0
 
 
@@ -2539,10 +2603,20 @@ def _check_groups(sections: dict[str, str], found: Findings, *, claims_nothing: 
     return ran
 
 
+def _is_file(commit: str, path: str, cwd: str | Path | None) -> bool:
+    return git("cat-file", "-t", f"{commit}:{path}", cwd=cwd, check=False).strip() == "blob"
+
+
 def _check_trailers(
-    sections: dict[str, str], cwd: str | Path | None, head: str, ran: list[str], found: Findings, kind: str | None
+    sections: dict[str, str],
+    cwd: str | Path | None,
+    span: tuple[str, str],
+    ran: list[str],
+    found: Findings,
+    kind: str | None,
 ) -> None:
-    """`head` is the commit described: a plan is looked for there, whatever branch the folder stands on."""
+    """`span` is the base and the commit described: a plan is looked for in them, whatever branch the folder
+    stands on. In the base too, since a change may retire the plan it carried out."""
     trailers, problems = parse_trailers(sections.get("trailers", ""))
     found.errors.extend(problems)
     if kind in CODE_WRITTEN:
@@ -2556,8 +2630,9 @@ def _check_trailers(
     for line in trailers:
         if line.startswith("Plan: ") and cwd is not None:
             plan = line.split(": ", 1)[1].strip()
-            if git("cat-file", "-t", f"{head}:{plan}", cwd=cwd, check=False).strip() != "blob":
-                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head[:8]}, the commit described")
+            if not any(_is_file(commit, plan, cwd) for commit in span):
+                head = span[1][:8]
+                found.errors.append(f"`Plan:` names {plan!r}, which is no file in {head}, the commit described")
     if ran and not any(t.startswith("Verified: ") for t in trailers):
         found.warnings.append("commands are listed under `Ran:` but no `Verified:` trailer carries them")
 
@@ -2615,7 +2690,7 @@ def check_text(
         _check_rollup(sections, list(data["rollup"]), cwd, found)
     _check_said(sections, kind, found)
     ran = _check_groups(sections, found, claims_nothing=bool(data.get("synthetic")) or kind in CODE_WRITTEN)
-    _check_trailers(sections, cwd, recorded["head"], ran, found, kind)
+    _check_trailers(sections, cwd, (recorded["base"], recorded["head"]), ran, found, kind)
 
     derived = derive_data(text, facts)
     stored = {k: data.get(k) for k in derived}
@@ -2995,6 +3070,7 @@ def cmd_open(args: argparse.Namespace) -> int:
     if described != head:
         raise ToolError(f"this describes `{described}` and would open `{head}`: run `seal {args.file} --head {head}`")
     must_pass(text, cwd)
+    refuse_base_behind_host(text, args.base, cwd, args.file)
     repo = resolve_repo(args.repo, cwd)
     if not args.no_push:
         git("push", "-u", "origin", head, cwd=cwd)
@@ -3036,6 +3112,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     text = Path(args.file).read_text(encoding="utf-8")
     must_pass(text, cwd)
     repo = resolve_repo(args.repo, cwd)
+    refuse_base_behind_host(text, fetch_pr(repo, args.number)["baseRefName"], cwd, args.file)
     gh("pr", "edit", str(args.number), "-R", repo.slug, "--title", parse_title(text), "--body-file", args.file)
     pause(1.0)
     fetch_pr(repo, args.number)
@@ -3245,16 +3322,21 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
 def cmd_gate(args: argparse.Namespace) -> int:
     cwd = Path.cwd()
-    command = [c for c in args.command if c != "--"]
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if args.command[:1] in (["-h"], ["--help"]):  # taken as the command's first word, since it comes after `run`
+        build_parser().parse_args(["gate", "--help"])
     if not command:
         raise ToolError("name the command after `--`, for example: gate run -- inv quality.precommit")
     repo = resolve_repo(args.repo, cwd)
     tree = git("rev-parse", "HEAD^{tree}", cwd=cwd).strip()
     dirty = bool(git("status", "--porcelain", cwd=cwd).strip())
     started = time.monotonic()
-    done = subprocess.run(
-        command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
-    )
+    try:
+        done = subprocess.run(
+            command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+    except OSError as exc:  # there is no such program, or it cannot be run
+        raise ToolError(f"cannot run `{command[0]}`: {exc.strerror or exc}") from None
     seconds = round(time.monotonic() - started, 1)
     log = repo.state / "evidence-logs" / f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
     write(log, (done.stdout or "") + (done.stderr or ""))
@@ -3312,6 +3394,7 @@ def lint_commit(message: str, cwd: str | Path | None) -> tuple[list[str], list[s
         for line in block
         if line.startswith("Plan: ")
         and git("ls-files", "--error-unmatch", line.split(": ", 1)[1].strip(), cwd=cwd, check=False).strip() == ""
+        and not _is_file("HEAD", line.split(": ", 1)[1].strip(), cwd)  # the commit being written retires it
     )
     return errors, warnings
 

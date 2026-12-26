@@ -11,11 +11,13 @@ git is real, in repositories under tmp_path.
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -678,12 +680,131 @@ def test_the_tree_shows_who_started_whom_until_the_job_is_finished(
     machine.running.pop("driver")  # the name comes from the record once the driver is gone
     capsys.readouterr()
     act(machine, "tree")
-    assert capsys.readouterr().out.startswith("the driver  ended\n  job  sonnet/medium  app  closed, enough")
+    assert capsys.readouterr().out.startswith("the driver  ended  driver\n  job  sonnet/medium  closed, enough")
 
     act(machine, "finish")
     capsys.readouterr()
     act(machine, "tree")
     assert capsys.readouterr().out == "no unfinished job\n"
+
+
+def spent(session: str, dollars: float, model: str = "claude-opus-5-6") -> None:
+    """The part of a status file that the ledger reads."""
+    folder = sessions.status_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"cost": {"total_cost_usd": dollars}, "model": {"id": model}, "effort": {"level": "medium"}}
+    (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_the_ledger_holds_finished_jobs_with_totals_by_model_and_one_line_a_session(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    where = ("--folder", str(machine.repo), "--task", "x", "--effort", "medium")
+    act(machine, "start", "job", *where, "--model", "opus", "--why", "a design")
+    spent("driver", 30, "claude-sonnet-5-6")
+    spent(job_session(), 10)
+    subagent(machine, {"model": "claude-haiku-5-5"})
+    words = ("--verdict", "enough", "--note", "one try", "--left", "for the user: a name")
+    act(machine, "close", "job", "--read", "bbbbbbbb", *words)
+    act(machine, "finish")
+    capsys.readouterr()
+
+    act(machine, "tree", "--all")
+    total, driver, subagents, job = capsys.readouterr().out.splitlines()
+
+    assert total.startswith("shares by list price, which is no bill: sonnet 75%, opus 25%; the driving sessions")
+    assert total.endswith("themselves 75%. $40.00 in all, known for 2 of 2 sessions")
+    assert re.fullmatch(r"the driver  sonnet/medium  resting.*  driver  75%", driver)
+    assert subagents == "  subagents: 1 haiku"
+    assert re.fullmatch(r"  job  opus/medium  closed, enough  \d\d-\d\d  25%", job)
+
+    act(machine, "tree", "--all", "--why", "--left")
+    out = capsys.readouterr().out
+    assert "    in app\n    why this model: a design\n    verdict: one try\n    left: for the user: a name\n" in out
+
+
+def test_the_cost_of_a_reopened_session_holds_what_it_had_before(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    spent(job_session(), 6)
+    spent("driver", 10)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    act(machine, "reopen", "job")
+    old = sessions.status_folder() / f"{job_session()}.json"
+    sessions.os.utime(old, (old.stat().st_mtime - 60,) * 2)  # the new process has written nothing yet
+    capsys.readouterr()
+
+    act(machine, "tree")
+    assert "$16.00 in all" in capsys.readouterr().out
+
+    spent(job_session(), 4)  # it counts from zero again
+    act(machine, "tree")
+    assert "$20.00 in all" in capsys.readouterr().out
+
+
+def test_one_reopened_before_its_cost_was_kept_says_that_it_is_only_part(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    spent(job_session(), 5)
+    [record] = sessions.records()
+    sessions.save({**record, "closed": sessions.now()})
+
+    act(machine, "tree")
+
+    assert "  5%" not in (out := capsys.readouterr().out)
+    assert "100% since reopened" in out
+
+
+def test_the_ledger_says_where_a_cost_is_unknown_and_since_leaves_out_what_is_older(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    spent("driver", 1)
+    capsys.readouterr()
+
+    act(machine, "tree", "--since", "2000-01-01")
+    assert re.search(r"  job  sonnet/medium  open, .+  from \d\d-\d\d  cost unknown\n", capsys.readouterr().out)
+
+    act(machine, "tree", "--since", "2999-01-01")
+    assert capsys.readouterr().out == "no session was started since 2999-01-01\n"
+
+
+def test_a_list_under_left_keeps_the_items_and_drops_their_sub_headings():
+    reply = "Done.\n\nLEFT:\n**For you**\n- **To decide:** which shadow: plans/a.md\n\n### Later\nAlso:\n- 2 goldens\n"
+
+    assert sessions.left_items(reply) == ["To decide: which shadow: plans/a.md", "2 goldens"]
+
+
+def test_a_session_taken_from_a_driver_shows_who_followed_it(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    another()
+    act(machine, "adopt", "job")
+    capsys.readouterr()
+
+    act(machine, "tree")
+
+    assert "followed by " in capsys.readouterr().out
+
+
+def test_an_opus_start_and_room_say_what_opus_took_and_how_sonnet_did(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    spent("driver", 3)
+    spent("another", 1, "claude-sonnet-5-6")
+    said = "models: opus had 75% of what the sessions of the last 24 h cost; sonnet was judged enough 1"
+    capsys.readouterr()
+
+    where = ("--folder", str(machine.repo), "--effort", "medium", "--task", "x")
+    act(machine, "start", "design", *where, "--model", "opus", "--why", "a design")
+    assert said in capsys.readouterr().out
+
+    for path in sessions.status_folder().glob("*.json"):
+        sessions.os.utime(path, (NOW, NOW))
+    assert said in room(machine, capsys)[1]
 
 
 def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys: pytest.CaptureFixture[str]):
@@ -692,7 +813,7 @@ def test_a_session_closed_before_this_was_asked_says_so(machine: Machine, capsys
     sessions.save({**record, "state": "closed", "closed": "x", "left": "worktree and branch removed"})
     capsys.readouterr()
 
-    act(machine, "tree")
+    act(machine, "tree", "--left")
 
     assert "nobody said what it leaves" in capsys.readouterr().out
 
@@ -1138,7 +1259,7 @@ def test_a_config_file_that_makes_no_sense_is_said_and_the_defaults_hold(
 ):
     limits_file.write_text(text, encoding="utf-8")
 
-    assert sessions.limits() == (4, 8, ("haiku",))
+    assert sessions.limits() == sessions.Limits()
     assert "default" in capsys.readouterr().err
 
 
@@ -1164,8 +1285,35 @@ def test_a_driver_nobody_can_message_first_is_told_to_write_first(machine: Machi
 
     begin(machine)
 
-    assert "it writes to you" in machine.started[0][-1]
+    assert "It writes to you" in machine.started[0][-1]
     assert "write to it first" in capsys.readouterr().out
+
+
+def test_a_started_session_asks_where_to_reach_whoever_drives_it_now(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    machine.running["driver"]["name"] = "Main"
+    said = Path(sessions.os.environ["CLAUDE_CONFIG_DIR"]) / "sessions" / f"{machine.running['driver']['pid']}.json"
+    said.parent.mkdir(parents=True)
+    said.write_text(json.dumps({"sessionId": "driver", "messagingSocketPath": "/run/main.sock"}), encoding="utf-8")
+
+    begin(machine)
+
+    assert 'sessions.py" driver` first' in machine.started[0][-1]
+    assert "write to it first" not in capsys.readouterr().out
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", job_session())
+    act(machine, "driver")
+    assert capsys.readouterr().out.startswith('uds:/run/main.sock\nthat is "Main"')
+
+    [record] = sessions.records()
+    sessions.save({**record, "driver": "heir"})
+    machine.running["heir"] = {"sessionId": "heir", "pid": 77, "name": "Second"}
+    act(machine, "driver")
+    assert capsys.readouterr().out.startswith("Second\n")
+
+    del machine.running["heir"]
+    with pytest.raises(sessions.Refused, match="is not running"):
+        act(machine, "driver")
 
 
 # --- handing over --------------------------------------------------------------------------------------
@@ -1212,7 +1360,7 @@ def test_the_old_session_is_out_of_it_and_the_tree_still_shows_it(
         act(machine, "finish")
 
     act(machine, "tree")
-    assert "handed over, the user's own  open, idle" in capsys.readouterr().out
+    assert "handed over, the user's own  open, resting" in capsys.readouterr().out
     machine.running.pop(sessions.records()[0]["session"])
     act(machine, "tree")
     assert "no unfinished job" in capsys.readouterr().out
@@ -1251,11 +1399,138 @@ def test_a_session_of_the_job_goes_along_and_a_strangers_does_not(
 
     job, heir = (next(r for r in sessions.records() if r["name"] == name) for name in ("job", "heir"))
     assert job["driver"] == heir["session"]
+    assert job["taken_from"] == "driver"
     assert "you drive them now: job" in machine.started[-1][-1]
 
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "somebody")
     with pytest.raises(sessions.Refused, match="does not drive job"):
         hand_over(machine, plan, "--take", "job")
+
+
+def test_a_driver_that_is_followed_hands_over_every_session_and_starts_no_more(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    act(machine, "rest", "job", "--for", "the user's answer")
+    act(machine, "ask", "Which port?", "--title", "Port", "--otherwise", "it waits")
+    machine.running["driver"]["name"] = "Main"
+    sessions.write(sessions.told_file(), {"typed x": 2, "seam": True})
+    capsys.readouterr()
+
+    assert hand_over(machine, plan, "--succeed") == 0
+
+    assert "heir follows you as driver" in capsys.readouterr().out
+    job, heir = (next(r for r in sessions.records() if r["name"] == name) for name in ("job", "heir"))
+    assert (job["driver"], job["taken_from"], heir["succeeds"]) == (heir["session"], "driver", "driver")
+    message = machine.started[-1][-1]
+    assert "does not wait for you" not in message
+    assert "ask what it told them that is written in no file" in message
+    assert "job waits for the user's answer" in message
+    assert sessions.open_questions()[0]["session"] == heir["session"]
+    assert json.loads((sessions.state_folder("told") / f"{heir['session']}.json").read_text("utf-8")) == {"typed x": 2}
+    with pytest.raises(sessions.Refused, match="follows you as driver"):
+        begin(machine)
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    act(machine, "job")
+    assert "job has not written to you yet" in capsys.readouterr().out
+    machine.say(job["session"], "assistant", "eeeeeeee")
+    said = {"type": "tool_use", "name": "SendMessage", "input": {"to": "heir", "message": "here"}}
+    with (machine.transcripts / f"{job['session']}.jsonl").open("a", encoding="utf-8") as lines:
+        lines.write(json.dumps({"type": "assistant", "message": {"content": [said]}}) + "\n")
+    act(machine, "job")
+    assert "nothing hangs on it any more" in capsys.readouterr().out
+
+
+def test_a_driver_is_not_followed_while_one_of_its_sessions_cannot_be_reached(machine: Machine, plan: Path):
+    begin(machine)
+    machine.running.pop(job_session())
+
+    with pytest.raises(sessions.Refused, match="cannot be told who drives them: job"):
+        hand_over(machine, plan, "--succeed")
+
+    assert len(machine.started) == 1
+
+
+def other_script(name: str, path: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, SCRIPT.parents[2] / path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("starting", [begin, hand_over], ids=["driven", "handed over"])
+def test_the_first_message_written_here_is_no_persons_words_to_the_harvest(
+    machine: Machine, plan: Path, starting: Callable[..., object]
+):
+    harvest = other_script("harvest_of_sessions", "session-harvest/scripts/harvest.py")
+    plans = other_script("plans_of_sessions", "plan-conveyor/scripts/plans.py")
+
+    starting(machine, plan) if starting is hand_over else starting(machine)
+    message = machine.started[-1][-1]
+
+    assert harvest.TASK_RE.search(message)
+    assert plans.TRANSCRIPT_TASK_RE.search(message)
+
+
+def test_who_started_a_session_stays_however_often_it_changes_hands(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    hand_over(machine, plan, "--take", "job")
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    act(
+        machine,
+        "handover",
+        "third",
+        "--folder",
+        str(machine.repo),
+        "--model",
+        "sonnet",
+        "--effort",
+        "medium",
+        "--file",
+        str(plan),
+        "--succeed",
+    )
+
+    job = next(r for r in sessions.records() if r["name"] == "job")
+    assert job["started_by"]["session"] == "driver"
+    assert [d["by"] for d in job["drivers"]] == ["start", "take", "succeed"]
+    assert job["drivers"][-1]["session"] == job["driver"]
+    assert list(sessions.state_folder("briefs").glob(f"{job['session']}.md"))
+
+
+def test_an_old_record_is_mended_from_what_the_person_who_runs_it_says(machine: Machine, plan: Path):
+    begin(machine)
+    hand_over(machine, plan, "--take", "job")
+    old = next(r for r in sessions.records() if r["name"] == "job")
+    for key in ("started_by", "drivers", "taken_from"):
+        del old[key]
+    sessions.save(old)
+
+    act(machine, "lineage", "--started-by", "driv", "--name", "Main", "--of", "job", "--apply")
+    mended = next(r for r in sessions.records() if r["name"] == "job")
+
+    assert mended["started_by"] == {"session": "driver", "name": "Main", "inferred": True}
+    assert [(d["session"], d["by"]) for d in mended["drivers"]] == [("driver", "start"), (old["driver"], "take")]
+    assert mended["taken_from"] == "driver"
+
+
+def test_the_driver_that_was_followed_is_ended_only_on_the_persons_word(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    hand_over(machine, plan)
+    heir = next(r for r in sessions.records() if r["name"] == "heir")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", heir["session"])
+    machine.running["driver"]["name"] = "Main"
+
+    with pytest.raises(sessions.Refused, match="--user-asked"):
+        act(machine, "dismiss", "Main")
 
 
 # --- a place that is ready ----------------------------------------------------------------------------
@@ -1535,7 +1810,7 @@ def test_what_an_ended_session_left_open_is_closed_and_its_open_points_are_kept(
     assert "left by job: macOS is untested: plans/ci.md" in out
     assert machine.terminals == {}
     assert not tree.exists()
-    act(machine, "tree")
+    act(machine, "tree", "--left")
     assert "left: macOS is untested: plans/ci.md" in capsys.readouterr().out
 
 
@@ -1901,6 +2176,29 @@ def test_room_says_nothing_of_usage_without_a_status_line_that_writes_it(
     assert "context" not in out
 
 
+def holds(session: str, tokens: int) -> None:
+    folder = sessions.status_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"context_window": {"used_percentage": 10, "total_input_tokens": tokens}}
+    (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_a_driver_past_the_limit_is_told_to_hand_over(
+    machine: Machine, limits_file: Path, capsys: pytest.CaptureFixture[str]
+):
+    holds("driver", 320_000)
+    assert "hand over:" not in room(machine, capsys)[1]  # it drives nobody
+
+    begin(machine)
+
+    assert "hand over: this session drives others and holds 320k tokens (limit 300k)" in room(machine, capsys)[1]
+    assert watched(machine) == (0, 0)
+    assert "HAND OVER: " in capsys.readouterr().out
+
+    limits_file.write_text("[limits]\nhand-over-at-tokens = 400000\n", encoding="utf-8")
+    assert "hand over:" not in room(machine, capsys)[1]
+
+
 def test_room_does_not_take_the_old_windows_number_for_the_new_one(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):
@@ -1960,11 +2258,26 @@ def test_watch_gives_up_after_its_hours(machine: Machine, capsys: pytest.Capture
 
 @pytest.mark.parametrize(
     ("words", "why"),
-    [((), "nothing to watch"), (("--context", "lots"), "takes a number"), (("--context", "jbo=90"), "is called jbo")],
+    [((), "nothing to watch"), (("--context", "lots"), "takes a number")],
 )
 def test_watch_refuses_what_could_never_end_it(machine: Machine, words: tuple[str, ...], why: str):
     with pytest.raises(sessions.Refused, match=why):
         watched(machine, *words)
+
+
+def test_watch_goes_on_past_a_mark_for_a_session_that_is_not_open(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    """Closing one session ended the watching of all the others, which were named on the same command line."""
+    begin(machine)
+    status("driver", 5, HOUR, context=10)
+    status(job_session(), 5, HOUR, context=80)
+    last_word(machine, 0)
+    capsys.readouterr()
+
+    assert watched(machine, "--context", "closed=90", "--context", "job=75") == (0, 0)
+
+    out = capsys.readouterr().out
+    assert out.count("no open session of this job is called closed;") == 1
+    assert "CONTEXT: near compaction: job 80%" in out
 
 
 # --- a session of the job that nobody has settled -------------------------------------------------------
@@ -2072,6 +2385,32 @@ def test_wait_says_a_thing_once_and_again_when_it_is_another(machine: Machine, c
     assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines()] == ["WINDOW", "CONTEXT", "SESSION"]
 
 
+def compacted(machine: Machine, *, by_hand: bool) -> None:
+    """What a compaction writes: the summary it goes on from, and the command's own lines when one was typed."""
+    machine.say(job_session(), "user", "11111111", isCompactSummary=True, message={"content": "This session is..."})
+    for mark, words in (("22222222", "<command-name>/compact</command-name>"), ("33333333", "<local-command-stdout>")):
+        if by_hand:
+            machine.say(job_session(), "user", mark, message={"content": words})
+    last_word(machine, 15)  # long enough after the rest began, and after the ten minutes of grace
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_compaction_is_no_word_of_a_session(machine: Machine, capsys: pytest.CaptureFixture[str], by_hand: bool):
+    """A resting one was reported again after each, and the mark of the reply that was read no longer fitted."""
+    begin(machine)
+    stamp = sessions.datetime.fromtimestamp(NOW - HOUR, sessions.UTC).isoformat()
+    machine.say(job_session(), "assistant", "eeeeeeee", text=DONE, timestamp=stamp)
+    [record] = sessions.records()
+    sessions.save({**record, "resting": {"for": "the person", "since": NOW - 30 * 60}})
+
+    compacted(machine, by_hand=by_hand)
+
+    assert "not settled" not in room(machine, capsys)[1]
+    assert sessions.reading(sessions.transcript(job_session()))[0] == "eeeeeeee"
+    sessions.save({**record, "resting": None})
+    assert "not settled: job: delivered 60 minutes ago" in room(machine, capsys)[1]
+
+
 def test_wait_knows_this_session_by_its_own_name(machine: Machine):
     status("driver", 5, 9 * HOUR, context=91)
     assert watched(machine, "--hours", "0.1", "--context", "the driver=93")[0] == 1
@@ -2096,7 +2435,7 @@ def test_one_that_was_told_to_wait_is_named_again_only_after_it_delivered_again(
         assert act(machine, "rest", "job", "--for", "the user's answer") == 0
     last_word(machine, 58)  # what it answered when it was told
     assert "not settled" not in room(machine, capsys)[1]
-    act(machine, "tree")
+    act(machine, "tree", "--why")
     assert "rests: waits for the user's answer" in capsys.readouterr().out
 
     last_word(machine, 20)

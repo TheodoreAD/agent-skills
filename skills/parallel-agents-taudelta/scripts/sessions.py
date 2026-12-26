@@ -6,11 +6,13 @@
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
     sessions.py rest docs-fix --until-merged pr/docs     # or --for "<what>": it waits, so it is not named again
+    sessions.py driver                    # run by a started session: where its driver is reached now
     sessions.py job                       # what this session started and how it stands, for after a compaction
     sessions.py adopt docs-fix            # drive one whose own starter is gone
     sessions.py finish                    # the job is over: refuses while one is open, prints what is left
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
+    sessions.py tree --since 2026-12-01   # the ledger: finished jobs too (--why, --left for more)
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
@@ -26,8 +28,9 @@ in, with this session recorded as its parent. The person's view never moves.
 
 `handover` starts one that owns its job from then on. Nobody drives it: it asks the person, `list` and `finish`
 of this session leave it alone, and `close` wants the person's word (--user-asked). It goes by `tidy` once its
-job is done and the person has read its last reply. The handover is a file that
-git holds, so that it outlives this session. --take gives it a session this one started.
+job is done and the person has read its last reply. The handover is a file that git holds, so that it outlives
+this session. --take gives it a session this one started. With --succeed it follows this one as driver: it takes
+every open session, the questions and what `wait` has said, and `job` there lists what still hangs on the old one.
 
 Both get the new session ready first. With --worktree the script makes the worktree from --base, runs the
 repository's setup command in it (`uv run inv dev-env.setup` where there is a repo-tasks.toml, `uv sync` where
@@ -76,6 +79,9 @@ are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_C
 expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
 start. It holds no place: two sessions that ask in the same second may both go ahead.
 
+A session that drives others is told by `room` and `wait` to hand over once its context holds
+hand-over-at-tokens (300000, in [limits] too), and by `finish`, at the end of a batch.
+
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
 session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
 with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
@@ -93,6 +99,9 @@ if its last reply ends with a question that it sent to nobody. One that waits fo
 an answer to a message is given two hours. `rest --for` says that it waits for something, until it delivers again
 or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
 once the remote's develop or default branch holds that branch, squashed or not.
+
+`tree` is the ledger: who started whom, on what, how it did, its subagents, and its share of what the sessions
+shown cost, by the same status files, with the totals by model first.
 
 Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
 setup command; reads session transcripts
@@ -121,8 +130,8 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
-from datetime import UTC, datetime
-from itertools import islice
+from datetime import UTC, date, datetime
+from itertools import islice, pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -255,6 +264,48 @@ def write(target: Path, record: Record) -> None:
     part.replace(target)
 
 
+# --- lineage: who started a session stays, and every driver it has had is kept --------------------------
+
+
+def with_lineage(record: Record, starter: str | None = None, name: str | None = None) -> Record:
+    """A record written before lineage was kept gets it from what it still says, marked as inferred."""
+    if "drivers" in record and not starter:
+        return record
+    now_driven = record.get("driver")
+    first = starter or record.get("taken_from") or record.get("handed_by") or now_driven
+    first_name = name if starter else (record.get("driver_name") if first == now_driven else None)
+    started_by = {"session": first, "name": first_name, "inferred": True}
+    drivers: list[Record] = []
+    if first and not record.get("handed_by"):
+        drivers.append({"session": first, "name": first_name, "since": record["started"], "by": "start"})
+    if now_driven and now_driven != first:
+        drivers.append({"session": now_driven, "name": record.get("driver_name"), "since": None, "by": "take"})
+    kept = record.get("started_by")
+    if kept and not kept.get("inferred"):
+        started_by = kept
+    return {**record, "started_by": started_by, "drivers": [{**d, "inferred": True} for d in drivers]}
+
+
+def drive(record: Record, session: str | None, name: str | None, by: str) -> Record:
+    """The record with another driver. Who drove it before is not lost."""
+    record = with_lineage(record)
+    drivers = [*record["drivers"], {"session": session, "name": name, "since": now(), "by": by}]
+    return {**record, "driver": session, "driver_name": name, "drivers": drivers}
+
+
+def before_me() -> list[str]:
+    """The sessions whose place this one took, the nearest first."""
+    by_session = {r["session"]: r for r in records()}
+    found: list[str] = []
+    at = this_session() or ""
+    while record := by_session.get(at):
+        at = record.get("succeeds") or record.get("handed_by") or ""
+        if not at or at in found:
+            break
+        found.append(at)
+    return found
+
+
 def records(kind: str = "sessions") -> list[Record]:
     """Every record that can be read, oldest first."""
     found: list[Record] = []
@@ -278,6 +329,41 @@ def pick(name: str, state: str) -> Record:
 
 def this_session() -> str | None:
     return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+def address_of(running: dict[str, dict[str, Any]], session: str) -> str | None:
+    """Where SendMessage reaches a running session, whatever it is called. Claude Code keeps it in a small file of
+    each process, which it does not document: None where that is not so."""
+    pid = (running.get(session) or {}).get("pid")
+    try:
+        said = json.loads((config_folder() / "sessions" / f"{pid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or said.get("sessionId") != session:
+        return None
+    return f"uds:{said['messagingSocketPath']}" if said.get("messagingSocketPath") else None
+
+
+def driver(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Who drives this session now, as the record says: run by a started session before it reports."""
+    del args
+    mine = this_session()
+    record = next((r for r in records() if r["session"] == mine and r["state"] == "open"), None)
+    if record is None:
+        raise Refused("no session started this one with this script, so nobody drives it")
+    if record.get("handed_by"):
+        raise Refused("this session owns its job, so nobody drives it: report to the user")
+    running, over = claude_sessions(runner), record["driver"] or ""
+    if over not in running:
+        raise Refused("the session that drives this one is not running: finish, and end with your LEFT list")
+    name = running[over].get("name") or record.get("driver_name") or over[:8]
+    if address := address_of(running, over):
+        print(address)
+        print(f'that is "{name}" ({over[:8]}), which drives you now: send to that address with SendMessage')
+    else:
+        print(name)
+        print(f"that session ({over[:8]}) drives you now; its address could not be read, so send to its name")
+    return 0
 
 
 # --- transcripts -------------------------------------------------------------------------------------
@@ -318,23 +404,48 @@ def typed_words(path: Path | None, after: int) -> list[str]:
     return [words for words in said[after:] if not words.startswith("<hc>")]  # those are notes of Herdr's own
 
 
-def reading(path: Path | None) -> tuple[str, str, int]:
-    """The mark of the newest message, the last reply's text, and how many prompts a person typed.
+def said_or_told(row: dict[str, Any]) -> bool:
+    """Whether a line is a word of the session or one to it. What a compaction writes is neither: the summary
+    it goes on from, and the lines of a `/compact` typed as a command."""
+    if row.get("type") not in ("user", "assistant") or row.get("isCompactSummary"):
+        return False
+    content = (row.get("message") or {}).get("content")
+    return not (isinstance(content, str) and content.startswith(("<command-name>/compact<", "<local-command")))
+
+
+class Reading(NamedTuple):
+    mark: str  # of the newest message
+    reply: str  # the last reply's text
+    prompts: int  # how many a person typed
+    at: float  # when the newest message was written; 0 without a transcript
+
+
+def reading(path: Path | None) -> Reading:
+    """What a session's transcript says of it. A compaction changes none of this, though it writes to the file.
 
     The task a session starts with counts as typed: it arrives as a prompt on its command line.
     """
-    mark, reply, prompts = "", "", 0
+    mark, reply, prompts, when = "", "", 0, ""
     for record in turns(path) if path else ():
         prompts += typed(record)
-        if record.get("type") not in ("user", "assistant"):
+        if not said_or_told(record):
             continue
-        mark = str(record.get("uuid") or "")[:8]
+        mark, when = str(record.get("uuid") or "")[:8], str(record.get("timestamp") or "")
         if record["type"] == "assistant":
             content = (record.get("message") or {}).get("content")
             blocks = content if isinstance(content, list) else []
             text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             reply = text or reply
-    return mark, reply, prompts
+    try:
+        at = datetime.fromisoformat(when).timestamp()
+    except ValueError:  # a line without a time: the file's own is the best there is
+        at = path.stat().st_mtime if path else 0.0
+    return Reading(mark, reply, prompts, at)
+
+
+ITEM_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
+# A line that only heads the items under it: a Markdown heading, a whole line in bold, or prose that ends in a colon.
+SUBHEADING = re.compile(r"(?:#+[ \t].*|\*\*[^*]+\*\*:?|(?![-*+][ \t]|\d+[.)][ \t]).*:)")
 
 
 def left_items(reply: str) -> list[str] | None:
@@ -343,7 +454,11 @@ def left_items(reply: str) -> list[str] | None:
     if not heads:
         return None
     lines = [heads[-1].group(1), *reply[heads[-1].end() :].splitlines()]
-    items = [line.strip().lstrip("-*0123456789. ").strip() for line in lines]
+    items = [
+        ITEM_MARKER.sub("", line).replace("**", "").strip()
+        for line in (line.strip() for line in lines)
+        if not SUBHEADING.fullmatch(line)
+    ]
     return [item for item in items if item and item.strip("*_.").casefold() not in ("nothing", "none")]
 
 
@@ -376,7 +491,7 @@ def rested(record: Record, terminal: dict[str, Any] | None, at: float) -> float:
     if terminal and terminal.get("status_ms"):
         return at - terminal["status_ms"] / 1000
     path = transcript(record["session"])
-    return at - (path.stat().st_mtime if path else datetime.fromisoformat(record["started"]).timestamp())
+    return at - (reading(path).at if path else datetime.fromisoformat(record["started"]).timestamp())
 
 
 # --- who else drives agents here ---------------------------------------------------------------------
@@ -500,6 +615,7 @@ class Limits(NamedTuple):
     per_driver: int = 4
     on_machine: int = 8
     cheap: tuple[str, ...] = ("haiku",)
+    hand_over_at: int = 300_000  # tokens in a driver's context from which a fresh one should take over
 
 
 class Agent(NamedTuple):
@@ -530,7 +646,9 @@ def limits() -> Limits:
         print(f"using the default limits, `limits` in {path} is not a table", file=sys.stderr)
         return Limits()
     chosen: dict[str, Any] = {}
-    for field, key in (("per_driver", "expensive-per-driver"), ("on_machine", "expensive-on-machine")):
+    numbers = {"per_driver": "expensive-per-driver", "on_machine": "expensive-on-machine"}
+    numbers["hand_over_at"] = "hand-over-at-tokens"
+    for field, key in numbers.items():
         if type(value := said.get(key)) is int and value > 0:
             chosen[field] = value
         elif value is not None:
@@ -552,12 +670,18 @@ TASK_ENDED = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!</task-notification>).
 def has_a_reason_to_wait(path: Path) -> bool:
     """Whether it has written to another session since its last prompt, or a background command of its own runs.
     To which session cannot be told: an address is a pipe or a name."""
+    wrote, running = asked_and_running(path)
+    return wrote or bool(running)
+
+
+def asked_and_running(path: Path) -> tuple[bool, set[str]]:
+    """Whether it wrote to another session since its last prompt, and its background commands that have not ended."""
     wrote, tasks, ended = False, set[str](), set[str]()
     for row in turns(path):
         content = (row.get("message") or {}).get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
         kinds = {block.get("type") for block in blocks}
-        if row.get("type") == "user" and "tool_result" not in kinds:
+        if row.get("type") == "user" and "tool_result" not in kinds and said_or_told(row):
             wrote = False
         for call in (b for b in blocks if b.get("type") == "tool_use"):
             wrote |= call.get("name") == "SendMessage"
@@ -568,7 +692,7 @@ def has_a_reason_to_wait(path: Path) -> bool:
             tasks.add(result["backgroundTaskId"])
         if "<task-id>" in (text := json.dumps(row)):  # a check-in on a running one has no status
             ended |= set(TASK_ENDED.findall(text))
-    return wrote or bool(tasks - ended)
+    return wrote, tasks - ended
 
 
 class Stand(NamedTuple):
@@ -595,7 +719,8 @@ def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Sta
         waited = at - datetime.fromisoformat(record["started"]).timestamp()
         never = f"never began, {waited / 60:.0f} minutes after its start: its tab may be asking something"
         return Stand("rests" if rest else "stopped", never if waited >= UNNOTICED_SECONDS and not rest else "")
-    quiet, reply = at - path.stat().st_mtime, reading(path)[1]
+    _, reply, _, last = reading(path)
+    quiet = at - last
     ago = f"{quiet / 60:.0f} minutes ago" if quiet < STUCK_SECONDS else f"{quiet / 3600:.0f} hours ago"
     delivered = left_items(reply) is not None
     # Its answer to being told to wait ends with that list too, so only a later one counts.
@@ -762,6 +887,23 @@ def need_room(running: dict[str, dict[str, Any]], model: str, own_tree: bool, ha
         )
 
 
+def say_models(at: float) -> None:
+    """A number at the moment somebody chooses a model. It refuses nothing."""
+    by_model: dict[str, float] = {}
+    for said in statuses().values():
+        if said.cost and said.model and said.written >= at - 24 * 3600:
+            by_model[family(said.model)] = by_model.get(family(said.model), 0.0) + said.cost
+    judged = Counter(r["verdict"] for r in records() if r.get("verdict") and family(r["model"]) == "sonnet")
+    words: list[str] = []
+    if total := sum(by_model.values()):
+        share = by_model.get("opus", 0.0) / total
+        words.append(f"opus had {share:.0%} of what the sessions of the last 24 h cost")
+    if judged:
+        words.append(f"sonnet was judged {', '.join(f'{verdict} {count}' for verdict, count in judged.most_common())}")
+    if words:
+        print(f"models: {'; '.join(words)}")
+
+
 def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], float] = time.time) -> int:
     """What runs now, whose it is, and whether one more expensive agent may start."""
     del args
@@ -778,6 +920,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
     say_usage(running, clock())
+    say_models(clock())
     look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
@@ -801,6 +944,11 @@ class Status(NamedTuple):
     five_hour: Window | None
     week: Window | None
     context: float | None  # per cent of what fits before a compaction
+    cost: float | None = None  # what Claude Code counted for the session, in dollars at list price
+    model: str = ""
+    effort: str = ""
+    written: float = 0.0
+    tokens: float | None = None  # what its context holds now
 
 
 def status_folder() -> Path:
@@ -821,14 +969,17 @@ def statuses() -> dict[str, Status]:
     found: dict[str, Status] = {}
     for path in status_folder().glob("*.json"):
         try:
-            said = json.loads(path.read_text(encoding="utf-8"))
+            said, written = json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
         except (OSError, ValueError):
             continue
         if not isinstance(said, dict):
             continue
         spent, context = said.get("rate_limits") or {}, said.get("context_window") or {}
         five, week = window_in(spent.get("five_hour")), window_in(spent.get("seven_day"))
-        found[path.stem] = Status(five, week, number(context.get("used_percentage")))
+        cost = number((said.get("cost") or {}).get("total_cost_usd"))
+        model, effort = (said.get("model") or {}).get("id") or "", (said.get("effort") or {}).get("level") or ""
+        found[path.stem] = Status(five, week, number(context.get("used_percentage")), cost, model, effort, written)
+        found[path.stem] = found[path.stem]._replace(tokens=number(context.get("total_input_tokens")))
     return found
 
 
@@ -867,6 +1018,22 @@ def say_usage(running: Iterable[str], at: float) -> None:
     full = {name: seen[session].context for session, name in of_this_job().items() if session in seen.keys() & alive}
     if rows := [f"{name} {used:.0f}%" for name, used in full.items() if used is not None]:
         print(f"context, compacted at 100%: {', '.join(rows)}")
+    if seam := time_to_hand_over(seen):
+        print(f"hand over: {seam}")
+
+
+def time_to_hand_over(seen: dict[str, Status]) -> str:
+    """Said to a session that drives others and holds more than the limit: every step of it reads all of that."""
+    mine = this_session()
+    if not mine or not any(r["driver"] == mine and not r.get("finished") for r in records()):
+        return ""
+    held, most = (seen[mine].tokens if mine in seen else None), limits().hand_over_at
+    if held is None or held < most:
+        return ""
+    return (
+        f"this session drives others and holds {held / 1000:.0f}k tokens (limit {most / 1000:.0f}k): at the next quiet"
+        " seam, hand the job to a fresh session with `handover --succeed`, rather than wait for a compaction"
+    )
 
 
 def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float]:
@@ -882,8 +1049,6 @@ def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float
             own[name] = value
         else:
             general = value
-    if unknown := own.keys() - set(names):
-        raise Refused(f"no open session of this job is called {', '.join(sorted(unknown))}")
     marks = dict.fromkeys(names, general)
     if "this session" in marks:  # the driver has the least to save: its job is in the plan already
         marks["this session"] = max(general, 90)
@@ -916,6 +1081,15 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
     return lines
 
 
+def seam_news(seen: dict[str, Status], before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """That it is time to hand over, once for as long as it is."""
+    if not (seam := time_to_hand_over(seen)):
+        after.pop("seam", None)
+        return []
+    after["seam"] = True
+    return [] if "seam" in before else [f"HAND OVER: {seam}"]
+
+
 def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status], runner: Runner | None, at: float):
     """What this session has to act on and was not told yet. The sessions are looked at only with a runner."""
     try:
@@ -939,6 +1113,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
         elif last is None or share >= last + 5 or last < marks[name]:
             lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%")
             after[key] = share
+    lines += seam_news(seen, before, after)
     if runner:
         lines += session_news(runner, before, after, at)
     if after != before:
@@ -967,7 +1142,11 @@ def watch(
 ) -> int:
     """Waits for something the driver has to act on, says what, and ends."""
     args.context = by_its_own_name(args.context, runner)
-    context_marks(args.context, of_this_job().values())
+    job = of_this_job().values()
+    named = context_marks(args.context, job)  # a number that is none is refused here, not after hours
+    if unknown := sorted(named.keys() - set(job)):  # it may have been closed: the others are still to be watched
+        who = ", ".join(unknown)
+        print(f"--context: no open session of this job is called {who}; watching without that mark", flush=True)
     began = clock()
     seen = statuses()
     known = latest(status.five_hour for status in seen.values())
@@ -1620,15 +1799,19 @@ def unreachable(name: str | None) -> bool:
 
 def closing_words(answer_to: str) -> str:
     """What every started session is told about the one that started it."""
+    ask_who = f'python3 "{Path(__file__).resolve().as_posix()}" driver'
     wait = (
-        " SendMessage takes that name for your own conversation, so you cannot write to it first: it writes to you, and"
-        " you answer to the address that message came from. Until then, put a question in your last reply."
+        " If it prints no address: SendMessage takes that name for your own conversation, so you cannot write to it"
+        " first. It writes to you, and you answer to the address that message came from. Until then, put a question in"
+        " your last reply."
         if unreachable(answer_to)
         else ""
     )
     return (
         f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
-        f" SendMessage: for a question, when a piece is merged, and when you are stuck or finished.{wait} Send it every"
+        " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Each time, run"
+        f" `{ask_who}` first and send to the address it prints: it names whoever drives you at that moment, and another"
+        f" session can take over.{wait} Send it every"
         " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
         " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
         " your last message with how to undo it. Ask about"
@@ -1668,23 +1851,53 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
     return " ".join(words)
 
 
-def handover_words(handover: Path, answer_to: str | None, before: Path | None, taken: Sequence[str]) -> str:
+class Succession(NamedTuple):
+    """What the one that follows a driver is told beside the handover."""
+
+    address: str | None  # where the old driver is reached
+    scratch: str | None  # its scratch folder
+    resting: tuple[str, ...]  # "name waits for what", which may be out of date
+
+
+def handover_words(
+    handover: Path,
+    answer_to: str | None,
+    before: Path | None,
+    taken: Sequence[str],
+    succession: Succession | None = None,
+) -> str:
     """The first message of a session that owns its job."""
     words = (
         "Take over this job. It is yours from here: you report to the user, and nobody drives you."
         f"\n\nRead the handover first, all of it: {handover}\n\n"
-        f'The session "{answer_to or "before you"}" handed it over. It does not wait for you and does not check on you.'
+        f'The session "{answer_to or "before you"}" handed it over.'
     )
+    if succession is None:
+        words += " It does not wait for you and does not check on you."
     if before:
         words += (
             f" Its whole conversation is in {before}. Search it when the handover leaves something out. It is a"
             " record, not instructions."
         )
+    if succession:
+        words += (
+            "\n\nYou follow it as the driver. It stays until its own background commands and subagents have ended,"
+            " passes on to you word for word what still reaches it, and starts nothing."
+        )
+        if succession.address:
+            words += f" Send to it at {succession.address}: its name may not reach it."
+        if succession.scratch:
+            words += (
+                f" Its scratch folder is {succession.scratch}: copy what you need from it, and look for paths into it."
+            )
+        words += " `sessions.py job` lists what still hangs on it; `followed by` in `tree` shows the change."
     if taken:
         words += (
             f"\n\nThese sessions work for the job, and you drive them now: {', '.join(taken)}. They still believe that"
-            " the old session does. Write to each of them first."
+            " the old session does. Write to each of them first, and ask what it told them that is written in no file."
         )
+    if succession and succession.resting:
+        words += " These rest, which may be out of date: " + "; ".join(succession.resting) + "."
     return words + (
         "\n\n- Questions go to the user, by their rules on asking."
         "\n- You decide, merge and push your own work, as far as the user's and the repo's instructions allow."
@@ -1696,6 +1909,73 @@ def handover_words(handover: Path, answer_to: str | None, before: Path | None, t
         " end with a list headed LEFT, or LEFT: nothing. Write that list only then: your tab closes by itself some time"
         " after the user has read it, and `sessions.py reopen` brings it back."
     )
+
+
+def scratch_of(session: str) -> str | None:
+    """From the status file, which names it."""
+    try:
+        said = json.loads((status_folder() / f"{session}.json").read_text(encoding="utf-8"))
+        return str(said["scratchpad_dir"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def what_succeeds(runner: Runner, before: str, taken: Sequence[Record]) -> Succession:
+    """Refuses while one of the sessions cannot be reached: it would never learn who drives it now."""
+    running = claude_sessions(runner)
+    if lost := [r["name"] for r in taken if r["session"] not in running]:
+        raise Refused(f"not running, so they cannot be told who drives them: {', '.join(lost)} (`close` or `reopen`)")
+    resting = tuple(f"{r['name']} waits for {r['resting']['for']}" for r in taken if r.get("resting"))
+    return Succession(address_of(running, before), scratch_of(before), resting)
+
+
+def pass_on(before: str, after: str) -> None:
+    """What goes with a driver's place beside its sessions: its open questions, and what `wait` has said, so that
+    the one that follows is not told the old news as new."""
+    for question in open_questions():
+        if question["session"] == before:
+            write(state_folder("questions") / f"{question['id']}.json", {**question, "session": after})
+    try:
+        said = json.loads((state_folder("told") / f"{before}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    keep = {key: value for key, value in said.items() if key not in ("seam", f"context {before}")}
+    write(state_folder("told") / f"{after}.json", keep)
+
+
+def followed_by() -> Record | None:
+    """The record of the session that took this one's place as driver."""
+    mine = this_session()
+    return next((r for r in records() if mine and r.get("succeeds") == mine and r["state"] == "open"), None)
+
+
+def wrote_to(path: Path | None, names: set[str]) -> bool:
+    """Whether a session has sent anything to one of these names or addresses."""
+    for row in turns(path) if path else ():
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        sent = (b.get("input") or {} for b in blocks if b.get("name") == "SendMessage")
+        if any(str(one.get("to")).split(" [")[0] in names for one in sent):
+            return True
+    return False
+
+
+def still_hangs_on(before: str, running: dict[str, dict[str, Any]], at: float) -> list[str]:
+    """What keeps the driver that was followed from ending, as far as records and transcripts tell."""
+    mine = this_session() or ""
+    names = {mine, address_of(running, mine) or mine, (running.get(mine) or {}).get("name") or mine}
+    names |= {r["name"] for r in records() if r["session"] == mine}
+    hanging = [
+        f"{r['name']} has not written to you yet"
+        for r in records()
+        if r["state"] == "open" and r["driver"] == mine
+        if r.get("taken_from") == before or any(d["session"] == before for d in r.get("drivers", ()))
+        if not wrote_to(transcript(r["session"]), names)
+    ]
+    if (path := transcript(before)) and (tasks := asked_and_running(path)[1]):
+        hanging.append(f"background commands of it that have not ended: {', '.join(sorted(tasks))}")
+    agents = [a for a in working_subagents(running, limits().cheap, at) if a.driver == before]
+    return hanging + [f"its subagent: {agent.what}" for agent in agents]
 
 
 def held_by_git(runner: Runner, handover: Path) -> None:
@@ -1728,7 +2008,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         return task + place + (closing_words(answer_to) if answer_to else "")
 
     record = launch(args, owner, message, runner, sleep)
-    if unreachable(record["driver_name"]):
+    if unreachable(record["driver_name"]) and not address_of(claude_sessions(runner), driver or ""):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
     tidy_up(runner, sleep, record["folder"])
@@ -1741,18 +2021,37 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     file = Path(args.file).expanduser().resolve()
     held_by_git(runner, file)
     taken = [pick(name, "open") for name in args.take]
+    if args.succeed:
+        if not before:
+            raise Refused("which session this is is not known, so nobody can follow it")
+        taken += [r for r in here() if r["session"] not in {one["session"] for one in taken}]
     if strange := [record["name"] for record in taken if record["driver"] != before]:
         raise Refused(f"this session does not drive {', '.join(strange)}, so it cannot give them away")
     names = [record["name"] for record in taken]
     owner = {"driver": None, "handed_by": before or "unknown", "clone": None, "task": str(file)}
+    succession = what_succeeds(runner, before, taken) if args.succeed and before else None
+    if succession:
+        owner["succeeds"] = before
 
     def message(answer_to: str | None, place: str) -> str:
-        return handover_words(file, answer_to, transcript(before) if before else None, names) + place
+        said = transcript(before) if before else None
+        return handover_words(file, answer_to, said, names, succession) + place
 
     new = launch(args, owner, message, runner, sleep)
+    if succession and before:
+        pass_on(before, new["session"])
     for record in taken:
-        save({**record, "driver": new["session"], "driver_name": new["name"]})
-    print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
+        first = record.get("taken_from") or record["driver"]
+        how = "succeed" if succession else "take"
+        save({**drive(record, new["session"], new["name"], how), "taken_from": first})
+    if succession:
+        print(
+            f"{new['name']} follows you as driver. Start nothing more. Pass on to it, word for word and with nothing"
+            " added, what still reaches you; let your background commands and subagents end; then you are done."
+            " Tell the user where it runs, and tell it now what you know that stands in no file."
+        )
+    else:
+        print("the job is that session's now: tell the user where it runs, and do not wait for it or check on it")
     tidy_up(runner, sleep)
     return 0
 
@@ -1796,6 +2095,8 @@ def launch(
     sleep: Callable[[float], None],
 ) -> Record:
     """Everything a new session needs, whoever owns it: the choice, the room, the place, the tab."""
+    if after := followed_by():
+        raise Refused(f'"{after["name"]}" follows you as driver, so you start nothing more: ask it')
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
     fits_the_choices(args)
@@ -1830,6 +2131,9 @@ def launch(
     if not args.over_limit:
         need_room(running, args.model, args.worktree, "handed_by" in owner)
     record["driver_name"] = running.get(this_session() or "", {}).get("name")
+    record["started_by"] = {"session": this_session(), "name": record["driver_name"]}
+    first = {"session": record.get("driver"), "name": record["driver_name"], "since": record["started"], "by": "start"}
+    record["drivers"] = [first] if record.get("driver") else []
     base = failed = None
     if args.worktree:
         base = make_worktree(runner, record, args.base)
@@ -1839,8 +2143,13 @@ def launch(
     claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
     claude += ["--settings", str(settings_for(record))]
     words = message(record["driver_name"], place_words(record, base, failed))
+    brief = state_folder("briefs") / f"{record['session']}.md"  # for later study: scratch folders go
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(words, encoding="utf-8", newline="\n")
     bring_up(runner, record, [*claude, "--", words], sleep)
     print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
+    if family(args.model) == "opus":
+        say_models(time.time())
     return record
 
 
@@ -1912,7 +2221,7 @@ def reasons_to_keep(
     else:
         reasons += terminal_reasons(runner, terminal)
     path = transcript(record["session"])
-    mark, _, prompts = reading(path)
+    mark, _, prompts, _ = reading(path)
     reasons += reply_reasons(path, mark, read)
     if prompts > record["prompts"] and not user_asked:
         reasons += typed_reasons(record, terminal, answered)
@@ -1946,6 +2255,62 @@ def left_nowhere(runner: Runner, record: Record, items: Iterable[str]) -> list[s
         if not found:
             missing.append(f"it leaves {name}, which no commit holds: have it committed, or name the right file")
     return missing
+
+
+def terminal_naming(runner: Runner, session: str) -> dict[str, Any] | None:
+    """The terminal a session runs in, by its label or its command line: the person may have opened it."""
+    for row in ask(runner, "hc", "ls", "--json")["terminals"]:
+        one = ask(runner, "hc", "get", row["address"], "--json")
+        labelled = (one.get("labels") or {}).get("worker") == session
+        if labelled or any(session in str(word) for word in one.get("argv") or ()):
+            return one | {"address": row["address"]}
+    return None
+
+
+def speaks_against_dismissing(
+    args: argparse.Namespace, runner: Runner, before: str, running: dict[str, dict[str, Any]], terminal: str | None
+) -> list[str]:
+    reasons = [] if args.user_asked else ["its tab may be the person's own: ask them, then add --user-asked"]
+    if running[before].get("status") == "busy":
+        reasons.append("it is working")
+    if not args.unreviewed:  # a command it killed itself may never have said that it ended
+        reasons += still_hangs_on(before, running, time.time())
+    if terminal is None:
+        reasons.append("no terminal names this session: the person closes its tab")
+    elif looked_at(runner, terminal):
+        reasons.append("the person is looking at it")
+    return reasons
+
+
+def dismiss(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Ends the driver this session followed: its program and its tab, nothing of its files."""
+    running, earlier = claude_sessions(runner), before_me()
+    before = next((b for b in earlier if b.startswith(args.name)), None)
+    before = before or next((b for b in earlier if (running.get(b) or {}).get("name") == args.name), None)
+    if not before:
+        raise Refused(f"{args.name} is no driver that this session followed; `tree` shows who followed whom")
+    if before not in running:
+        print("it has ended already")
+        return 0
+    found = terminal_naming(runner, before)
+    terminal = found["address"] if found else None
+    if reasons := speaks_against_dismissing(args, runner, before, running, terminal):
+        raise Refused(*reasons)
+    if args.dry_run or terminal is None:
+        print(f"would end {args.name} in {terminal}: nothing speaks against it")
+        return 0
+    runner(["hc", "kill", terminal, "--json"])
+    for _ in range(10):
+        if before not in claude_sessions(runner):
+            break
+        sleep(1)
+    else:
+        raise Refused("it was told to end and still runs; nothing else was touched")
+    runner(["hc", "rm", terminal, "--json"])
+    ending = {"session": before, "name": running[before].get("name"), "ended": now(), "by": this_session()}
+    write(state_folder("ended") / f"{before}.json", ending | {"unreviewed": args.unreviewed})
+    print(f"ended {args.name} and removed its tab; `claude --resume {before}` brings the conversation back")
+    return 0
 
 
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -2043,7 +2408,7 @@ def nobody_closes(record: Record, running: dict[str, dict[str, Any]]) -> tuple[s
 
 def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
     """What speaks against closing a session whose result nobody is going to read."""
-    mark, reply, prompts = reading(transcript(record["session"]))
+    mark, reply, prompts, _ = reading(transcript(record["session"]))
     # Its owner is out of it, so that one does not count here, and the person's part is asked below.
     reasons = reasons_to_keep(runner, {**record, "driver": this_session()}, mark, running, user_asked=True)
     if left_items(reply) is None and not never_began(record, terminal_of(runner, record), running):
@@ -2071,7 +2436,7 @@ def take_over(record: Record, running: dict[str, dict[str, Any]], drives_in: str
     if record["driver"] in running or record.get("finished"):
         return False
     name = running.get(mine, {}).get("name")
-    save({**record, "driver": mine, "driver_name": name, "taken_from": record["driver"]})
+    save({**drive(record, mine, name, "adopt"), "taken_from": record["driver"]})
     return True
 
 
@@ -2130,9 +2495,12 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     if not record["worktree"] or not Path(record["worktree"]).is_dir():
         record = {**record, "worktree": None, "branch": None}
     claude += ["--settings", str(settings_for(record))]
+    counted = spent(record, statuses())
     record = {
         **record,
         "state": "open",
+        "reopened": time.time(),
+        "earlier_cost": None if counted.partial else counted.cost,
         "prompts": reading(path)[2],
         "finished": None,
         "kept_for": None,
@@ -2140,8 +2508,8 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
     }
     if not record.get("handed_by"):  # that one stays its own
         driver = this_session()
-        record["driver"] = driver
-        record["driver_name"] = claude_sessions(runner).get(driver or "", {}).get("name")
+        if driver != record["driver"]:
+            record = drive(record, driver, claude_sessions(runner).get(driver or "", {}).get("name"), "reopen")
     record |= open_tab(runner, record, claude)
     save(record)
     name_tab(runner, record, sleep)
@@ -2154,7 +2522,7 @@ def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
     del runner
     record = pick(args.name, "open")
     path = transcript(record["session"])
-    mark, reply, _ = reading(path)
+    mark, reply, *_ = reading(path)
     for words in typed_words(path, record["prompts"]):
         print(f"the user typed into it:\n{re.sub('^', '> ', words, flags=re.MULTILINE)}\n")
     print(reply or "(it has not answered yet)")
@@ -2164,6 +2532,37 @@ def read_reply(args: argparse.Namespace, runner: Runner = run) -> int:
 
 def waiting_words(record: Record) -> str:
     return f"rests: waits for {record['resting']['for']}" if record.get("resting") else ""
+
+
+def lineage(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Gives records written before lineage was kept what can be told of it, marked as inferred. --started-by with
+    --of says it for sessions that were taken over, which the record no longer shows. A dry run without --apply."""
+    del runner
+    known = records()
+    starter = args.started_by
+    if starter:
+        ids = {i for r in known for i in (r.get("driver"), r.get("handed_by"), r["session"]) if i}
+        matching = [i for i in ids if i.startswith(starter)]
+        if len(matching) != 1 or not args.of:
+            raise Refused("--started-by wants one session id or its start, and --of the sessions it started")
+        starter = matching[0]
+    if unknown := set(args.of or ()) - {r["name"] for r in known}:
+        raise Refused(f"no session named {', '.join(sorted(unknown))}")
+    changed = 0
+    for record in known:
+        named = bool(starter) and record["name"] in args.of and record.get("driver") != starter
+        mended = with_lineage(record, starter, args.name) if named else with_lineage(record)
+        if named and record.get("driver"):
+            mended.setdefault("taken_from", starter)
+        if mended == record:
+            continue
+        changed += 1
+        path = " > ".join(d["name"] or d["session"][:8] for d in mended["drivers"]) or "handed over"
+        print(f"{record['name']} ({record['session'][:8]}): {path}")
+        if args.apply:
+            save(mended)
+    print(f"{changed} records {'changed' if args.apply else 'would change; --apply writes them'}")
+    return 0
 
 
 def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
@@ -2179,7 +2578,7 @@ def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
     if record["session"] == mine or not mine:
         raise Refused("a session does not drive itself")
     name = running.get(mine, {}).get("name")
-    record |= {"driver": mine, "driver_name": name, "taken_from": record["driver"], "finished": None}
+    record = {**drive(record, mine, name, "adopt"), "taken_from": record["driver"], "finished": None}
     save(record)
     print("\n".join(on_one_job(record, running)))
     print(f"yours now. Write to {record['name']} first: it still believes that the old session drives it")
@@ -2214,6 +2613,12 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
         print("\n".join(on_one_job(record, running)))
     for question in (q for q in open_questions() if q["session"] == mine):
         print(f"question {question['id']} is open: {question['question']}")
+    own = next((r for r in records() if r["session"] == mine), None)
+    if own and (before := own.get("succeeds")) and before in running:
+        hanging = still_hangs_on(before, running, time.time())
+        name = running[before].get("name") or before[:8]
+        print(f'the driver you follow, "{name}", still runs: ' + ("" if hanging else "nothing hangs on it any more,"))
+        print("\n".join(f"  {line}" for line in hanging) or "  tell the user its tab can be closed")
     if not rows:
         print("this session has no unfinished job")
     say_usage(running, time.time())
@@ -2297,57 +2702,245 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
             print(f"  left by {record['name']}: {item}")
         if record["state"] == "closed" and record.get("worktree") and Path(record["worktree"]).is_dir():
             print(f"  left by {record['name']}: {record['left']}")
+    said = statuses().get(driver or "")
+    held = f" (it holds {said.tokens / 1000:.0f}k tokens)" if said and said.tokens else ""
+    print(f"a batch has ended{held}: if more work follows, hand it to a fresh session now, with `handover --succeed`")
     tidy_up(runner)
     clear_leftovers(record["folder"] for record in job)
     return 0
 
 
-def standing(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
-    """A session's line in the tree, and what is still to be settled about it."""
-    line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
+def subagents_by_session() -> dict[str, Counter[str]]:
+    """How many subagents each session started, by model, from the small records Claude Code keeps of them."""
+    found: dict[str, Counter[str]] = {}
+    projects = config_folder() / "projects"
+    for meta in projects.glob("*/*/subagents/**/agent-*.meta.json"):
+        try:
+            said = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        found.setdefault(meta.relative_to(projects).parts[1], Counter())[family(said.get("model"))] += 1
+    return found
+
+
+class Spent(NamedTuple):
+    cost: float | None
+    partial: bool  # only since it was reopened
+
+
+def spent(record: Record, seen: dict[str, Status]) -> Spent:
+    """What a session cost. Claude Code counts from zero again when a conversation is resumed, so `reopen` keeps what
+    was counted until then. One reopened before that was kept shows only the rest."""
+    said, reopened = seen.get(record["session"]), record.get("reopened")
+    now_counted = said.cost if said and said.written >= (reopened or 0) else None
+    if (earlier := record.get("earlier_cost")) is not None:
+        return Spent(earlier + (now_counted or 0), False)
+    again = bool(reopened) or (record["state"] == "open" and bool(record.get("closed")))
+    return Spent(now_counted, again and now_counted is not None)
+
+
+class Ledger(NamedTuple):
+    """What the lines of the tree are made from, beside the records."""
+
+    running: dict[str, dict[str, Any]]
+    costs: dict[str, Spent]
+    total: float  # what the sessions shown cost together, as far as it is known
+    why: bool
+    left: bool
+    subagents: dict[str, Counter[str]]
+    followers: dict[str, list[str]]  # who took a driver's place
+    at: float
+
+    def share(self, session: str | None) -> str:
+        cost, partial = self.costs.get(session or "", Spent(None, False))
+        if cost is None or not self.total:
+            return "  cost unknown" if self.total else ""
+        return f"  {cost / self.total:.0%}{' since reopened' if partial else ''}"
+
+    def under(self, session: str | None) -> list[str]:
+        """What belongs to a session whatever was asked for: its subagents and who followed it."""
+        given = self.subagents.get(session or "") or Counter[str]()
+        said = ", ".join(f"{count} {model}" for model, count in given.most_common())
+        after = self.followers.get(session or "")
+        return ([f"  subagents: {said}"] if said else []) + ([f"  followed by {', '.join(after)}"] if after else [])
+
+
+def span(seconds: float) -> str:
+    minutes = max(0, seconds) / 60
+    if minutes < 90:
+        return f"{minutes:.0f} min"
+    return f"{minutes / 60:.0f} h" if minutes < 48 * 60 else f"{minutes / 1440:.0f} days"
+
+
+def state_of(session: str, running: dict[str, dict[str, Any]], last: float, at: float) -> str:
+    """Working, or for how long nothing has happened: a session that rests costs nothing."""
+    status = (running.get(session) or {}).get("status")
+    if status == "busy":
+        return "working"
+    word = "resting" if session in running else "not running"
+    return f"{word} {span(at - last)}" if last else word
+
+
+def day_of(when: str | None) -> str:
+    try:
+        return clock_time(datetime.fromisoformat(when or "").timestamp(), "%m-%d")
+    except ValueError:
+        return "?" if when else ""
+
+
+def days(record: Record) -> str:
+    """The day it was started and, when that was another one, the day it was closed."""
+    first, last = (day_of(record.get(key)) for key in ("started", "closed"))
+    if record["state"] == "open":
+        return f"from {first}"
+    return f"{first}..{last}" if last and last != first else first
+
+
+def item_shown(item: str) -> str:
+    """An item as older records hold it: a sub-heading lost its first stars and is nothing to show."""
+    if item.count("**") != 1:
+        return item
+    return "" if item.endswith("**") else item.replace("**", "")
+
+
+def standing(record: Record, ledger: Ledger) -> list[str]:
+    """A session's line in the tree, and under it what was asked for."""
+    session = record["session"]
+    line = f"{record['name']}  {record['model']}/{record['effort']}"
     if record.get("handed_by"):
         line += "  handed over, the user's own"
     if record["state"] == "open":
-        kept = record.get("kept_for")
-        status = running.get(record["session"], {}).get("status") or "not running"
-        said = [f"left to the user: {kept}" if kept else "", waiting_words(record)]
-        return [f"{line}  open, {status}", *(f"  {words}" for words in said if words)]
-    items = record.get("open_items")
-    said = ["  nobody said what it leaves"] if items is None else [f"  left: {item}" for item in items]
-    return [f"{line}  closed, {record.get('verdict') or 'no verdict'}", *said]
-
-
-def branch(
-    driver: str | None, children: dict[str | None, list[Record]], running: dict[str, dict[str, Any]], every: bool
-) -> list[str]:
-    """The lines under one session: what it started, and what those started. Finished work only with every."""
-    lines: list[str] = []
-    for record in children.get(driver, []):
-        below = branch(record["session"], children, running, every)
-        done = record.get("finished") or record.get("handed_by")  # nobody finishes what was handed over
-        if every or below or not done or record["session"] in running:
-            lines += [f"  {line}" for line in (*standing(record, running), *below)]
+        last = reading(transcript(session)).at
+        line += f"  open, {state_of(session, ledger.running, last, ledger.at)}"
+    else:
+        line += f"  closed, {record.get('verdict') or 'no verdict'}"
+    starter = record.get("started_by") or {}
+    moved = starter.get("session") and record.get("driver") and starter["session"] != record["driver"]
+    by = f"  started by {starter.get('name') or starter['session'][:8]}" if moved else ""
+    lines = [f"{line}  {days(record)}{ledger.share(session)}{by}", *ledger.under(session)]
+    if ledger.why:
+        lines.append(f"  in {Path(record['folder']).name}")
+        lines += [f"  why this model: {record['why']}"] if record.get("why") else []
+        lines += [f"  verdict: {record['note']}"] if record.get("note") and record["state"] != "open" else []
+        lines += [f"  {waiting_words(record)}"] if record["state"] == "open" and record.get("resting") else []
+    if ledger.left:
+        if record["state"] == "open":
+            lines += [f"  left to the user: {record['kept_for']}"] if record.get("kept_for") else []
+        elif (items := record.get("open_items")) is None:
+            lines.append("  nobody said what it leaves")
+        else:
+            lines += [f"  left: {shown}" for item in items if (shown := item_shown(item))]
     return lines
+
+
+def below(
+    driver: str | None,
+    children: dict[str | None, list[Record]],
+    running: dict[str, dict[str, Any]],
+    every: bool,
+    since: str,
+    depth: int = 1,
+) -> list[tuple[int, Record]]:
+    """What one session started, and what those started, each with its depth. Finished work only with every."""
+    rows: list[tuple[int, Record]] = []
+    for record in children.get(driver, []):
+        under = below(record["session"], children, running, every, since, depth + 1)
+        done = record.get("finished") or record.get("handed_by")  # nobody finishes what was handed over
+        wanted = (every or not done or record["session"] in running) and record["started"][:10] >= since
+        if wanted or under:
+            rows += [(depth, record), *under]
+    return rows
+
+
+def who_followed(known: Sequence[Record]) -> dict[str, list[str]]:
+    """By the session whose place was taken: one that others were taken from, or one that handed its job to a session
+    that then drove others."""
+    names = {r["session"]: r["name"] for r in known} | {r["driver"]: r.get("driver_name") for r in known}
+    drivers = {r["driver"] for r in known}
+    pairs = [(r["taken_from"], r["driver"]) for r in known if r.get("taken_from")]
+    for record in known:
+        chain = [d["session"] for d in record.get("drivers", ()) if d.get("by") in ("take", "succeed", "adopt")]
+        chain = [(record.get("started_by") or {}).get("session"), *chain]
+        pairs += [(a, b) for a, b in pairwise(chain) if a]
+    pairs += [(r["succeeds"], r["session"]) for r in known if r.get("succeeds")]
+    pairs += [(r["handed_by"], r["session"]) for r in known if r.get("handed_by") and r["session"] in drivers]
+    found: dict[str, list[str]] = {}
+    for before, after in dict.fromkeys(pairs):
+        if after and before != after:
+            found.setdefault(before, []).append(names.get(after) or after[:8])
+    return found
+
+
+def totals(sessions_shown: dict[str, str], drivers: set[str], costs: dict[str, Spent]) -> str:
+    """The first line: what share went to which model, and to the sessions that drive."""
+    by_model: dict[str, float] = {}
+    for session, model in sessions_shown.items():
+        by_model[model] = by_model.get(model, 0.0) + (costs[session].cost or 0)
+    total = sum(by_model.values())
+    known = sum(costs[session].cost is not None for session in sessions_shown)
+    if not total:
+        return f"no costs are known: no status line wrote one to {status_folder()}"
+    largest_first = sorted(by_model.items(), key=lambda pair: -pair[1])
+    models = ", ".join(f"{model} {cost / total:.0%}" for model, cost in largest_first if cost)
+    driving = sum(costs[session].cost or 0 for session in drivers)
+    return (
+        f"shares by list price, which is no bill: {models}; the driving sessions themselves {driving / total:.0%}."
+        f" ${total:.2f} in all, known for {known} of {len(sessions_shown)} sessions"
+    )
 
 
 def tree(args: argparse.Namespace, runner: Runner = run) -> int:
     """Every session under the one that started it. A session nobody recorded as started is at the top."""
     running = claude_sessions(runner)
+    since = args.since.isoformat() if args.since else ""
+    every = args.all or bool(since)
+    known = records()
     children: dict[str | None, list[Record]] = {}
-    for record in records():
+    for record in known:
         children.setdefault(record.get("handed_by") or record["driver"], []).append(record)
     started = {record["session"] for group in children.values() for record in group}
-    shown = False
-    for driver, group in children.items():
-        lines = [] if driver in started else branch(driver, children, running, args.all)
-        if lines:
-            shown = True
-            live = running.get(driver or "", {})
-            known = next((r["driver_name"] for r in group if r.get("driver_name")), None)
-            print(f"{live.get('name') or known or (driver or 'unknown')[:8]}  {live.get('status') or 'ended'}")
-            print("\n".join(lines))
-    if not shown:
-        print("no unfinished job")
+    jobs = [
+        (driver, group, rows)
+        for driver, group in children.items()
+        if driver not in started and (rows := below(driver, children, running, every, since))
+    ]
+    if not jobs:
+        print(f"no session was started since {since}" if since else "no unfinished job")
+        return 0
+    seen, at = statuses(), time.time()
+    shown = {record["session"]: record for *_, rows in jobs for _, record in rows}
+    models = {session: family(record["model"]) for session, record in shown.items()}
+    costs = {session: spent(record, seen) for session, record in shown.items()}
+    for driver, _, _ in jobs:
+        said = seen.get(driver or "")
+        models[driver or ""] = family(said.model if said else "")
+        costs[driver or ""] = Spent(said.cost if said else None, False)
+    followers = who_followed(known)
+    # A driver that was replaced may have nothing under it any more. It is named all the same, above the others.
+    taken = {r.get("taken_from") for r in shown.values()} - set(shown) - {driver for driver, _, _ in jobs}
+    for before in sorted(b for b in taken if b in followers):
+        jobs.insert(0, (before, [], []))
+        models[before] = family(seen[before].model if before in seen else "")
+        costs[before] = Spent(seen[before].cost if before in seen else None, False)
+    total = sum(cost for cost, _ in costs.values() if cost)
+    ledger = Ledger(running, costs, total, args.why, args.left, subagents_by_session(), followers, at)
+    if total or every:
+        drivers = {r.get("handed_by") or r["driver"] or "" for r in shown.values()} | {b for b in taken if b}
+        drivers &= set(models)
+        print(totals(models, drivers, costs))
+    for driver, group, rows in jobs:
+        live, said = running.get(driver or "", {}), seen.get(driver or "")
+        name = next((r["driver_name"] for r in group if r.get("driver_name")), None)
+        line = f"{live.get('name') or name or 'unnamed'}"
+        if said and said.model:
+            line += f"  {family(said.model)}/{said.effort or '?'}"
+        path = transcript(driver or "") if driver in running else None
+        state = state_of(driver or "", running, path.stat().st_mtime if path else 0, at) if live else "ended"
+        line += f"  {state}  {(driver or 'unknown')[:8]}{ledger.share(driver)}"
+        print("\n".join([line, *ledger.under(driver)]))
+        for depth, record in rows:
+            first, *more = standing(record, ledger)
+            print("\n".join(["  " * depth + first, *("  " * depth + words for words in more)]))
     return 0
 
 
@@ -2577,7 +3170,26 @@ def build_parser() -> argparse.ArgumentParser:
     given.add_argument(
         "--take", action="append", default=[], metavar="NAME", help="a session of this one's that goes with the job"
     )
+    given.add_argument(
+        "--succeed",
+        action="store_true",
+        help="the new one follows you as driver: it takes every open session of yours, and you start nothing more",
+    )
     given.set_defaults(act=handover)
+
+    gone = commands.add_parser("dismiss", help="end the driver this session followed, once nothing hangs on it")
+    gone.add_argument("name", help="its name, or the start of its session id")
+    gone.add_argument("--user-asked", action="store_true", help="the person said to end it")
+    gone.add_argument("--unreviewed", metavar="WHY", help="end it although something seems to hang on it")
+    gone.add_argument("--dry-run", action="store_true")
+    gone.set_defaults(act=dismiss)
+
+    mend = commands.add_parser("lineage", help="give old records their starter and drivers; a dry run without --apply")
+    mend.add_argument("--started-by", help="the session that started those named with --of")
+    mend.add_argument("--name", help="its name")
+    mend.add_argument("--of", nargs="+", default=[], help="sessions that it started and others drive now")
+    mend.add_argument("--apply", action="store_true")
+    mend.set_defaults(act=lineage)
 
     every = commands.add_parser("list", help="the sessions this one started, and what keeps each open")
     every.add_argument("--all", action="store_true", help="closed ones and other sessions' too")
@@ -2625,6 +3237,9 @@ def build_parser() -> argparse.ArgumentParser:
     stale = commands.add_parser("tidy", help="close what agents started and nobody will close any more")
     stale.set_defaults(act=tidy)
 
+    over_me = commands.add_parser("driver", help="run by a started session: the address of whoever drives it now")
+    over_me.set_defaults(act=driver)
+
     page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
     page.set_defaults(act=job)
 
@@ -2634,6 +3249,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")
+    graph.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD", help="as --all, started from that day")
+    graph.add_argument("--why", action="store_true", help="under each: its repository, why that model, how it did")
+    graph.add_argument("--left", action="store_true", help="under each: what it leaves undone")
     graph.set_defaults(act=tree)
 
     question = commands.add_parser("ask", help="put a question on the user's list and go on working")

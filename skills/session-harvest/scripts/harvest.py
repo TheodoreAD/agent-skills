@@ -460,11 +460,18 @@ INTERRUPT_RE = re.compile(r"^\[Request interrupted by user")
 # reads instructions. Filed twice 2026-09-29, 6 of 6 "mid-turn" entries in two sessions. Anchored
 # to the start, where the harness puts it, so a user quoting a report mid-sentence stays the user.
 HANDBACK_RE = re.compile(r"^<agent-message from=|^\[Subagent hand-back\]")
+# Claude Code writes who sent a message as `origin.kind`: `human`, `peer` for another session, or the machine.
+# These go by the text where no origin is written, as in a `queue-operation`.
+PEER_RE = re.compile(r"^<cross-session-message")
+MACHINE_RE = re.compile(r"^\[Cross-session idle notice|^<hc>")
+# The first message of a session that another one started is marked `human`, though its words are the starter's.
+# These are the two openings `parallel-agents-taudelta` gives it.
+TASK_RE = re.compile(r"^Take over this job\. It is yours from here|\n---\nYou are at the root of your repo\. Work here")
 
 
 @dataclass
 class Turn:
-    kind: str  # user | answer | command
+    kind: str  # user | mid-turn | answer | task | peer | summary | command | notification | handback | interrupt
     timestamp: str
     text: str
 
@@ -491,18 +498,30 @@ def user_turns(entries: Iterable[dict[str, Any]]) -> list[Turn]:
         text = SYSTEM_REMINDER_RE.sub("", text).strip()
         if not text:
             continue
-        turns.append(Turn(classify_turn(text, bool(entry.get("isMeta"))), str(entry.get("timestamp", "")), text))
+        kind = classify_turn(text, bool(entry.get("isMeta")), origin_of(entry), bool(entry.get("isCompactSummary")))
+        turns.append(Turn(kind, str(entry.get("timestamp", "")), text))
     return turns
 
 
-def classify_turn(text: str, meta: bool = False) -> str:
+def origin_of(said: dict[str, Any]) -> str | None:
+    origin = said.get("origin")
+    return str(origin.get("kind")) if isinstance(origin, dict) and origin.get("kind") else None
+
+
+def classify_turn(text: str, meta: bool = False, origin: str | None = None, summary: bool = False) -> str:
     if INTERRUPT_RE.match(text):
         return "interrupt"
     if HANDBACK_RE.match(text):
         return "handback"
-    if TASK_NOTIFICATION_RE.search(text):
+    if summary:
+        return "summary"
+    if origin == "peer" or PEER_RE.match(text):
+        return "peer"
+    if origin not in (None, "human") or MACHINE_RE.match(text) or TASK_NOTIFICATION_RE.search(text):
         return "notification"
-    return "command" if COMMAND_WRAPPER_RE.search(text) or meta else "user"
+    if COMMAND_WRAPPER_RE.search(text) or meta:
+        return "command"
+    return "task" if TASK_RE.search(text) else "user"
 
 
 def queued_messages(entries: Iterable[dict[str, Any]]) -> tuple[list[Turn], int]:
@@ -519,29 +538,37 @@ def queued_messages(entries: Iterable[dict[str, Any]]) -> tuple[list[Turn], int]
     rather than a correction to what is already running — an instruction with no earlier trace in
     the transcript to recover it from. A session where the user waited their turn loses nothing.
 
-    Each queued message is recorded twice, `operation: "enqueue"` then `operation: "remove"` when
-    it is delivered, so only the enqueue is taken. The same message also appears as an
-    `attachment` of type `queued_command`; that count is returned as the cross-check rather than
-    as a second source, because `attachment` carries mostly harness noise (230 token reminders in
-    the transcript this was measured on) and matching the type would be the over-broad half of the
-    mistake this step has already made twice.
+    Each queued message is recorded as a `queue-operation`, which holds no sender, and, once it is delivered,
+    as an `attachment` of type `queued_command` or as a turn of its own, which do. The attachment is read for
+    who sent it, and a `queue-operation` counts only where neither of the two holds its words: it was never
+    delivered. The number of such attachments is returned too, so that a change of shape is seen.
     """
+    entries = list(entries)
+    elsewhere = Counter(turn.text for turn in user_turns(entries))
     found: list[Turn] = []
     attachments = 0
+
+    def add(text: str, stamp: str, origin: str | None) -> None:
+        kind = classify_turn(text, origin=origin)
+        found.append(Turn("mid-turn" if kind == "user" else kind, stamp, text))
+
     for entry in entries:
-        if entry.get("type") == "attachment":
-            payload = entry.get("attachment")
-            if isinstance(payload, dict) and payload.get("type") == "queued_command":
-                attachments += 1
+        payload = entry.get("attachment") if entry.get("type") == "attachment" else None
+        if not isinstance(payload, dict) or payload.get("type") != "queued_command":
             continue
+        attachments += 1
+        if text := SYSTEM_REMINDER_RE.sub("", block_text(payload.get("prompt"))).strip():
+            add(text, str(entry.get("timestamp", "")), origin_of(payload))
+            elsewhere[text] += 1
+    for entry in entries:
         if entry.get("type") != "queue-operation" or entry.get("operation") != "enqueue":
             continue
         text = SYSTEM_REMINDER_RE.sub("", str(entry.get("content", ""))).strip()
-        if not text:
-            continue
-        kind = classify_turn(text)
-        found.append(Turn("mid-turn" if kind == "user" else kind, str(entry.get("timestamp", "")), text))
-    return found, attachments
+        if elsewhere[text]:
+            elsewhere[text] -= 1
+        elif text:
+            add(text, str(entry.get("timestamp", "")), None)
+    return sorted(found, key=lambda turn: turn.timestamp), attachments
 
 
 def answers(entries: Sequence[dict[str, Any]]) -> tuple[list[Turn], int]:
@@ -880,7 +907,7 @@ def cmd_turns(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     found, preamble_hits = answers(transcript.entries)
     queued, queued_attachments = queued_messages(transcript.entries)
     everything = sorted([*turns, *found, *queued], key=lambda t: t.timestamp)
-    quiet = {"command", "notification", "handback"}
+    quiet = {"command", "notification", "handback", "peer", "summary"}
     real = [t for t in everything if t.kind not in quiet]
 
     counts = {
@@ -890,6 +917,9 @@ def cmd_turns(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         "notifications": sum(1 for t in everything if t.kind == "notification"),
         "interrupts": sum(1 for t in everything if t.kind == "interrupt"),
         "handbacks": sum(1 for t in everything if t.kind == "handback"),
+        "peer": sum(1 for t in everything if t.kind == "peer"),
+        "summaries": sum(1 for t in everything if t.kind == "summary"),
+        "tasks": sum(1 for t in everything if t.kind == "task"),
         "answers": len(found),
         "answers_by_preamble": preamble_hits,
         "queued_attachments": queued_attachments,
@@ -912,6 +942,13 @@ def cmd_turns(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         f"notifications, {counts['handbacks']} subagent hand-backs, {counts['interrupts']} "
         "interruptions — none of them an instruction"
     )
+    if counts["peer"] or counts["summaries"]:
+        print(
+            f"# and {counts['peer']} messages from other sessions and {counts['summaries']} compaction summaries, "
+            "which are not the user's words (--all prints them)"
+        )
+    if counts["tasks"]:
+        print("# the `task` turn is what this session was started with: the starter's words, not the user's own")
     if preamble_hits != len(found):
         print(
             f"# self-check: {preamble_hits} blocks open with an answer preamble against {len(found)} "
@@ -923,8 +960,8 @@ def cmd_turns(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     # mid-turn count is the one that would silently read as "the user sent nothing mid-turn".
     if queued_attachments and not queued:
         print(
-            f"# self-check: {queued_attachments} queued_command attachment(s) but no queue-operation "
-            "entries — the transcript shape has changed; read the raw entries before trusting this"
+            f"# self-check: {queued_attachments} queued_command attachment(s) and no words read from any — the "
+            "transcript shape has changed; read the raw entries before trusting this"
         )
     if not real:
         print("# no user text and no answers: this is somebody else's transcript, or the wrong one")

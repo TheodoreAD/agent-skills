@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,7 @@ def sandboxed_home(tmp_path_factory, monkeypatch):
     for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(scribe, "pause", lambda seconds: None)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "false")  # no test reaches a real host, whatever its remote says
     return home
 
 
@@ -547,6 +549,41 @@ def test_a_plan_trailer_must_name_a_tracked_file(toy: Path):
     assert any("does not track" in e for e in scribe.lint_commit(message, toy)[0])
 
 
+def test_a_plan_retired_by_the_change_that_carried_it_out_is_still_named(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    git(toy, "checkout", "-q", "main")
+    write(toy / "plans" / "done.md", "# done\n")
+    commit(toy, f"Plan it\n\nBody.\n\n{MODEL}")
+    git(toy, "checkout", "-q", "-b", "feature/carry-out")
+    git(toy, "rm", "-q", "plans/done.md")
+    message = f"Retire the plan\n\nBody.\n\nPlan: plans/done.md\n{MODEL}\n"
+    assert scribe.lint_commit(message, toy)[0] == []
+    write(toy / "docs" / "done.md", "done\n")
+    commit(toy, message)
+
+    text = fill(describe(toy, extra=["--from-commits"]))
+    text = sealed(toy, monkeypatch, text.replace("```\nCo-Authored", "```\nPlan: plans/done.md\nCo-Authored", 1))
+
+    assert "Plan: plans/done.md" in text
+    assert not [e for e in findings(toy, monkeypatch, text)[0] if "Plan" in e]
+
+
+@pytest.mark.parametrize("words", [["--help"], ["-h"]])
+def test_gate_run_asked_for_help_prints_it(words: list[str], capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as ended:
+        scribe.main(["gate", "run", *words])
+    assert ended.value.code == 0
+    assert "usage: pr_scribe.py gate" in capsys.readouterr().out
+
+
+def test_gate_run_of_a_program_that_is_not_there_is_one_line(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    assert scribe.main(["gate", "run", "--", "no-such-program-here"]) == 2
+    assert "cannot run `no-such-program-here`" in capsys.readouterr().err
+
+
 def test_gate_evidence_becomes_a_verified_trailer_only_for_a_clean_tree(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     args = scribe.build_parser().parse_args(["gate", "run", "--", sys.executable, "-c", "print(1)"])
@@ -869,6 +906,17 @@ def test_none_may_be_followed_by_the_reason_the_author_is_sure():
     parsed = scribe.parse_breaking("Semver impact: **patch**\n\nNone. Only a documentation file is added.")
     assert parsed["none"]
     assert parsed["errors"] == []
+
+
+def test_a_long_reason_after_none_is_read_at_once():
+    """`seal` never ended on a `None.` sentence of 40 words with dismissed candidates after it: every word
+    doubled the time of the failed match. At 24 words the old pattern took seconds, so this fails and ends."""
+    reason = " ".join(["word"] * 24)
+    body = f"Semver impact: **patch**\n\nNone. {reason}\n\nDismissed candidates:\n- `abc123` it is internal"
+    started = time.monotonic()
+    assert scribe._one_line("breaking", body) is None
+    assert time.monotonic() - started < 1
+    assert scribe._one_line("breaking", f"Semver impact: **patch**\n\nNone. {reason}\nand more").endswith("and more")
 
 
 def test_a_missing_section_is_named_not_just_counted(toy: Path, monkeypatch: pytest.MonkeyPatch):
@@ -1332,6 +1380,48 @@ def test_open_refuses_a_description_of_another_branch(opened: Origin, tmp_path: 
     git(opened.repo, "checkout", "-q", "-b", "pr/rename")
     assert scribe.main(["open", str(body), "--base", "main"]) == 2
     assert not any(c[1:3] == ["pr", "create"] for c in opened.gh.calls)
+
+
+def test_a_local_base_behind_the_host_is_said_and_never_opened(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """A pull request was merged on the host, the next branch started from there, and `--base main` was this clone's
+    own `main`: the description took in the merged change again, and so did the squash commit."""
+    origin.push("feature/rename")
+    git(origin.repo, "push", "-q", "origin", "feature/rename:main")
+    git(origin.repo, "checkout", "-q", "-b", "feature/next")
+    write(origin.repo / "docs" / "next.md", "next\n")
+    commit(origin.repo, f"Add a note\n\nBody.\n\n{MODEL}")
+    capsys.readouterr()
+
+    text = fill(resolve_all(describe(origin.repo), origin.repo)).replace("**minor**", "**major**")
+    assert "is behind `origin/main`" in capsys.readouterr().err
+    body = origin.repo / "desc.md"
+    sealed(origin.repo, monkeypatch, text)
+    out = capsys.readouterr()
+    assert "compared with `main` (" in out.out
+    assert "pass --base origin/main" in out.err
+
+    assert scribe.main(["open", str(body), "--base", "main"]) == 2
+    assert "run `seal" in capsys.readouterr().err
+    assert not any(c[1:3] == ["pr", "create"] for c in origin.gh.calls)
+
+    assert scribe.main(["seal", str(body), "--base", "origin/main"]) == 0
+    assert scribe.parse_data(body.read_text(encoding="utf-8"))["changes"]["files"] == 1
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_seal_says_when_the_base_was_recorded_for_another_branch(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.chdir(toy)
+    sealed(toy, monkeypatch, fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**"))
+    git(toy, "branch", "feature/other")
+    capsys.readouterr()
+
+    assert scribe.main(["seal", "desc.md", "--head", "feature/other"]) == 0
+
+    assert "the base `main` is the one recorded for `feature/rename`" in capsys.readouterr().err
 
 
 def test_refresh_follows_the_branch_and_keeps_the_words(opened: Origin, capsys: pytest.CaptureFixture[str]):

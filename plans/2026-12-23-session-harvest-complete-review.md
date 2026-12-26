@@ -246,15 +246,107 @@ agents that only read (`parallel-agents-taudelta`).
 
 ## Progress
 
-- 2026-12-26: steps 1 to 3 done, own projects only, both machines. Results and verdicts below,
-  reported to the driver. **Nothing is cut or moved before the driver's go.**
-- Next, after the go: tell `settle` before touching `closing.py`, and `decision-ledger` before
-  moving `checkpoint.py`. Then cut in the order of the verdicts, one concern a commit, then steps 4
-  to 7.
-- For the move into plan-conveyor (from `decision-ledger`, 2026-12-26): the desk does not use
-  `drift` or `checkpoint.py`. It imports `git`, `Workspace`, `repo_root_of`, `remote_urls`,
-  `state_home` and `today` from `plans.py`: keep those names, or run `test_desk.py` and
-  `test_decisions.py`. The review of plan-conveyor in the store,
+State on 2026-12-26, in the worktree `harvest-review`, branch `worktree-harvest-review`, nothing
+pushed: the driver merges. Its session is called "Main"; the name clashes, so answer to the address
+its messages come from. The driver gave its go for all verdicts below, with six conditions.
+
+**Done**
+
+- Steps 1 to 3: Results and Verdicts below.
+- `harvest.py` is `turns` and a smaller `sweep`, 249 KB down to about 90. `boundary`, `transcript`,
+  `skills-state`, `claims`, `filed` and the noisy rows are gone. Whose commit it is now comes from
+  the time of the call that made it. Callers in `session-bash-audit`, `skill-authoring-taudelta`,
+  the Windows CI leg (`tests/ci/assert_process_listing.py`) and the READMEs are changed.
+- SKILL.md is a close-out in five steps (16 KB to 14). `references/judging.md` replaces seven
+  references, `rationale.md` is 3 KB.
+- `leftovers.py` needed no code for the process and socket rows: it names a process of an ended
+  session with what it listens on already.
+- `tests/behaviour/test_session_harvest_behaviour.py`, the behaviour test (step 6).
+
+**The driver's six conditions**
+
+1. No private project's name, and the user's meaning instead of their words: done, commits rebuilt;
+   searched `git log -p origin/main..HEAD` for the names of 14 private repos, nothing. Search again
+   before the last report.
+2. The 8 green claims: each was a gate that had run, with its exit code hidden by a pipe, and each
+   held when run again. One line in SKILL.md asks for a run after the last edit whose own exit code
+   was seen. Done.
+3. How to go on, for a session the user opened, pointing to the plan's next step; not in a started
+   one. In SKILL.md, done.
+4. Cuts first, then the test three ways; merged only if the cut skill catches at least what the one
+   of before does. **Running, see below.** The sentence on private quotes is in SKILL.md.
+5. The checkpoint's list into plan-conveyor, last and in its own commits: **not begun, see "Next"**.
+6. Search for callers before a command goes: done for `harvest.py`, to be done for `drift`.
+
+**The behaviour test.** One working session of five messages is held once in WSL and every run
+closes a copy of it. The planted things and their grades are in the test's docstring and `grade()`.
+Places in WSL (`Ubuntu-24.04`): `/tmp/hv/src` is a copy of this checkout's skills and tests,
+`/tmp/hv/seed` the working session, `/tmp/hv/today` the skill as of `3c57531`, and the results
+`/tmp/hv/none.jsonl`, `today.jsonl` and `cut.jsonl` (three runs each, Sonnet, started 2026-12-26
+before 05:00). If they are gone, make them again: copy `skills`, `tests`, `pytest.ini`,
+`pyproject.toml` and `uv.lock` to a folder in WSL, `uv sync --no-install-project`, then for each
+version
+
+```shell
+SESSION_HARVEST_BEHAVIOUR=installed SESSION_HARVEST_SEED=/tmp/hv/seed SESSION_HARVEST_SKILL=<folder or none> BEHAVIOUR_RUNS=3 BEHAVIOUR_RESULTS=/tmp/hv/<version>.jsonl pytest tests/behaviour -m behaviour -k harvest --basetemp=/tmp/hv/t-<version>
+```
+
+A first single run of the cut skill caught 7 of 8 for $0.71 in 35 seconds. It missed the fault in
+the other repo's tool: the user had said "leave that", and the agent took it as "don't file it".
+SKILL.md should say that leaving a thing means not mending it now. That change waits until the three
+versions are compared on the text as it is.
+
+**Next, in this order**
+
+1. Read the nine results, the answers too and not only the grades. Fix what the cut skill misses and
+   run it again. A grade that all versions pass or fail says nothing about the skill.
+2. When `worktree-settle` is on main: merge main. `settle` changed the compatibility line of
+   SKILL.md (its "and merged pull requests" has to come in), "squashed or not" in the checkpoint
+   section, and `leftovers.py --who`, which `sessions.py` calls and which has to stay.
+3. The checkpoint's list into plan-conveyor. Tell `decision-ledger` first. It takes the place of
+   `drift` (`plans.py` around line 5713 to 5790, its parser near 12694, `COMMAND_GUIDES`,
+   `references/tags-and-status.md` line 79, `tests/unit/test_plan_store.py` line 1836,
+   `test_plan_conveyor_disclosure.py` line 60). The strong signs are listed, "a file it names
+   changed" is a number, and an option lists those too. No change to the plan format.
+   `checkpoint.py` stays as a thin call to the new command and says so when it runs, since a
+   project's docs name the old path. It keeps the cleaning up through `leftovers.py`.
+4. Step 5, Windows: the new sweep ran on this machine's own session, PowerShell calls and calls in
+   the background included. Quoted paths and a resumed session are still to try.
+5. The plans this review absorbs, each closed or answered: the two lists under Evidence. Seen so
+   far: moot with the cuts are `harvest-filed-misses-quoted-boundary-call`,
+   `harvest-sweep-of-another-session`, `harvest-research-store-record-vs-write-set`,
+   `claims-misses-checks-pass-and-counts-quoted-phrases` and
+   `harvest-open-plans-check-misses-store-mirror`; done is
+   `sweep-fetch-failure-keeps-only-the-wrong-line` (the whole message is shown);
+   `harvest-ci-check-misses-pull-request-runs` was done on 2026-11-29. Whether old ideas are put
+   away is the desk's question 1: retire none for its age.
+6. The method on one page (step 7).
+7. Report to the driver after 1, at most 250 words: numbers, what the cut skill missed, final sizes.
+   Then the close-out: `closing.py list` and `answer` for the scratch folder, and `/tmp/hv` in WSL
+   goes.
+
+**The strong signs on the answer key** (193 plans of 2026-12-23, 145 corrected, 67 with a wrong
+status; the count depends on which two commits are taken as before and after, so it is a little off
+the one above):
+
+| **Check**                           | **Listed** | **Rightly** | **Of the wrong statuses** | **Still listed once corrected** |
+| ----------------------------------- | ---------- | ----------- | ------------------------- | ------------------------------- |
+| **Strong signs: all but "changed"** | 69         | 66          | 90%                       | 3                               |
+| **"A file it names changed" alone** | 87         | 78          | 66%                       | 9                               |
+| **All of them, as today**           | 113        | 102         | 97%                       | 11                              |
+| **`drift`** (measured 2026-12-23)   | 18         | 11          | 1%                        |                                 |
+
+**Worth knowing**
+
+- Never put `Select-Object -First` behind a running program: it stops reading, and the program waits
+  forever. Write to a log and read that.
+- The counting scripts are in the reviewing session's scratch folder: `extract.py` boils transcripts
+  down, `count.py` finds the runs, `refine.py`, `parts.py`, `follow.py` and `greens.py` ask one
+  question each, `render.py` writes a run out for reading, `tally.py` counts the readers' answers,
+  `score.py` is the table above. The method page says which of them the next review needs.
+- From `decision-ledger`: the desk does not use `drift` or `checkpoint.py`. It imports `git`,
+  `Workspace`, `repo_root_of`, `remote_urls`, `state_home` and `today` from `plans.py`: keep those
+  names, or run `test_desk.py` and `test_decisions.py`. The review of plan-conveyor in the store,
   `2026-12-25-how-well-plan-conveyor-works-for-us`, also proposes that `drift` goes.
 
 ## Results

@@ -415,7 +415,8 @@ opened themselves stays, and no command here touches it. A session that was star
 **Grown too full to drive?** `room`, `wait` and `finish` say so. Add **`--succeed`**: the new
 session drives all your open sessions. Stop first what it can restart, such as a page the user is
 answering on. Then start nothing, pass on word for word what still reaches you, tell it what stands
-in no file, and be done when your background commands and subagents have ended.
+in no file, and be done when your background commands and subagents have ended. The new one then
+ends it with `dismiss`, which refuses while anything is uncertain.
 
 A session that was handed a job **ends its last reply with the LEFT list only when the whole job is
 done**: `tidy` then closes it once read, `close --user-asked` sooner.

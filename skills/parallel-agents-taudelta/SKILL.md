@@ -47,7 +47,7 @@ whether you may:
 
 "Hand this over", "let it take over", "offload this to a session" mean the second, unless the user
 wants the result back from you. If their words fit both, take the first: it can be handed over later
-and the other way round cannot. See "Handing a job over".
+and the other way round cannot.
 
 ## What this skill reads, runs and writes
 
@@ -65,14 +65,14 @@ and the other way round cannot. See "Handing a job over".
   say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
   starts (who started it, on which model, how that did and what it left undone), the settings it
-  starts with, and one record per question for the user (its choices, what it holds up, the answer).
-  `start` and `handover` make a worktree and a branch in the repo they are given. `start`,
-  `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a session it started,
-  and removes its tab, worktree and branch once its checks pass. `tidy`, which `start`, `handover`,
-  `close` and `finish` run too, does the same to sessions that another one started with this script
-  and nobody closes any more. `close` and `finish` also have `session-harvest` remove other agents'
-  worktrees in that repo that are provably of no use, which it logs. Sessions and agents write in
-  their own repos and worktrees.
+  starts with, what `wait` has said, and one record per question for the user (its choices, what it
+  holds up, the answer). `start` and `handover` make a worktree and a branch in the repo they are
+  given. `start`, `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a
+  session it started, and removes its tab, worktree and branch once its checks pass. `tidy`, which
+  `start`, `handover`, `close` and `finish` run too, does the same to sessions that another one
+  started with this script and nobody closes any more. `close` and `finish` also have
+  `session-harvest` remove other agents' worktrees in that repo that are provably of no use, which
+  it logs. Sessions and agents write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -124,7 +124,8 @@ it, use no agent.
   fit it: one Haiku agent for each part, with `model: "haiku"` in the call. In another harness the
   first row is the cheapest model it offers. "Several at once" has the conditions.
 - **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
-  a missing file or an unclear goal is not fixed by a stronger model.
+  a missing file or an unclear goal is not fixed by a stronger model. **Twice? Stop, and ask the
+  user**, with what went wrong.
 - **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
   odds a little and makes nothing safe: before a step that cannot be undone, have a fresh agent on
   Opus on medium check the work too.
@@ -210,8 +211,7 @@ Paste the limits that apply:
   limit. The user's word changes the limits, and the config file keeps them.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
   next step in its plan, stop) **and wake them after the reset. Have a session save its plan at 85%
-  of its context**, yourself at 90%. `room` shows both; `sessions.py watch`, in the background, ends
-  when a mark is reached and says which (`--reset`: only at the reset). Both read
+  of its context**, yourself at 90%. `room` shows both, and `wait` says when. Both read
   `~/.cache/claude-status/<session_id>.json`, which a status line command has to write: the JSON it
   gets on standard input.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
@@ -220,7 +220,10 @@ Paste the limits that apply:
   per entry before running a batch over it.
 - **One writer in the checkout.** Agents that only read need no isolation. As soon as two write, or
   one writes while you do, each agent that writes gets its own worktree.
-- **Don't ask for progress.** You are told when an agent finishes, and each check costs context.
+- **Don't ask for progress.** You are told when a subagent finishes. For sessions, keep one
+  `sessions.py wait` in the background: it ends when one finished, asks, stopped, is gone or was
+  typed into by the user, when the branch one rests for is merged, or when a limit is near, and says
+  nothing twice. Start it again (`--reset`: only at the window's reset).
 - **A longer job keeps its state in a plan file**, not in chat: `## Progress` updated as it works,
   `## Handoff` for what it needs or leaves. One writer per plan file. The test is whether a fresh
   session could carry on from the file alone.
@@ -294,23 +297,25 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 3. **One session per repo**, working by that repo's rules. Reuse one that is in that repo, idle and
    on this subject, or start one in a worktree: see "Sessions you start". Never send work to a
    session the user is typing in.
-   - Tell it that the user asked for the work, where its brief is, to keep progress in its own plan
-     file, and to message you when a piece is on the remote or it is stuck. Ask for the plan's first
-     entry before its first commit: a plan nobody asked about stayed empty.
-   - **Its questions come to you, not to the user**, so no `AskUserQuestion` in its brief. Answer
-     from the contract, the plans and what the user has said. Put what only the user can decide to
-     them yourself (see "Questions for the user") and pass on their words. Your answer is never
-     their approval.
+   - Tell it that the user asked for the work, where its brief is, and to keep progress in its own
+     plan file. Ask for the plan's first entry before its first commit: a plan nobody asked about
+     stayed empty.
+   - **Its questions come to you, not to the user.** Answer from the contract, the plans and what
+     the user has said. Put what only the user can decide to them yourself and pass on their words.
+     Your answer is never their approval.
    - A question about files that another session left goes to that session. If it has closed, read
      its plan and `git log`; if they don't say, leave the files alone and report them.
    - It edits in its own worktree. Name the base where it is not the default branch
      (`--base origin/develop`).
-   - Don't check on it: `watch` names one that stopped without a word.
+
 4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
    interface builds against a fake. The provider still merges first, starting with the piece the
    joint check needs first.
-5. **When the contract changes**, raise its version and tell every session it affects what changed.
-   A session that needs a change asks for it and does not work around it.
+5. **Before a name, branch, tag or default changes, search the other repos for who reads it**, and
+   set the order from that. **When the contract changes**, raise its version and tell every session
+   it affects what changed. **A correction by the user goes at once to every session it touches**,
+   in their words, and what is live is mended first. A session that needs a change asks for it and
+   does not work around it.
 6. **The driver runs the joint check** and reads the changes themselves. It finds what no session's
    own tests can.
    - Run the second round too, such as the next release after the first one.
@@ -323,10 +328,8 @@ From one job over four repos, finished and reviewed on 2026-12-22.
 
 ## Sessions you start
 
-The user, 2026-12-26: "i don't want to close the sessions myself. i want whichever session
-orchestrator started it to make sure [...] nothing is lost and close the subordinate session after
-the latter delivered all its proceeds". **So you talk to it, take in what it made, and close it.**
-What the user opened themselves stays, and no command here touches it.
+**You talk to a session you started, take in what it made, and close it**: never the user. What they
+opened themselves stays, and no command here touches it. A session that was started starts none.
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
 
@@ -334,9 +337,8 @@ What the user opened themselves stays, and no command here touches it.
    --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is
    its address; the title is what the user reads on the tab: two or three words, 14 letters if
-   possible, 24 at most. The thing first, then what is special about it (`Slow harbours`, not
-   `Make the import survive slow harbours`); no project, article or verb. It tells the session who
-   started it.
+   possible, 24 at most. The thing first: `Slow harbours`, no project, article or verb. It tells the
+   session who started it.
    - **The place is ready before the session is**: a worktree from `--base`, the repo's setup
      command run in it, the project's environment active. If the setup fails, the session is told to
      see to it.
@@ -345,24 +347,25 @@ What the user opened themselves stays, and no command here touches it.
      the rule above still counts. The user can open one more folder in it with `/add-dir`. It
      refuses an expensive one when `room` finds no place. **If your own session is called "Main",
      write to it first**: nobody can message a session of that name until it has written to them.
-2. **`read <name>`** prints its last reply, and the mark that says you read it.
+2. **`read <name>`** prints what the user typed into it, its last reply, and the mark that says you
+   read it.
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
-   its result and no question left, with `--left "<what>: <file>"` for each thing it leaves undone,
-   or `--nothing-left`. It ends the session and removes the tab, the worktree and the branch. The
+   its result and no question left, with `--left-as-said` when you agree with its LEFT list,
+   `--left "<what>: <file>"` for each thing otherwise, or `--nothing-left`. A plan it names has to
+   be committed. It ends the session and removes the tab, the worktree and the branch. The
    conversation stays on disk. The verdict is on its model and effort: be honest, the choices above
    are revised from it.
-   - **The session closes itself out first**, as `start` tells it: `session-harvest`, what is open
-     into a plan, and a list headed LEFT at the end. No such list? Ask for it before you close.
+   - **The session closes itself out first**, as `start` tells it. No LEFT list at its end? Ask for
+     it.
    - **It reviews what it made outside its repo** (scratch files, ignored files): keep or drop, with
      a reason, by the `closing.py` of `session-harvest`. `close` refuses before that, and then takes
      away what was answered for. A session that cannot answer any more: `--unreviewed "<why>"`,
      which leaves the files. "stays" in its output is something a person has to judge: report it.
-   - Open the files it names. A left item that is only in its reply is lost with it.
+   - Open the files it names.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
      checks it for work that is nowhere else and leaves it in place.
-   - It refuses, and says why, while the session works, has said more, holds work that is nowhere
-     else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
-     go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
+   - It refuses, and says why, while anything speaks against it. Settle that. Don't go around it
+     with `hc kill`, `claude rm` or `git worktree remove --force`.
    - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
      there**, a background command's too.
    - **Ignored files hold it open too**, unless the main checkout has the same one or a command
@@ -372,9 +375,9 @@ What the user opened themselves stays, and no command here touches it.
    - **The user typed into it? It is still yours to close.** Read what they asked, and see that it
      is done. Once they have seen the answer and half an hour has passed, close it with
      `--answered "<what they asked, and how it ended>"`. Leave it open only when they say so.
-   - **"not settled" in `room`, `list` or `watch`** names one that delivered and is still open, or
-     stopped without a word. Talk to it or close it now. Does it wait for the user or another repo?
-     `rest <name> --for "<what>"`.
+   - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now. Does
+     it wait for a merge? `rest <name> --until-merged <its branch>`. For the user or another repo?
+     `--for "<what>"`.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
@@ -388,9 +391,9 @@ What the user opened themselves stays, and no command here touches it.
    - **"tidied" lines go into your report**, with what was left: nobody else has told the user.
    - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
      are its starter from here. Settle the reason with it and `close` it, before `finish`. Never
-     pass it to the user: only a decision that is really theirs goes to them, as a question.
-7. **`tree`** shows who started whom in every job that is not finished, from any session, with what
-   each one left.
+     pass it to the user. `adopt <name>` takes one over by hand.
+7. **`job`** is your whole job on one page: run it after a compaction. **`tree`** shows who started
+   whom in every job that is not finished, from any session.
 
 ### Handing a job over
 

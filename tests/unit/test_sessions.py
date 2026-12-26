@@ -2429,3 +2429,38 @@ def test_a_started_session_starts_none_and_is_told_whom_to_ask(machine: Machine,
     with pytest.raises(sessions.Refused, match=r'"the driver" started you, .* ask that one for a session beside you'):
         begin_second(machine)
     assert len(machine.started) == 1
+
+
+def test_a_job_is_one_page_and_can_be_adopted_when_its_driver_is_gone(
+    machine: Machine, another: Callable[[], None], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    brief = tmp_path / "brief.md"
+    brief.write_text("do it", encoding="utf-8")
+    where = ("--folder", str(machine.repo), "--model", "sonnet", "--effort", "medium")
+    act(machine, "start", "job", *where, "--task-file", str(brief))
+    ends_with(machine, DONE)
+    capsys.readouterr()
+    act(machine, "job")
+    page = capsys.readouterr().out
+    assert f"asked: {brief}" in page
+    assert "  finished" in page
+    assert "left: macOS is untested: plans/ci.md" in page
+
+    running = dict(machine.running)
+    another()
+    machine.running["driver"] = running["driver"]
+    with pytest.raises(sessions.Refused, match="still runs"):
+        act(machine, "adopt", "job")
+    del machine.running["driver"]
+    assert act(machine, "adopt", "job") == 0
+    assert "Write to job first" in capsys.readouterr().out
+    assert (sessions.records()[0]["driver"], sessions.records()[0]["taken_from"]) == ("other", "driver")
+
+
+def test_the_list_spends_one_line_on_a_session_at_work(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    has_unsaved = begin(machine)
+    uncommitted(machine, has_unsaved)
+    machine.running[job_session()]["status"] = "busy"
+    capsys.readouterr()
+    act(machine, "list")
+    assert capsys.readouterr().out == "job  sonnet/medium  app  busy, works\n"

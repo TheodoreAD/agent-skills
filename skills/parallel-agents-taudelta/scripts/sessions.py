@@ -2158,9 +2158,66 @@ def waiting_words(record: Record) -> str:
     return f"rests: waits for {record['resting']['for']}" if record.get("resting") else ""
 
 
+def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Makes this session the starter of one whose own is gone. By hand what `start` and `close` do by themselves
+    for what rests in the same repository."""
+    record, running, mine = pick(args.name, "open"), claude_sessions(runner), this_session()
+    if record.get("handed_by"):
+        raise Refused(f"{record['name']} was handed its job, so nobody drives it")
+    if record["driver"] == mine:
+        raise Refused(f"{record['name']} is this session's already")
+    if record["driver"] in running:
+        raise Refused(f"the session that started {record['name']} still runs; it can give it away: `handover --take`")
+    if record["session"] == mine or not mine:
+        raise Refused("a session does not drive itself")
+    name = running.get(mine, {}).get("name")
+    record |= {"driver": mine, "driver_name": name, "taken_from": record["driver"], "finished": None}
+    save(record)
+    print("\n".join(on_one_job(record, running)))
+    print(f"yours now. Write to {record['name']} first: it still believes that the old session drives it")
+    return 0
+
+
+def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
+    """What a driver that remembers nothing has to know of one session."""
+    asked = record.get("brief") or record.get("task") or "unknown"
+    lines = [f"{record['name']} ({record.get('title') or in_words(record['name'])}), in {record['folder']}"]
+    lines.append(f"  asked: {asked}")
+    if record["state"] == "open":
+        stand = stands(record, running, time.time())
+        lines.append(f"  {stand.word}{f': {stand.why}' if stand.why else ''}")
+        items = left_items(reading(transcript(record["session"]))[1])
+        if record.get("resting"):
+            lines.append(f"  {waiting_words(record)}")
+        lines += [
+            f"  the user typed: {words}" for words in typed_words(transcript(record["session"]), record["prompts"])
+        ]
+    else:
+        lines.append(f"  closed, {record.get('verdict') or 'no verdict'}: {record.get('left')}")
+        items = record.get("open_items")
+    return lines + [f"  left: {item}" for item in items or []]
+
+
+def job(args: argparse.Namespace, runner: Runner = run) -> int:
+    """This session's whole job on one page, for after its context was compacted."""
+    del args
+    running, mine = claude_sessions(runner), this_session()
+    look_for_merges(runner)
+    rows = [r for r in records() if mine and r["driver"] == mine and not r.get("finished")]
+    for record in sorted(rows, key=lambda r: r["state"] != "open"):
+        print("\n".join(on_one_job(record, running)))
+    for question in (q for q in open_questions() if q["session"] == mine):
+        print(f"question {question['id']} is open: {question['question']}")
+    if not rows:
+        print("this session has no unfinished job")
+    say_usage(running, time.time())
+    return 0
+
+
 def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     running = claude_sessions(runner)
     known = [r for r in records() if args.all or not r.get("handed_by")]
+    look_for_merges(runner)
     mine = [r for r in known if args.all or (r["state"] == "open" and r["driver"] in (this_session(), None))]
     orphans = [r for r in known if r["state"] == "open" and r["driver"] not in running and r not in mine]
     for record in [*mine, *orphans]:
@@ -2170,7 +2227,10 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
             continue
         status = running.get(record["session"], {}).get("status") or "not running"
         owner = "  (the session that started it is gone)" if record in orphans else ""
-        print(f"{line}  {status}{owner}")
+        stand = stands(record, running, time.time())
+        print(f"{line}  {status}, {stand.word}{owner}")
+        if stand.word == "works" and not args.all:
+            continue
         for said in filter(None, (unsettled(record, running, time.time()), waiting_words(record))):
             print(f"    {said}")
         mark = reading(transcript(record["session"]))[0]
@@ -2558,6 +2618,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     stale = commands.add_parser("tidy", help="close what agents started and nobody will close any more")
     stale.set_defaults(act=tidy)
+
+    page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
+    page.set_defaults(act=job)
+
+    orphan = commands.add_parser("adopt", help="drive a session whose own starter is gone")
+    orphan.add_argument("name")
+    orphan.set_defaults(act=adopt)
 
     graph = commands.add_parser("tree", help="who started whom, over every job that is not finished")
     graph.add_argument("--all", action="store_true", help="finished jobs too")

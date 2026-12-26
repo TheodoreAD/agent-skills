@@ -75,7 +75,8 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   every project that has a desk on this computer. It writes `desk.json`, `screens.json` and
   `waiting.json` in `~/.local/state/plan-conveyor/desk/<project>/`: the repo's path, each question
   that can be shown with its text and the places of its pictures, what waits by subject, and how to
-  call the script. Once they are there, each `decisions.py` command that changes a record brings
+  call the script. How light a PNG of the repo is, which its questions show, is noted in `grounds/`
+  beside the projects. Once they are there, each `decisions.py` command that changes a record brings
   them up to date.
 - **`scripts/desk.py wait`, `take`, `say`, `show` and `give`** read and write in that same folder:
   answers as the person gave them, **in their own words** (`given/`, then `done/`, which nothing

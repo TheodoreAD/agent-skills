@@ -91,8 +91,8 @@ not say what sets it apart, an unsure advice on something hard to undo. Mend it 
 notes what is left. The limits stand in `desk.py` alone.
 
 **What has to be understood first** stands above the choice: in `--context`, each `### A line`
-begins one thing to know, with a few sentences and at least one picture (`desk.py keep` prints the
-line for it).
+begins one thing to know, in one or two sentences and with at least one picture (`desk.py keep`
+prints the line for it). At most two of them.
 
 `list` shows what waits for an answer. The answer goes on the same record:
 
@@ -119,7 +119,10 @@ question is on its page by itself.
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
 two places to answer are worse than either.
 
-1. **Write the question so that it makes sense alone, in ten seconds.** `--short` has at most 15
+1. **One question asks one thing, and makes sense alone in ten seconds**, to somebody who has read
+   nothing else: one or two sentences of context, two or three options, your advice. Is there a "how
+   far" behind the "whether"? Ask the "whether" alone, and the rest only if the answer needs it.
+   Several small ones are answered sooner than one that holds everything. `--short` has at most 15
    words, each option says the one thing that sets it apart, and a look needs a picture:
    `desk.py keep <file> --shows
    "<what it shows>"` keeps one outside git and prints the line for
@@ -137,6 +140,12 @@ two places to answer are worse than either.
    this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
+
+**The desk is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
+`show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only
+that can be looked into. A question whose picture in the repo is light is not shown. Draw it with
+light lines and letters on a dark ground, such as `#16181d`: `facecolor` for a chart, the dark
+colour scheme for a page in a browser.
 
 **Few subjects, because loading one is what costs the person most.** `--topic` names it. Topics that
 belong together get one heading: `group: <title>` in the frontmatter of `docs/decisions/<topic>.md`,

@@ -74,7 +74,16 @@ def port_for(only: str) -> int:
 def who(only: str) -> str:
     """This code for these desks: a listener of older code is replaced."""
     code = hashlib.sha256()
-    for name in ("desk_listen.py", "desk_page.py", "desk_state.py", "desk.py", "decisions.py", "desk.js", "desk.css"):
+    for name in (
+        "desk_listen.py",
+        "desk_page.py",
+        "desk_state.py",
+        "desk_ground.py",
+        "desk.py",
+        "decisions.py",
+        "desk.js",
+        "desk.css",
+    ):
         code.update((HERE / name).read_bytes())
     code.update(f"{only}|{desk.desks_home()}".encode())
     return code.hexdigest()[:12]

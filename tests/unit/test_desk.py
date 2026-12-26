@@ -7,10 +7,12 @@ import http.client
 import importlib.util
 import json
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -37,6 +39,7 @@ def _load(name: str):
 _load("plans")
 decisions = _load("decisions")
 state = _load("desk_state")
+desk_ground = _load("desk_ground")
 desk = _load("desk")
 desk_page = _load("desk_page")
 desk_listen = _load("desk_listen")
@@ -64,6 +67,26 @@ Recommended: A (sure). The crust is what people come for.
 Without an answer: Both are used in turn.
 """
 TASTE = GOOD.replace("Recommended: A (sure).", "Recommended: none (taste).")
+
+
+def png(*rows: bytes, colour: int = 0, extra: tuple[bytes, bytes] = (b"", b""), interlaced: int = 0) -> bytes:
+    """A PNG from its rows as they are stored, each with its filter first; 8 bits for each value."""
+
+    def part(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    width = (len(rows[0]) - 1) // desk_ground.CHANNELS[colour]
+    head = struct.pack(">IIBBBBB", width, len(rows), 8, colour, 0, 0, interlaced)
+    palette = b"".join(part(kind, data) for kind, data in zip((b"PLTE", b"tRNS"), extra, strict=True) if data)
+    body = part(b"IHDR", head) + palette + part(b"IDAT", zlib.compress(b"".join(rows))) + part(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + body
+
+
+def plain(shade: int) -> bytes:
+    return png(*[bytes([0]) + bytes([shade] * 8)] * 8)
+
+
+OVENS = {"A": plain(30), "B": plain(40)}
 
 
 @pytest.fixture
@@ -688,7 +711,7 @@ def test_a_draft_is_shared_and_gone_once_the_answer_is_given(bakery: Path, capsy
 
 def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path, capsys: pytest.CaptureFixture[str]):
     picture = bakery / "shelf.png"
-    picture.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x10")
+    picture.write_bytes(plain(30))
     assert desk.main(["show", "The new shelf", "--file", str(picture), "--path", str(bakery)]) == 0
     picture.unlink()
     drawn, store = on_desk(bakery)
@@ -806,7 +829,7 @@ def with_pictures(repo: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, s
     lines: dict[str, str] = {}
     for key in "AB":
         file = repo.parent / f"{key}.png"
-        file.write_bytes(key.encode())
+        file.write_bytes(OVENS[key])
         capsys.readouterr()
         flags = ["--shows", f"Oven {key}", "--made-by", "inv draw.ovens"]
         assert desk.main(["keep", str(file), "--path", str(repo), *flags]) == 0
@@ -825,7 +848,7 @@ def test_a_kept_picture_is_shown_from_outside_the_repo(bakery: Path, capsys: pyt
     drawn, _ = on_desk(bakery)
     name = drawn["questions"]["1"]["options"][0]["picture"]
     file = Path(drawn["pictures"][name]["views"][""]["file"])
-    assert file.read_bytes() == b"A"
+    assert file.read_bytes() == OVENS["A"]
     assert not file.is_relative_to(bakery)
 
     file.unlink()
@@ -838,6 +861,7 @@ def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
 ):
     with_pictures(bakery, capsys)
     folder = desk.pictures_of(bakery)
+    both = sorted(OVENS.values())
     clean = ["clean", "--path", str(bakery), "--apply"]
     path = bakery / "docs/decisions/1.md"
     open_text = path.read_text(encoding="utf-8")
@@ -847,13 +871,13 @@ def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
         assert desk.main(clean) == 0
         return sorted(file.read_bytes() for file in folder.iterdir())
 
-    assert left("2027-12-25") == [b"A", b"B"]  # nobody has answered yet
+    assert left("2027-12-25") == both  # nobody has answered yet
     path.write_text(open_text + "\n## Answered 2026-12-01 by the user: A\n", encoding="utf-8")
-    assert left("2026-12-15") == [b"A", b"B"]
+    assert left("2026-12-15") == both
     (bakery / "docs/decisions/2.md").write_text(open_text, encoding="utf-8")
-    assert left("2026-12-16") == [b"A", b"B"]  # another question shows the same
+    assert left("2026-12-16") == both  # another question shows the same
     (bakery / "docs/decisions/2.md").unlink()
-    assert left("2026-12-16") == [b"A"]
+    assert left("2026-12-16") == [OVENS["A"]]
 
 
 def test_words_already_sent_come_back_as_said_and_not_as_a_draft(bakery: Path, capsys: pytest.CaptureFixture[str]):
@@ -1017,7 +1041,7 @@ def test_only_what_the_desk_names_is_given_out(bakery: Path, capsys: pytest.Capt
     secret.write_text("not for a page", encoding="utf-8")
     with listening() as server:
         code, body, headers = ask(server, f"{home}picture?name={picture}&view=")
-        assert (code, body, headers["Content-Type"]) == (200, b"A", "image/png")
+        assert (code, body, headers["Content-Type"]) == (200, OVENS["A"], "image/png")
         for path in (
             f"{home}picture?name={secret.as_posix()}&view=",
             f"{home}result?id=../../secret",
@@ -1191,3 +1215,99 @@ def test_a_waiting_session_ends_well_while_its_file_is_being_read(
     with store.waiting(["1"], "ovens-job") as file:
         monkeypatch.setattr(Path, "unlink", held)
     assert file.exists() == (refusals > 50)
+
+
+# ---- the desk is dark
+
+
+@pytest.mark.parametrize(
+    ("content", "light"),
+    [
+        (plain(255), 1.0),
+        (plain(20), 0.0),
+        (png(b"\0" + b"\xff" * 2 + b"\x10" * 6, *[b"\2" + b"\0" * 8] * 7), 0.25),
+        (png(*[b"\1\xff" + b"\0" * 7] * 8), 1.0),
+        (png(b"\0" + b"\xff" * 8, *[b"\4" + b"\0" * 8] * 7), 1.0),
+        (png(b"\0" + b"\xf0" * 8, *[b"\3\x78" + b"\0" * 7] * 7), 1.0),
+        (png(*[b"\0" + b"\xff\xff\xff\0" * 4] * 4, colour=6), 0.0),
+        (png(*[b"\0\0\1"] * 2, colour=3, extra=(b"\xff\xff\xff\0\0\0", b"")), 0.5),
+        (png(*[b"\0\0\1"] * 2, colour=3, extra=(b"\xff\xff\xff\0\0\0", b"\0")), 0.0),
+    ],
+    ids=["white", "dark", "a stripe", "left", "paeth", "average", "clear", "palette", "clear palette"],
+)
+def test_how_much_of_a_picture_is_light(tmp_path: Path, content: bytes, light: float):
+    file = tmp_path / "x.png"
+    file.write_bytes(content)
+    assert desk_ground.light_share(file) == light
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "why"),
+    [
+        ("x.png", plain(255), "has a light ground (100% of it is light)"),
+        ("x.png", plain(255)[:50], "is a broken PNG"),
+        ("x.png", png(b"\0\0", interlaced=1), "is an interlaced PNG"),
+        ("x.jpg", b"\xff\xd8", "is no PNG"),
+    ],
+    ids=["light", "broken", "interlaced", "jpg"],
+)
+def test_no_light_picture_gets_onto_the_desk(bakery: Path, capsys: pytest.CaptureFixture[str], name, content, why):
+    on_desk(bakery)
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery) == 0
+    file = bakery.parent / name
+    file.write_bytes(content)
+    where = ["--path", str(bakery)]
+    for command in (
+        ["keep", str(file), "--shows", "An oven"],
+        ["show", "The new oven", "--file", str(file)],
+        ["say", "1", "--state", "done", "--show", str(file)],
+    ):
+        assert desk.main([*command, *where]) != 0
+        assert why in capsys.readouterr().err
+
+
+def test_a_light_picture_of_the_repo_keeps_its_question_from_being_shown(bakery: Path):
+    (bakery / "docs/decisions/1.md").write_text(LOOK, encoding="utf-8")
+    picture = bakery / "stone.png"
+    picture.write_bytes(plain(255))
+    assert on_desk(bakery)[0]["not_shown"] == 1
+    assert on_desk(bakery)[0]["not_shown"] == 1  # what was measured is remembered
+    picture.write_bytes(plain(30) + b"redrawn")
+    assert on_desk(bakery)[0]["not_shown"] == 0
+
+
+def test_the_page_has_a_dark_theme_and_no_other():
+    style = (SCRIPTS / "desk.css").read_text(encoding="utf-8")
+    assert "color-scheme: dark;" in style
+    assert "prefers-color-scheme" not in style
+    assert "<meta name=color-scheme content=dark>" in desk_page.start_page([])
+
+
+def test_the_page_measures_by_the_same_rule():
+    """The browser holds back every picture until desk.js has measured it, also one of another kind."""
+    script = (SCRIPTS / "desk.js").read_text(encoding="utf-8")
+    for name in ("LIGHT", "MOST_LIGHT", "PAGE"):
+        assert f"const {name} = {getattr(desk_ground, name)};" in script
+
+
+@pytest.mark.parametrize(
+    ("was", "becomes", "why"),
+    [
+        ("from now on?", "from now on" + " and on" * 20 + "?", "what is asked has 48 words, at most 40"),
+        (
+            "thin crust.\n",
+            "thin crust.\n- **C, Both**: One for each kind.\n- **D, None**: Buy it.\n",
+            "4 options, 2 to 3",
+        ),
+        (
+            "\n## Options",
+            "".join(f"\n### Fact {n}\n\n![An oven](stone.png)\n" for n in "123") + "\n## Options",
+            "3 things to understand first, at most 2: ask them one after the other",
+        ),
+    ],
+    ids=["asked", "options", "parts"],
+)
+def test_a_question_too_heavy_for_one_look_is_not_shown(shop, was, becomes, why):
+    assert GOOD.count(was) == 1
+    assert why_not(shop, GOOD.replace(was, becomes)) == [why]

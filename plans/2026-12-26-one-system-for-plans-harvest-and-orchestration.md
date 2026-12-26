@@ -106,6 +106,14 @@ plan, in herdr-tsukimori).
   between compactions; what stays does not grow (+1k a step). The loss does not change the value.
   Not read for losses: main-2, whose one compaction came a minute after its last save.
 
+- 2026-12-27, the session `one-driver` (branch `worktree-one-driver`), after the user's "yes, drop
+  the hand over at 300k rule": the rule is out (`9275d8f`). Then the other steps that need no
+  decision, ticked below. The step on subagent costs fell: the status line's figure, which `tree`
+  shows, already holds them. Over this machine's sessions with many subagents, the status figure was
+  up to 7.4 times what the main transcript alone adds up to, and 1.07 times main and subagents
+  together in the clearest case. The other figures are lower, since a reopened session counts from
+  zero. Next: the audit, the merge, the install.
+
 ## Verdict, and what follows for this repo
 
 **Handing a driver over because it has grown is the wrong concept.** The rest holds: one driver, one
@@ -129,27 +137,30 @@ What each would change here. Begun: the saving part of the first, on 2026-12-26,
 `worktree-lean-driver` (`sessions.py wait --own`, told by `start`; the driver's own mark is 75). The
 line in `session-harvest`'s checkpoint for sessions the user opens is not built.
 
-- [ ] **First, and small**: `place_words` or the closing words of `start` say: "Run
+- [x] **First, and small** (the start's words: 2026-12-26; the line in `session-harvest`:
+      2026-12-27): `place_words` or the closing words of `start` say: "Run
       `sessions.py wait --context "this session=75" --window 101` in the background. When it ends,
       commit, make your plan true, and start it again." `context_marks` drops the 90 for a driver's
       own context: at a setting of 400k it leaves 2 replies, and none in 19 of 90 cases; 75
       leaves 16. No hook. Sessions the user opens get the same line in `session-harvest`'s
       checkpoint.
-- [ ] `skills/parallel-agents-taudelta/scripts/sessions.py`: `room`, `wait` and `finish` stop
+- [x] `skills/parallel-agents-taudelta/scripts/sessions.py`: `room`, `wait` and `finish` stop
       telling a driver to hand over at `hand_over_at`; the default goes out of reach.
       `references/handing-over.md` says when a handover is right. `handover --succeed` and `dismiss`
       stay as they are.
 - [ ] `sessions.py start` and `handover` pass `--autocompact 400k` for Opus, if the user keeps 600k
       as the setting for their own sessions.
-- [ ] `job` prints the plan's path and its next step, so that no second file is needed.
-- [ ] One home for a question to the user: the decision record where a repo has them, else `ask`.
+- [x] `job` prints the plan's path and its next step, so that no second file is needed
+      (`job --plan <file>`, named once; the next step is the first unticked box).
+- [x] One home for a question to the user: the decision record where a repo has them, else `ask`.
       `session-harvest`, `plan-conveyor` and `parallel-agents-taudelta` each say that, in the same
       words.
-- [ ] One form for the last report of a started session, the LEFT list, sent once. `session-harvest`
+- [x] One form for the last report of a started session, the LEFT list, sent once. `session-harvest`
       names it in place of its own form there.
-- [ ] `guide retire` and the checkpoint list `[DEFERRED:]` lines by the file or tool they name, for
-      the driver to give away or strike.
-- [ ] `tree` adds the cost of a session's subagents, from their transcripts.
+- [x] `guide retire` and the checkpoint list `[DEFERRED:]` lines by the file or tool they name, for
+      the driver to give away or strike. In words only: no command groups them.
+- [x] ~~`tree` adds the cost of a session's subagents, from their transcripts.~~ Not built: the
+      status line's figure holds them already (Progress, 2026-12-27).
 - [ ] plans/2026-12-26-harvest-takes-other-agents-words-for-the-users.md still says in-progress,
       though 490fe2d is on main: retire it.
 
@@ -168,10 +179,9 @@ the extract's calls for `--own`.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: Shall drivers stop handing over for size, and run on with compactions at
-  400k? Recommended: yes, for two weeks, then measure again with `handover_cost.py`. Without an
-  answer they go on handing over at 300,000 tokens. It reverses the user's own request of
-  2026-12-26.]
+[DECISION: drivers stop handing over for size. The user, 2026-12-27: "yes, drop the hand over at
+300k rule". Measure again two weeks after the install, with `handover_cost.py`.]
+
 - [NEEDS CLARIFICATION: Shall the setting for Opus go from 600k to 400k for all sessions?
   Recommended: yes. Without an answer it stays at 600k.]
 - [UNVERIFIED: that quality does not suffer from more compactions. The replay prices tokens only.]

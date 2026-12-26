@@ -13,6 +13,16 @@ its shared lists), those win. The evidence behind each rule is in
 "The driver" is the session that starts the agents. It decides what runs, writes the briefs, merges,
 runs the full gate, pushes and keeps the plan.
 
+**Every step reads again all that you hold, so open a page only when you are about to do its task.**
+A driver that took over reads its handover, runs `job`, and reads nothing else to get an overview.
+
+| About to                                          | Read first                                                 |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| **Write a brief**, or start many cheap agents     | [`references/briefs.md`](references/briefs.md)             |
+| **Let an agent write**, or merge what one made    | [`references/worktrees.md`](references/worktrees.md)       |
+| **Run one job across several repos**              | [`references/across-repos.md`](references/across-repos.md) |
+| **Hand a job over**, or hand over because of size | [`references/handing-over.md`](references/handing-over.md) |
+
 ## Every agent stays in its repo
 
 **You work at the root of one repo, like a person who opened a terminal there**: its environment
@@ -23,8 +33,8 @@ yours to read and not to change: no edit, no commit, no task run there from here
 whether you may:
 
 1. File a plan for that repo (`plan-conveyor`: `new <topic> --for <repo>`), and commit it.
-2. Start or reuse a session there with that plan as its brief: "Across repos" and "Sessions you
-   start". Say so in one line: "I filed a plan for `<repo>` and started a session there with it."
+2. Start or reuse a session there with that plan as its brief: "Sessions you start". Say so in one
+   line: "I filed a plan for `<repo>` and started a session there with it."
 3. Go on with what does not wait for it.
 
 - **An idea or a bug found in passing is only filed.** A session starts when the work at hand needs
@@ -105,7 +115,7 @@ loaded in this conversation, who opened this session and what is installed.
 | **A session over there** | Work that belongs to another repo                                                          | Commits, and a plan file |
 
 A subagent sent into another repo works under **this** repo's instructions, not that one's. That is
-why another repo's work goes to a session there: see "Across repos".
+why another repo's work goes to a session there.
 
 ## Which model and effort
 
@@ -122,7 +132,7 @@ it, use no agent.
 
 - **Prefer many agents of the first row to one of the second** where a job splits into look-ups that
   fit it: one Haiku agent for each part, with `model: "haiku"` in the call. In another harness the
-  first row is the cheapest model it offers. "Several at once" has the conditions.
+  first row is the cheapest model it offers.
 - **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
   a missing file or an unclear goal is not fixed by a stronger model. **Twice? Stop, and ask the
   user**, with what went wrong.
@@ -144,63 +154,9 @@ Say in the plan or the report when a task got anything but Sonnet on medium, why
 enough. **`sessions.py usage`** counts what this project's agents really got and marks what is not
 one of the four: run it at the end of a long job, and correct the brief or the rule it came from.
 
-## The brief
-
-The brief is all the agent has. It does not see this conversation, the files you read or the skills
-you loaded. State, in this order:
-
-1. **The goal in the user's words**, quoted, and what is out of scope.
-2. **Where it works**: the folder, the branch, and what to merge first (see "Worktrees").
-3. **What to read first**, by path, and which skills to load, by name. A general-purpose agent loads
-   the repo's and the user's instruction files; the built-in Explore, Plan and web-fetch agents load
-   none, so restate the rules that matter to them.
-4. **Numbered deliverables**, each with the check that proves it. Add one check of the whole result,
-   done the way its user would: "install it into an empty home by following the docs".
-5. **The limits**, from the list below.
-6. **The report**: a word limit, then what was done, what was run and what it said, what is not
-   done, and the folder and branch. Not a retelling of the diff.
-7. **Leave to disagree**: where the request doesn't fit, say so and propose something better. For an
-   open question, take the choice that is easiest to undo and report it as open.
-
-**Try every command in it, and look up every fact, before you send it.** Take a list of files from
-`git diff --stat`, not from memory. The agent believes the brief over what it sees.
-
-Paste the limits that apply:
-
-- "Do the work yourself. Start no agents of your own." Without this line they do.
-- "Work only in `<folder>`. In the main checkout only read git: `log`, `show`, `diff`, and
-  `git --no-optional-locks status`."
-- "Commit small, one concern each, by path. No `git add -A`, no `git stash`, no push."
-- "Check with `<the repo's command for changed files>`. Never the full suite, and one heavy command
-  at a time." The full gate is the driver's.
-- "Scratch files go in `<scratch folder>/<your own subfolder>`. Give every script a timeout and a
-  cap on size."
-- "Delete no scratch files. Name in your report the ones worth keeping, with the reason." You review
-  them all when you close, and by then you may have needed one.
-- "Delete nothing you did not create, and stop no process you did not start."
-- For the built-in Explore, Plan and web-fetch agents, which load no instructions, and for
-  claude-code-guide: "Read files with Read, Grep and Glob, not through the shell. One command per
-  call, no change of directory, and no cutting output short with `head` or `tail`."
-- For research: "clone sources and search them locally; fetch a page only where there is no
-  repository" (the `research-library` skill, where installed).
-
 ## Several at once
 
-- **Cheap agents: as many as the job has parts.** Cheap means the first row's model, and all of
-  this:
-  - It only reads. The one thing it writes is its findings, in a file of its own.
-  - No part waits for another part's answer.
-  - You can check an answer without doing the work again: it names the file and line, or the count.
-  - One agent or a script puts the files together, and you read that. Twenty reports in your context
-    cost more than the twenty agents.
-
-  **Start with eight at most and check two of the answers yourself**, then start the rest. More
-  agents of one model with the same brief are no second opinion: they miss the same things. **Give
-  each a different, narrow question.** They find what they are told to look for and little else, so
-  a gap in the questions stays a gap however many you run.
-
-  **A review by Haiku is a first pass**: with a checklist it finds most faults, and some of what it
-  objects to is wrong. Have a stronger model check its objections before anybody acts on them.
+- **Cheap agents: as many as the job has parts.** `references/briefs.md` says what makes one cheap.
 - **Expensive agents: four for each driver, eight on the whole machine.** Expensive is every other
   model, and any agent that edits or runs tests, whatever its model: it costs processor time and a
   merge. A limit is on how many run at once, not on the total. Messaging a finished agent starts it
@@ -211,9 +167,7 @@ Paste the limits that apply:
   limit. The user's word changes the limits, and the config file keeps them.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
   next step in its plan, stop) **and wake them after the reset. Have a session save its plan at 85%
-  of its context**, yourself at 90%. `room` shows both, and `wait` says when. Both read
-  `~/.cache/claude-status/<session_id>.json`, which a status line command has to write: the JSON it
-  gets on standard input.
+  of its context**, yourself at 90%. `room` shows both, and `wait` says when.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file
@@ -230,102 +184,6 @@ Paste the limits that apply:
 - **The machine is shared.** Several full test runs at once starve every session on it, and then
   gates fail for reasons outside the change. The driver says whose turn it is. A gate that failed
   while others ran is run again alone before anything is changed.
-
-## Worktrees
-
-Pass `isolation: "worktree"` to the Agent tool.
-
-- **It starts from the default branch on the remote, not from your work.** Your unpushed commits are
-  missing, and so is `develop` in a repo that uses gitflow. Commit first, then make the brief's
-  first step `git merge <your branch>`. The setting `worktree.baseRef: "head"` starts from your
-  current commit instead. Uncommitted changes never arrive either way.
-- **An agent started from another agent's unmerged branch counts that branch's files as its own
-  changes**, and tests them. Start it after the merge, or tell it to merge main the moment the
-  branch lands.
-- **Ignored files are missing**: the virtual environment, `.env`, downloaded tools. In Python, a
-  project installed as editable in the main checkout's environment is imported from there, so
-  without its own environment the worktree's tests check the wrong code. Name the setup command in
-  the brief, or list the files in `.worktreeinclude`.
-- **Stashes, branches, git config and hooks are shared** with the main checkout. One agent's stash
-  shows up in another's list, and a branch can be checked out in only one place.
-- **A worktree with commits or changes stays behind** when the agent finishes. **The flows remove
-  one only on proof that nothing is lost with it, and then without asking the user**:
-  `sessions.py close` and `finish` a session's own, after the checks below, and the checkpoint of
-  `session-harvest` one that is merged, clean, unlocked, used by nobody and a day old. They name
-  what they keep, with the reason. Settle that, and never go around it with `--force`. Without
-  `session-harvest`, list them with `git worktree list` after the merges and remove by the same
-  rule. **What an agent leaves in an ignored folder can go with it**, so have it commit or report
-  what is worth keeping.
-
-## Merging what they made
-
-One merger, one branch at a time:
-
-1. **Read the diff**, not the report.
-2. **Look for conflicts without touching the checkout**:
-   `git merge-tree --write-tree --name-only <base> <branch>` exits 1 and names the files.
-3. **Merge, then run the related tests on the merged result, once.** Two branches can each pass and
-   fail together.
-4. **If it is red, run the failed test alone and fix it** before the next merge. Not the whole suite
-   again.
-5. **Run the full gate once, after the last merge** and before the push.
-
-For Python, the `python-testing-conventions-taudelta` skill, where installed, says what each run
-holds.
-
-Regenerate generated files instead of merging them by hand. When the same thing breaks a merge
-twice, make it a check in that repo.
-
-**In a repo with pull requests, keep one open at a time.** The next piece waits for the merge, or is
-stacked on the first; it is not opened beside it.
-
-## Across repos
-
-From one job over four repos, finished and reviewed on 2026-12-22.
-
-1. **Write the contract first**, as one file in the driver's repo with a version number. Only the
-   driver changes it. It holds:
-   - who provides what, who uses it, and the order
-   - exact names, flags, formats and exit codes, marked as existing or new
-   - how one side finds the other, and what it does when the other is missing or fails
-   - what must work without anybody editing the result by hand
-   - which version or commit the users build on, and who may release
-   - the check that proves the sides fit, the ways it should fail included
-2. **File one brief per repo**: that repo's part, plus the contract's path and version. Point to the
-   contract, don't copy it, so a change is made once. With `plan-conveyor` a brief is
-   `new <topic> --for <repo>`; the session there may absorb it into its own repo, after which the
-   driver can no longer edit it.
-3. **One session per repo**, working by that repo's rules. Reuse one that is in that repo, idle and
-   on this subject, or start one in a worktree: see "Sessions you start". Never send work to a
-   session the user is typing in.
-   - Tell it that the user asked for the work, where its brief is, and to keep progress in its own
-     plan file. Ask for the plan's first entry before its first commit: a plan nobody asked about
-     stayed empty.
-   - **Its questions come to you, not to the user.** Answer from the contract, the plans and what
-     the user has said. Put what only the user can decide to them yourself and pass on their words.
-     Your answer is never their approval.
-   - A question about files that another session left goes to that session. If it has closed, read
-     its plan and `git log`; if they don't say, leave the files alone and report them.
-   - It edits in its own worktree. Name the base where it is not the default branch
-     (`--base origin/develop`).
-
-4. **Both sides can build at once** when the contract fixes the names and exit codes: the user of an
-   interface builds against a fake. The provider still merges first, starting with the piece the
-   joint check needs first.
-5. **Before a name, branch, tag or default changes, search the other repos for who reads it**, and
-   set the order from that. **When the contract changes**, raise its version and tell every session
-   it affects what changed. **A correction by the user goes at once to every session it touches**,
-   in their words, and what is live is mended first. A session that needs a change asks for it and
-   does not work around it.
-6. **The driver runs the joint check** and reads the changes themselves. It finds what no session's
-   own tests can.
-   - Run the second round too, such as the next release after the first one.
-   - Make each failure happen once, and follow the printed way out of it word for word. Reading it
-     does not show that it is wrong.
-   - Read a document that moved to another repo as that repo's reader. Its gate does not see a
-     sentence that is no longer true there.
-   - Each problem goes back to the session that owns it, as the exact output and the behaviour you
-     want, not as a fix.
 
 ## Sessions you start
 
@@ -351,28 +209,17 @@ opened themselves stays, and no command here touches it. A session that was star
 3. **`close <name> --read <mark> --verdict enough|fell-short|more-than-needed`** as soon as you have
    its result and no question left, with `--left-as-said` when you agree with its LEFT list,
    `--left "<what>: <file>"` for each thing otherwise, or `--nothing-left`. A plan it names has to
-   be committed. It ends the session and removes the tab, the worktree and the branch. The
-   conversation stays on disk. The verdict is on its model and effort: be honest, the choices above
-   are revised from it.
-   - **The session closes itself out first**, as `start` tells it. No LEFT list at its end? Ask for
-     it.
-   - **It reviews what it made outside its repo** (scratch files, ignored files): keep or drop, with
-     a reason, by the `closing.py` of `session-harvest`. `close` refuses before that, and then takes
-     away what was answered for. A session that cannot answer any more: `--unreviewed "<why>"`,
-     which leaves the files. "stays" in its output is something a person has to judge: report it.
-   - Does it work in a clone of its own? Name that folder with `--clone` at the start. `close`
-     checks it for work that is nowhere else and leaves it in place.
-   - It refuses, and says why, while anything speaks against it. Settle that. Don't go around it
-     with `hc kill`, `claude rm` or `git worktree remove --force`.
+   be committed. It ends the session and removes the tab, the worktree and the branch; the
+   conversation stays on disk. The verdict is on its model and effort: be honest, the choices are
+   revised from it.
+   - **It refuses, and says why and what to do, while anything speaks against it.** Settle that.
+     Don't go around it with `hc kill`, `claude rm` or `git worktree remove --force`. "stays" in its
+     output is something a person has to judge: report it.
+   - Does it work in a clone of its own? Name that folder with `--clone` at the start.
    - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
      there**, a background command's too.
-   - **Ignored files hold it open too**, unless the main checkout has the same one or a command
-     makes it again. Name such a folder in `.worktree-rebuildable` at the root of that repo, on its
-     default branch, once you know what writes it (`site`, `.cache`). Never name one that can hold
-     notes, settings or a key.
-   - **The user typed into it? It is still yours to close.** Read what they asked, and see that it
-     is done. Once they have seen the answer and half an hour has passed, close it with
-     `--answered "<what they asked, and how it ended>"`. Leave it open only when they say so.
+   - Never name in `.worktree-rebuildable` a folder that can hold notes, settings or a key.
+   - **The user typed into it? It is still yours to close.** Leave it open only when they say so.
    - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now. Does
      it wait for a merge? `rest <name> --until-merged <its branch>`. For the user or another repo?
      `--for "<what>"`.
@@ -394,32 +241,16 @@ opened themselves stays, and no command here touches it. A session that was star
    worked for whom, finished jobs too (`--all`, `--since`), and at what cost. **`driver`** says
    where whoever drives you is reached now.
 
-### Handing a job over
+### Taking in what they made
 
-`handover <name> --title "<plain words>" --folder <repo> --model … --effort … --worktree --file <handover>`
-
-1. **Settle first what only this session or the user can settle**: every open choice, and what only
-   the user knows, while they are here.
-2. **Write the handover into a plan, and commit it**, because this conversation is not there to ask:
-   - the user's request, word for word, and what they decided since
-   - what exists, by path, and what was measured or tried, failures included
-   - what is done, what is next, and what is not to be touched
-   - the limits: who else works there, what must keep running
-
-   Say what you looked up and what you only think.
-3. **Commit and push your own work**, or name in the handover what is left and where.
-4. **`--take <name>`** for each session of yours that belongs to the job. The others are yours to
-   close.
-5. **Tell the user where it runs, and stop.** Don't wait for it, check on it or go on with its work.
-
-**Grown too full to drive?** `room`, `wait` and `finish` say so. Add **`--succeed`**: the new
-session drives all your open sessions. Stop first what it can restart, such as a page the user is
-answering on. Then start nothing, pass on word for word what still reaches you, tell it what stands
-in no file, and be done when your background commands and subagents have ended. The new one then
-ends it with `dismiss`, which refuses while anything is uncertain.
-
-A session that was handed a job **ends its last reply with the LEFT list only when the whole job is
-done**: `tidy` then closes it once read, `close --user-asked` sooner.
+- **Read yourself** code, what agents follow as instructions, and whatever cannot be undone: the
+  diff, not the report.
+- **Long documents** (notes, plans, research) **can go to a reader**: give it your questions, have
+  it answer with file and line, and open only those lines. It pays from some 20,000 characters on
+  Haiku and 40,000 on Sonnet, since a reader costs 50,000 tokens before it reads. Below that, read
+  it.
+- **More than three pictures of a page**: a reader says what is on them. What is a matter of taste
+  goes to the user as the page, not as a description.
 
 **Close or clear?** A session you started is closed, never cleared: its conversation can be
 reopened, and a cleared one is an empty tab that still has to be closed.

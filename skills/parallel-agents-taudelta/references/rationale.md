@@ -381,6 +381,33 @@ the planning session counted from the transcripts:
   raw log solved as many or more. Hence a plan to read whole, and a transcript to search.
 - **In git**: a handover in a scratch folder is gone when somebody needs it again.
 
+### A takeover that reads less (2026-12-26)
+
+The user: "see if you can do something about what you read on handover efficiency in the
+orchestration skill." Measured over four days on one machine:
+
+- **A takeover won little.** A handover starts at some 63,000 tokens, and after 20 replies five new
+  drivers stood at 142,000 to 238,000. An automatic compaction of an Opus session leaves 158,000
+  (median of 60).
+- **What one of them read**: this skill's SKILL.md (32,000 characters), 200 lines of a design page
+  (26,000), a repo's own skill for parallel work (21,000), a plan (20,000). The page and three plans
+  were read to write one worker's brief, and the worker read them again.
+- **So** SKILL.md keeps what a driver uses at every turn (32,887 characters before, 22,164 after),
+  and the brief, worktrees and merging, work across repos and handing over are pages of their own,
+  named in a table by the task that needs them. The first message of a successor says to run `job`
+  and to read nothing else until a task needs it. A brief names paths.
+- **`job` prints what a successor holds** beside an aim of 100,000 tokens. The aim is a guess from
+  61,000 fixed, a handover of 4,000 and two skills.
+
+**When a reader pays.** A subagent holds 52,000 to 54,000 tokens at its first reply on any model
+(medians of 665 subagents). A document the driver reads itself is written into its context once and
+read again at every later step: on Opus at list price, some $48 for each million tokens over 100
+more steps. A reader costs about $0.25 on Haiku and $0.60 on Sonnet, its report included. That
+breaks even near 4,500 and 9,000 tokens, some 20,000 and 40,000 characters. The same driver at 200
+more steps breaks even at about half that, so these are the cautious ends. List prices are a measure
+of shares here, not a bill. The sizes for pictures (three of a page) are an estimate and were not
+measured.
+
 ## Sessions you start
 
 - **Seen from the start**: the user, 2026-12-22: "i want to see things evolving as they happen if

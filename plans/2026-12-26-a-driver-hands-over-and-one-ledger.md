@@ -89,4 +89,21 @@ live on as a relay: every message it passes on would cost its whole context.
 
 ## Progress
 
-(The trial's findings go here.)
+Built in `skills/parallel-agents-taudelta/scripts/sessions.py` on 2026-12-26, on the branch
+`worktree-succession`, gate green, not pushed:
+
+- **The ledger** (point 5): `tree`, with `--since`, `--why`, `--left`. The driver asked for totals
+  by model first, one line a session, and the rest behind flags.
+- **Models** (point 6): the `models:` line in `room` and after an Opus start.
+- **Who drives me** (point 2): `driver`, by the messaging socket in Claude Code's
+  `sessions/<pid>.json`; `start`'s closing words use it.
+- **When** (point 4): `hand-over-at-tokens` in the config, said by `room`, `wait` and `finish`.
+
+Left: points 1 and 3 (`handover --succeed`, the old driver's tail), after the driver's trial by
+hand; then the SKILL.md text and rationale (it must not grow, 32808 bytes before), where `finish`
+and `hand over:` should name `--succeed`; then the full gate and the push.
+
+[UNVERIFIED: that a session's `total_cost_usd` includes its subagents' cost.] [UNVERIFIED: the
+address `driver` prints works on Linux.]
+
+The trial's findings go below.

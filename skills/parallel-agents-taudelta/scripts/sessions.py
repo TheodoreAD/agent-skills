@@ -78,6 +78,9 @@ are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_C
 expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
 start. It holds no place: two sessions that ask in the same second may both go ahead.
 
+A session that drives others is told by `room` and `wait` to hand over once its context holds
+hand-over-at-tokens (300000, in [limits] too), and by `finish`, at the end of a batch.
+
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
 session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
 with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
@@ -569,6 +572,7 @@ class Limits(NamedTuple):
     per_driver: int = 4
     on_machine: int = 8
     cheap: tuple[str, ...] = ("haiku",)
+    hand_over_at: int = 300_000  # tokens in a driver's context from which a fresh one should take over
 
 
 class Agent(NamedTuple):
@@ -599,7 +603,9 @@ def limits() -> Limits:
         print(f"using the default limits, `limits` in {path} is not a table", file=sys.stderr)
         return Limits()
     chosen: dict[str, Any] = {}
-    for field, key in (("per_driver", "expensive-per-driver"), ("on_machine", "expensive-on-machine")):
+    numbers = {"per_driver": "expensive-per-driver", "on_machine": "expensive-on-machine"}
+    numbers["hand_over_at"] = "hand-over-at-tokens"
+    for field, key in numbers.items():
         if type(value := said.get(key)) is int and value > 0:
             chosen[field] = value
         elif value is not None:
@@ -893,6 +899,7 @@ class Status(NamedTuple):
     model: str = ""
     effort: str = ""
     written: float = 0.0
+    tokens: float | None = None  # what its context holds now
 
 
 def status_folder() -> Path:
@@ -923,6 +930,7 @@ def statuses() -> dict[str, Status]:
         cost = number((said.get("cost") or {}).get("total_cost_usd"))
         model, effort = (said.get("model") or {}).get("id") or "", (said.get("effort") or {}).get("level") or ""
         found[path.stem] = Status(five, week, number(context.get("used_percentage")), cost, model, effort, written)
+        found[path.stem] = found[path.stem]._replace(tokens=number(context.get("total_input_tokens")))
     return found
 
 
@@ -961,6 +969,22 @@ def say_usage(running: Iterable[str], at: float) -> None:
     full = {name: seen[session].context for session, name in of_this_job().items() if session in seen.keys() & alive}
     if rows := [f"{name} {used:.0f}%" for name, used in full.items() if used is not None]:
         print(f"context, compacted at 100%: {', '.join(rows)}")
+    if seam := time_to_hand_over(seen):
+        print(f"hand over: {seam}")
+
+
+def time_to_hand_over(seen: dict[str, Status]) -> str:
+    """Said to a session that drives others and holds more than the limit: every step of it reads all of that."""
+    mine = this_session()
+    if not mine or not any(r["driver"] == mine and not r.get("finished") for r in records()):
+        return ""
+    held, most = (seen[mine].tokens if mine in seen else None), limits().hand_over_at
+    if held is None or held < most:
+        return ""
+    return (
+        f"this session drives others and holds {held / 1000:.0f}k tokens (limit {most / 1000:.0f}k): at the next quiet"
+        " seam, hand the job to a fresh session with `handover`, rather than wait for a compaction"
+    )
 
 
 def context_marks(given: Sequence[str], names: Iterable[str]) -> dict[str, float]:
@@ -1008,6 +1032,15 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
     return lines
 
 
+def seam_news(seen: dict[str, Status], before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """That it is time to hand over, once for as long as it is."""
+    if not (seam := time_to_hand_over(seen)):
+        after.pop("seam", None)
+        return []
+    after["seam"] = True
+    return [] if "seam" in before else [f"HAND OVER: {seam}"]
+
+
 def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status], runner: Runner | None, at: float):
     """What this session has to act on and was not told yet. The sessions are looked at only with a runner."""
     try:
@@ -1031,6 +1064,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
         elif last is None or share >= last + 5 or last < marks[name]:
             lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%")
             after[key] = share
+    lines += seam_news(seen, before, after)
     if runner:
         lines += session_news(runner, before, after, at)
     if after != before:
@@ -2403,6 +2437,9 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
             print(f"  left by {record['name']}: {item}")
         if record["state"] == "closed" and record.get("worktree") and Path(record["worktree"]).is_dir():
             print(f"  left by {record['name']}: {record['left']}")
+    said = statuses().get(driver or "")
+    held = f" (it holds {said.tokens / 1000:.0f}k tokens)" if said and said.tokens else ""
+    print(f"a batch has ended{held}: if more work follows, hand it to a fresh session now, with `handover`")
     tidy_up(runner)
     clear_leftovers(record["folder"] for record in job)
     return 0

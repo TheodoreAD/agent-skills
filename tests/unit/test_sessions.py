@@ -1258,7 +1258,7 @@ def test_a_config_file_that_makes_no_sense_is_said_and_the_defaults_hold(
 ):
     limits_file.write_text(text, encoding="utf-8")
 
-    assert sessions.limits() == (4, 8, ("haiku",))
+    assert sessions.limits() == sessions.Limits()
     assert "default" in capsys.readouterr().err
 
 
@@ -2047,6 +2047,29 @@ def test_room_says_nothing_of_usage_without_a_status_line_that_writes_it(
     out = room(machine, capsys)[1]
     assert "usage:" not in out
     assert "context" not in out
+
+
+def holds(session: str, tokens: int) -> None:
+    folder = sessions.status_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    said = {"context_window": {"used_percentage": 10, "total_input_tokens": tokens}}
+    (folder / f"{session}.json").write_text(json.dumps(said), encoding="utf-8")
+
+
+def test_a_driver_past_the_limit_is_told_to_hand_over(
+    machine: Machine, limits_file: Path, capsys: pytest.CaptureFixture[str]
+):
+    holds("driver", 320_000)
+    assert "hand over:" not in room(machine, capsys)[1]  # it drives nobody
+
+    begin(machine)
+
+    assert "hand over: this session drives others and holds 320k tokens (limit 300k)" in room(machine, capsys)[1]
+    assert watched(machine) == (0, 0)
+    assert "HAND OVER: " in capsys.readouterr().out
+
+    limits_file.write_text("[limits]\nhand-over-at-tokens = 400000\n", encoding="utf-8")
+    assert "hand over:" not in room(machine, capsys)[1]
 
 
 def test_room_does_not_take_the_old_windows_number_for_the_new_one(

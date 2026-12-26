@@ -276,8 +276,9 @@ its messages come from. The driver gave its go for all verdicts below, with six 
 4. Cuts first, then the test three ways; merged only if the cut skill catches at least what the one
    of before does. **First round equal, 22 of 24 each; the second round, on the mended text, waits
    for a sign-in.** The sentence on private quotes is in SKILL.md.
-5. The checkpoint's list into plan-conveyor, last and in its own commits: **not begun, see "Next"**.
-6. Search for callers before a command goes: done for `harvest.py`, to be done for `drift`.
+5. The checkpoint's list into plan-conveyor, last and in its own commits: **done**, as
+   `plans.py check`.
+6. Search for callers before a command goes: done for `harvest.py` and `drift`.
 
 **The behaviour test.** One working session of five messages is held once in WSL and every run
 closes a copy of it. The planted things and their grades are in the test's docstring and `grade()`.
@@ -313,32 +314,48 @@ sign-in would have ended by 2026-12-28 anyway). Then: one version after the othe
 side, with the command above, `/tmp/hv/today` for the old skill, and the checkout copied to
 `/tmp/hv/src` again first. **Next, in this order**
 
-1. Read the nine results, the answers too and not only the grades. Fix what the cut skill misses and
-   run it again. A grade that all versions pass or fail says nothing about the skill.
-2. When `worktree-settle` is on main: merge main. `settle` changed the compatibility line of
-   SKILL.md (its "and merged pull requests" has to come in), "squashed or not" in the checkpoint
-   section, and `leftovers.py --who`, which `sessions.py` calls and which has to stay.
-3. The checkpoint's list into plan-conveyor. Tell `decision-ledger` first. It takes the place of
-   `drift` (`plans.py` around line 5713 to 5790, its parser near 12694, `COMMAND_GUIDES`,
-   `references/tags-and-status.md` line 79, `tests/unit/test_plan_store.py` line 1836,
-   `test_plan_conveyor_disclosure.py` line 60). The strong signs are listed, "a file it names
-   changed" is a number, and an option lists those too. No change to the plan format.
-   `checkpoint.py` stays as a thin call to the new command and says so when it runs, since a
-   project's docs name the old path. It keeps the cleaning up through `leftovers.py`.
-4. Step 5, Windows: the new sweep ran on this machine's own session, PowerShell calls and calls in
-   the background included. Quoted paths and a resumed session are still to try.
-5. The plans this review absorbs, each closed or answered: the two lists under Evidence. Seen so
-   far: moot with the cuts are `harvest-filed-misses-quoted-boundary-call`,
-   `harvest-sweep-of-another-session`, `harvest-research-store-record-vs-write-set`,
-   `claims-misses-checks-pass-and-counts-quoted-phrases` and
-   `harvest-open-plans-check-misses-store-mirror`; done is
-   `sweep-fetch-failure-keeps-only-the-wrong-line` (the whole message is shown);
-   `harvest-ci-check-misses-pull-request-runs` was done on 2026-11-29. Whether old ideas are put
-   away is the desk's question 1: retire none for its age.
-6. The method on one page (step 7).
-7. Report to the driver after 1, at most 250 words: numbers, what the cut skill missed, final sizes.
-   Then the close-out: `closing.py list` and `answer` for the scratch folder, and `/tmp/hv` in WSL
-   goes.
+1. **The second round**, once the user has signed in to Claude Code in WSL. On Windows it cannot be
+   kept clean: SKILL.md calls its scripts under `~/.agents/skills/`, so a project copy would run the
+   installed ones. Copy the checkout to `/tmp/hv/src` again first: the skill has changed since
+   (`check`, the shorter checkpoint text, the sweep). Read the answers too and not only the grades,
+   and mend what the cut skill misses. The driver merges after that, or when the user says it may go
+   without.
+2. Report to the driver, at most 250 words: the numbers, what the cut skill missed, final sizes.
+3. The close-out: the scan of what a push would publish, `closing.py list` and `answer` for the
+   scratch folder, `/tmp/hv` in WSL goes, and the list of what is left.
+
+**Done since the first round**
+
+- Main is merged, `settle`'s batch with it. `leftovers.py --who` works.
+- The checkpoint's list is `plans.py check`, named so on `decision-ledger`'s advice (`list --stale`
+  means the opposite). `drift` is gone. `checkpoint.py` calls it and cleans up.
+- Windows (step 5): the sweep was tried on a session resumed after 15 days and on one full of quoted
+  paths. Repos changed through `$HOME`, `Set-Location` or a path with a space were not seen; mended.
+- The method page (step 7) is `skills/skill-fitness/references/reviewing-one-skill.md`.
+
+**The plans this review absorbs**
+
+- Closed on this branch, each with its reason:
+  `2026-09-26-claims-misses-checks-pass-and-counts-quoted-phrases`,
+  `2026-09-28-harvest-research-store-record-vs-write-set`,
+  `2026-09-28-sweep-fetch-failure-keeps-only-the-wrong-line`,
+  `2026-11-27-harvest-open-plans-check-misses-store-mirror`. Retire them once merged.
+- `2026-11-25-harvest-ci-check-misses-pull-request-runs` stays in progress for one case nobody has
+  tried: a gitflow session on the Linux machine.
+- In the store, to be closed after the merge, since the installed skill has the faults until then:
+  `2026-12-10-harvest-filed-misses-quoted-boundary-call` (both commands are gone; its other finding
+  is now `plans/2026-12-26-new-for-writes-an-absolute-source-repo.md`),
+  `2026-12-22-harvest-sweep-of-another-session` (the process rows are gone) and
+  `2026-12-23-session-harvest-how-it-works-and-speed` (the sweep takes 8 to 9 seconds where it took
+  25, by asking git once for each folder and printing less; nothing runs side by side. Its points on
+  `absorb` taking 6 seconds and on one push for several plans are plan-conveyor's, and move there
+  before it is closed).
+- The user's own two stay open. `2026-09-07-session-harvest-across-harnesses`: easier now, since
+  only `turns` and part of `sweep` read a transcript.
+  `2026-09-12-harvest-should-ask-what-the-context-is-still-worth`: untouched by this review.
+- The other plans on the list under Evidence are about `session-bash-audit`, plan-conveyor or rules,
+  and are not this review's. `2026-09-13-gate-re-has-no-term-for-the-confidentiality-scan` is about
+  `audit.py` alone now.
 
 **The strong signs on the answer key** (193 plans of 2026-12-23, 145 corrected, 67 with a wrong
 status; the count depends on which two commits are taken as before and after, so it is a little off

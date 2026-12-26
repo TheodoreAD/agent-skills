@@ -17,7 +17,10 @@ is green on the exact head that is published, and the outgoing scan exits 0. Wha
    its plan for the other repo and did not commit it, though SKILL.md says "committed in the store
    at once". Not mended: find out whether `plans.py new --for` should commit by itself, or the
    sweep, which ran before the filing there, belongs after it.
-3. Close the three plans in the store, retire the closed ones here, and close out.
+3. **The scan does not know the names of the user's own private repos, nor of the skills in them.**
+   One such word stood in three lines of this plan and passed every scan; it was taken out of the
+   unpushed commits before the push. To be filed as a plan for plan-conveyor's `scan`.
+4. Close the three plans in the store, retire the closed ones here, and close out.
 
 ## Context
 
@@ -212,8 +215,8 @@ old.
   objecting when something went against them.
 - [DECISION: on demand only, no hooks; exporting a transcript is a last resort, by hand.] The user,
   2026-11-29, in `2026-09-07-session-harvest-across-harnesses`.
-- Capturing how we work now belongs to the user's knowledge base, plans to `plan-conveyor`. The review must not
-  grow those jobs back.
+- Capturing how we work now belongs to the user's knowledge base, plans to `plan-conveyor`. The
+  review must not grow those jobs back.
 
 ## Open questions
 
@@ -354,9 +357,9 @@ What to keep in mind when reading it:
 
 **Done since the first round**
 
-- The full gate, `inv quality.check`, is green on `5e22ac1` (Windows, 2026-12-26): 3,079 passed, 62
-  skipped, 30 minutes. It counts for the merge as long as only this plan's text changes after it; a
-  change to a skill or a test needs it again.
+- The full gate, `inv quality.check`, was green on `b35d543` (Windows, 2026-12-26: 3,079 passed, 62
+  skipped, 30 minutes) and, with main merged and round two in the plan, once more (3,117 passed, 62
+  skipped, 18 minutes). It runs again on the head that is published; the driver has that result.
 - `plans.py check` had its first real use, over 203 plans of another repo: 15 listed, 13 of them in
   need of a correction. It also counted merges of `origin/develop`, which is mended.
 - Main is merged, `settle`'s batch with it. `leftovers.py --who` works.

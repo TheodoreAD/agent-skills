@@ -343,6 +343,26 @@ def test_shell_targets_read_cd_and_git_c():
     assert sorted(p.as_posix() for p in harvest.shell_targets(entries)) == ["/other/repo", "/third/repo"]
 
 
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ('git -C "$HOME/projects/a" push', "~/projects/a"),
+        ("git -C $env:USERPROFILE/projects/a push", "~/projects/a"),
+        ('git -C "/my repos/a b" commit -m x', "/my repos/a b"),
+        ('Set-Location "/other/repo"; inv build', "/other/repo"),
+        ("Set-Location -LiteralPath '/other/repo'; inv build", "/other/repo"),
+        ('git -C "$HOMEWORK/a" push', None),
+        ('git -C "$repo" push', None),
+    ],
+)
+def test_a_repo_changed_through_a_powershell_path_is_enrolled(command, target):
+    """Until 2026-12-26 every path with a `$` was skipped, `$HOME` included, `Set-Location` was not read and a
+    quoted path was cut at its first space: a repo changed that way went unswept without a word."""
+    call = {"type": "tool_use", "id": "a", "name": "PowerShell", "input": {"command": command}}
+    found = harvest.shell_targets([blocks_entry("assistant", [call])])
+    assert found == ([Path(target).expanduser()] if target else [])
+
+
 def test_a_repo_the_session_only_read_is_not_enrolled():
     """Confirmed 2026-09-12: `git -C … status`, `git -C … log` and one `cd … && git check-ignore`
     against `repo-tasks`, read to write a filed plan accurately, enrolled a repo the session changed
@@ -1428,6 +1448,19 @@ def test_plans_and_uninstalled_skills_come_from_the_commits(tmp_path: Path, monk
     assert found == {"commits": 1, "plans": ["plans/2026-12-26-a-topic.md"], "skills_not_installed": ["a-skill"]}
     (installed / "SKILL.md").write_text("new", encoding="utf-8")
     assert harvest.session_commits(runner, repo, ["a" * 40])["skills_not_installed"] == []
+
+
+def test_a_long_sessions_plans_are_the_newest_and_a_count(capsys: pytest.CaptureFixture[str]):
+    """A session of weeks had 66, printed for each checkout of the repo."""
+    state = {"path": "/r", "branch": "main", "upstream": "", "fetch": "ok", "dirty": [], "ahead": [], "notes": []}
+    state |= {"commits": 30, "plans": [f"plans/2026-12-{day:02}-a.md" for day in range(1, 21)]}
+    harvest._print_repo(state)
+    out = capsys.readouterr().out
+    assert "2026-12-20-a.md" in out
+    assert "2026-12-01-a.md" not in out
+    assert "+12 older" in out
+    harvest._print_repo(state, verbose=True)
+    assert "2026-12-01-a.md" in capsys.readouterr().out
 
 
 def test_a_store_says_whose_uncommitted_plan_to_commit(tmp_path: Path, capsys: pytest.CaptureFixture[str]):

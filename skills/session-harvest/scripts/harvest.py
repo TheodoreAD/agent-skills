@@ -580,8 +580,10 @@ def answers(entries: Sequence[dict[str, Any]]) -> tuple[list[Turn], int]:
 
 
 TOOL_WRITE_INPUTS = ("file_path", "notebook_path")
-CD_RE = re.compile(r"(?:^|&&|;|\n)\s*cd\s+(\S+)")
-GIT_C_RE = re.compile(r"\bgit\s+-C\s+(\S+)")
+FOLDER = r"""("[^"\n]+"|'[^'\n]+'|[^\s;&|]+)"""  # quoted, since a Windows path often holds a space
+CD_RE = re.compile(rf"(?:^|&&|;|\n)\s*(?:cd|(?i:Set-Location|Push-Location)(?:\s+-(?:Literal)?Path)?)\s+{FOLDER}")
+GIT_C_RE = re.compile(rf"\bgit\s+-C\s+{FOLDER}")
+HOME_RE = re.compile(r"^(?:\$HOME|\$\{HOME\}|\$env:USERPROFILE)(?=[/\\]|$)", re.IGNORECASE)
 
 
 def written_paths(entries: Iterable[dict[str, Any]]) -> list[Path]:
@@ -641,7 +643,7 @@ def shell_targets(entries: Iterable[dict[str, Any]]) -> list[Path]:
             patterns = (CD_RE,)
         for pattern in patterns:
             for match in pattern.finditer(command):
-                target = match.group(1).strip("'\"")
+                target = HOME_RE.sub("~", match.group(1).strip("'\""))
                 if target.startswith("-") or "$" in target:
                     continue
                 seen[str(Path(target).expanduser())] = None
@@ -724,6 +726,7 @@ def cwd_reset_calls(entries: Iterable[dict[str, Any]]) -> set[str]:
 # denies Bash runs every command through PowerShell, so reading Bash alone left a harvest there blind
 # to its own session: no `boundary` call found, no store commit attributed, no inline script counted
 # (measured 2026-11-30 on a Windows session that ran hundreds of PowerShell calls and no Bash).
+PLANS_SHOWN = 8  # a session of weeks touched 66, printed for every checkout
 SHELL_TOOLS = ("Bash", "PowerShell")
 
 
@@ -1690,9 +1693,10 @@ def _print_repo(state: dict[str, Any], verbose: bool = False) -> None:
     if others:
         print("    ^ the others may be another session's, unfinished: a push publishes them too. --verbose lists them")
     if state.get("plans"):
-        print(
-            f"  plans in this session's {state['commits']} commits: {', '.join(Path(p).name for p in state['plans'])}"
-        )
+        names = sorted((Path(p).name for p in state["plans"]), reverse=True)  # dated names, so the newest first
+        more = f", +{len(names) - PLANS_SHOWN} older" if len(names) > PLANS_SHOWN and not verbose else ""
+        shown = names if verbose else names[:PLANS_SHOWN]
+        print(f"  plans in this session's {state['commits']} commits: {', '.join(shown)}{more}")
     for skill in state.get("skills_not_installed", []):
         print(f"  skill {skill}: changed here, and the installed copy is another version")
     for note in state["notes"]:

@@ -362,6 +362,8 @@ What the user opened themselves stays, and no command here touches it.
    - It refuses, and says why, while the session works, has said more, holds work that is nowhere
      else, or when the user typed into it, pinned it or is looking at it. Settle the reason. Don't
      go around it with `hc kill`, `claude rm` or `git worktree remove --force`.
+   - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
+     there**, a background command's too.
    - **Ignored files hold it open too**, unless the main checkout has the same one or a command
      makes it again. Name such a folder in `.worktree-rebuildable` at the root of that repo, on its
      default branch, once you know what writes it (`site`, `.cache`). Never name one that can hold

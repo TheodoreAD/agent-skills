@@ -113,6 +113,7 @@ import tomllib
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -1137,7 +1138,8 @@ def unsaved_work(runner: Runner, record: Record, drop_ignored: bool) -> list[str
     """What only its worktree holds, and what only a clone of its own holds. The clone is never removed."""
     problems: list[str] = []
     tree, clone = record["worktree"], record.get("clone")
-    if tree and Path(tree).is_dir():
+    # In a folder git does not know, it would answer for the checkout around it.
+    if tree and Path(tree).is_dir() and known_to_git(runner, record["folder"], tree):
         problems += uncommitted(runner, tree)
         if not drop_ignored and (alone := list(islice(ignored_only_copies(runner, tree, record["folder"]), 9))):
             problems.append(
@@ -1246,33 +1248,132 @@ def squashed(runner: Runner, folder: str, revision: str) -> bool:
     return False
 
 
-def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], None]) -> str:
-    """Removes a checked worktree and its branch. What git refuses stays, and is said."""
-    folder, branch = record["worktree"], record["branch"]
-    if not folder or not Path(folder).is_dir():
-        return "no worktree to remove"
-    main = record["folder"]
-    # The second is Claude Code's own lock, on a worktree from before this script made them. That session is over.
+def known_to_git(runner: Runner, main: str, folder: str) -> str:
+    """What `git worktree list` says of a folder; "" when it is no worktree."""
     listing = runner(["git", "-C", main, "worktree", "list", "--porcelain"]).split("\n\n")
-    own = next(
+    return next(
         (entry for entry in listing if parts(entry.split("\n")[0].removeprefix("worktree ")) == parts(folder)), ""
     )
-    locks = (f"\nlocked {LOCK.format(record['name'])}", f"\nlocked claude session {record['name']} ")
-    if any(lock in own for lock in locks):
-        runner(["git", "-C", main, "worktree", "unlock", folder])
+
+
+def long(path: Path) -> Path:
+    """A path Windows takes at any length."""
+    said = str(path.absolute())
+    if os.name != "nt" or said.startswith("\\\\"):
+        return path.absolute()
+    return Path("\\\\?\\" + said)
+
+
+def entries(folder: Path) -> tuple[list[Path], list[Path]]:
+    """The folders in a folder, itself first, and everything else. A link is one of the else, and not followed."""
+    folders, others = [folder], list[Path]()
+    for at in folders:  # it grows while it is read
+        with os.scandir(at) as rows:
+            for row in rows:
+                facts = row.stat(follow_symlinks=False)
+                own = stat.S_ISDIR(facts.st_mode) and not getattr(facts, "st_reparse_tag", 0)
+                (folders if own else others).append(Path(row.path))
+    return folders, others
+
+
+def delete(folder: Path) -> int:
+    """Deletes a folder and returns how many of its files could not be deleted."""
+    folders, others = entries(long(folder))
+    kept = 0
+    for path in others:
+        try:
+            try:
+                path.unlink()
+            except PermissionError:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    raise
+                path.chmod(stat.S_IWRITE | stat.S_IREAD)  # git writes its files read-only
+                path.unlink()
+        except OSError:
+            kept += 1
+    for at in reversed(folders):
+        with suppress(OSError):  # it holds one of those
+            at.rmdir()
+    return kept
+
+
+def users_of(folder: str) -> str:
+    """The processes that use a folder, by session-harvest's script where that is installed."""
+    said = ""
+    if LEFTOVERS.is_file():
+        with suppress(OSError, subprocess.TimeoutExpired):
+            command = [sys.executable, str(LEFTOVERS), "--who", folder]
+            done = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False
+            )
+            said = "; ".join(done.stdout.split("\n")).strip("; ") if done.returncode == 0 else ""
+    return said or "something uses it, and what could not be found out"
+
+
+def move_away(folder: Path, sleep: Callable[[float], None]) -> Path | None:
+    """Gives a folder another name, so that deleting it cannot stop halfway for somebody who uses it: Windows
+    refuses the name then. None if it still does after some seconds."""
+    going = folder.with_name(f".going-{folder.name}-{os.getpid()}")
     for attempt in range(5):
         try:
-            runner(["git", "-C", main, "worktree", "remove", folder])
-            break
-        except Unavailable as error:
-            if attempt == 4:
-                return f"worktree kept at {folder}: {error}"
-            sleep(1)  # Windows holds the folder until the ended session's last process is gone
+            return folder.rename(going)
+        except OSError:
+            if attempt < 4:
+                sleep(1)  # the ended session's last process may take a moment
+    return None
+
+
+def clear_folder(runner: Runner, record: Record, own: str, sleep: Callable[[float], None]) -> tuple[bool, str]:
+    """Takes away the folder of a checked worktree. Whether it is gone, and what is to be said about it. `own` is
+    what git says of it.
+
+    `git worktree remove` is not given the folder: where it cannot delete a file it has forgotten the worktree
+    all the same, and leaves the rest. Twice on 2026-12-26 that was gigabytes.
+    """
+    folder = Path(record["worktree"])
+    if not own:  # its session took it out of git itself
+        files = len(entries(long(folder))[1]) if folder.is_dir() else 0
+        if files:
+            return False, f"git does not know {folder} any more, and it holds {files} files: look at them"
+        if folder.is_dir():
+            delete(folder)
+        return True, ""
+    # The second is Claude Code's own lock, on a worktree from before this script made them. That session is over.
+    locks = (f"\nlocked {LOCK.format(record['name'])}", f"\nlocked claude session {record['name']} ")
+    if any(lock in own for lock in locks):
+        runner(["git", "-C", record["folder"], "worktree", "unlock", str(folder)])
+    elif lock := re.search(r"^locked.*", own, re.MULTILINE):
+        return False, f"worktree kept at {folder}: {lock[0]}"
+    if not folder.is_dir():
+        return True, ""
+    if changed := uncommitted(runner, str(folder)):
+        return False, f"worktree kept: {changed[0]}"
+    going = move_away(folder, sleep)
+    if going is None:
+        later = "A later `close` or `finish` takes it once nobody uses it and a day has passed"
+        return False, f"worktree kept, whole, at {folder}: {users_of(str(folder))}. {later}"
+    kept = delete(going)
+    return True, f"; {kept} files could not be deleted and are in {going}: {users_of(str(going))}" if kept else ""
+
+
+def remove_worktree(runner: Runner, record: Record, sleep: Callable[[float], None]) -> str:
+    """Removes a checked worktree and its branch. What is refused stays whole, and is said."""
+    folder, branch, main = record["worktree"], record["branch"], record["folder"]
+    if not folder:
+        return "no worktree to remove"
+    own = known_to_git(runner, main, folder)
+    gone, said = clear_folder(runner, record, own, sleep)
+    if not gone:
+        return said
+    if own:
+        runner(["git", "-C", main, "worktree", "remove", folder])  # its record alone: the folder is gone
+    if not runner(["git", "-C", main, "branch", "--list", branch]).strip():
+        return f"worktree {'removed, its branch was' if own else 'and branch were'} gone already{said}"
     # Not `-d`: that compares with what the main checkout has out, which may be older than the remote.
     if alone := unpushed(runner, main, branch, ("--remotes", f"--exclude={branch}", "--branches")):
-        return f"worktree removed, branch kept: {alone[0]}"
+        return f"worktree removed, branch kept: {alone[0]}{said}"
     runner(["git", "-C", main, "branch", "-D", branch])
-    return "worktree and branch removed"
+    return f"worktree and branch removed{said}"
 
 
 def closing_script(command: str, record: Record, seconds: int = LEFTOVERS_SECONDS) -> tuple[int, str]:
@@ -1657,6 +1758,8 @@ def reasons_to_keep(
 
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     record = pick(args.name, "open")
+    if record["worktree"] and not args.keep_worktree and Path.cwd().is_relative_to(record["worktree"]):
+        raise Refused("this shell stands in its worktree, which cannot go then: change to your own folder first")
     if args.clone:
         record["clone"] = full(args.clone)
     running = claude_sessions(runner)

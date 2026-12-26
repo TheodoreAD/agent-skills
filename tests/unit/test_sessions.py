@@ -2160,3 +2160,114 @@ def test_tidy_closes_one_that_never_began_when_its_starter_is_gone(machine: Mach
     another()
     act(machine, "tidy")
     assert not tree.exists()
+
+
+@pytest.mark.parametrize("files", [0, 2])
+def test_a_worktree_its_session_took_out_of_git_goes_when_no_file_is_in_it(machine: Machine, files: int):
+    tree = begin(machine)
+    git(machine.repo, "worktree", "unlock", str(tree))
+    git(machine.repo, "worktree", "remove", "--force", str(tree))
+    git(machine.repo, "branch", "-D", "worktree-job")
+    (tree / "deep" / "er").mkdir(parents=True)
+    for number in range(files):
+        (tree / "deep" / f"{number}.txt").write_text("x", encoding="utf-8")
+    (machine.repo / "new.txt").write_text("the user's own change in the checkout around it", encoding="utf-8")
+
+    assert act(machine, *CLOSE) == 0
+
+    assert tree.exists() is bool(files)
+    left = sessions.records()[0]["left"]
+    assert ("holds 2 files" in left) if files else (left == "worktree and branch were gone already")
+
+
+# --- a worktree that is in use --------------------------------------------------------------------------
+
+
+def test_a_worktree_somebody_uses_stays_whole_and_the_user_of_it_is_named(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    tree = begin(machine)
+    git(tree, "commit", "-q", "--allow-empty", "-m", "done")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+    sessions.LEFTOVERS.write_text("import sys\nprint(f'process 7 (pwsh.exe) of this session: {sys.argv[1]}')\n")
+    if sys.platform == "win32":
+        user = subprocess.Popen([sys.executable, "-c", "input()"], cwd=tree, stdin=subprocess.PIPE)
+    else:  # only Windows refuses by itself
+        user = None
+        monkeypatch.setattr(sessions, "move_away", lambda *_: None)
+    try:
+        assert act(machine, *CLOSE) == 0
+    finally:
+        if user:
+            user.communicate(b"\n")
+
+    said = capsys.readouterr().out
+    assert "worktree kept, whole, at" in said
+    assert "process 7 (pwsh.exe) of this session: --who" in said
+    assert (tree / ".gitignore").is_file()
+    assert git(tree, "status", "--porcelain") == ""
+    assert "locked" not in git(machine.repo, "worktree", "list", "--porcelain")  # so that a clean-up takes it later
+
+
+def test_what_cannot_be_deleted_is_counted_and_git_and_the_branch_are_done_with(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    (tree / ".venv").mkdir()
+    held = tree / ".venv" / "held.pyd"
+    held.write_text("x", encoding="utf-8")
+    unlink = Path.unlink
+
+    def refuses(path: Path, missing_ok: bool = False) -> None:
+        if path.name == held.name:
+            raise OSError("in use")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(sessions.Path, "unlink", refuses)
+
+    assert act(machine, *CLOSE) == 0
+
+    [left] = list(tree.parent.iterdir())
+    assert left.name.startswith(".going-job-")
+    assert [path.name for path in left.rglob("*") if path.is_file()] == ["held.pyd"]
+    assert "worktree and branch removed; 1 files could not be deleted" in sessions.records()[0]["left"]
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_deleting_takes_read_only_files_and_long_paths_and_follows_no_link(tmp_path: Path):
+    top, outside = tmp_path / "top", tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("x", encoding="utf-8")
+    deep = sessions.long(top.joinpath(*["a" * 60] * 5))
+    deep.mkdir(parents=True)
+    (deep / "locked.txt").write_text("x", encoding="utf-8")
+    (deep / "locked.txt").chmod(0o444)
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(top / "link"), str(outside)], check=True, capture_output=True)
+    else:
+        (top / "link").symlink_to(outside)
+
+    assert sessions.delete(top) == 0
+
+    assert not top.exists()
+    assert (outside / "keep.txt").is_file()
+
+
+def test_a_folder_that_is_gone_leaves_no_record_and_no_branch(machine: Machine):
+    tree = begin(machine)
+    shutil.rmtree(tree)
+
+    assert act(machine, *CLOSE) == 0
+
+    assert "worktrees/job" not in git(machine.repo, "worktree", "list", "--porcelain")
+    assert git(machine.repo, "branch", "--list", "worktree-job") == ""
+
+
+def test_a_shell_inside_the_worktree_is_told_to_leave_it_before_anything_ends(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    tree = begin(machine)
+    monkeypatch.chdir(tree)
+    with pytest.raises(sessions.Refused, match="this shell stands in its worktree"):
+        act(machine, *CLOSE)
+    assert "t1" in machine.terminals

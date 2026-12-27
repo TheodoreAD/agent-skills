@@ -1,6 +1,6 @@
 ---
 status: landed
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # A hidden Edge without its own folder copies the user's browser data into temp
@@ -33,3 +33,9 @@ each start a profile of its own.
 
 The instruction every session reads belongs to power-user-linux-setup, which owns the home
 instructions file; a plan was filed for it (`a-hidden-browser-gets-its-own-profile-folder`).
+
+## Migrated to
+
+- Built in: f88ceee and tests/unit/test_closing.py.
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

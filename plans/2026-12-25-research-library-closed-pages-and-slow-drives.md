@@ -43,3 +43,9 @@ Both halves of the job are built and committed on `worktree-library`, not yet me
 
 Add the behaviour scenario with the next paid run of that tier. Leave the hung root path until it is
 seen.
+
+## Migrated to
+
+- Built in: 9e58272, f5abf0f, 0335a83.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

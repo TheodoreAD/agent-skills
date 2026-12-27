@@ -232,3 +232,9 @@ size-based bound was the wrong axis.]
 
 Both remaining steps are in `power-user-linux-setup`, so this plan is blocked on that repo rather
 than on a decision here.
+
+## Migrated to
+
+- Built in: the home rules on filing for another repo; 5205299 (`new --for`, provenance fields).
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

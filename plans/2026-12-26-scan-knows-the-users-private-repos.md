@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 ---
 
 # `scan` learns the names of the user's own private repos
@@ -18,10 +18,10 @@ session noticed it by reading.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: is a private repo's bare name a leak in the user's eyes, or only what is
+- (closed here: NEEDS CLARIFICATION: is a private repo's bare name a leak in the user's eyes, or only what is
   said about its content? Recommended: the name counts, since the rule for a client's repo already
   says so of private repos, and an exception is one line of config.]
-- [NEEDS CLARIFICATION: do old finds in pushed history count? Recommended: no, only what a push
+- (closed here: NEEDS CLARIFICATION: do old finds in pushed history count? Recommended: no, only what a push
   adds; a list of old ones is for the user to read once.]
 
 ## Recommended direction
@@ -37,3 +37,9 @@ session noticed it by reading.
 4. Without `gh`, or signed out, the scan says that private repos were not looked for. It must not
    pass in silence.
 5. Try it first on the last 200 commits of the public repos and count the false hits.
+
+## Migrated to
+
+- Built in: d7cb7d1; a bare repo name counts, with an ignore list in the config.
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

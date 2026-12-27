@@ -202,3 +202,9 @@ the main user ssd."
   `backup.py run`.
 - Push `research-library-multiple-roots` after the outgoing scan and reinstall; the installed skill
   (main 0bd709b) has none of roots, lens, ask, backup.
+
+## Migrated to
+
+- Built in: library.py `wiki`, `export`, `import`; dossier.py (4faec65).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-07
+status: landed
+updated: 2026-12-28
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 9164dacd-2813-4087-a593-14dc24c44782.jsonl
 source_moment: 2026-09-07T15:22:27Z
@@ -89,7 +89,7 @@ the re-scored rates and says which two arguments lean on moved cells. Re-run the
 current `audit.py`, the four rates reproduced exactly (38, 28, 18, 12%); sample 6's split moved to
 35 gate / 47 listing, because `plans.py scan` joined the gate list that evening.]
 
-[NEEDS CLARIFICATION: **where did sample 8's row come from?** 25%, one masked gate run and five
+(closed here: NEEDS CLARIFICATION: **where did sample 8's row come from?** 25%, one masked gate run and five
 green claims match no window of that transcript. Worth resolving before the "99% listings" reasoning
 is cited again, since it is the only evidence offered against the second-column design.]
 
@@ -98,3 +98,9 @@ is cited again, since it is the only evidence offered against the second-column 
 Correct or annotate the four cells, and keep the section's conclusions — they survive the re-score
 and one of them is strengthened by it. Then decide what to do about the sample 8 row, which is the
 only part where a number cannot be traced to a run.
+
+## Migrated to
+
+- Built in: skills/session-bash-audit/references/research.md.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under testing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

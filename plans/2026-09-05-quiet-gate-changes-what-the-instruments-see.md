@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-05
+status: landed
+updated: 2026-12-28
 source_repo: github.com-personal/repo-tasks
 source_session: 92ffb648-b58c-42c8-a813-bc3782a7be4c.jsonl
 source_moment: 2026-09-05T10:39:01Z
@@ -99,7 +99,7 @@ pre-`0165577` baseline — the only remaining artefact of the old scale — whil
 mismatch. That is now a refusal rather than a silent overwrite (`c01973d`), but the near-miss is why
 the two concerns had to be decided together rather than in sequence.]
 
-[NEEDS CLARIFICATION: **all three baselines on disk now predate the pattern anchoring** (`2536d38`),
+(closed here: NEEDS CLARIFICATION: **all three baselines on disk now predate the pattern anchoring** (`2536d38`),
 which moved every tool-name row and is a larger change than `0165577` was. The rescored file was
 written at 19:26 local; the anchoring landed at 20:02, thirty-six minutes later, and the file
 carries no `instrument` field because the field itself landed after it. So the same question this
@@ -152,11 +152,11 @@ them, and two rows in `audit.py` plus one in `harvest.py` is a different answer 
 file. Merge them if they read as one topic on absorption; they were filed apart only because this
 one has a cause the other does not (a downstream tool started emitting the matched string).
 
-[NEEDS CLARIFICATION: can `claims` tell a quotation from an assertion at all? A fenced code block is
+(closed here: NEEDS CLARIFICATION: can `claims` tell a quotation from an assertion at all? A fenced code block is
 the obvious signal and this instance sits inside one. It is not general — a verdict pasted inline
 still reads as a claim, and arguably is one.]
 
-[NEEDS CLARIFICATION: whether the count should exclude a verdict line whose own text says which
+(closed here: NEEDS CLARIFICATION: whether the count should exclude a verdict line whose own text says which
 command produced it. `FAIL  ruff check . exited 1` is self-evidencing in a way "the gate is green"
 is not, and the whole point of layer 2 is that the last line carries its own provenance.]
 
@@ -184,3 +184,9 @@ first consumer of the answer and the cheapest moment to make it verifiable. Deci
 **The measurement itself should still go ahead on schedule.** Layer 3 had not landed as of
 2026-09-05, so layer 2's effect is not yet separable from it either way; these two findings say how
 to read the result, not whether to take it.
+
+## Migrated to
+
+- Built in: c01973d (the `instrument` field of a saved baseline); 37ddc2d removed `claims`.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under testing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

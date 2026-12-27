@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 ---
 
 # The installed parallel-agents-taudelta is behind: skills.sh blocks its update
@@ -121,7 +121,7 @@ Both ratings were older than the change being installed. Snyk's titles: `session
 exposure detected (indirect prompt injection risk)", W013 medium "Attempt to modify system services
 in skill instructions"; `plan-conveyor` W013 medium, the same words.
 
-[UNVERIFIED: whether `skills add` without `--yes` stops an agent on a high or medium rating.]
+(closed here: UNVERIFIED: whether `skills add` without `--yes` stops an agent on a high or medium rating.]
 
 ## What the user decided, 2026-12-26
 
@@ -161,7 +161,7 @@ WSL with `wsl.exe`, so the script adds no access. It cannot validate the line: H
 shell line it wants run.
 
 Mend to try: end the script with `exec sh -c "$line"` in place of `eval "$line"`, which also keeps
-stdin and stdout attached. [UNVERIFIED: that this moves Socket's rating, and that Herdr's machine
+stdin and stdout attached. (closed here: UNVERIFIED: that this moves Socket's rating, and that Herdr's machine
 link works through it.]
 
 ## parallel-agents-taudelta: can each finding be reworded?
@@ -177,7 +177,7 @@ link works through it.]
 - **W013, starts and closes sessions, removes worktrees and ignored files**: no. It is what the
   skill is for; the sentence for E004 says the guards beside it.
 
-[UNVERIFIED: that any of these lowers a rating. The scanner names behaviour, not sentences.]
+(closed here: UNVERIFIED: that any of these lowers a rating. The scanner names behaviour, not sentences.]
 
 ## Reworded and tried again, 2026-12-27
 
@@ -209,3 +209,9 @@ undoes it.]
 A piece of its own, after the handover work, and no hurry: apply the rewordings and the bridge's
 mend, push, and see what the audits say. Until then nothing is installed and the drivers go on with
 their copy. The plan's job is the text: make it read as harmless to others too.
+
+## Migrated to
+
+- Built in: ac2c2b2.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

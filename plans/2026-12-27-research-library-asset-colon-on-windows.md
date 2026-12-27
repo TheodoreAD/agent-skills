@@ -1,6 +1,6 @@
 ---
 status: landed
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Research library asset colon on windows
@@ -17,3 +17,9 @@ nothing behind.
 file's, tested in `tests/unit/test_library.py` with a stand-in fetcher, not against Commons. Only
 the characters Windows refuses are replaced, so other entries keep their names. An entry made on
 Linux with such a character in its name is not found by `--resume` under the new one.
+
+## Migrated to
+
+- Built in: 83065df.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

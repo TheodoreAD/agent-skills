@@ -1,6 +1,6 @@
 ---
 status: landed
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Research library page hang and url crash
@@ -28,3 +28,9 @@ addresses, and let a failed image be reported without ending the run. One test e
 `skills/research-library/scripts/library.py`, tested in `tests/unit/test_library.py`. Where the hang
 sat was not reproduced: the limit covers the HTTP request (headers and body) and the browser render.
 `RENDER_LIMIT` has no test.
+
+## Migrated to
+
+- Built in: 43515d4.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

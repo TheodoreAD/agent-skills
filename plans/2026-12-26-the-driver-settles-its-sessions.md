@@ -113,3 +113,9 @@ From the page in the `dev` vault, all built but two:
 - [ ] All of it on Linux.
 
 The next driver that uses it answers these here. Then this plan is retired.
+
+## Migrated to
+
+- Built in: f9cefa7, 32ab375, 80f4bdd, 82ecbc4.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

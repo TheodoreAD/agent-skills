@@ -86,7 +86,7 @@ template change is a no-op on a clean tree. So `new` may be the only genuinely d
 `plan-docs` — worth checking rather than assuming, because if it is the only one the sentence can
 name it and stay concrete.
 
-[NEEDS CLARIFICATION: should `skills-state` say which of the differing subcommands write? It already
+(closed here: NEEDS CLARIFICATION: should `skills-state` say which of the differing subcommands write? It already
 names which subcommands differ between install and checkout, which is most of the way there.
 Against: that is the script knowing something about another skill's semantics, which is a coupling
 this corpus has avoided elsewhere.]
@@ -104,3 +104,9 @@ needs to sort it, not to look up a category.
 
 Worth stating the concrete instance in the same breath, since it is the one that will recur: five
 plans filed through the old template, corrected by editing two of them rather than by re-filing any.
+
+## Migrated to
+
+- Built in: nothing: superseded, 37ddc2d removed `skills-state`.
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

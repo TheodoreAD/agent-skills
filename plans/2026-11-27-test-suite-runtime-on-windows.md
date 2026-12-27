@@ -56,3 +56,9 @@ first:
 
 Keep the default suite complete. Moving tests into a slower marked tier would hide exactly the store
 behaviour the gate exists to check.
+
+## Migrated to
+
+- Built in: f5e42cf (pytest-xdist in the dev group).
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

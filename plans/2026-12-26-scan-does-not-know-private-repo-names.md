@@ -27,3 +27,9 @@ skills, and the branch was rewritten.
 - Report only names in added lines that the remote's branch does not hold yet.
 - Leave out names that are ordinary words, by a list in the user's own config.
 - A test with an invented private repo and a skill in it.
+
+## Migrated to
+
+- Built in: d7cb7d1 (`scan` asks gh for private repositories).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under plans.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

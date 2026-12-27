@@ -1,6 +1,6 @@
 ---
-status: planned
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 source_repo: # a private repo
 source_session: dfdd6449-a4f3-4f4d-aeee-d966b59813dc.jsonl
 source_moment: 2026-12-26T13:30:00Z
@@ -81,7 +81,7 @@ live on as a relay: every message it passes on would cost its whole context.
   here what went wrong. That trial decides 1 to 4; begin with 5 and 6, which do not depend on it.
 - Check the skill's words against its size: it must not grow. Sentences that a command makes
   needless go.
-- [UNVERIFIED: that a session renamed or started as "Main" beside another "Main" is reached by its
+- (closed here: UNVERIFIED: that a session renamed or started as "Main" beside another "Main" is reached by its
   address, and that background commands of the old one do not end with its tab.]
 - The skill is refused by an installer's security rating at the moment
   (plans/2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md): build and push, install
@@ -103,7 +103,7 @@ Left: points 1 and 3 (`handover --succeed`, the old driver's tail), after the dr
 hand; then the SKILL.md text and rationale (it must not grow, 32808 bytes before), where `finish`
 and `hand over:` should name `--succeed`; then the full gate and the push.
 
-[UNVERIFIED: that a session's `total_cost_usd` includes its subagents' cost.] [UNVERIFIED: the
+(closed here: UNVERIFIED: that a session's `total_cost_usd` includes its subagents' cost.] (closed here: UNVERIFIED: the
 address `driver` prints works on Linux.]
 
 The trial's findings go below.
@@ -113,14 +113,14 @@ The trial's findings go below.
 The first real run, by main-2 to main-3, after `lineage` and `dismiss` were added. What main-3 saw,
 none of it built:
 
-1. [DEFERRED: a process that stays while the wait on it changes hands (the decision page's listener)
+1. (closed here: DEFERRED: a process that stays while the wait on it changes hands (the decision page's listener)
    has no place in the handover.]
-2. [DEFERRED: Herdr's exit notices still go to the old driver.]
-3. [DEFERRED: the user wrote three times into the old tab; a sign there, "handed over to X, write
+2. (closed here: DEFERRED: Herdr's exit notices still go to the old driver.]
+3. (closed here: DEFERRED: the user wrote three times into the old tab; a sign there, "handed over to X, write
    there", would help.]
-4. [DEFERRED: a time written from memory was wrong five times in an evening; print the clock where a
+4. (closed here: DEFERRED: a time written from memory was wrong five times in an evening; print the clock where a
    time gets written down.]
-5. [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
+5. (closed here: DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
    command or its description.]
 
 ### The user on ending the old driver (2026-12-26, typed into main-3)
@@ -138,10 +138,10 @@ the first of two old drivers that only wrote to the second keeps the first open.
 
 ### Two more faults, from main-4
 
-6. [DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a
+6. (closed here: DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a
    background command (a CI watch blocked a start for minutes; `claude agents --json` said busy,
    ListAgents said shell). If the two cannot be told apart from the JSON, say so in the refusal.]
-7. [DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads
+7. (closed here: DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads
    like a failure.]
 
 ### Where this stands (2026-12-26, 17:40 UTC)
@@ -161,8 +161,8 @@ the first of two old drivers that only wrote to the second keeps the first open.
   the gate, the push and the pull request.
 - Open: no real `handover --succeed` has been run; Herdr's notices about a session still go to the
   old driver, and nothing here moves them; the user may still type into the old driver's tab.
-- [UNVERIFIED: `total_cost_usd` includes what a session's subagents cost.]
-- [UNVERIFIED: the address `driver` prints works on Linux.]
+- (closed here: UNVERIFIED: `total_cost_usd` includes what a session's subagents cost.]
+- (closed here: UNVERIFIED: the address `driver` prints works on Linux.]
 
 ### State at about 84 % of the builder's context (2026-12-26)
 
@@ -173,7 +173,7 @@ the first of two old drivers that only wrote to the second keeps the first open.
   a job over" change), then full gate, scan, push by SHA, pull request.
 - Also from main-2: after the handover, Herdr's notice that a session had ended came to the old
   driver and not the new one, and the user still wrote one question into the old tab.
-- [DEFERRED: a test that reads `harvest.py`'s `TASK_RE` (and `plans.py`'s `TRANSCRIPT_TASK_RE`)
+- (closed here: DEFERRED: a test that reads `harvest.py`'s `TASK_RE` (and `plans.py`'s `TRANSCRIPT_TASK_RE`)
   against the opening words `sessions.py` writes, and fails when they part. After pull request 2 is
   merged into this branch.]
 
@@ -213,3 +213,9 @@ More follows when the old driver closes.
   succession): it lives until its background commands and subagents have ended, writes first, then
   is closed by the new one.
 - `tree`: `succeeded by`; `job`: what still hangs on the old one.
+
+## Migrated to
+
+- Built in: f1d5201, 534fc11, b2123f1, 3a9a428, f2046c6, 0a423ec.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

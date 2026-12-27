@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-23
+status: landed
+updated: 2026-12-28
 ---
 
 # Many cheap agents, few expensive ones, and a limit that every driver shares
@@ -52,6 +52,12 @@ It changes `skills/parallel-agents-taudelta/`: the rule in `SKILL.md`, its reaso
   questions rests on that test.
 - Is eight the right number for the machine, and is a first batch of eight cheap agents? Both are
   guesses. `room` exiting 1 often, or rate-limit errors in a batch, would say otherwise.
-- [UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows,
+- (closed here: UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows,
   but the count was compared with real agents on Windows only.]
 - The same config file is to get a table of the user's subscriptions, from another piece of work.
+
+## Migrated to
+
+- Built in: 4d2d5fe (`sessions.py room`), d62a80f, d6e2f12.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

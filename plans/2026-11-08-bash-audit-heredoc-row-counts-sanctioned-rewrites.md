@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-11-29
+status: landed
+updated: 2026-12-28
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 31253bba-1d3a-497b-a728-4ee3002b5a97.jsonl
 source_moment: 2026-11-08
@@ -42,7 +42,7 @@ or before the transcript ends.
 
 Verified by `test_a_heredoc_script_counts_as_a_miss_only_when_no_diff_was_read_before_the_commit`.
 
-[UNVERIFIED: the rows' counts over a real Bash corpus. The Windows machine's sessions use
+(closed here: UNVERIFIED: the rows' counts over a real Bash corpus. The Windows machine's sessions use
 PowerShell, so its transcripts hold almost no Bash calls. Run `audit.py --days 30` on the Linux
 machine and read the three rows' samples.]
 
@@ -51,3 +51,9 @@ machine and read the three rows' samples.]
 Split the row into a whole-file write (still a miss: that is Write's job) and a multi-site rewrite,
 and report the second with whether a `git diff` read followed it before the next commit or gate
 call. Only the rewrite without a diff read is the new rule's miss.
+
+## Migrated to
+
+- Built in: 3f94114 (the heredoc rows of audit.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under testing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-11-29
+status: landed
+updated: 2026-12-28
 source_repo: # a private repo
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-25T17:18:00Z
@@ -71,7 +71,7 @@ follows. A red PR run that the session ignored before merging would be reported 
   when the session made no commits.
 - `harvest.py sweep --only ci` ran against this session's two repos.
 
-[UNVERIFIED: the original repro, the sweep of a session in that gitflow repo, on the Linux machine,
+(closed here: UNVERIFIED: the original repro, the sweep of a session in that gitflow repo, on the Linux machine,
 after `skills update -g` there. That repo is not cloned on the Windows machine where this was
 built.]
 
@@ -80,3 +80,9 @@ built.]
 Kept through the cuts of the review: `ci_runs` still finds runs on other branches by the commits
 this session made, and those commits are now found by the time of the call that made them,
 `git commit -q` included.
+
+## Migrated to
+
+- Built in: harvest.py `ci_runs` and tests/unit/test_harvest.py.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under testing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

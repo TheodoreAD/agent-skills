@@ -98,7 +98,7 @@ tests = [
   "tests/unit/test_plan_*.py",
   "tests/unit/test_checkpoint.py",
   "tests/unit/test_decisions.py",
-  "tests/unit/test_desk.py",
+  "tests/unit/test_desk*.py",
 ]
 why = "loads plans.py, or a script that imports or calls it"
 

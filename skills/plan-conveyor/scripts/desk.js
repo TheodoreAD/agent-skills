@@ -139,7 +139,7 @@ function run(drafts) {
 
   async function post(id, what, body) {
     const cut = id.lastIndexOf("/");
-    const got = await fetch(`${cut < 0 ? "" : `/${encodeURIComponent(id.slice(0, cut))}/`}${what}`, {
+    const got = await fetch(`/${cut < 0 ? "" : `${encodeURIComponent(id.slice(0, cut))}/`}${what}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, id: numberOf(id) }),
@@ -382,6 +382,7 @@ function run(drafts) {
       }
     }
     drawLine();
+    drawNews();
     const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to);
     const seen = (status?.sights ?? []).filter((id) => !screenOf(id));
     const fresh = $("#list .fresh");
@@ -395,6 +396,61 @@ function run(drafts) {
       write($("#coming"), soon && `${plain("soon")}: ${soon}`);
       $("#empty h1").textContent = !status ? "" : place === "inbox" ? "No more questions for now. New ones appear here." : "Nothing here.";
     }
+  }
+
+  // ---- since you left ----------------------------------------------------------------------------
+
+  // Where one press leads from a line: to what a session of that request asks or shows, else to its answer.
+  function wayFrom(line) {
+    if (line.go) return line.go;
+    const { inbox } = places(ITEMS, unsent, status);
+    return inbox.find((key) => key !== "news" && line.jobs?.includes(itemOf.get(key.slice(1))?.labels.session)) ?? "";
+  }
+
+  function lineNode(line) {
+    const li = element("li");
+    const [sign, word] = WORDS[line.sign];
+    const mark = element("span", "sign", sign);
+    mark.append(element("span", "sr", word));
+    const text = element("div");
+    text.append(element("b", "", line.title), element("p", "", line.said));
+    li.append(mark, text);
+    const way = wayFrom(line);
+    if (way) {
+      const look = wordedButton("look", "open");
+      look.dataset.go = way;
+      li.append(look);
+    }
+    return li;
+  }
+
+  function drawNews() {
+    const news = status?.news;
+    const box = $("#news");
+    if (!news || box.dataset.drawn === JSON.stringify(news.lines)) return;
+    box.dataset.drawn = JSON.stringify(news.lines);
+    const time = (at) => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    $(".when", box).textContent = `${time(news.from)} to ${time(news.to)}. What you asked for, and what came of it.`;
+    const [first, others] = $$(".lines", box);
+    first.replaceChildren(...news.lines.slice(0, news.shown).map(lineNode));
+    others.replaceChildren(...news.lines.slice(news.shown).map(lineNode));
+    $(".others", box).hidden = news.lines.length <= news.shown;
+    $(".others summary", box).textContent = `${news.lines.length - news.shown} more`;
+    $(".seen", box).hidden = news.seen;
+  }
+
+  async function seen() {
+    const next = following(orderOf(listed().groups), "news");
+    try {
+      await post("", "seen", {});
+      changes += 1;
+      status.news = { ...status.news, seen: true };
+      $("#news .seen").hidden = true;
+    } catch {
+      online = false;
+    }
+    go(next);
+    poll();
   }
 
   function drawLine() {
@@ -570,6 +626,8 @@ function run(drafts) {
     },
     tolist: () => go(""),
     undo: () => undo(),
+    seen: () => seen(),
+    look: (one) => go(one.dataset.go),
     fresh: (one) => {
       // Straight to the first of them; what is typed is kept as a draft.
       window.history.replaceState(null, "", one.dataset.go ? `#q${one.dataset.go}` : "#");

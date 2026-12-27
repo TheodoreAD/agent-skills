@@ -94,9 +94,12 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
 - **`scripts/crowley.py open`** starts `desk_listen.py`, a web server for this computer only
   (127.0.0.1, port 8790; a client's project one of its own between 8800 and 9699), and opens the
   browser. It gives out its own pages and the pictures that a question, a receipt or a thing to look
-  at names, refuses requests of other websites, and keeps what was clicked and not sent in
-  `page.json`. It goes on when the command has ended, and ends itself after four hours with no page
-  and no waiting session, or with `open --stop`.
+  at names, and refuses requests of other websites. For what happened while the person was away it
+  reads `_unscoped/requests.jsonl` in the plans store and, where the skill
+  `parallel-agents-taudelta` is in use, its session records in
+  `~/.local/state/parallel-agents-taudelta/sessions/`, and writes `news.json` beside the desks. It
+  goes on when the command has ended, and ends itself after four hours with no page and no waiting
+  session, or with `open --stop`.
 - **`scripts/crowley.py keep` and `clean`**: `keep` copies the picture you name into
   `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
   `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and

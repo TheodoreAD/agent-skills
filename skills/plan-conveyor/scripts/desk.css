@@ -779,6 +779,32 @@ dialog .close {
   font-size: 0.9rem;
 }
 
+/* since you left */
+.lines {
+  list-style: none;
+  padding: 0;
+}
+.lines li {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0;
+}
+.lines li > div {
+  flex: 1;
+}
+.lines b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.lines p,
+.when {
+  margin: 0;
+  color: var(--quiet);
+}
 /* things to look at, with nothing asked */
 .sight .pic {
   display: grid;

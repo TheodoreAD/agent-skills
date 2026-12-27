@@ -48,6 +48,7 @@ desk = _load("desk")
 desk_words = _load("desk_words")
 desk_voice = _load("desk_voice")
 desk_page = _load("desk_page")
+_load("desk_news")
 desk_listen = _load("desk_listen")
 
 GOOD = """\

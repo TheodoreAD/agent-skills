@@ -35,6 +35,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import decisions
 import desk
+import desk_news
 import desk_page
 import desk_screens
 from desk_state import AFTER, ID_RE, LATER, Given, StateError, Store, desks_home, read_json
@@ -81,6 +82,7 @@ def who(only: str) -> str:
     for name in (
         "desk_listen.py",
         "desk_page.py",
+        "desk_news.py",
         "desk_words.py",
         "desk_voice.py",
         "desk_state.py",
@@ -154,6 +156,7 @@ class Listener(http.server.ThreadingHTTPServer):
         self.waited: dict[str, float] = {}  # when a session last waited, by desk
         self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
+        self.news: tuple[float, dict[str, Any]] = (0.0, {})  # when it was read, and what there is to tell
         super().__init__(("127.0.0.1", at), Handler)
 
     @property
@@ -239,11 +242,35 @@ class Listener(http.server.ThreadingHTTPServer):
             out["after"] += [{**entry, "id": f"{name}/{entry['id']}"} for entry in one["after"]]
             out["waiting"][name], out["away"][name] = one["waiting"], one["away"]
             out["next"] += [one["next"]] if one["next"] else []
+        out["news"] = self.since_they_left(cast("list[dict[str, Any]]", out["after"]))
         return out
+
+    def _store(self) -> Path | None:
+        """The plans store, where it has a desk: what was asked for is written down there."""
+        drawn = (read_json(home / "waiting.json") for home in self.desks().values())
+        return next((Path(str(one["repo"])) for one in drawn if one.get("first")), None)
+
+    def since_they_left(self, after: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Read anew now and then only: it goes through the records of every session."""
+        read, news = self.news
+        now = time.time()
+        if now - read >= FRESH:
+            stores = [Store(home) for home in self.desks().values()]
+            last_word = max((given.key for store in stores for given in store.since(now - ARCHIVE)), default="0-")
+            news = desk_news.tell(int(last_word.split("-")[0]) / 1e9, self._store(), after, now)
+            self.news = now, news
+        return news or None
+
+    def seen(self) -> None:
+        desk_news.seen()
+        self.news = 0.0, {}
 
     def page(self, here: str) -> str:
         drawn = {name: read_json(home / "screens.json") for name, home in self.desks().items()}
         ready = [{**one, "desk": n} for n, one in drawn.items() if one.get("schema") == desk_screens.SCREENS_SCHEMA]
+        asked = desk_news.requests(self._store())
+        for question in (q for one in ready for q in cast("dict[str, Any]", one["questions"]).values()):
+            question["request"] = desk_news.request_of(asked, question["asked_by"])
         return desk_page.page(ready, here)
 
 
@@ -376,6 +403,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.FORBIDDEN)
             return
         self.ours.asked = time.time()
+        if self.path == "/seen":
+            self.ours.seen()
+            self._send(HTTPStatus.NO_CONTENT)
+            return
         _, home, what, _ = self._where()
         try:
             sent = json.loads(body)

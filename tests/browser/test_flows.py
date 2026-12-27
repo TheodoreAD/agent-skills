@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -130,6 +133,25 @@ def test_what_can_hardly_be_undone_is_asked_twice(person: Person, bakery: Bakery
     assert bakery.sent == {}
     person.key("1")
     person.until(lambda: "1" in bakery.sent)
+
+
+def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, bakery: Bakery):
+    one_answer(person, bakery)
+    bakery.crowley("take", "1")
+    bakery.crowley("say", "1", "--doing", "The bridge stands.", "--state", "done")
+    # As if they had left a day ago.
+    news = Path(bakery.env["XDG_STATE_HOME"]) / "plan-conveyor/desk/news.json"
+    news.write_text(json.dumps({"from": time.time() - 24 * 3600, "to": 0, "seen": False}), encoding="utf-8")
+    bakery.crowley("open", "--stop")
+    bakery.crowley("open", "--no-browser")
+    person.page.goto(bakery.address)
+    person.sees("#news >> text=The bridge stands.")
+    person.presses = 0
+    person.click("#news .seen")
+    person.reads("2")
+    assert person.presses == 1
+    person.click("[data-place=archive]")
+    person.sees("#rows .row:has-text('Since you left')")
 
 
 def test_an_answer_given_while_nobody_listens_is_sent_later(person: Person, bakery: Bakery):

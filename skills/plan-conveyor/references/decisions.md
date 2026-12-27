@@ -115,7 +115,9 @@ prints the line for it). At most two of them.
 ## On the page
 
 **Crowley** (`scripts/crowley.py`, named after the demon of the crossroads) puts the open questions
-on a page, by subject, for this computer only. Asking needs nothing but the record: once
+of every project on one page, for this computer only: an Inbox, an Outbox, what was put off and an
+Archive. Each press sends, and the person can take an answer back until a session has read it, so
+`take` it when you are ready to act on it. Asking needs nothing but the record: once
 `crowley.py subjects` or `open` has run in a project, every new question is on its page by itself.
 
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
@@ -149,6 +151,12 @@ two places to answer are worse than either.
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.
 
+**After three hours without a word from them the Inbox begins with "Since you left"**: what they had
+asked for and what came of it. It is as good as the records. Whoever takes a request from them adds
+a line to `_unscoped/requests.jsonl` in the plans store:
+`{"id": "…", "at": "<time>", "asked": "<their words>", "jobs": ["<session>"]}`, and a line with the
+same id for each session that joins later. Nothing from a client's root goes in.
+
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only
 that can be looked into. A question whose picture in the repo is light is not shown. Draw it with
@@ -164,8 +172,8 @@ each" by themselves.
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
 asked. `crowley.py next "<a few words>"` says for a day what is being prepared; the person sees it
 when nothing waits. `crowley.py open` opens the page. Its listener ends by itself some hours after
-the last page and session. Under a client's root the page has a listener of its own and is on no
-list.
+the last page and session. Under a client's root a project has a page and a listener of its own, and
+is on no other page.
 
 **A project's own drawing step** hands its pictures over in a JSON file, `open --extras <file>`: a
 file or one for each view, `moving` beside the still, which gets a Play button since nothing moves

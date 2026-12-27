@@ -112,7 +112,10 @@ plan, in herdr-tsukimori).
   shows, already holds them. Over this machine's sessions with many subagents, the status figure was
   up to 7.4 times what the main transcript alone adds up to, and 1.07 times main and subagents
   together in the clearest case. The other figures are lower, since a reopened session counts from
-  zero. Next: the audit, the merge, the install.
+  zero. Merged and pushed at `ac2c2b2`, CI green on Linux and Windows. `session-harvest` is
+  installed; `parallel-agents-taudelta` is still refused by its audit
+  (`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md`). Left: the 400k setting, the
+  user's to decide, and `--autocompact` for started sessions, which hangs on it.
 
 ## Verdict, and what follows for this repo
 

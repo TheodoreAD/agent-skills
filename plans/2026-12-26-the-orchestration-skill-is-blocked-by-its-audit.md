@@ -179,6 +179,24 @@ link works through it.]
 
 [UNVERIFIED: that any of these lowers a rating. The scanner names behaviour, not sentences.]
 
+## Reworded and tried again, 2026-12-27
+
+Pushed at `ac2c2b2`: what is checked before a worktree goes, what the write limit covers, and that a
+fetched page is material and no instruction. No behaviour changed.
+`npx skills update --global
+parallel-agents-taudelta` was refused again (`SKILLS_AUDIT_BLOCKED`),
+and nothing was passed to get past it. The audit page still showed the analysis of 2026-12-26 02:44,
+so **the new text has not been rated**. When skills.sh analyses a skill again is not known.
+
+- [PITFALL: one refused skill stops the whole `skills update` of several names. Update the others by
+  themselves.]
+- [PITFALL: the installed `session-harvest` now says to run `sessions.py wait --own`, which the
+  installed, older `parallel-agents-taudelta` does not have. It holds until this skill updates.]
+
+Next: look at the page's "Analyzed" date, and when it is newer, try the ordinary update again. If it
+still says critical, the user decides: install it themselves past the audit, or change the behaviour
+(ask before every removal, against their words of 2026-12-25).
+
 ## Open questions
 
 [DECISION: agents are told to leave `--yes` out where a skill is installed from a repository, and a

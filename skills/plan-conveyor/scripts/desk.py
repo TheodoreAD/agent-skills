@@ -845,9 +845,10 @@ def _as_taken_elsewhere(ledger: decisions.Ledger, record: decisions.Record, othe
             if other.own_state in (decisions.DECIDED, decisions.WITHDRAWN):
                 return other
             until = other.front.get("put-off", "")
-            if until.startswith(decisions.UNCHANGED) and "put-off" not in record.front:
+            of_an_answer = until.startswith(decisions.UNCHANGED) or decisions.DAY_RE.fullmatch(until)
+            if of_an_answer and "put-off" not in record.front:
                 there = replace(record, front={**record.front, "put-off": until})
-                put_off = there if decisions.is_put_off(ledger, there, "") else put_off
+                put_off = there if decisions.is_put_off(ledger, there, plans.today()) else put_off
     return put_off
 
 
@@ -866,28 +867,39 @@ class Project:
     repo: Path
     home: Path
     private: bool
+    title: str
+    first: bool = False  # stands before all others
+
+
+OFFICE = "Head office"  # the desk of the plans store: what belongs to no project, or to several
 
 
 def project_of(path: Path) -> Project:
+    if store := decisions.store_at(path):
+        return Project(store.path, _home_of(store.path), store.tier != plans.SHAREABLE, OFFICE, first=True)
     space = plans.Workspace(path)
     routing = space.require_routable()
     if routing.repo_root is None:
         raise decisions.DecisionError(f"{path} is in no repo")
     main = _checkouts(routing.repo_root)[0]
+    root = (routing.rel or "").split("/")[0]
+    return Project(main, _home_of(main), root not in space.config.public_root_names(), main.name)
+
+
+def _home_of(main: Path) -> Path:
     # By its place, not its identity: two clones of one project have one identity and a ledger each.
     own = hashlib.sha256(str(main).encode("utf-8")).hexdigest()[:6]
-    folder = f"{re.sub(r'[^A-Za-z0-9._-]+', '-', main.name)}-{own}"
-    root = (routing.rel or "").split("/")[0]
-    return Project(main, desks_home() / folder, root not in space.config.public_root_names())
+    return desks_home() / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', main.name)}-{own}"
 
 
 def pictures_of(path: Path) -> Path:
     """Where the pictures of this project's questions lie: outside git, where thousands of them would stay
     in every clone for good, and in a public repo be published."""
+    pictures = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "plan-conveyor" / "pictures"
+    if decisions.store_at(path):
+        return pictures / plans.UNSCOPED_DIR
     routing = plans.Workspace(path).require_routable()
-    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
-    own = routing.folder or routing.rel or (routing.repo_root or path).name
-    return Path(data) / "plan-conveyor" / "pictures" / own
+    return pictures / (routing.folder or routing.rel or (routing.repo_root or path).name)
 
 
 def keep_picture(folder: Path, file: Path) -> str:
@@ -1059,6 +1071,7 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
         "repo": str(project.repo),
         "title": title,
         "private": project.private,
+        "first": project.first,
         "subjects": [
             {
                 "topic": subject.topic,
@@ -1118,7 +1131,7 @@ def waiting_of(drawn: dict[str, Any]) -> dict[str, object]:
                 "last": subject["last"],
             }
         )
-    kept = {name: drawn[name] for name in ("written", "repo", "title", "private")}
+    kept = {name: drawn[name] for name in ("written", "repo", "title", "private", "first")}
     return {
         "schema": WAITING_SCHEMA,
         **kept,
@@ -1150,7 +1163,7 @@ def _look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Led
     file = str(Path(extras).resolve()) if extras else before.get("extras")
     given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
     given = replace(given, kept=pictures_of(project.repo))
-    title = given.title or project.repo.name
+    title = given.title or project.title
     ledger = gather(at)
     desk = lay_out(ledger, given, plans.today())
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
@@ -1180,7 +1193,8 @@ def cmd_subjects(args: argparse.Namespace) -> int:
     if args.all:
         found = [Path(str(read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
         listed = sorted(
-            (refresh(repo) for repo in found if repo.is_dir()), key=lambda desk: str(desk["title"]).casefold()
+            (refresh(repo) for repo in found if repo.is_dir()),
+            key=lambda desk: (not desk["first"], str(desk["title"]).casefold()),
         )
     else:
         listed = [refresh(args.path, args.extras)]
@@ -1401,7 +1415,9 @@ def cmd_take(args: argparse.Namespace) -> int:
             written = decisions.load(at.folder, at.root).by_id[args.id]
             if written != changed:
                 raise decisions.DecisionError(f"{written.path} does not hold the answer; it still waits to be taken")
-            print(f"written: {written.path}\ncommit it with your work")
+            in_store = decisions.store_at(args.path)
+            how = f"plans.py commit {written.path} -m '<why>'" if in_store else "commit it with your work"
+            print(f"written: {written.path}\n{how}")
     # Only now: until here the answer waits for whoever comes next.
     rests = args.still_open and not args.ask_again and not record.answers
     store.say(args.id, given.key, {"understood": _first_line(args.understood), "doing": RESTS if rests else ""})
@@ -1430,6 +1446,10 @@ def _with_answer(
     """The record with the answer in it. Words may take an option back, so an agent reads them first."""
     words = decisions.spoken(given.words)
     front = {key: value for key, value in record.front.items() if key not in decisions.ANSWER_ENDS}
+    if args.until and (given.kind != LATER or not decisions.DAY_RE.fullmatch(args.until)):
+        raise decisions.DecisionError('--until takes the day, YYYY-MM-DD, until which a "not now" holds')
+    if given.kind == LATER and args.until:
+        return replace(record, front={**record.front, "put-off": args.until})
     if given.kind == LATER:
         why = f": {decisions.one_line(words)}" if words and keep_words else ""
         mark = decisions.until_it_changes(ledger, record)
@@ -1688,6 +1708,7 @@ def _add_session_commands(commands: Any) -> None:
         help="it settles nothing: the question stays open, with this, and is not asked again until it has changed",
     )
     take.add_argument("--ask-again", action="store_true", help="with --still-open: ask it again at once, as it stands")
+    take.add_argument("--until", metavar="DAY", help='with "not now": ask again on this day, the one they named')
     take.set_defaults(dir=None)
 
     say = add("say", "what the person reads about their answer", cmd_say)

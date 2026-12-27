@@ -7797,7 +7797,9 @@ def cmd_commit(args: argparse.Namespace, ws: Workspace) -> int:
     staged deletions at exactly the moment one of these commits was made.
     """
     cfg = ws.config
-    routing = ws.require_routable()
+    # The store itself is no project and has no route, and what lies in it is committed from it too.
+    in_store = ws.routing.repo_root is not None and is_store(cfg, ws.routing.repo_root)
+    routing = ws.routing if in_store else ws.require_routable()
 
     named = [_commit_argument(cfg, routing, name) for name in args.file]
 

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-21
+status: in-progress
+updated: 2026-12-28
 ---
 
 # Source control workflow: from the commit message to the release, as one library behind skills

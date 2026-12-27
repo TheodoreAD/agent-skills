@@ -1,6 +1,6 @@
 ---
-status: blocked on repo-tasks shipping pytest-xdist in the gate (filed there 2026-11-29)
-updated: 2026-11-29
+status: landed
+updated: 2026-12-28
 ---
 
 # Test suite runtime on Windows

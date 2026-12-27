@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-30
+status: in-progress
+updated: 2026-12-28
 ---
 
 # Making these repos legible to a stranger, and pitching them without writing slop

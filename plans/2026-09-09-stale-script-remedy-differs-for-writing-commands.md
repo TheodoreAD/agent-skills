@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-09
+status: superseded by 2026-12-23-session-harvest-complete-review.md
+updated: 2026-12-28
 source_repo: github.com-personal/repo-tasks
 source_session: e0a0f092-e55e-4429-95e5-1882a6b773be.jsonl
 source_moment: 2026-09-09T20:47:06Z

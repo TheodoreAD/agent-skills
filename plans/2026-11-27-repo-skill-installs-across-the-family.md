@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-28
+status: in-progress
+updated: 2026-12-28
 ---
 
 # Repo skill installs across the family

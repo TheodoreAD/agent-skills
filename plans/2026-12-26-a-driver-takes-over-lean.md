@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 source_repo: # a private repo
 source_session: 0d201c3f-76f7-4e86-a9e0-577107b2c1b8.jsonl
 source_moment: 2026-12-26T18:40:00Z

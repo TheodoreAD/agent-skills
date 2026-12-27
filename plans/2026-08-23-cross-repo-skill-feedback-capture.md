@@ -1,6 +1,6 @@
 ---
-status: blocked on power-user-linux-setup writing the ~/AGENTS.md routing rule
-updated: 2026-09-01
+status: landed
+updated: 2026-12-28
 depends_on: [power-user-linux-setup]
 ---
 

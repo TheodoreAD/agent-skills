@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 ---
 
 # The name scan does not know the user's own private repos, nor the skills in them

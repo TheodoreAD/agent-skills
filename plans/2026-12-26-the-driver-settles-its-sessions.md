@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-26
+status: landed
+updated: 2026-12-28
 ---
 
 # The driver settles its sessions

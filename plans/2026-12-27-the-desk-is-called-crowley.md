@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-27
+status: landed
+updated: 2026-12-28
 ---
 
 # The desk is called Crowley

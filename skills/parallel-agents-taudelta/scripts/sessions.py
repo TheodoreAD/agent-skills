@@ -1,7 +1,8 @@
 """Start, read, close and reopen Claude Code sessions that work for this one, as tabs in the Herdr app.
 
-    sessions.py start docs-fix --folder ~/projects/app --model sonnet --effort medium --worktree --task-file brief.md
-    sessions.py handover docs-site --folder ~/projects/app --model opus --effort medium --why … --file plans/docs.md
+    sessions.py start docs-fix --folder ~/projects/app --kind build --worktree --task-file brief.md
+    sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
+    sessions.py handover docs-site --folder ~/projects/app --kind judge --file plans/docs.md
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
     sessions.py close docs-fix --read 1a2b3c4d --verdict enough --left "macOS untested: plans/ci.md"
@@ -65,9 +66,11 @@ only those recorded here are.
 `leftovers.py` of the session-harvest skill where that is installed beside this one, and print its one line.
 It removes only what is provably of no use, and whatever happens there does not change how they end.
 
-Four choices of model and effort: haiku, sonnet or opus on medium, and opus on xhigh. Opus needs --why.
-Another one, up to xhigh, only when the user named it: --user-choice. `close`
-records whether the choice was enough, so that the choices can be compared later.
+Four choices of model and effort: haiku, sonnet or opus on medium, and opus on xhigh. --kind picks among
+the first three (`start --help` has the questions), --again takes the one above what fell short, and only that or
+the user reaches the fourth. --model and --effort still name one of the four, Opus with --why; another one, up to
+xhigh, only when the user named it: --user-choice. `close` records whether the choice was enough, and `usage`
+counts that by choice and by kind.
 
 `start` refuses while another way of driving agents is active in this session: a skill of another
 orchestrator that was loaded, a tool that started this session as its worker, or Claude Code's agent teams.
@@ -138,7 +141,30 @@ Record = dict[str, Any]
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")  # what `hc run --name` takes
 ATTACH = re.compile(r"\battach\b['\"\s]+([0-9a-f]{6,})")
 # The combinations worth their price, cheapest first; what was left out and why is in references/rationale.md.
+# The last is never a first pick: `--again` reaches it, from the one below it that fell short.
 CHOICES = (("haiku", "medium"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "xhigh"))
+# The kind of work picks the model: the first question answered yes. In the order they are asked.
+KINDS = {
+    "look-up": (CHOICES[0], "does it change nothing, and is the answer easy to check?"),
+    "judge": (
+        CHOICES[2],
+        "must it settle what nobody has decided: a design, a merge where two changes contradict each other, a review"
+        " against decisions?",
+    ),
+    "build": (CHOICES[1], "everything else, releases and ordinary merges among it"),
+}
+KIND_HELP = "\n".join(
+    [
+        "The kind of work picks model and effort: the first of these answered yes.",
+        *(
+            f"  {number}. --kind {kind:8} {question}  ({model} on {effort})"
+            for number, (kind, ((model, effort), question)) in enumerate(KINDS.items(), 1)
+        ),
+        f"{CHOICES[-1][0]} on {CHOICES[-1][1]} is never a first pick: --again <session> takes the choice above the one"
+        " that fell short.",
+        "Twice short: ask the user. What cannot be undone picks a guard, never a model.",
+    ]
+)
 USER_EFFORTS = ("low", "medium", "high", "xhigh")  # max is never used, whoever asks
 VERDICTS = ("enough", "fell-short", "more-than-needed")
 # How a skill that drives other agents describes itself: what it does, and to whom.
@@ -613,6 +639,10 @@ def usage(args: argparse.Namespace, runner: Runner = run) -> int:
     print(f"sessions closed with a verdict, in every project: {judged.total()}")
     for (choice, verdict), count in sorted(judged.items()):
         print(f"  {count:4}  {choice}: {verdict}")
+    kinds = Counter((r.get("kind") or "no kind", r["verdict"]) for r in records() if r.get("verdict"))
+    print("by the kind of work:")
+    for (kind, verdict), count in sorted(kinds.items()):
+        print(f"  {count:4}  {kind}: {verdict}")
     return 0
 
 
@@ -2108,8 +2138,16 @@ def bring_up(runner: Runner, record: Record, claude: Sequence[str], sleep: Calla
         raise
 
 
+class Choice(NamedTuple):
+    model: str
+    effort: str
+    kind: str | None
+    why: str | None
+    again_of: str | None = None  # the session that fell short of this job
+
+
 def fits_the_choices(args: argparse.Namespace) -> None:
-    """Refuses a model and effort that are none of the four, and Opus without a reason."""
+    """Refuses a model and effort named by hand that are none of the four, and Opus without a reason."""
     choice = next((c for c in CHOICES if c[0] in args.model and c[1] == args.effort), None)
     if choice is None and not (args.user_choice and args.effort in USER_EFFORTS):
         offered = ", ".join(f"{model} on {effort}" for model, effort in CHOICES)
@@ -2117,8 +2155,62 @@ def fits_the_choices(args: argparse.Namespace) -> None:
             f"{args.model} on {args.effort} is not one of the choices: {offered}",
             "if the user named it, add --user-choice (never above xhigh)",
         )
-    if choice is not None and choice[0] == "opus" and not args.why:
+    if choice == CHOICES[-1] and not args.user_choice:
+        raise Refused(
+            f"{args.model} on {args.effort} is never a first pick: close the one that fell short with `--verdict"
+            " fell-short` and start with --again <it>, or add --user-choice if the user named it"
+        )
+    if choice is not None and choice[0] == "opus" and not (args.why or args.kind or args.again):
         raise Refused("say with --why what sonnet on medium would miss")
+
+
+def fell_short(name: str) -> Record:
+    """The session whose job is started again: the newest of that name or id."""
+    found = [r for r in records() if r["name"] == name or r["session"].startswith(name)]
+    if not found:
+        raise Refused(f"no session named {name} was started; `tree --all` shows every one")
+    if found[-1].get("verdict") != "fell-short":
+        raise Refused(f"{name} was not judged fell-short: `close` it with --verdict fell-short first")
+    return found[-1]
+
+
+def next_choice(before: Record) -> tuple[str, str]:
+    """The choice above the one that fell short."""
+    if before.get("again_of"):
+        raise Refused(
+            f"{before['name']} was the second try at this job: ask the user, with what went wrong (their choice goes"
+            " in --model, --effort and --user-choice)"
+        )
+    had = (family(before["model"]), before["effort"])
+    if had not in CHOICES[:-1]:
+        raise Refused(f"nothing stands above {had[0]} on {had[1]} on the list: ask the user")
+    return CHOICES[CHOICES.index(had) + 1]
+
+
+def choose(args: argparse.Namespace) -> Choice:
+    """Model and effort of a new session, from its kind, from what fell short, or from what was named."""
+    named = bool(args.model or args.effort)
+    if named and not (args.model and args.effort):
+        raise Refused("--model and --effort go together")
+    if named and not args.user_choice and (args.kind or args.again):
+        raise Refused("--kind and --again give the model: --model and --effort go with them only with --user-choice")
+    if named:
+        fits_the_choices(args)
+    said = args.why or ("the user named it" if args.user_choice else None)
+    if args.again:
+        if args.kind:
+            raise Refused("--again keeps the kind of the one that fell short")
+        before = fell_short(args.again)
+        model, effort = (args.model, args.effort) if named else next_choice(before)
+        had = f"{family(before['model'])} on {before['effort']}"
+        why = said or f"again: {before['name']} fell short on {had}"
+        return Choice(model, effort, before.get("kind"), why, before["session"])
+    if named:
+        return Choice(args.model, args.effort, args.kind, said)
+    if not args.kind:
+        raise Refused("say what kind of work it is, with --kind", *KIND_HELP.splitlines())
+    model, effort = KINDS[args.kind][0]
+    return Choice(model, effort, args.kind, said or f"kind: {args.kind}")
 
 
 def launch(
@@ -2133,7 +2225,7 @@ def launch(
         raise Refused(f'"{after["name"]}" follows you as driver, so you start nothing more: ask it')
     if not NAME.fullmatch(args.name):
         raise Refused("a name is 1 to 32 of a-z, 0-9, - and _, starting with a letter or digit")
-    fits_the_choices(args)
+    choice = choose(args)
     if not args.sole_driver and (active := active_rivals(driving_skills())):
         raise Refused(
             *active, "only one may drive: ask the user which, and add --sole-driver once they have named this skill"
@@ -2153,9 +2245,11 @@ def launch(
         "folder": folder,
         "worktree": str(Path(folder) / ".claude" / "worktrees" / args.name) if args.worktree else None,
         "branch": f"worktree-{args.name}" if args.worktree else None,
-        "model": args.model,
-        "effort": args.effort,
-        "why": args.why or ("the user named it" if args.user_choice else None),
+        "model": choice.model,
+        "effort": choice.effort,
+        "kind": choice.kind,
+        "why": choice.why,
+        "again_of": choice.again_of,
         "started": now(),
         "prompts": 1,
     }
@@ -2163,7 +2257,7 @@ def launch(
         raise Refused(f"{record['worktree']} exists already; take another name")
     running = claude_sessions(runner)
     if not args.over_limit:
-        need_room(running, args.model, args.worktree, "handed_by" in owner)
+        need_room(running, choice.model, args.worktree, "handed_by" in owner)
     record["driver_name"] = running.get(this_session() or "", {}).get("name")
     record["started_by"] = {"session": this_session(), "name": record["driver_name"]}
     first = {"session": record.get("driver"), "name": record["driver_name"], "since": record["started"], "by": "start"}
@@ -2174,15 +2268,15 @@ def launch(
         failed = set_up(record["worktree"])
         if failed:
             print(f"the session is told to see to its setup: {failed}", file=sys.stderr)
-    claude = ["--session-id", session, "--name", args.name, "--model", args.model, "--effort", args.effort]
+    claude = ["--session-id", session, "--name", args.name, "--model", choice.model, "--effort", choice.effort]
     claude += ["--settings", str(settings_for(record))]
     words = message(record["driver_name"], place_words(record, base, failed))
     brief = state_folder("briefs") / f"{record['session']}.md"  # for later study: scratch folders go
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(words, encoding="utf-8", newline="\n")
     bring_up(runner, record, [*claude, "--", words], sleep)
-    print(f"started {args.name} ({session[:8]}) on {args.model}, {args.effort}, in {record['worktree'] or folder}")
-    if family(args.model) == "opus":
+    print(f"started {args.name} ({session[:8]}) on {choice.model}, {choice.effort}, in {record['worktree'] or folder}")
+    if family(choice.model) == "opus":
         say_models(time.time())
     return record
 
@@ -3270,9 +3364,11 @@ def new_session(one: argparse.ArgumentParser) -> None:
         " the name). The thing first, then what is special about it: 'Slow harbours'. No project, article or verb",
     )
     one.add_argument("--folder", required=True, help="the repository it works in")
-    one.add_argument("--model", required=True, help="haiku, sonnet or opus, or a full id of one")
-    one.add_argument("--effort", required=True, help="medium, or xhigh for opus")
-    one.add_argument("--why", help="needed for opus: what sonnet on medium would miss")
+    one.add_argument("--kind", choices=KINDS, help="what kind of work: it picks model and effort (see below)")
+    one.add_argument("--again", metavar="SESSION", help="the job this one fell short of: one choice up")
+    one.add_argument("--model", help="with --user-choice: haiku, sonnet or opus, or a full id of one")
+    one.add_argument("--effort", help="with --model: medium, or xhigh for opus")
+    one.add_argument("--why", help="needed for opus named by hand: what sonnet on medium would miss")
     one.add_argument("--user-choice", action="store_true", help="the user named this model and effort themselves")
     one.add_argument("--worktree", action="store_true", help="give it a worktree of its own")
     one.add_argument(
@@ -3286,7 +3382,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    one = commands.add_parser("start", help="start a session that works for this one, in its own tab")
+    said = {"epilog": KIND_HELP, "formatter_class": argparse.RawDescriptionHelpFormatter}
+    one = commands.add_parser("start", help="start a session that works for this one, in its own tab", **said)
     new_session(one)
     one.add_argument(
         "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"
@@ -3296,7 +3393,7 @@ def build_parser() -> argparse.ArgumentParser:
     task.add_argument("--task-file", help="a file holding its first message")
     one.set_defaults(act=start)
 
-    given = commands.add_parser("handover", help="start a session that owns the job from then on")
+    given = commands.add_parser("handover", help="start a session that owns the job from then on", **said)
     new_session(given)
     given.add_argument("--file", required=True, help="the handover: a file that git holds, best a plan")
     given.add_argument(

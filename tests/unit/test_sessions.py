@@ -295,6 +295,78 @@ def test_the_verdict_on_the_choice_is_kept(machine: Machine, capsys: pytest.Capt
     assert sessions.records()[0]["note"] == "missed two callers"
 
 
+def of_kind(machine: Machine, name: str, *words: str) -> int:
+    return act(machine, "start", name, "--folder", str(machine.repo), "--task", "x", *words)
+
+
+def falls_short(machine: Machine, name: str) -> None:
+    act(machine, "close", name, "--read", "bbbbbbbb", "--verdict", "fell-short", "--nothing-left")
+
+
+def on(command: Sequence[str]) -> tuple[str, str]:
+    return option(command, "--model"), option(command, "--effort")
+
+
+@pytest.mark.parametrize(
+    ("kind", "choice"),
+    [("look-up", ("haiku", "medium")), ("judge", ("opus", "medium")), ("build", ("sonnet", "medium"))],
+)
+def test_the_kind_of_work_picks_model_and_effort_and_is_kept(
+    machine: Machine, capsys: pytest.CaptureFixture[str], kind: str, choice: tuple[str, str]
+):
+    of_kind(machine, "job", "--kind", kind)
+    falls_short(machine, "job")
+    machine.say("driver", "assistant", "dddddddd")
+
+    act(machine, "usage")
+
+    assert on(machine.started[0]) == choice
+    assert f"1  {kind}: fell-short" in capsys.readouterr().out
+
+
+def test_again_takes_the_choice_above_what_fell_short_and_twice_short_asks_the_user(machine: Machine):
+    of_kind(machine, "job", "--kind", "judge")
+    with pytest.raises(sessions.Refused, match="close` it with --verdict fell-short"):
+        of_kind(machine, "job-2", "--again", "job")
+    falls_short(machine, "job")
+
+    of_kind(machine, "job-2", "--again", "job")
+
+    assert on(machine.started[1]) == ("opus", "xhigh")
+    second = sessions.pick("job-2", "open")
+    assert (second["kind"], second["why"]) == ("judge", "again: job fell short on opus on medium")
+    falls_short(machine, "job-2")
+    with pytest.raises(sessions.Refused, match="second try at this job: ask the user"):
+        of_kind(machine, "job-3", "--again", "job-2")
+    assert of_kind(machine, "job-3", "--again", "job-2", "--model", "opus", "--effort", "xhigh", "--user-choice") == 0
+
+
+@pytest.mark.parametrize(
+    ("words", "why"),
+    [
+        pytest.param((), "say what kind of work it is", id="nothing-said"),
+        pytest.param(("--model", "sonnet"), "go together", id="model-alone"),
+        pytest.param(("--kind", "build", "--model", "opus", "--effort", "medium"), "--user-choice", id="both"),
+        pytest.param(("--model", "opus", "--effort", "xhigh", "--why", "hard"), "never a first pick", id="top"),
+        pytest.param(("--again", "nobody"), "no session named nobody", id="again-unknown"),
+    ],
+)
+def test_a_start_that_does_not_say_its_choice_well_is_refused(machine: Machine, words: tuple[str, ...], why: str):
+    with pytest.raises(sessions.Refused, match=why):
+        of_kind(machine, "job", *words)
+
+    assert machine.started == []
+
+
+def test_start_help_asks_the_questions_in_their_order(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        sessions.build_parser().parse_args(["start", "--help"])
+
+    out = capsys.readouterr().out
+    assert out.index("--kind look-up") < out.index("--kind judge") < out.index("--kind build")
+    assert "never a first pick" in out
+
+
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
     tree = begin(machine)
     (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work
@@ -1092,6 +1164,7 @@ def test_usage_counts_what_agents_got_and_marks_what_is_no_choice(machine: Machi
     assert "1  sonnet on high  <- not one of the choices" in out
     assert "1  fable  <- not one of the choices" in out
     assert "1  sonnet on medium: enough" in out
+    assert "1  no kind: enough" in out
 
 
 NOW = 1_800_000_000.0

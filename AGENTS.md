@@ -55,6 +55,11 @@ harness-specific rules directory — does not belong in this repo even as a conv
   (above), so run it only in disposable WSL. Run a skill's tier after a change to what its SKILL.md
   or a reference tells an agent to do. Both share `tests/behaviour/agent_harness.py`, whose
   docstring has the knobs; a new skill's tier is a fixture and a dict of graded scenarios.
+- **The reference snippets that need packages are tested only by hand**: `pytest tests/snippets`
+  installs each one's `pip install …` header line into a throwaway `uv run` environment and runs its
+  tests, so run it after changing such a snippet. It needs the network and is never part of the gate
+  or CI; the snippets on the standard library alone run in the suite, from
+  `tests/unit/test_reference_snippets.py`.
 
 ## Authoring a skill
 

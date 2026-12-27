@@ -1,0 +1,87 @@
+"""The project that the browser tests look at, and the person who uses its page."""
+
+# Playwright is no dependency here, so its types are not either.
+# pyrefly: ignore-errors[explicit-any]
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+SCRIPTS = Path(__file__).parents[2] / "skills/plan-conveyor/scripts"
+SUBJECTS = ("flour", "ovens")
+EACH = 5
+
+
+@dataclass
+class Bakery:
+    """The project, its page's address and the folder that holds what the person sent."""
+
+    repo: Path
+    env: dict[str, str]
+    address: str = ""
+
+    def crowley(self, *call: str) -> str:
+        command = [sys.executable, str(SCRIPTS / "crowley.py"), *call, "--path", str(self.repo)]
+        done = subprocess.run(
+            command, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    @property
+    def sent(self) -> dict[str, dict[str, Any]]:
+        """The newest answer to each question that no session has taken yet."""
+        [home] = Path(self.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/desk.json")
+        found = (
+            json.loads(file.read_text(encoding="utf-8")) for file in sorted((home.parent / "given").glob("*.json"))
+        )
+        return {answer["id"]: answer for answer in found}
+
+
+@dataclass
+class Person:
+    """Somebody at the page. Typing is no press; every click and every key that does something is one."""
+
+    page: Any
+    presses: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    def click(self, what: str) -> None:
+        self.presses += 1
+        self.page.locator(f"{what} >> visible=true").first.click()
+
+    def key(self, name: str) -> None:
+        self.presses += 1
+        self.page.keyboard.press(name)
+
+    def answers(self, name: str) -> None:
+        """By a key on an open question, as slowly as a person: the next one stands there before the next press."""
+        before = self.page.url
+        self.sees(f"section.question[id='{before.split('#')[1]}']")
+        self.key(name)
+        for _ in range(200):
+            if self.page.url != before:
+                return
+            self.page.wait_for_timeout(25)
+        raise AssertionError(f"{name} led nowhere from {before}")
+
+    def types(self, words: str) -> None:
+        self.page.keyboard.type(words)
+
+    def has_sent_all(self) -> None:
+        """The count in the bar is empty. The page forbids Playwright's own way to wait for that."""
+        for _ in range(400):
+            if not self.page.text_content("#count"):
+                return
+            self.page.wait_for_timeout(25)
+        raise AssertionError(f"still there: {self.page.text_content('#count')}")
+
+    def sees(self, what: str) -> None:
+        self.page.locator(f"{what} >> visible=true").first.wait_for(timeout=10_000)
+
+    def at(self, place: str) -> None:
+        self.page.wait_for_url(f"**/#{place}", timeout=10_000)

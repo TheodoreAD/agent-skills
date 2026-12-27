@@ -43,6 +43,7 @@ decisions = _load("decisions")
 state = _load("desk_state")
 desk_ground = _load("desk_ground")
 questions = _load("desk_questions")
+desk_screens = _load("desk_screens")
 desk = _load("desk")
 desk_words = _load("desk_words")
 desk_voice = _load("desk_voice")
@@ -370,7 +371,7 @@ def _new_repo(repo: Path) -> Path:
 
 
 def files_of(repo: Path) -> tuple[dict[str, object], dict[str, object]]:
-    home = desk.project_of(repo).home
+    home = desk_screens.project_of(repo).home
     return tuple(json.loads((home / name).read_text(encoding="utf-8")) for name in ("desk.json", "waiting.json"))
 
 
@@ -399,9 +400,9 @@ def test_subjects_says_what_waits_and_writes_it_down(bakery: Path, capsys: pytes
 
 
 def test_a_long_title_is_cut_at_a_word():
-    assert desk._shorter("Ovens") == "Ovens"
-    assert desk._shorter("Which ovens the new bakery gets") == "Which ovens the new…"
-    assert len(desk._shorter("x" * 60)) == 24
+    assert desk_screens._shorter("Ovens") == "Ovens"
+    assert desk_screens._shorter("Which ovens the new bakery gets") == "Which ovens the new…"
+    assert len(desk_screens._shorter("x" * 60)) == 24
 
 
 @pytest.fixture
@@ -449,7 +450,7 @@ def test_the_head_office_stands_first(bakery: Path, office: Path, capsys: pytest
 
     blocked = about("ovens", blocks="work (No bread is baked until then.)")
     (bakery / "docs/decisions/1.md").write_text(blocked, encoding="utf-8")
-    listed = [desk.refresh(repo) for repo in (bakery, office)]
+    listed = [desk_screens.refresh(repo) for repo in (bakery, office)]
     assert [desk_of["private"] for desk_of in listed] == [False, False]
     capsys.readouterr()
     assert desk.main(["subjects", "--all"]) == 0
@@ -498,8 +499,8 @@ def test_a_card_is_committed_and_scanned_by_the_stores_own_way(
 
 def test_a_clients_project_is_marked(bakery: Path):
     client = _new_repo(bakery.parents[1] / "client" / "shop")
-    assert desk.project_of(client).private
-    assert not desk.project_of(bakery).private
+    assert desk_screens.project_of(client).private
+    assert not desk_screens.project_of(bakery).private
 
 
 def test_a_changed_record_is_in_the_list_at_once_where_there_is_a_desk(bakery: Path):
@@ -508,7 +509,7 @@ def test_a_changed_record_is_in_the_list_at_once_where_there_is_a_desk(bakery: P
     assert not state.desks_home().exists()
 
     git(bakery, "checkout", "-q", "--", ".")
-    desk.refresh(bakery)
+    desk_screens.refresh(bakery)
     assert decisions.main(answer) == 0
     assert files_of(bakery)[1]["subjects"] == []
 
@@ -516,12 +517,14 @@ def test_a_changed_record_is_in_the_list_at_once_where_there_is_a_desk(bakery: P
 def test_the_list_that_cannot_be_written_stops_no_decision(
     bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    desk.refresh(bakery)
+    desk_screens.refresh(bakery)
 
     def full(*_args: object, **_kwargs: object) -> None:
         raise OSError("no space left")
 
-    monkeypatch.setattr(desk, "write_json", full)
+    monkeypatch.setattr(desk_screens, "write_json", full)
+    # test_decisions.py loads a copy of its own, and `decisions` imports whichever came last.
+    monkeypatch.setitem(sys.modules, "desk", desk)
     assert decisions.main(["set", "1", "--topic", "bread", "--path", str(bakery)]) == 0
     assert "was not brought up to date: no space left" in capsys.readouterr().err
 
@@ -534,17 +537,17 @@ def test_a_question_asked_in_a_worktree_waits_before_it_is_merged(bakery: Path, 
     (other / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
 
     for place in (bakery, other):
-        assert [s["topic"] for s in desk.refresh(place)["subjects"]] == ["flour", "ovens"]
+        assert [s["topic"] for s in desk_screens.refresh(place)["subjects"]] == ["flour", "ovens"]
 
     assert decisions.main(["answer", "1", "--words", "stone", "--option", "A", "--path", str(other)]) == 0
-    assert [s["topic"] for s in desk.refresh(bakery)["subjects"]] == ["flour"]
+    assert [s["topic"] for s in desk_screens.refresh(bakery)["subjects"]] == ["flour"]
 
 
 def test_every_desk_at_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
     second = bakery.parent / "dairy"
     git(bakery, "clone", "-q", str(bakery), str(second))  # a clone is the same project, and a desk of its own
     for repo in (bakery, second):
-        desk.refresh(repo)
+        desk_screens.refresh(repo)
     gone = state.desks_home() / "gone"
     gone.mkdir()
     (gone / "desk.json").write_text(json.dumps({"repo": str(bakery.parent / "gone")}), encoding="utf-8")
@@ -557,8 +560,8 @@ def test_the_projects_file_is_remembered(bakery: Path):
     extras = {"schema": "desk/1", "title": "The bakery", "questions": {"1": {"look": True}}}
     file = bakery / "desk-extras.json"
     file.write_text(json.dumps(extras), encoding="utf-8")
-    assert desk.refresh(bakery, str(file))["not_shown"] == 1
-    again = desk.refresh(bakery)
+    assert desk_screens.refresh(bakery, str(file))["not_shown"] == 1
+    again = desk_screens.refresh(bakery)
     assert (again["title"], again["not_shown"]) == ("The bakery", 1)
 
 
@@ -574,8 +577,8 @@ LONG = "Not the stone one alone.\n\nBread there, and cake in the steel one.\n" +
 
 def on_desk(repo: Path):
     """What the pages draw, and the store behind it."""
-    desk.refresh(repo)
-    home = desk.project_of(repo).home
+    desk_screens.refresh(repo)
+    home = desk_screens.project_of(repo).home
     return json.loads((home / "screens.json").read_text(encoding="utf-8")), state.Store(home)
 
 
@@ -586,7 +589,7 @@ def give(repo: Path, number: str, capsys: pytest.CaptureFixture[str], **answer: 
     file = repo.parent / "answer.json"
     file.write_text(json.dumps({"to": seen, "front": "page", **answer}), encoding="utf-8")
     capsys.readouterr()
-    code = desk.main(["give", number, "--from", str(file), "--desk", desk.project_of(repo).home.name])
+    code = desk.main(["give", number, "--from", str(file), "--desk", desk_screens.project_of(repo).home.name])
     said = capsys.readouterr().out
     return code, json.loads(said) if said.startswith("{") else {}
 
@@ -648,7 +651,7 @@ def test_a_wish_that_goes_nowhere_is_noted_the_next_day(bakery: Path, monkeypatc
     answered = "\n## Answered 2026-12-20 by the user: A\n\nStone.\n\n- [ ] A long wish that goes on\n  over two lines\n"
     (bakery / "docs/decisions/1.md").write_text(text + answered, encoding="utf-8")
     monkeypatch.setattr(desk.plans, "today", lambda: TODAY)
-    [note] = desk._look(bakery)[2].notes
+    [note] = desk_screens.look(bakery)[2].notes
     assert note == "1 has 1 wish(es) that name no plan and no commit: A long wish that goes on over two lines"
 
 
@@ -964,7 +967,7 @@ def test_questions_that_belong_together_stand_under_one_heading(bakery: Path):
     file = bakery / "extras.json"
     questions = {"3": {"group": "What goes in"}, "4": {"group": "What goes in"}}
     file.write_text(json.dumps({"schema": "desk/1", "questions": questions}), encoding="utf-8")
-    desk.refresh(bakery, str(file))
+    desk_screens.refresh(bakery, str(file))
     drawn, _ = on_desk(bakery)
     found = [(subject["title"], subject["questions"]) for subject in drawn["subjects"]]
     assert found == [("What goes in", ["2", "3", "4"]), ("One question each", ["1", "5", "6", "7"])]
@@ -981,7 +984,7 @@ def test_two_single_questions_keep_their_own_headings(bakery: Path):
 def test_only_the_person_takes_an_answer_back_and_only_until_it_is_read(
     bakery: Path, capsys: pytest.CaptureFixture[str]
 ):
-    home = f"/{desk.project_of(bakery).home.name}/"
+    home = f"/{desk_screens.project_of(bakery).home.name}/"
     give(bakery, "1", capsys, kind="option", option="A")
     # A question that is reworded leaves the answer where it is.
     assert decisions.main(["set", "1", "--short", "Which oven for cake?", "--path", str(bakery)]) == 0
@@ -1008,7 +1011,7 @@ def test_pictures_come_with_all_that_is_needed_to_draw_them(bakery: Path):
     file.write_text(
         json.dumps({"schema": "desk/1", "questions": {"1": question}, "pictures": {"stone": stone}}), encoding="utf-8"
     )
-    desk.refresh(bakery, str(file))
+    desk_screens.refresh(bakery, str(file))
     drawn = on_desk(bakery)[0]
     assert drawn["questions"]["1"]["options"][0]["picture"] == "stone"
     assert drawn["pictures"]["stone"] == {
@@ -1056,7 +1059,7 @@ def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
     bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     with_pictures(bakery, capsys)
-    folder = desk.pictures_of(bakery)
+    folder = desk_screens.pictures_of(bakery)
     both = sorted(OVENS.values())
     clean = ["clean", "--path", str(bakery), "--apply"]
     path = bakery / "docs/decisions/1.md"
@@ -1193,7 +1196,7 @@ def ask(server, path: str, sent: object = None, **headers: str) -> tuple[int, by
 
 def test_an_answer_over_the_page_is_kept_and_a_stale_one_is_not(bakery: Path):
     drawn, store = on_desk(bakery)
-    home = f"/{desk.project_of(bakery).home.name}/"
+    home = f"/{desk_screens.project_of(bakery).home.name}/"
     with listening() as server:
         code, page, headers = ask(server, home)
         assert code == 200
@@ -1224,14 +1227,14 @@ def test_another_website_can_give_nothing(bakery: Path, headers: dict[str, str])
     drawn, store = on_desk(bakery)
     sent = {"id": "1", "kind": "option", "option": "A", "to": drawn["questions"]["1"]["to"]}
     with listening() as server:
-        assert ask(server, f"/{desk.project_of(bakery).home.name}/give", sent, **headers)[0] == 403
+        assert ask(server, f"/{desk_screens.project_of(bakery).home.name}/give", sent, **headers)[0] == 403
     assert store.untaken() == {}
 
 
 def test_only_what_the_desk_names_is_given_out(bakery: Path, capsys: pytest.CaptureFixture[str]):
     with_pictures(bakery, capsys)
     drawn, _ = on_desk(bakery)
-    home = f"/{desk.project_of(bakery).home.name}/"
+    home = f"/{desk_screens.project_of(bakery).home.name}/"
     picture = drawn["questions"]["1"]["options"][0]["picture"]
     secret = bakery / "secret.txt"
     secret.write_text("not for a page", encoding="utf-8")
@@ -1252,11 +1255,11 @@ def test_only_what_the_desk_names_is_given_out(bakery: Path, capsys: pytest.Capt
 
 
 def test_a_clients_project_is_served_alone_and_on_no_list(bakery: Path):
-    ours = desk.project_of(bakery).home.name
+    ours = desk_screens.project_of(bakery).home.name
     theirs = _new_repo(bakery.parents[1] / "client" / "granary")
-    desk.refresh(bakery)
-    desk.refresh(theirs)
-    name = desk.project_of(theirs).home.name
+    desk_screens.refresh(bakery)
+    desk_screens.refresh(theirs)
+    name = desk_screens.project_of(theirs).home.name
     with listening() as server:
         listed = ask(server, "/")[1].decode("utf-8")
         assert ours in listed
@@ -1328,7 +1331,7 @@ def test_open_starts_one_listener_and_stop_ends_it(
     call = ["open", "--path", str(bakery)]
     try:
         assert desk.main([*call, "1", "--no-browser"]) == 0
-        address = f"http://127.0.0.1:{port}/{desk.project_of(bakery).home.name}/#q1"
+        address = f"http://127.0.0.1:{port}/{desk_screens.project_of(bakery).home.name}/#q1"
         assert capsys.readouterr().out.strip() == address
         first = desk_listen.ask_who(port)
         assert first == desk_listen.who("")
@@ -1348,7 +1351,7 @@ def test_pictures_stand_in_the_order_given(bakery: Path):
     def seen(question: Mapping[str, object]) -> list[str]:
         extras = {"schema": "desk/1", "pictures": pictures, "questions": {"1": {"show": list(names), **question}}}
         file.write_text(json.dumps(extras), encoding="utf-8")
-        desk.refresh(bakery, str(file))
+        desk_screens.refresh(bakery, str(file))
         page = desk_page.project_page(on_desk(bakery)[0])
         screen = page[page.index('id="q1"') :]
         return sorted(names, key=lambda name: screen.index(f'alt="{name}"'))
@@ -1361,7 +1364,7 @@ def test_a_project_can_name_its_subjects(bakery: Path):
     file = bakery / "extras.json"
     subjects = {"ovens": {"title": "The two ovens", "intro": "Both are warm."}}
     file.write_text(json.dumps({"schema": "desk/1", "subjects": subjects}), encoding="utf-8")
-    desk.refresh(bakery, str(file))
+    desk_screens.refresh(bakery, str(file))
     [subject] = on_desk(bakery)[0]["subjects"]
     assert (subject["title"], subject["intro"]) == ("The two ovens", "Both are warm.")
 
@@ -1547,8 +1550,8 @@ def test_a_moving_picture_stands_still_until_it_is_played(bakery: Path):
     asked = {"schema": "desk/1", "pictures": {"loaf": loaf}, "questions": {"2": {"show": ["loaf"]}}}
     extras.write_text(json.dumps(asked), encoding="utf-8")
     (bakery / "docs/decisions/2.md").write_text(TASTE, encoding="utf-8")
-    desk.refresh(bakery, str(extras))
-    name = desk.project_of(bakery).home.name
+    desk_screens.refresh(bakery, str(extras))
+    name = desk_screens.project_of(bakery).home.name
     with listening() as server:
         page = ask(server, f"/{name}/")[1].decode("utf-8")
         got = [ask(server, f"/{name}/picture?name=loaf&view=&kind={kind}")[1] for kind in ("", "moving", "small")]
@@ -1602,8 +1605,8 @@ def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):
     (bakery / "tune.wav").write_bytes(b"RIFF0123456789")
     asked = TASTE.replace("from now on?\n", "from now on?\n\n![A bell that repeats](tune.wav)\n")
     (bakery / "docs/decisions/2.md").write_text(asked, encoding="utf-8")
-    desk.refresh(bakery)
-    name = desk.project_of(bakery).home.name
+    desk_screens.refresh(bakery)
+    name = desk_screens.project_of(bakery).home.name
     with listening() as server:
         page = ask(server, f"/{name}/")[1].decode("utf-8")
         whole, part, rest, beyond = (
@@ -1627,7 +1630,7 @@ def test_a_project_adds_what_is_behind_a_question(bakery: Path):
     (bakery / "docs/decisions/2.md").write_text(asked, encoding="utf-8")
     more = {"context": "The stone one\ncame first.", "evidence": [{"label": "The bill", "ref": "docs/bill.md"}]}
     (bakery / "extras.json").write_text(json.dumps({"schema": "desk/1", "questions": {"2": more}}), encoding="utf-8")
-    desk.refresh(bakery, str(bakery / "extras.json"))
+    desk_screens.refresh(bakery, str(bakery / "extras.json"))
     drawn, _ = on_desk(bakery)
     page = desk_page.project_page(drawn)
     assert "<p>Both ovens are old.</p><p>The stone one came first.</p>" in page

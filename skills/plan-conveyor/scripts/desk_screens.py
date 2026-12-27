@@ -1,0 +1,376 @@
+"""What the fronts draw: a project's desk as `desk.json`, `screens.json` and `waiting.json`, and the pictures kept
+for its questions. What may be asked is settled in `desk_questions.py`; the commands are in `desk.py`."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import math
+import os
+import re
+import struct
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import decisions
+from desk_questions import (
+    BLOCKS,
+    KEPT,
+    Desk,
+    Extras,
+    Picture,
+    Question,
+    checkouts,
+    days_since,
+    gather,
+    lay_out,
+    own_pictures,
+    read_extras,
+    refusals,
+    words,
+)
+from desk_state import (
+    LATER,
+    MORE,
+    NONE,
+    OPTION,
+    WORDS,
+    Store,
+    desks_home,
+    read_json,
+    write_json,
+)
+
+import plans
+
+PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
+MOST_OF_THE_LAST, FEW_WORDS = 12, 3  # words of the person's last answer; too few to say anything
+WAITING_SCHEMA = "desk-waiting/1"
+SCREENS_SCHEMA = "desk-screens/1"
+TITLE_LETTERS = 24  # of a subject, for a list beside other things
+
+
+# ---------------------------------------------------------------- what a sidebar reads
+
+
+@dataclass(frozen=True)
+class Project:
+    """A project that has a desk. `private`: under a client's root, or one nobody has classified, so its
+    very name must not stand beside others."""
+
+    repo: Path
+    home: Path
+    private: bool
+    title: str
+    first: bool = False  # stands before all others
+
+
+OFFICE = "Head office"  # the desk of the plans store: what belongs to no project, or to several
+
+
+def project_of(path: Path) -> Project:
+    if store := decisions.store_at(path):
+        return Project(store.path, _home_of(store.path), store.tier != plans.SHAREABLE, OFFICE, first=True)
+    space = plans.Workspace(path)
+    routing = space.require_routable()
+    if routing.repo_root is None:
+        raise decisions.DecisionError(f"{path} is in no repo")
+    main = checkouts(routing.repo_root)[0]
+    root = (routing.rel or "").split("/")[0]
+    return Project(main, _home_of(main), root not in space.config.public_root_names(), main.name)
+
+
+def _home_of(main: Path) -> Path:
+    # By its place, not its identity: two clones of one project have one identity and a ledger each.
+    own = hashlib.sha256(str(main).encode("utf-8")).hexdigest()[:6]
+    return desks_home() / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', main.name)}-{own}"
+
+
+def pictures_of(path: Path) -> Path:
+    """Where the pictures of this project's questions lie: outside git, where thousands of them would stay
+    in every clone for good, and in a public repo be published."""
+    pictures = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "plan-conveyor" / "pictures"
+    if decisions.store_at(path):
+        return pictures / plans.UNSCOPED_DIR
+    routing = plans.Workspace(path).require_routable()
+    return pictures / (routing.folder or routing.rel or (routing.repo_root or path).name)
+
+
+def keep_picture(folder: Path, file: Path) -> str:
+    """Copies `file` into the store by its content, and gives the name that a record holds."""
+    content = file.read_bytes()
+    target = folder / f"{hashlib.sha256(content).hexdigest()[:16]}{file.suffix.lower()}"
+    if not target.is_file():
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return f"{KEPT}{target.name}"
+
+
+def _names_kept(text: str) -> set[str]:
+    return set(re.findall(rf"{KEPT}([0-9a-f]{{16}}\.\w+)", text))
+
+
+def not_chosen(ledger: decisions.Ledger, today: str) -> set[str]:
+    """The kept pictures of options that nobody chose, some time after the answer. One that any record
+    still needs is not among them, nor one that no record names: somebody may be about to use it. After an
+    answer in other words than an option's all stay, since those words may speak of any of them."""
+    done: set[str] = set()
+    needed: set[str] = set()
+    for record in ledger.records:
+        named = _names_kept(decisions.render(record))
+        last = record.answers[-1] if record.answers else None
+        if last is None or not (last.option and last.exact) or days_since(last.on, today) <= PICTURE_DAYS:
+            needed |= named
+            continue
+        columns = [
+            (o.key, [row.cells[i] for row in record.rows if i < len(row.cells)]) for i, o in enumerate(record.options)
+        ]
+        others = {name for key, cells in columns if key != last.option for name in _names_kept(" ".join(cells))}
+        chosen = [option.key == last.option for option in record.options]
+        rows = [[c if own else "" for own, c in zip(chosen, row.cells, strict=False)] for row in record.rows]
+        kept_rows = replace(record, rows=tuple(decisions.Row("", tuple(cells)) for cells in rows))
+        done |= others
+        needed |= _names_kept(decisions.render(kept_rows))
+    return done - needed
+
+
+def _shorter(title: str) -> str:
+    if len(title) <= TITLE_LETTERS:
+        return title
+    kept = title[:TITLE_LETTERS].rsplit(" ", 1)[0]
+    return f"{kept[: TITLE_LETTERS - 1].rstrip(' ,;:')}…"
+
+
+def _picture_json(picture: Picture) -> dict[str, object]:
+    views: dict[str, dict[str, object]] = {
+        name: {"file": str(file), **_size(file)} for name, file in picture.views.items()
+    }
+    for name, file in picture.moving.items():
+        views[name]["moving"] = str(file)
+    return {
+        "alt": picture.alt,
+        "caption": picture.caption,
+        "heading": picture.heading,
+        "crop": list(picture.crop),
+        "views": views,
+        **({"small": str(picture.small)} if picture.small else {}),
+    }
+
+
+def _size(file: Path) -> dict[str, int]:
+    """Width and height of a PNG or GIF, so that a page can leave room for it; nothing for other kinds."""
+    try:
+        with file.open("rb") as opened:
+            head = opened.read(24)
+    except OSError:
+        return {}
+    if head.startswith(b"\x89PNG\r\n\x1a\n") and len(head) == 24:
+        width, height = struct.unpack(">II", head[16:24])
+    elif head[:6] in (b"GIF87a", b"GIF89a"):
+        width, height = struct.unpack("<HH", head[6:10])
+    else:
+        return {}
+    return {"width": width, "height": height}
+
+
+def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
+    """All that a page draws of one question. What it may answer stands in `may`."""
+    record, extra = question.record, question.extra
+    how, why = question.undo()
+    pictures = question.beside_options()
+    return {
+        "id": record.id,
+        "topic": record.front.get("topic", "").replace("-", " ").capitalize(),
+        "to": decisions.text_mark(record),
+        "title": record.title,
+        "short": record.front.get("short", ""),
+        "about": record.ask,
+        "context": "\n\n".join(text for text in (question.context, extra.context) if text),
+        "explains": [part._asdict() for part in question.explains],
+        "heap": question.heap,
+        "holds_up": question.holds_up(),
+        "options": [
+            {
+                "key": option.key,
+                "label": question.label(option),
+                "name": option.name,
+                "differs": option.differs,
+                "picture": picture,
+                "say": question.beside(option).say,
+                "opens": question.beside(option).opens,
+            }
+            for option, picture in zip(record.options, pictures, strict=True)
+        ],
+        "advice": {"option": record.recommended.ref, "sure": record.sure, "why": record.recommended.note},
+        "otherwise": record.otherwise,
+        "undo": {"how": how, "why": why},
+        "will": record.front.get("will", ""),
+        "may": [*([OPTION, NONE] if record.options else []), WORDS, LATER, MORE],
+        "show": [*question.pictures_in_words(), *extra.show],
+        "compare": [pair._asdict() for pair in extra.compare],
+        "rows": [decisions.row_json(row) for row in record.rows],
+        "figures": list(extra.figures),
+        "tables": [table._asdict() for table in extra.tables],
+        "switch": list(extra.switch),
+        "evidence": [
+            *({"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")),
+            *({"label": label, "ref": ref} for label, ref in extra.evidence),
+        ],
+        "related": [
+            {"id": link.ref, "title": ledger.by_id[link.ref].title, "why": link.note}
+            for link in record.links("related")
+            if link.ref in ledger.by_id
+        ],
+        "asked_by": record.front.get("asked-by", ""),
+        "seconds": question.seconds(),
+    }
+
+
+def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, object]:
+    """The way back into a subject: the person's own last answer in it, short. What an agent settled there
+    tells them nothing, so then there is no such line."""
+    found = [
+        (answer.on if answer.on != "undated" else "", decisions.sort_key(record), record, answer)
+        for record in ledger.records
+        if record.front.get("topic") in topics and record.front.get("topic")
+        for answer in record.answers
+        if answer.by == "user"
+    ]
+    if not found:
+        return {}
+    *_, record, answer = max(found, key=lambda entry: entry[:2])
+    option = next((o.label or o.name for o in record.options if o.key == answer.option), "")
+    own = decisions.one_line(answer.words)
+    # "yes" and "do it" say less than what they said it to.
+    said = own if words(own) > FEW_WORDS or not option else option
+    if not said:
+        return {}
+    parts = said.split()
+    short = " ".join(parts[:MOST_OF_THE_LAST]) + ("\u2026" if len(parts) > MOST_OF_THE_LAST else "")
+    return {"id": record.id, "on": answer.on, "said": short, "own": said is own}
+
+
+def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
+    """Everything the fronts draw, as `screens.json` holds it, but for what was given meanwhile."""
+    later = [
+        q for q in desk.later if not refusals(q, own_pictures(q.record, ledger.root, extras.kept) | extras.pictures)
+    ]
+    drawn = [*desk.shown, *later]
+    own = [own_pictures(question.record, ledger.root, extras.kept) for question in drawn]
+    known = {name: picture for found in (*own, extras.pictures) for name, picture in found.items()}
+    named = dict.fromkeys(name for question in drawn for name in question.picture_ids())
+    return {
+        "schema": SCREENS_SCHEMA,
+        "written": datetime.now(UTC).isoformat(timespec="seconds"),
+        "repo": str(project.repo),
+        "title": title,
+        "private": project.private,
+        "first": project.first,
+        "subjects": [
+            {
+                "topic": subject.topic,
+                "title": subject.title,
+                "intro": subject.intro,
+                "last": _last_said(ledger, subject.topics),
+                "questions": [q.id for q in subject.questions],
+                "later": [q.id for q in subject.later],
+            }
+            for subject in desk.subjects
+        ],
+        "questions": {question.id: _screen(question, ledger) for question in drawn},
+        "pictures": {name: _picture_json(known[name]) for name in named if name in known},
+        "not_shown": len(desk.refused),
+    }
+
+
+def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
+    """The screens with the answers that no record has yet, the receipts and the things to see."""
+    untaken = store.untaken()
+    for number, question in drawn["questions"].items():
+        given, receipt = untaken.get(number), store.receipt(number)
+        question["given"] = asdict(given) if given else None
+        # What was sent is shown as said, and never stands in the field again to be sent a second time.
+        said = store.taken(number)
+        question["said_before"] = {**asdict(said), "said": said.you_said} if said and not given else None
+        question["receipt"] = asdict(receipt) if receipt else None
+    sights = [sight for sight in store.sights() if sight.id not in untaken]
+    drawn["sights"] = [asdict(sight) for sight in sights]
+    # Also those of questions that have left the screens, with their record answered.
+    receipts = [(path.stem, store.receipt(path.stem)) for path in sorted((store.home / "receipts").glob("*.json"))]
+    drawn["receipts"] = {number: asdict(receipt) for number, receipt in receipts if receipt}
+    drawn["not_picked_up"] = [asdict(given) for given in untaken.values()]
+    return drawn
+
+
+def waiting_of(drawn: dict[str, Any]) -> dict[str, object]:
+    """The counts for a sidebar, `waiting.json`, all from the screens: what was given does not wait."""
+    subjects: list[dict[str, object]] = []
+    for subject in drawn["subjects"]:
+        asked = [drawn["questions"][number] for number in subject["questions"]]
+        still = [question for question in asked if not question["given"]]
+        put_off = [q for q in asked if q["given"] and q["given"]["kind"] == LATER]
+        if not still and not put_off and not subject["later"]:
+            continue
+        held = [question for question in still if question["heap"] == BLOCKS]
+        subjects.append(
+            {
+                "topic": subject["topic"],
+                "title": _shorter(subject["title"]),
+                "questions": len(still),
+                "blocking": len(held),
+                "holds_up": [text for question in held for text in question["holds_up"]],
+                "minutes": math.ceil(sum(question["seconds"] for question in still) / 60),
+                "put_off": len(subject["later"]) + len(put_off),
+                "sessions": list(dict.fromkeys(q["asked_by"] for q in still if q["asked_by"])),
+                "last": subject["last"],
+            }
+        )
+    kept = {name: drawn[name] for name in ("written", "repo", "title", "private")}
+    return {
+        "schema": WAITING_SCHEMA,
+        **kept,
+        "first": drawn.get("first", False),  # not in a file that was written before the head office
+        "subjects": subjects,
+        "not_shown": drawn["not_shown"],
+        "to_see": len(drawn["sights"]),
+        "not_picked_up": len(drawn["not_picked_up"]),
+    }
+
+
+def publish(home: Path, drawn: dict[str, Any]) -> dict[str, object]:
+    """Writes both files. An answer given while they were being written is put in before this returns."""
+    store = Store(home)
+    for _ in range(5):
+        counted = waiting_of(_with_what_was_given(drawn, store))
+        write_json(home / "screens.json", drawn, indent=None)
+        write_json(home / "waiting.json", counted)
+        if set(store.untaken()) == {given["id"] for given in drawn["not_picked_up"]}:
+            break
+    return counted
+
+
+def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
+    """Reads the project at `path` anew and writes its three files."""
+    project = project_of(path)
+    at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
+    before = read_json(project.home / "desk.json")
+    # Remembered, so that whoever refreshes later counts the questions whose pictures it names.
+    file = str(Path(extras).resolve()) if extras else before.get("extras")
+    given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
+    given = replace(given, kept=pictures_of(project.repo))
+    title = given.title or project.title
+    ledger = gather(at)
+    desk = lay_out(ledger, given, plans.today())
+    about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
+    run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]
+    write_json(project.home / "desk.json", {**about, "extras": file, "run": run})
+    return project, ledger, desk, publish(project.home, screens(desk, ledger, given, project, title))
+
+
+def refresh(path: Path, extras: str | None = None) -> dict[str, object]:
+    """Brings the desk of the project at `path` up to date, and gives what waits there."""
+    return look(path, extras)[3]

@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import decisions
 import desk
 import desk_page
+import desk_screens
 from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, StateError, Store, desks_home, read_json, write_json
 
 import plans
@@ -85,6 +86,7 @@ def who(only: str) -> str:
         "desk_state.py",
         "desk_ground.py",
         "desk_questions.py",
+        "desk_screens.py",
         "desk.py",
         "decisions.py",
         "desk.js",
@@ -173,7 +175,7 @@ class Listener(http.server.ThreadingHTTPServer):
         def look() -> None:
             # A record half written by somebody is no reason to end: the next look finds it whole.
             with contextlib.suppress(plans.PlanError, StateError, OSError, ValueError):
-                desk.refresh(repo)
+                desk_screens.refresh(repo)
 
         thread = threading.Thread(target=look, daemon=True)
         thread.start()
@@ -295,7 +297,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._picture(home, what, asked)
         elif not what and self.path.split("?")[0].endswith("/"):
             drawn = read_json(home / "screens.json")
-            if drawn.get("schema") != desk.SCREENS_SCHEMA:
+            if drawn.get("schema") != desk_screens.SCREENS_SCHEMA:
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"not drawn yet: crowley.py subjects", "text/plain")
                 return
             self._send(HTTPStatus.OK, desk_page.project_page(drawn).encode("utf-8"), "text/html")
@@ -379,7 +381,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with self.ours.writing:
                 if not Store(home).withdraw(number):
                     raise decisions.DecisionError(f"{number} has been read already: say there what you meant")
-                desk.publish(home, drawn)
+                desk_screens.publish(home, drawn)
             self._send(HTTPStatus.NO_CONTENT)
             return
         if what == "draft":

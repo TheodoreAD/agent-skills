@@ -183,6 +183,10 @@ def run_query(prompt: str, cwd: Path, timeout: int, model: str | None) -> str | 
             except queue.Empty:
                 continue
             if line is None:
+                # A run that failed before deciding says nothing about selection, and counting it
+                # as "nothing fired" would pass every should-not-trigger case.
+                if code := proc.wait():
+                    raise SystemExit(f"claude exited with {code} before selecting anything; run `claude -p` to see why")
                 break
             verdict = state.feed(line.rstrip("\n"))
             # `isinstance` rather than `is not _UNDECIDED`: the same test for a one-instance class,

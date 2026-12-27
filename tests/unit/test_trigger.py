@@ -203,6 +203,14 @@ def test_a_run_that_ends_without_a_tool_call_fired_nothing(fake_claude, tmp_path
     assert trigger.run_query("capital of France?", tmp_path, timeout=30, model=None) is None
 
 
+def test_a_claude_that_fails_is_not_scored_as_no_skill_fired(fake_claude, tmp_path):
+    """Counted as "nothing fired", a signed-out `claude` passes every should-not-trigger case."""
+    fake_claude.will_print([], exit_code=1)
+
+    with pytest.raises(SystemExit, match="exited with 1"):
+        trigger.run_query("capital of France?", tmp_path, timeout=30, model=None)
+
+
 def test_a_silent_run_is_cut_off_at_its_timeout(fake_claude, tmp_path):
     fake_claude.will_print([], sleep=60)
 

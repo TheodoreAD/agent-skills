@@ -2767,6 +2767,82 @@ def test_the_week_counts_only_from_sessions_that_were_answered_in_this_window(
     assert "; 25% of the week, which ends " in room(machine, capsys)[1]
 
 
+def paces(machine: Machine, *looks: tuple[float, float], hours_left: float = 48) -> str:
+    """The word for the pace after `room`'s looks at the week: (minutes from NOW, per cent spent)."""
+    found = None
+    for minutes, used in looks:
+        status("driver", 16, 4 * HOUR, week=used)
+        path = sessions.status_folder() / "driver.json"
+        said = json.loads(path.read_text(encoding="utf-8"))
+        said["rate_limits"]["seven_day"]["resets_at"] = NOW + hours_left * HOUR
+        path.write_text(json.dumps(said), encoding="utf-8")
+        found = sessions.pace(NOW + minutes * 60)
+    assert found is not None
+    return found.word
+
+
+def by_pace(**numbers: int) -> None:
+    folder = sessions.config_file("parallel-agents-taudelta")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    rows = "".join(f"{key.replace('_', '-')} = {value}\n" for key, value in numbers.items())
+    folder.write_text(f"[limits]\nby-pace = true\n{rows}", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("looks", "word"),
+    [
+        (((0, 77), (30, 80)), "fast"),  # the evening it was made for: 11 hours left and 3% in half an hour
+        (((0, 81), (90, 82)), "slow"),
+        (((0, 80), (60, 82)), "even"),
+        (((0, 77), (20, 80)), "even"),  # too soon to say
+        (((0, 80), (30, 81)), "even"),  # one whole per cent may be a hundredth of one
+        (((0, 70), (130, 81), (190, 82)), "slow"),  # what was spent more than two hours ago is no news
+    ],
+)
+def test_the_pace_is_what_an_hour_spends_against_what_is_left_for_it(
+    machine: Machine, looks: tuple[tuple[float, float], ...], word: str
+):
+    assert paces(machine, *looks, hours_left=11) == word
+
+
+def test_a_lower_number_from_an_old_file_does_not_count_as_the_week(machine: Machine):
+    assert paces(machine, (0, 80), (10, 21), (30, 81), hours_left=11) == "even"
+
+
+def test_the_pace_moves_the_limits_only_where_the_config_says_so(machine: Machine):
+    fast, slow = sessions.Pace("fast", ""), sessions.Pace("slow", "")
+    assert sessions.paced(sessions.limits(), fast) == sessions.limits()
+    by_pace(expensive_per_driver=3, expensive_on_machine=5)
+    assert sessions.paced(sessions.limits(), None).on_machine == 5
+    assert (sessions.paced(sessions.limits(), slow).per_driver, sessions.paced(sessions.limits(), slow).on_machine) == (
+        6,
+        10,
+    )
+    assert sessions.paced(sessions.limits(), fast).on_machine == 0
+
+
+def test_a_start_is_refused_while_the_week_is_spent_too_fast(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sessions, "pace", lambda _at: sessions.Pace("fast", "6.0% of the week an hour is spent"))
+    sessions.need_room({}, "sonnet", False, False)
+    by_pace()
+    with pytest.raises(sessions.Refused, match=r"6\.0% of the week an hour"):
+        sessions.need_room({}, "sonnet", False, False)
+    sessions.need_room({}, "haiku", False, False)
+
+
+def test_the_watch_says_once_that_the_pace_turned(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    status("driver", 16, HOUR)
+    by_pace()
+    monkeypatch.setattr(sessions, "pace", lambda _at: sessions.Pace("fast", "too fast: start nothing"))
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "PACE: too fast: start nothing" in capsys.readouterr().out
+    watched(machine, "--hours", "0.1")
+    assert "PACE" not in capsys.readouterr().out
+
+
 def test_room_says_nothing_of_usage_without_a_status_line_that_writes_it(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):

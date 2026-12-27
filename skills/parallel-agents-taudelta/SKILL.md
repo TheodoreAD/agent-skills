@@ -108,19 +108,19 @@ verdict. Nobody has to remember it, and it outlives the transcript.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
   starts (who started it, on which model, how that did and what it left undone), one line per job in
   `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
-  with, what `wait` has said, and one record per question for the user (its choices, what it holds
-  up, the answer). `start` and `handover` make a worktree and a branch in the repo they are given.
-  `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the Herdr window, and `head-office`
-  and `seat` rename one. `fresh` ends a counter's old conversation once the new one has answered.
-  `close` ends a session it started and removes its tab. Its worktree and branch go too, only where
-  nothing in them is the only copy: no uncommitted change, no unpushed commit, and no ignored file
-  that neither the main checkout nor a command gives back, unless the caller passes
-  `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git. `tidy`, which
-  `start`, `handover`, `close` and `finish` run too, does the same, by the same checks, to sessions
-  that another one started with this script and nobody closes any more. `close` and `finish` also
-  run `session-harvest`'s clean-up, which removes other agents' worktrees in that repo that are
-  merged, clean, unlocked, used by nobody and a day old, and logs each. Sessions and agents write in
-  their own repos and worktrees.
+  with, what `wait` has said, how much of the week was spent when, and one record per question for
+  the user (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a
+  branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
+  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a counter's old
+  conversation once the new one has answered. `close` ends a session it started and removes its tab.
+  Its worktree and branch go too, only where nothing in them is the only copy: no uncommitted
+  change, no unpushed commit, and no ignored file that neither the main checkout nor a command gives
+  back, unless the caller passes `--drop-ignored`. Otherwise it refuses, and it never passes
+  `--force` to git. `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same,
+  by the same checks, to sessions that another one started with this script and nobody closes any
+  more. `close` and `finish` also run `session-harvest`'s clean-up, which removes other agents'
+  worktrees in that repo that are merged, clean, unlocked, used by nobody and a day old, and logs
+  each. Sessions and agents write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -202,6 +202,10 @@ long job, and correct the brief or the question that chose wrong.
   session on the machine, says whose it is and how many more may start, and exits 1 when none may.
   Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
   limit. The user's word changes the limits, and the config file keeps them.
+- **The week has a pace**: `room` says how much of it an hour spends and how much is left for one.
+  Look before each start, since what several new agents spend shows half an hour later. With
+  `by-pace = true` under `[limits]` it decides: nothing starts while too fast, twice as many may run
+  while slow, and `wait` says when it turned. Too fast? Start nothing, and let running work finish.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
   next step in its plan, stop) **and wake them after the reset. Sessions save their plan at 75% of
   context**, you too, and let the compaction come: **a full driver does not hand over**. `room`

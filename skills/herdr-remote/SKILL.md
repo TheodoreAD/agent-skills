@@ -1,10 +1,14 @@
 ---
 name: herdr-remote
-description: Set up, check and repair a Herdr desktop-app setup where a Linux machine is the controller and reaches a Windows machine (and that Windows machine's WSL distro) as Herdr machines over SSH. Includes a doctor that checks either side (sshd, key restrictions, key file ACL, firewall, hc versions, the WSL bridge) and a quick status view. Use this whenever the user wants to add, enroll or connect another computer or WSL to Herdr, mentions `hc machine add`, a Windows or WSL machine in Herdr's sidebar, Herdr over SSH, Windows OpenSSH server for Herdr, or asks to run the herdr doctor/status, or a Herdr remote machine won't connect, even if they don't name this skill.
-compatibility: For the Herdr desktop app (herdr-app with hc/herdr-core), a Linux controller and a Windows 10/11 host with OpenSSH Server and optionally WSL 2. The scripts need Python 3 (stdlib only), ssh and hc on Linux, and PowerShell and wsl.exe on Windows. Reaches only the two machines over the LAN, never the internet.
+description: Set up, check and repair a Herdr desktop-app setup where a Linux machine (or another Windows PC, over Tailscale) is the controller and reaches a Windows machine (and that Windows machine's WSL distro) as Herdr machines over SSH. Includes a doctor that checks either side (sshd, key restrictions, key file ACL, firewall, hc versions, the WSL bridge) and a quick status view. Use this whenever the user wants to add, enroll or connect another computer or WSL to Herdr, mentions `hc machine add`, a Windows or WSL machine in Herdr's sidebar, Herdr over SSH, Windows OpenSSH server for Herdr, or asks to run the herdr doctor/status, or a Herdr remote machine won't connect, even if they don't name this skill.
+compatibility: For the Herdr desktop app (herdr-app with hc/herdr-core), a Linux or Windows controller and a Windows 10/11 host with OpenSSH Server and optionally WSL 2. The scripts need Python 3 (stdlib only), ssh and hc on the controller, and PowerShell and wsl.exe on the Windows host; a Windows controller also needs Tailscale on both. The scripts reach only the two machines (LAN or tailnet); the one download is Herdr's installer, run by the printed join script only when asked for with --install-herdr.
 ---
 
 # Herdr remote: Linux controller → Windows host + WSL
+
+**A Windows PC as the controller** (two Windows PCs, over Tailscale) is
+`references/windows-controller.md`; it keeps the same one-way rule. The rest of this page is the
+Linux controller's.
 
 ## The setup, and why it points this way
 
@@ -74,6 +78,9 @@ only the standard library, and is read-only. Run it on Windows with
   `authorized_keys` line, and refuses private keys. With `--windows` it prints a complete admin
   PowerShell block (5.1 or 7) that installs the line on Windows and locks the file down, ready to
   paste.
+- **`join-script KEY.pub --from <controller IP> [--install-herdr]`**: run on a Windows controller.
+  It prints the whole script a second Windows PC runs to let that controller in
+  (`references/windows-controller.md`).
 
 Some Windows checks only work from an elevated shell, because the key file is readable only by
 Administrators. Claude Code's shell isn't elevated, and the `!` prefix doesn't elevate either.
@@ -134,7 +141,8 @@ How to work through it with the user:
 
 ## Files
 
-- **`scripts/herdr-remote.py`** — doctor, status, handoff and key-line
+- **`scripts/herdr-remote.py`** — doctor, status, handoff, key-line and join-script
+- **`scripts/join-windows.ps1`** — the template `join-script` fills in
 - **`scripts/wsl-bridge.py`** — install, check or remove the WSL bridge, on Windows. It's the one
   script that changes state, and the change stays inside WSL; repeatable for setup/teardown runs.
 - **`scripts/hc-via-b64`** — the WSL bridge. Goes to `/usr/local/bin/hc-via-b64` inside WSL.
@@ -152,8 +160,12 @@ How to work through it with the user:
   `Get-NetTCPConnection`, `Get-Acl`, `Get-NetConnectionProfile`, `Get-NetIPAddress`), `netsh`,
   `whoami`, `wsl.exe`, `ssh-keygen`; on Linux, `ssh`, `ssh-keyscan`, `ssh-keygen`, `ssh-add`, `ip`
   and `hc`; and `git` on either, to name this skill's source in `handoff`. `doctor`, `status`,
-  `handoff` and `key-line` only read and print.
+  `handoff`, `key-line` and `join-script` only read and print.
 - **Writes**: `scripts/wsl-bridge.py install` writes `/usr/local/bin/hc-via-b64` inside the WSL
-  distro, and `remove` deletes it; nothing else in the scripts writes. Every other change (sshd, the
-  firewall, the key file, `~/.ssh/config`, `hc machine add`, the Linux wrapper) is a step the
-  references give for the user or Claude to run, each with a go-ahead first.
+  distro, and `remove` deletes it; nothing else the skill's scripts do on this machine writes. The
+  script `join-script` prints, once the user runs it on the far PC, installs OpenSSH Server there,
+  sets its firewall rule, `sshd_config` (keeping the old file) and the key file, sets
+  `HERDR_TELEMETRY=0` for the user, and starts Herdr (installing it first only with
+  `--install-herdr`). Every other change (sshd, the firewall, the key file, `~/.ssh/config`,
+  `hc machine add`, the Linux wrapper) is a step the references give for the user or Claude to run,
+  each with a go-ahead first.

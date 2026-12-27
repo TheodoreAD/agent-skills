@@ -158,6 +158,7 @@ LEGACY_FALLBACK_SCRIPTS = {
     "session-harvest/scripts/harvest.py": "reads plan-conveyor's pre-2026-11-08 Windows config",
     "research-library/scripts/library.py": "reads, and `roots migrate` copies, the pre-2026-12-12 Windows copy",
     "skill-fitness/scripts/fitness.py": "names AppData only as a token its portability scan accepts",
+    "herdr-remote/scripts/join-windows.ps1": "finds the Herdr app where Herdr's own Windows installer puts it",
 }
 
 

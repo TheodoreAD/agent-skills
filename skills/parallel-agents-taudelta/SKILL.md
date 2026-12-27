@@ -62,15 +62,17 @@ and the other way round cannot.
 ## Counters and the head office
 
 A repo the user wants to walk into has a **counter**: one lasting session in its main folder, never
-in a worktree. The session that sends work to counters is the **head office**.
+in a worktree. The **head office** is the counter of the plans store: it starts and follows jobs,
+does no repo's work, and its file tools reach the plans alone.
 
 - **Open one on the first visit or order**: `start <repo> --counter --folder <repo>` (a task is its
-  first order). `seat <name>` makes an open session in a main folder the counter. The head office
-  runs `head-office`, so that its tab says what it is.
-- **The counter owns the main folder**: it pulls, merges, releases, answers and does small jobs
-  itself, one at a time. A worktree is only for a second writer at the same time.
-- **An order goes to the counter, never past it**, and one delivery comes back. A counter the user
-  is typing to is not interrupted: the order waits in the repo's plans.
+  first order); on the store's folder that is the head office. `seat <name>` makes an open session
+  in a main folder the counter.
+- **One owner for what is shared**: the counter alone merges into its repo and releases from it. A
+  worker hands it the finished branch, and its report to whoever ordered the job.
+- **No messenger between**: who orders a job talks to the session that does it. Before a job starts,
+  whoever starts it runs `list --folder <repo>`, for work on the same files. A small job goes to the
+  counter itself.
 - **It is Sonnet on medium and stays so.** A hard job goes out as _judge_.
 - **The seat stays, the conversation does not**: after a finished batch, before an order on another
   subject, or at 75% of its context, `fresh <counter>` starts a new conversation in the same tab. It

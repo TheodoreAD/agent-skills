@@ -60,9 +60,13 @@ change is meant** (below).
    jobs there itself, one at a time.
 3. **A worktree only for a second writer at the same time.** The counter starts it, takes its work
    in, and brings the main folder up to date after each merge.
-4. **The head office sends orders to a counter, never past it**, and gets one delivery back. The
-   counter picks the model for a large job. A counter the user is typing to is not interrupted: the
-   order waits in the repo's plans.
+4. **One owner for what is shared, no messenger between** (the user, 2026-12-27: "go with your
+   proposal for the orchestration"; it replaces "orders go through the counter, never past it",
+   which they doubted: "i don't know if i'm pushing a human communication structure onto machines
+   out of familiarity"). The counter alone merges and releases. Who orders a job talks to the
+   session that does it. The worker hands its branch to the counter and its report to the orderer.
+   `list
+   --folder` shows who works in a repo. A small job goes to the counter.
 5. **Only where there is work**: a seat is opened on the first visit or order. An idle one costs no
    tokens; a message after more than an hour reads its conversation again at full price.
 6. **Tabs say what they are**: the repo's name for a counter, "Head office" for the driver.
@@ -160,13 +164,34 @@ that already contains all the work we need to do that is outside other projects?
 machine, at the root of `$PLANS_HOME`; its file tools reach the plans and nothing else; it sends
 orders and does no workshop's work; every busy repo then has a counter.
 
+## The data of every job
+
+The user, 2026-12-27: "as usual, make sure we keep all the data somehow and that we keep analysing
+it to auto improve".
+
+- **Kept by the commands themselves**, never by an agent remembering: one line a job, append only,
+  in the skill's state folder. Repo, kind, model and effort, who ordered it; when ordered, started,
+  first report, merged, closed; how often sent back; the user's approvals, and which were a
+  technicality; waiting time and for whom (user, merge, place, another session); cost; verdict;
+  counter or worktree; relays between orderer and doer. First look what the records, transcripts and
+  verdicts hold already and add only what is missing. The line must be enough after Claude Code has
+  deleted the transcript.
+- **What the machine cannot know** (was that approval a technicality?) is one short question at
+  `close`, with a default.
+- **A "before"**: older jobs filled in from records and transcripts, marked as such.
+- **`sessions.py review --since <date>`**: one page, in seconds: the slowest waits and for whom,
+  kinds whose model fell short or was too much, technicalities asked, main folders behind, counters
+  against worktrees; at most three proposals with their numbers, or that they are too few.
+- **Run by** the head office at the first job of a week, and by session-harvest's monthly look. No
+  timer, no hook. A proposal that changes a rule is one question to the user on Crowley; what
+  follows from an agreed rule (a kind moves one tier) is made, noted with its numbers, and undone if
+  the next review shows it was worse.
+- Nothing leaves the machine; a client root's records stay apart.
+
 ## Progress, 2026-12-27
 
-- [ ] `start <name> --counter --folder <store>`: the head office. Building sign, title "Head
-      office", its own first message, no `writable` folders beyond the store. Then README-free
-      close-out: gate (`inv quality.precommit`), `plans.py scan --mode outgoing`, merge into main,
-      push, CI, report to the driver (120 words, commands, shot path, weak points, LEFT).
-
+- [x] The head office as the store's counter, `list --folder`, the one-merger wording.
+- [ ] The job data (section below), as a second merge.
 - [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
       `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
 - [x] `start --counter`, `seat`, exempt from `tidy`, `finish`, `wait`; shown by `room` and `list`.
@@ -174,9 +199,9 @@ orders and does no workshop's work; every busy repo then has a counter.
       (`sessions.py head-office`). Shot of the window looked at; all candidates drew in colour at
       one width.
 - [x] `fresh <counter>`, committed with tests.
-- [ ] A real run of `start --counter` and `fresh` on Haiku, in this repo's main folder (a scratch
-      repo gets Claude Code's trust question, also under a trusted folder: `need_trust` does not see
-      that).
+- [x] A real run on Haiku in this repo's main folder: `start --counter`, `room`, `list`, `fresh`
+      (model and effort read back, same tab), `close`. A scratch repo nested under a trusted folder
+      got Claude Code's trust question, which `need_trust` does not foresee.
 - [x] SKILL.md and rationale.md.
 - [ ] Gate (`inv quality.precommit`), scan, merge into main, CI.
 

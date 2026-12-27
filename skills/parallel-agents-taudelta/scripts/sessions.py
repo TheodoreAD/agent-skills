@@ -3,6 +3,7 @@
     sessions.py start docs-fix --folder ~/projects/app --kind build --worktree --task-file brief.md
     sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
     sessions.py start app --counter --folder ~/projects/app   # the one session that stays in its main folder
+    sessions.py list --folder ~/repo      # who works there, for whom and on which plan
     sessions.py seat app                  # an open session in the main folder becomes its counter
     sessions.py fresh app                 # a new conversation in the counter's seat
     sessions.py head-office               # this session's tab says that it is the head office
@@ -1320,6 +1321,7 @@ def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> 
     """Puts the title on the tab, which shows its number until somebody names it. A failure costs only the title."""
     title = record.get("title") or in_words(record["name"])
     title = f"{COUNTER_SIGN} {title}" if record.get("counter") else title
+    title = OFFICE_TITLE if record.get("office") else title
     for attempt in range(5):
         try:
             runner(["herdr-app", "do", "tab.rename", "--id", record["tab"], "--name", title])
@@ -1334,6 +1336,11 @@ def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> 
 def office_file(session: str | None) -> Path:
     """There while a session is the head office, so that whoever follows it takes the sign along."""
     return state_folder("office") / f"{session or 'nobody'}.json"
+
+
+def mark_office(record: Record) -> None:
+    if record.get("office"):
+        write(office_file(record["session"]), {"since": now()})
 
 
 def own_tab(runner: Runner) -> str | None:
@@ -1428,10 +1435,21 @@ def same_side(folder: str) -> None:
         raise Refused(f"{there or here} is a client's root: no session is started into or out of it")
 
 
+def plans_store() -> Path:
+    return Path(os.environ.get("PLANS_HOME") or conveyor_config().get("store") or "~/plans").expanduser()
+
+
+def is_store(folder: str) -> bool:
+    """Whether a folder is the plans store, whose counter is the head office."""
+    return parts(full(folder) or folder) == parts(full(str(plans_store())) or "")
+
+
 def writable(record: Record) -> list[str]:
     """The folders outside its own that a session may write to with its file tools, where they exist."""
+    if record.get("office"):
+        return []  # the head office's folder is the plans store, and its file tools reach nothing else
     conveyor = conveyor_config()
-    store = os.environ.get("PLANS_HOME") or conveyor.get("store") or "~/plans"
+    store = str(plans_store())
     if client_root(record["folder"]):  # nothing of the person's own is open to work for a client
         listed = [conveyor.get("sensitive_store") or f"{store}-sensitive"]
     else:
@@ -1959,21 +1977,50 @@ def writing_words(record: Record) -> str:
     )
 
 
+def office_words(record: Record, order: str, plan: str | None = None) -> str:
+    """The first message of the head office: the counter of the plans store."""
+    script = f'python3 "{Path(__file__).resolve().as_posix()}"'
+    words = [
+        "You are the head office: the one session that stays in the plans store, where the work that belongs to no"
+        " single project is written down. Work here, and change no directory.\n",
+        "- You start jobs and follow them; you do no repository's work yourself. Every busy repository has a counter,"
+        " the one session that owns its main folder, merges and releases.",
+        f"- Before you start a job in a repository, run `{script} list --folder <repo>` and look for work on the same"
+        " files. A small job goes to its counter; a larger one to a session of its own "
+        "(skill parallel-agents-taudelta).",
+        "- Talk to the session that does a job directly. It hands its finished branch to the counter for the merge.",
+        "- Ask the user here, in your own tab.",
+        f"- Keep your notes in a plan here, so that a new conversation could go on from them alone, and name it with"
+        f" `{script} job --plan <file>`.",
+        f"\n{writing_words(record)}",
+        f"\nRun `{script} wait --own` in the background now. When it ends, commit, make your plan true, and start it"
+        " again.",
+    ]
+    if plan:
+        words.append(f"\nYour notes are in {plan}: read them first.")
+    words.append(f"\n{order}" if order.strip() else "\nNothing is ordered yet: say in one line that you are here.")
+    return "\n".join(words)
+
+
 def counter_words(record: Record, order: str, plan: str | None = None) -> str:
     """The first message of a session that sits at a repository's counter."""
+    if record.get("office"):
+        return office_words(record, order, plan)
     script = f'python3 "{Path(__file__).resolve().as_posix()}"'
     words = [
         "You are the counter of this repository: the one session that stays in its main folder, for the user who walks"
-        " in and for orders from the head office. Work here, and change no directory.\n",
-        "- The folder is yours: fetch and pull before work, merge what comes in, release, answer questions, and do"
-        " small jobs yourself, one at a time.",
+        " in and for small jobs from other sessions. Work here, and change no directory.\n",
+        "- The folder, every merge into this repository and every release are yours alone: fetch and pull before work,"
+        " merge the branches handed to you, answer questions, and do small jobs yourself, one at a time.",
         "- Start a session with a worktree (skill parallel-agents-taudelta) only for a second writer at the same time,"
         " take its work in, and bring this folder up to date after each merge.",
         "- You are sonnet on medium and stay so: give a job that must settle what nobody has decided to a session of"
         " the kind judge, and merge what comes back.",
         "- Ask the user here, in your own tab. Before a step that cannot be undone, do and test everything else, then"
         " ask once, with all that belongs to it in the same question.",
-        "- An order from another session gets one delivery back, sent with SendMessage to whoever sent it.",
+        f"- Who orders a job talks to the session that does it: you relay nothing. `{script} list --folder .` shows"
+        " who works here, for whom and on which plan; look before a job starts, for work on the same files.",
+        "- A job another session gives you gets its result back, sent with SendMessage to whoever sent it.",
         f"- Keep your notes in the repo's plans, so that a new conversation could go on from them alone, and name the"
         f" plan with `{script} job --plan <file>`. After a finished batch: commit, leave the folder clean, and say"
         " that you are ready for `fresh`.",
@@ -1996,6 +2043,12 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
         words.append(f"Its setup did not finish, so see to that first: {failed}")
     elif active_venv(record["worktree"] or record["folder"]):
         words.append("The project's environment is set up and active: call its tools by their plain names.")
+    if record["worktree"] and (seated := counter_in(record["folder"])):
+        words.append(
+            f'The counter of this repository, "{seated["name"]}", does every merge into it: when your branch is'
+            " committed and its checks pass, hand it over with SendMessage instead of merging it, and send your"
+            " report to whoever ordered the job."
+        )
     words.append(writing_words(record))
     words.append(
         "Where your task names a plan filed for this repo, take that one in without asking (`plans.py absorb --apply"
@@ -2194,6 +2247,7 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         return task + place + (closing_words(answer_to) if answer_to else "")
 
     record = launch(args, owner, message, runner, sleep)
+    mark_office(record)
     if unreachable(record["driver_name"]) and not address_of(claude_sessions(runner), driver or ""):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
@@ -2397,6 +2451,7 @@ def launch(
         "again_of": choice.again_of,
         "started": now(),
         "prompts": 1,
+        "office": counter and is_store(folder),
     }
     if record["worktree"] and Path(record["worktree"]).exists():
         raise Refused(f"{record['worktree']} exists already; take another name")
@@ -2507,7 +2562,7 @@ def reasons_to_keep(
 def left_nowhere(runner: Runner, record: Record, items: Iterable[str]) -> list[str]:
     """The Markdown files that a list of what is left names and that no commit holds: they go with the session."""
     tree, main = record["worktree"], record["folder"]
-    store = Path(os.environ.get("PLANS_HOME") or conveyor_config().get("store") or "~/plans").expanduser()
+    store = plans_store()
     heads = [(tree, "HEAD")] if tree and Path(tree).is_dir() else []
     heads += [(main, ref) for ref in ("HEAD", "origin/HEAD", "origin/develop")]
     missing: list[str] = []
@@ -2948,7 +3003,9 @@ def seat(args: argparse.Namespace, runner: Runner = run) -> int:
         raise Refused(f"{record['name']} is not in the main folder, {main}")
     need_free_seat(record["folder"], but=record["session"])
     record = {**record, "counter": True, "kept_for": SEAT, "finished": None, "resting": None, "handed_by": None}
+    record["office"] = is_store(str(record["folder"]))
     save(record)
+    mark_office(record)
     name_tab(runner, record, time.sleep)
     words = state_folder("briefs") / f"{record['session']}-counter.md"
     words.parent.mkdir(parents=True, exist_ok=True)
@@ -3034,8 +3091,30 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
+def who_works_in(runner: Runner, folder: str, running: dict[str, dict[str, Any]]) -> int:
+    """Every open session of one repository, whoever started it: who it works for and on which plan."""
+    main = repository(runner, str(Path(folder).expanduser()), True)
+    there = [r for r in records() if r["state"] == "open" and parts(r["folder"]) == parts(main)]
+    for record in sorted(there, key=lambda r: not r.get("counter")):
+        said = running.get(record["session"], {}).get("status") or "not running"
+        driver = record["driver"]
+        owner = "nobody" if not driver else running.get(driver, {}).get("name") or f"{driver[:8]} (gone)"
+        owner = "whoever walks in" if record.get("counter") else owner
+        note = state_folder("plan") / f"{record['session']}.json"
+        plan = "none named"
+        with suppress(OSError, ValueError, KeyError):
+            plan = str(json.loads(note.read_text(encoding="utf-8"))["plan"])
+        kind = "  counter" if record.get("counter") else f"  on {record['branch']}" if record["worktree"] else ""
+        print(f"{record['name']}{kind}  {said}  for {owner}  plan: {plan}")
+    if not there:
+        print("no session this script started works there")
+    return 0
+
+
 def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     running = claude_sessions(runner)
+    if args.folder:
+        return who_works_in(runner, args.folder, running)
     known = [r for r in records() if args.all or not r.get("handed_by")]
     look_for_merges(runner)
     mine = [
@@ -3646,6 +3725,7 @@ def fresh(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     except Refused as why:
         raise give_up(runner, new, sits, why, sleep) from why
     save(new)
+    mark_office(new)
     if plan:
         write(state_folder("plan") / f"{session}.json", {"plan": plan})
     ended = drop_terminal(runner, record, sleep)
@@ -3774,6 +3854,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     every = commands.add_parser("list", help="the sessions this one started, and what keeps each open")
     every.add_argument("--all", action="store_true", help="closed ones and other sessions' too")
+    every.add_argument("--folder", metavar="REPO", help="who works in this repository, for whom and on which plan")
     every.set_defaults(act=list_sessions)
 
     reply = commands.add_parser("read", help="print a session's last reply and its read mark")

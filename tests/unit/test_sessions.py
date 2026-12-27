@@ -689,6 +689,47 @@ def test_fresh_fills_a_seat_whose_conversation_is_gone(machine: Machine):
     assert sessions.pick("app", "open")["session"] != session
 
 
+def test_the_counter_of_the_plans_store_is_the_head_office_and_reaches_only_the_plans(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("PLANS_HOME", str(machine.repo))  # any repository can stand for the store
+
+    session = counter(machine)
+
+    record = sessions.pick("app", "open")
+    assert record["office"]
+    assert sessions.office_file(session).is_file()
+    command = machine.started[-1]
+    assert command[-1].startswith("You are the head office")
+    held = json.loads(Path(option(command, "--settings")).read_text(encoding="utf-8"))["permissions"]
+    assert held == {"blockWritesOutsideWorkingDirectories": True, "additionalDirectories": []}
+    assert ["herdr-app", "do", "tab.rename", "--id", record["tab"], "--name", sessions.OFFICE_TITLE] in machine.opened
+
+    assert act(machine, "fresh", "app", "--nothing-open") == 0
+    assert sessions.office_file(sessions.pick("app", "open")["session"]).is_file()
+
+
+def test_who_works_in_a_repository_is_listed_with_for_whom_and_on_which_plan(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    counter(machine)
+    plan = noted(machine)
+    where = ("--folder", str(machine.repo), "--worktree", "--kind", "build", "--task", "x")
+    assert act(machine, "start", "job", *where) == 0
+    worker = sessions.pick("job", "open")["session"]
+    sessions.write(sessions.state_folder("plan") / f"{worker}.json", {"plan": str(plan)})
+    capsys.readouterr()
+
+    assert act(machine, "list", "--folder", str(machine.repo)) == 0
+
+    seat, job = capsys.readouterr().out.strip().splitlines()
+    assert seat.startswith("app  counter")
+    assert "for whoever walks in" in seat
+    assert "on worktree-job" in job
+    assert f"plan: {plan}" in job
+    assert '"app", does every merge' in machine.started[-1][-1]
+
+
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
     tree = begin(machine)
     (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work

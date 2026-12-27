@@ -41,6 +41,10 @@ to two minutes. The User-Agent says which kind of fetch it is:
 `research-library/1 (User-Specified; ...)` for a URL a person named, `(Autonomous; ...)` for a
 crawl, a refresh or a cite-check. A skipped URL is reported as skipped, never as missing.
 
+**One request gets 120 seconds in all**, a second more for every 10 kB that arrive, so a large
+download is not cut off, and one page in a browser gets 300. What takes longer is tried once more
+and then fails that URL alone; a list goes on to the next.
+
 **Before handing over a note, plan or report that cites URLs, run `library.py cite-check <file>`.**
 It classifies every URL in it: `library` (with the entry's path; a URL below a cloned repo counts),
 `live` (with where a redirect ended), `refused` (the site would not answer this client, so nothing

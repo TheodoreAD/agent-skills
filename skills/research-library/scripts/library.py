@@ -67,6 +67,7 @@ import fnmatch
 import functools
 import gzip
 import hashlib
+import http.client
 import importlib
 import importlib.util
 import io
@@ -2635,6 +2636,70 @@ def polite_fetcher(
     )
 
 
+class TooSlow(TimeoutError):
+    """A fetch that was given up on because of the time it took in all."""
+
+
+FETCH_LIMIT = 120.0  # seconds for one request, whatever arrives
+SLOWEST = 10_000  # bytes a second: each that arrives buys time, so a large download is not cut off
+RENDER_LIMIT = 300.0  # seconds for one page in a browser
+_T = TypeVar("_T")
+
+
+def within_time(work: Callable[[list[int]], _T], what: str, limit: float) -> _T:
+    """`work`'s result, or `TooSlow`. A socket timeout bounds one read only, and a server that sends a
+    byte now and then held `page --from-list` for good (2026-12-26). `work` adds the bytes it has got to
+    the list it is handed. A thread given up on is left to end with the process."""
+    received = [0]
+    outcome: list[tuple[bool, Any]] = []
+
+    def run() -> None:
+        try:
+            outcome.append((True, work(received)))
+        except BaseException as error:  # handed to the caller's thread
+            outcome.append((False, error))
+
+    worker = threading.Thread(target=run, daemon=True)
+    started = time.monotonic()
+    worker.start()
+    while worker.is_alive():
+        left = started + limit + received[0] / SLOWEST - time.monotonic()
+        if left <= 0:
+            raise TooSlow(f"{what}: given up after {time.monotonic() - started:.0f}s")
+        worker.join(min(left, 1.0))
+    done, value = outcome[0]
+    if done:
+        return value
+    raise value
+
+
+def read_counted(response: Any, received: list[int]) -> bytes:
+    """A response's whole body, piece by piece where it can be, so that `within_time` sees it arrive."""
+    piece = getattr(response, "read1", None)
+    if piece is None:
+        return response.read()
+    pieces: list[bytes] = []
+    while chunk := piece(65536):
+        pieces.append(chunk)
+        received[0] += len(chunk)
+    # `read1` ends quietly where `read` would say that the body was cut short.
+    if missing := getattr(response, "length", None):
+        raise http.client.IncompleteRead(b"".join(pieces), missing)
+    return b"".join(pieces)
+
+
+def wire_url(url: str) -> str:
+    """The URL as it can be sent: a space or a non-ASCII letter in an image's address ended a whole run
+    with `InvalidURL` (2026-12-26). What is percent-encoded already stays as it is."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return url
+    safe = "/%:@!$&'()*+,;=-._~[]"
+    path = urllib.parse.quote(parts.path, safe=safe)
+    query = urllib.parse.quote(parts.query, safe=safe + "?")
+    return urllib.parse.urlunsplit(parts._replace(path=path, query=query))
+
+
 class LiveFetcher:
     """urllib with retries. SourceForge's Subversion view took about 7 s a file and dropped the
     connection (`WinError 10060`) partway through a 289-file tree on 2026-11-26; six tries with a
@@ -2668,15 +2733,19 @@ class LiveFetcher:
 
     def robots_txt(self, url: str) -> tuple[int, str]:
         """A host's robots.txt as `(status, text)`; status 0 when nothing answered."""
-        request = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
-        try:
+        request = urllib.request.Request(wire_url(url), headers={"User-Agent": self.user_agent})
+
+        def ask(received: list[int]) -> tuple[int, str]:
             with self._robots_opener(request, timeout=30) as response:
-                body: bytes = response.read()
+                body = read_counted(response, received)
                 return int(getattr(response, "status", 200) or 200), decode_text(decode_body(body))
+
+        try:
+            return within_time(ask, url, FETCH_LIMIT)
         except urllib.error.HTTPError as error:
             error.close()
             return error.code, ""
-        except OSError:
+        except (OSError, http.client.HTTPException):
             return 0, ""
 
     def __call__(self, url: str) -> bytes:
@@ -2701,18 +2770,26 @@ class LiveFetcher:
             header_pairs(answer),
         )
 
+    def _ask(self, request: urllib.request.Request, url: str, received: list[int]) -> tuple[bytes, Any]:
+        try:
+            with self.opener(request, timeout=60) as response:
+                return read_counted(response, received), response
+        except http.client.InvalidURL as error:
+            raise LibraryError(f"{url}: not an address that can be asked for ({error})") from error
+        except http.client.HTTPException as error:  # a cut or garbled answer: as a dropped connection
+            raise OSError(f"{type(error).__name__}: {error}") from error
+
     def _open(self, url: str, accept: str = "", extra: dict[str, str] | None = None) -> tuple[bytes, Any]:
         headers = {"User-Agent": self.user_agent} | ({"Accept": accept} if accept else {}) | (extra or {})
-        request = urllib.request.Request(url, headers=headers)
+        request = urllib.request.Request(wire_url(url), headers=headers)
+
         if self.policy is not None:
             self.policy.admit(url)
         for attempt in range(1, self.attempts + 1):
             if self.policy is not None:
                 self.policy.wait(url)
             try:
-                with self.opener(request, timeout=60) as response:
-                    body: bytes = response.read()
-                    return body, response
+                return within_time(functools.partial(self._ask, request, url), url, FETCH_LIMIT)
             except urllib.error.HTTPError as error:
                 # A 404 or a 403 is an answer; asking again changes nothing. A 429 or a 503 that
                 # says when to come back is a pause, taken only by a polite run.
@@ -2724,8 +2801,9 @@ class LiveFetcher:
                 self.sleep(wait)
             except RobotsDisallowed:
                 raise  # a redirect robots.txt refuses: an answer too
-            except OSError:
-                if attempt == self.attempts:
+            except OSError as error:
+                # Past its whole time it is asked once more only, since each try costs all of it.
+                if attempt == self.attempts or (isinstance(error, TooSlow) and attempt > 1):
                     raise
                 self.sleep(self.pause * attempt)
         raise AssertionError("unreachable")  # pragma: no cover
@@ -4183,7 +4261,7 @@ def save_images(target: Path, html: str, base: str, fetch: Any) -> tuple[int, li
         except RobotsDisallowed:
             skipped.append(url + CLOSED_SUFFIX)
             continue
-        except (OSError, LibraryError) as error:
+        except (OSError, ValueError, http.client.HTTPException, LibraryError) as error:
             skipped.append(f"{url}: {error}")
             continue
         if not 200 <= got.status < 300:
@@ -4808,7 +4886,7 @@ def _save_listed(
     one = argparse.Namespace(**{**vars(args), "url": url, "name": None, "from_list": None, "json": True})
     try:
         payload = cmd_page(one, runner, fetch=fetch, render=render)
-    except (LibraryError, OSError) as error:
+    except (LibraryError, OSError, ValueError, http.client.HTTPException) as error:
         return "failed", str(error)
     if payload.get("dry_run"):
         return "saved", f"would save {payload['name']}"
@@ -5168,8 +5246,11 @@ def is_challenge(html: str) -> bool:
 def live_renderer(channel: str | None, headed: bool) -> Renderer:
     def run(url: str) -> RenderedPage:
         browser = browser_module()
+        chosen = channel if channel is not None else browser.RENDER_CHANNEL
         try:
-            got = browser.render(url, channel=channel if channel is not None else browser.RENDER_CHANNEL, headed=headed)
+            got = within_time(lambda _: browser.render(url, channel=chosen, headed=headed), url, RENDER_LIMIT)
+        except TooSlow as error:
+            raise LibraryError(str(error)) from error
         except browser.DownloadError as error:
             message = str(error)
             if "needs Playwright" in message:

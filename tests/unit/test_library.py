@@ -13,11 +13,14 @@ and a test that writes into the real library would corrupt the thing it is check
 
 import argparse
 import gzip
+import http.client
 import importlib.util
 import io
 import json
 import sys
 import tarfile
+import threading
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -4185,3 +4188,67 @@ def test_a_package_missing_from_deps_devs_repo_list_is_found_by_name_and_verifie
     source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
     assert source["package"] == "pypi:ruff"
     assert source["vulnerabilities"] == "none known at 0.9.0"
+
+
+def test_a_server_that_sends_a_byte_now_and_then_is_given_up_on(monkeypatch):
+    """One URL held `page --from-list` for good, 2026-12-26: a socket timeout bounds one read only."""
+    monkeypatch.setattr(library, "FETCH_LIMIT", 0.2)
+    calls: list[str] = []
+    over = threading.Event()
+
+    class Trickle(CannedResponse):
+        def read1(self, size: int) -> bytes:
+            return b"" if over.wait(0.05) else b"x"
+
+    def opener(request: urllib.request.Request, timeout: float) -> CannedResponse:
+        calls.append(request.full_url)
+        return Trickle(b"")
+
+    try:
+        with pytest.raises(library.TooSlow, match="given up"):
+            library.LiveFetcher(opener=opener, sleep=lambda _: None).get("https://example.org/slow")
+    finally:
+        over.set()
+    assert len(calls) == 2  # tried once more, and no further
+
+
+def test_a_download_that_keeps_arriving_is_not_cut_off(monkeypatch):
+    monkeypatch.setattr(library, "FETCH_LIMIT", 0.2)
+    pieces = iter([b"x" * 20_000] * 8)
+
+    class Large(CannedResponse):
+        def read1(self, size: int) -> bytes:
+            time.sleep(0.05)
+            return next(pieces, b"")
+
+    fetch = library.LiveFetcher(opener=lambda request, timeout: Large(b""))
+    assert len(fetch("https://example.org/pack.zip")) == 160_000
+
+
+def test_an_address_with_a_space_is_sent_percent_encoded():
+    """`When We Were Brilliant.jpg` ended a whole run with `InvalidURL`, 2026-12-26."""
+    asked: list[str] = []
+
+    def opener(request: urllib.request.Request, timeout: float) -> CannedResponse:
+        asked.append(request.full_url)
+        return CannedResponse(b"ok")
+
+    library.LiveFetcher(opener=opener)("https://example.org/previews/When We Were%20Brilliant.jpg?w=1 2")
+    assert asked == ["https://example.org/previews/When%20We%20Were%20Brilliant.jpg?w=1%202"]
+
+
+@pytest.mark.parametrize("error", [http.client.InvalidURL("control characters"), ValueError("bad port")])
+def test_an_image_that_cannot_be_asked_for_is_left_out_and_the_page_is_kept(tmp_path, capsys, error):
+    store = make_store(tmp_path)
+    base = "https://blog.example.org/posts/hull/"
+    web = ImageWeb(IMAGE_PAGE, {base + "figs/pass-1.png": (b"\x89PNG one", "image/png")})
+
+    def fetch(url: str):
+        if url.endswith("pass-2-large.png"):
+            raise error
+        return web(url)
+
+    payload = library.cmd_page(page_args(store, base), FakeGit(), fetch=fetch)
+    capsys.readouterr()
+    assert payload["images"] == 1
+    assert any(str(error) in line for line in payload["images_left_out"])

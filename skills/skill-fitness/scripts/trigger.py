@@ -149,6 +149,9 @@ def run_query(prompt: str, cwd: Path, timeout: int, model: str | None) -> str | 
     Detection reads the *streamed* tool_use block rather than waiting for the finished message,
     because the finished message only arrives after the tool has run — and the whole point is to
     stop before that.
+
+    A run that reaches `timeout` undecided counts as nothing fired: raise it if a suite shows more
+    of those than expected.
     """
     # `shutil.which` so the launcher resolves on Windows too, where the CLI is `claude.cmd` or
     # `claude.exe` and a bare name handed to Popen without a shell finds nothing.

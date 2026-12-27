@@ -55,22 +55,14 @@ written in the one that is chosen, not before.]
 
 My advice is the second: it is the one that sounds fond.
 
-## Then a tool of his own: a plan, nothing built
+## Then a tool of his own
 
-[DECISION: he leaves plan-conveyor and becomes a tool of his own (the user, 2026-12-27).]
-
-To be written after the first part, with these answered: what he takes along (the page, the
-listener, the pictures, the answers), whether the records and `decisions.py` stay with plan-conveyor
-and why, how any project and any agent calls him, and how the old command keeps working. A review of
-all tools together reads that plan.
-
-[NEEDS CLARIFICATION: is his repo public or private? The user's to say, asked when the move is
-planned.]
+[DECISION: he leaves plan-conveyor and becomes a tool of his own (the user, 2026-12-27). How, and
+what comes before: `plans/2026-12-27-crowley-moves-out.md`.]
 
 ## Order
 
 1. The tone question goes on the page once the dark one is installed.
 2. Name and command on a branch of their own, from main after the batch of 2026-12-27 is on it.
 3. The thirty lines in the chosen tone.
-4. The plan for the move.
-5. Close-out: this plan retires into the skill's text; the move has its own plan by then.
+4. Close-out: this plan retires into the skill's text; the move has its own plan by then.

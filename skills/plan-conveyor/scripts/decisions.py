@@ -536,7 +536,10 @@ def claim_number(folder: Path, namespace: str) -> str:
         listed = plans.git(["ls-tree", "--name-only", ref, f"{rel}/"], root) or ""
         seen |= {int(m[1]) for line in listed.splitlines() if (m := re.match(r".*/(\d+)[a-z]?\.md$", line))}
     area = f"refs/decisions/{namespace}/" if namespace else "refs/decisions/id/"
-    target = (plans.git(["hash-object", "-w", "--stdin"], root) or "").strip()
+    # Windows refuses one of two sessions that write the same object at the same moment ("Permission denied",
+    # 1 of 960). The other one has written it by then, so asking again finds it there.
+    writes = (plans.git(["hash-object", "-w", "--stdin"], root) for _ in range(3))
+    target = next((written.strip() for written in writes if written), "")
     if not target:
         raise DecisionError(f"git could not write in {root}, so no number can be claimed")
     for _ in range(1000):

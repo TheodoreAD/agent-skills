@@ -197,6 +197,26 @@ def test_an_old_name_finds_the_record_and_a_shared_one_asks_which(repo, capsys):
 # ---------------------------------------------------------------- numbers
 
 
+@pytest.mark.parametrize(("refusals", "claimed"), [(1, True), (9, False)], ids=["once", "always"])
+def test_a_write_that_git_refuses_is_asked_for_again(repo, monkeypatch, refusals, claimed):
+    write(repo, "416", "The last one")
+    real, refused = decisions.plans.git, []
+
+    def git_refusing(args, *rest, **options):
+        if args[0] == "hash-object" and len(refused) < refusals:
+            refused.append(args)
+            return None
+        return real(args, *rest, **options)
+
+    monkeypatch.setattr(decisions.plans, "git", git_refusing)
+    if claimed:
+        assert decisions.claim_number(repo / "docs/decisions", "") == "417"
+        assert refused
+    else:
+        with pytest.raises(decisions.DecisionError, match="could not write"):
+            decisions.claim_number(repo / "docs/decisions", "")
+
+
 def test_two_worktrees_never_get_one_number(repo, tmp_path):
     write(repo, "416", "The last one")
     git(repo, "add", "docs")

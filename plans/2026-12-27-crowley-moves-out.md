@@ -90,6 +90,12 @@ listener deleted.
 
 [UNVERIFIED: the page on Linux, and in a browser other than Chromium.]
 
+- [DEFERRED: a way to try a branch's wording on the page before it is merged. The page shows the
+  main checkout's text and adds only questions and answers from other worktrees, so a question
+  reworded on a branch is not seen until the merge. An answer cannot land on other options by it:
+  `take` compares the text that was answered with the record, and stops where they differ. A trial
+  view that takes no answers would do. Found by the game's session, 2026-12-27.]
+
 ## Recommended direction
 
 1. The game changes over, by a session in its repo, once this version is installed.

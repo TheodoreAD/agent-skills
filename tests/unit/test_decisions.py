@@ -665,3 +665,16 @@ def test_a_flag_cut_short_is_refused(repo, capsys):
     with pytest.raises(SystemExit):
         run(repo, "set", "1", "--asked", "Which oven?")
     assert "unrecognized arguments: --asked" in capsys.readouterr().err
+
+
+def test_a_section_that_no_field_holds_is_never_dropped(repo, capsys):
+    """`set` once wrote the record back without it, and `check` had found no fault."""
+    write(repo, "7", "The oven", answered=False)
+    path = repo / "docs/decisions/7.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n## Context\n\nThe oven is old.\n", encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    assert run(repo, "check") == 1
+    assert "7 no field holds what stands under '## Context'" in capsys.readouterr().out
+    assert run(repo, "set", "7", "--topic", "ovens") == 1
+    assert "text would be lost" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == before

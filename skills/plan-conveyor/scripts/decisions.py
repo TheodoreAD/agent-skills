@@ -135,6 +135,7 @@ class Record:
     otherwise: str = ""
     answers: tuple[Answer, ...] = ()
     front: dict[str, str] = field(default_factory=dict)
+    unknown: tuple[str, ...] = ()  # headings in its file that no field holds
 
     def links(self, key: str) -> list[Link]:
         return split_links(self.front.get(key, ""))
@@ -195,7 +196,8 @@ def _cells(line: str) -> tuple[str, ...]:
 
 
 def parse(text: str, number: str, path: Path | None = None) -> Record:
-    """The record in `text`. Sections it does not know are left alone and reported by `check`."""
+    """The record in `text`. The headings of sections it does not know stand in `unknown`: `check` reports
+    them, and `save` writes no file that has some, since it would leave them out."""
     front = {k: v for k, v in plans.parse_frontmatter(text).items() if v}
     body = text.splitlines()
     if body and body[0].strip() == "---":
@@ -211,6 +213,7 @@ def parse(text: str, number: str, path: Path | None = None) -> Record:
         else:
             current[1].append(line)
     record = Record(number, title, path, front=front)
+    unknown: list[str] = []
     answers: list[Answer] = []
     for heading, lines in sections:
         if match := ANSWER_RE.match(heading):
@@ -235,7 +238,9 @@ def parse(text: str, number: str, path: Path | None = None) -> Record:
             paragraphs = _paragraphs(lines)
             if paragraphs:
                 record = replace(record, ask=one_line(paragraphs[0]), context="\n\n".join(paragraphs[1:]))
-    return replace(record, answers=tuple(answers))
+        else:
+            unknown.append(heading)
+    return replace(record, answers=tuple(answers), unknown=tuple(unknown))
 
 
 def _with_options(record: Record, lines: Sequence[str]) -> Record:
@@ -384,6 +389,7 @@ class Ledger:
             *self._link_faults(record),
             *self._missing_files(record),
             *content_faults(record),
+            *([_unheard(record)] if record.unknown else []),
         ]
         yield from (Fault(record.id, what) for what in found)
 
@@ -993,9 +999,19 @@ def reads_back(record: Record) -> bool:
     return parse(render(record), record.id, record.path) == record
 
 
+def _unheard(record: Record) -> str:
+    named = ", ".join(repr(heading) for heading in record.unknown)
+    return (
+        f"no field holds what stands under {named}. What is said around a question goes under `## Asked`, "
+        "after its first paragraph; what came later, into another answer"
+    )
+
+
 def save(record: Record) -> None:
     if record.path is None:
         raise DecisionError(f"decision {record.id} has no file")
+    if record.unknown:
+        raise DecisionError(f"{record.id} is not written, or text would be lost: {_unheard(record)}")
     if not reads_back(record):
         raise DecisionError(f"decision {record.id} would not read back as given: a heading or a quote inside a field?")
     record.path.parent.mkdir(parents=True, exist_ok=True)

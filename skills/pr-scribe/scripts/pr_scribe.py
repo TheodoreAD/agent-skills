@@ -1005,8 +1005,12 @@ def assemble(title: str, sections: dict[str, str], data: dict[str, Any]) -> str:
 
 
 def replace_section(text: str, sid: str, content: str) -> str:
-    pattern = re.compile(rf"(<!-- prs:section {sid} -->\n## [^\n]*\n\n).*?(\n<!-- /prs:section {sid} -->)", re.DOTALL)
-    return pattern.sub(lambda m: m.group(1) + content.strip("\n") + m.group(2), text, count=1)
+    # A section written by hand may hold only its heading, or nothing: it is filled all the same.
+    pattern = re.compile(rf"(<!-- prs:section {sid} -->)(\n## [^\n]*)?.*?(\n<!-- /prs:section {sid} -->)", re.DOTALL)
+    heading = f"\n## {dict(SECTIONS)[sid]}"
+    return pattern.sub(
+        lambda m: m.group(1) + (m.group(2) or heading) + "\n\n" + content.strip("\n") + m.group(3), text, count=1
+    )
 
 
 def replace_data(text: str, data: dict[str, Any]) -> str:

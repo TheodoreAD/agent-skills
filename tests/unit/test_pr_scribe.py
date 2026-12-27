@@ -352,6 +352,17 @@ def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.M
     assert any("Verified" in w for w in warnings)
 
 
+@pytest.mark.parametrize("held", ["## What changed", "## What changed\n", ""])
+def test_seal_fills_a_change_table_written_by_hand(toy: Path, monkeypatch: pytest.MonkeyPatch, held: str):
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**")
+    empty = f"<!-- prs:section changes -->\n{held}\n<!-- /prs:section changes -->"
+    text = re.sub(r"(?s)<!-- prs:section changes -->.*?<!-- /prs:section changes -->", lambda _: empty, text)
+    text = sealed(toy, monkeypatch, text)
+    assert "## What changed" in text
+    assert findings(toy, monkeypatch, text)[0] == []
+
+
 def test_describe_makes_the_folder_it_writes_to(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     out = toy / ".cache" / "job" / "pr.md"

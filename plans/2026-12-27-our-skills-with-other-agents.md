@@ -116,6 +116,10 @@ program names `ANTIGRAVITY_CONVERSATION_ID`. [UNVERIFIED: whether it is set in t
 Stopped 2026-12-27 before any agent changed anything, to save the week's allowance; go on after the
 06:00 reset. The setup counter is mending the rules and descriptions gap.
 
+**First, merge step 1**: it is committed on the branch `worktree-other-agents` and not on `main`,
+since the full gate was stopped to free a test slot. Run `inv quality.precommit` once when the queue
+is clear, then push to `main`.
+
 1. First ask each agent again what it was given, as in step 1, once the setup change is deployed.
 2. **Codex**, then **Copilot**: each in a fresh clone of `main` with nothing else in it, with one
    change, from `plans.py absorb` to a merged pull request by `pr-scribe`. Keep the sandbox on:

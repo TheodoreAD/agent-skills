@@ -1,6 +1,6 @@
 """The desk's pages as HTML, drawn from `screens.json` alone: the start page with every project, and a
 project's page with a screen for each question. Only drawing: which questions may be shown, what may be
-answered and how long a text may be is settled in `desk.py`. The script is `desk.js`, the style `desk.css`.
+answered and how long a text may be is settled in `desk_questions.py`. The script is `desk.js`, the style `desk.css`.
 """
 
 from __future__ import annotations

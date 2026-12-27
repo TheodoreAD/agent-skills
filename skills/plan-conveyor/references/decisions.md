@@ -90,7 +90,7 @@ A third part of `--choice` is a short label, for an option whose name is long:
 `"A: Round up every time | one rule | Round up"`. **`new` says at once what is not yet fit to be
 shown** ("NOT YET FIT TO BE SHOWN"): too many words, a reason of two sentences, an option that does
 not say what sets it apart, an unsure advice on something hard to undo. Mend it in the file; `check`
-notes what is left. The limits stand in `desk.py` alone.
+notes what is left. The limits stand in `desk_questions.py` alone.
 
 **What has to be understood first** stands above the choice: in `--context`, each `### A line`
 begins one thing to know, in one or two sentences and with at least one picture (`crowley.py keep`

@@ -1,5 +1,5 @@
 // The script of a project's page: screens by address, answers gathered and checked, then given one by one
-// to the listener (desk_listen.py). What may be asked and answered is settled in desk.py, not here.
+// to the listener (desk_listen.py). What may be asked and answered is settled in desk_questions.py, not here.
 "use strict";
 
 // Every button, label and state: its sign, its word and the full sentence. From desk_words.py, with the page.

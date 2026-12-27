@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import decisions
 import desk
 import desk_page
-from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, StateError, Store, read_json, write_json
+from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, StateError, Store, desks_home, read_json, write_json
 
 import plans
 
@@ -84,6 +84,7 @@ def who(only: str) -> str:
         "desk_voice.py",
         "desk_state.py",
         "desk_ground.py",
+        "desk_questions.py",
         "desk.py",
         "decisions.py",
         "desk.js",
@@ -91,12 +92,12 @@ def who(only: str) -> str:
         "desk.css",
     ):
         code.update((HERE / name).read_bytes())
-    code.update(f"{only}|{desk.desks_home()}".encode())
+    code.update(f"{only}|{desks_home()}".encode())
     return code.hexdigest()[:12]
 
 
 def _stop_file(at: int) -> Path:
-    return desk.desks_home() / f"stop-{at}"
+    return desks_home() / f"stop-{at}"
 
 
 # ---------------------------------------------------------------- what became of the answers
@@ -156,7 +157,7 @@ class Listener(http.server.ThreadingHTTPServer):
 
     def desks(self) -> dict[str, Path]:
         """The desks this one serves, by folder. A project of a client's is served alone or not at all."""
-        found = {file.parent.name: file.parent for file in desk.desks_home().glob("*/desk.json")}
+        found = {file.parent.name: file.parent for file in desks_home().glob("*/desk.json")}
         if self.only:
             return {self.only: found[self.only]} if self.only in found else {}
         return {name: home for name, home in found.items() if read_json(home / "desk.json").get("private") is False}

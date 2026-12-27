@@ -42,6 +42,7 @@ _load("plans")
 decisions = _load("decisions")
 state = _load("desk_state")
 desk_ground = _load("desk_ground")
+questions = _load("desk_questions")
 desk = _load("desk")
 desk_words = _load("desk_words")
 desk_voice = _load("desk_voice")
@@ -106,12 +107,12 @@ def put(shop: Path, number: str, text: str) -> None:
 
 
 def laid_out(shop: Path, extras: Mapping[str, object] | None = None):
-    given = desk.Extras()
+    given = questions.Extras()
     if extras is not None:
         file = shop / "extras.json"
         file.write_text(json.dumps({"schema": "desk/1", **extras}), encoding="utf-8")
-        given = desk.read_extras(file, shop)
-    return desk.lay_out(decisions.load(shop / "ledger", shop), given, TODAY)
+        given = questions.read_extras(file, shop)
+    return questions.lay_out(decisions.load(shop / "ledger", shop), given, TODAY)
 
 
 def why_not(shop: Path, text: str, extras: Mapping[str, object] | None = None) -> list[str]:
@@ -504,7 +505,7 @@ def test_a_clients_project_is_marked(bakery: Path):
 def test_a_changed_record_is_in_the_list_at_once_where_there_is_a_desk(bakery: Path):
     answer = ["answer", "1", "--words", "stone", "--option", "A", "--path", str(bakery)]
     assert decisions.main([*answer[:-2], "--dir", str(bakery / "docs/decisions")]) == 0
-    assert not desk.desks_home().exists()
+    assert not state.desks_home().exists()
 
     git(bakery, "checkout", "-q", "--", ".")
     desk.refresh(bakery)
@@ -544,7 +545,7 @@ def test_every_desk_at_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
     git(bakery, "clone", "-q", str(bakery), str(second))  # a clone is the same project, and a desk of its own
     for repo in (bakery, second):
         desk.refresh(repo)
-    gone = desk.desks_home() / "gone"
+    gone = state.desks_home() / "gone"
     gone.mkdir()
     (gone / "desk.json").write_text(json.dumps({"repo": str(bakery.parent / "gone")}), encoding="utf-8")
     capsys.readouterr()
@@ -627,7 +628,7 @@ def test_words_are_read_by_an_agent_before_they_settle_anything(bakery: Path, ca
     [answer] = answers_in(bakery)
     assert answer.words == decisions.spoken(LONG)
     assert not answer.exact
-    assert [point.text for point in desk.points(answer.effect)] == ["A third oven for pies", "Look at the crust"]
+    assert [point.text for point in questions.points(answer.effect)] == ["A third oven for pies", "Look at the crust"]
 
 
 def test_a_wish_ends_in_a_plan_or_in_a_no(bakery: Path, capsys: pytest.CaptureFixture[str]):
@@ -636,9 +637,9 @@ def test_a_wish_ends_in_a_plan_or_in_a_no(bakery: Path, capsys: pytest.CaptureFi
     path = str(bakery)
     assert desk.main(["say", "1", "--path", path, "--point", "1", "--went-to", "plans/pies.md"]) == 0
     assert desk.main(["say", "1", "--path", path, "--point", "2", "--no", "the wind takes them"]) == 0
-    assert desk.points(answers_in(bakery)[0].effect) == [
-        desk.Point("Pies: plans/pies.md", closed=True),
-        desk.Point("Flags: no, the wind takes them", closed=True),
+    assert questions.points(answers_in(bakery)[0].effect) == [
+        questions.Point("Pies: plans/pies.md", closed=True),
+        questions.Point("Flags: no, the wind takes them", closed=True),
     ]
 
 
@@ -1381,7 +1382,7 @@ def test_a_reason_reads_as_a_sentence_however_it_was_typed(typed: str, read: str
 
 def test_an_answer_has_the_day_of_the_person_and_not_of_greenwich():
     midnight = datetime(2026, 12, 26, 0, 22).astimezone()
-    assert desk._day(midnight.astimezone(UTC).isoformat()) == "2026-12-26"
+    assert questions.day_of(midnight.astimezone(UTC).isoformat()) == "2026-12-26"
 
 
 def test_saying_what_is_being_done_says_that_it_is_being_done(bakery: Path, capsys: pytest.CaptureFixture[str]):

@@ -26,6 +26,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import plans
+
 OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
 FINE, WRONG = "fine", "wrong"  # of a thing to see
 REPLY, CORRECTION = "reply", "correction"  # after an answer: to an agent's question, or to what it understood
@@ -43,6 +45,11 @@ SILENT = 15.0  # seconds after which a waiting session that gave no sign is not 
 
 class StateError(Exception):
     """A file of the desk that cannot be written."""
+
+
+def desks_home() -> Path:
+    """Holds one folder for each project that has a desk."""
+    return plans.state_home() / "desk"
 
 
 def write_json(path: Path, data: object, *, indent: int | None = 1) -> None:

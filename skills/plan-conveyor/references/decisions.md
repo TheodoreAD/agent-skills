@@ -120,13 +120,13 @@ on a page, by subject, for this computer only. Asking needs nothing but the reco
 two places to answer are worse than either.
 
 1. **One question asks one thing, and makes sense alone in ten seconds**, to somebody who has read
-   nothing else: one or two sentences of context, two or three options, your advice. Is there a "how
-   far" behind the "whether"? Ask the "whether" alone, and the rest only if the answer needs it.
-   Several small ones are answered sooner than one that holds everything. `--short` has at most 15
-   words, each option says the one thing that sets it apart, and a look needs a picture:
-   `crowley.py keep <file> --shows
-   "<what it shows>"` keeps one outside git and prints the line
-   for the record. `new` names what is missing.
+   nothing else: one or two sentences of context, two or three options, four where each is a real
+   one, your advice. Is there a "how far" behind the "whether"? Ask the "whether" alone, and the
+   rest only if the answer needs it. Several small ones are answered sooner than one that holds
+   everything. `--short` has at most 15 words, each option says the one thing that sets it apart,
+   and a look needs a picture: `crowley.py keep <file> --shows
+   "<what it shows>"` keeps one
+   outside git and prints the line for the record. `new` names what is missing.
 2. **`crowley.py wait <number>… --who <your session>`, in the background, and go on with something
    else.** It ends with the answer. Without a number it waits for whatever no other session waits
    for. Never go on by your own advice because nobody has answered.

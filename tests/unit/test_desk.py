@@ -1307,8 +1307,8 @@ def test_the_page_measures_by_the_same_rule():
         ("from now on?", "from now on" + " and on" * 20 + "?", "what is asked has 48 words, at most 40"),
         (
             "thin crust.\n",
-            "thin crust.\n- **C, Both**: One for each kind.\n- **D, None**: Buy it.\n",
-            "4 options, 2 to 3",
+            "thin crust.\n- **C, Both**: One for each kind.\n- **D, None**: Buy it.\n- **E, Later**: Eat rice.\n",
+            "5 options, 2 to 4",
         ),
         (
             "\n## Options",
@@ -1403,6 +1403,13 @@ def test_what_is_held_up_is_said_in_words(shop: Path):
         put(shop, number, about("ovens", blocks=blocks))
     said = {q.id: q.holds_up() for q in laid_out(shop).shown}
     assert said == {"1": ["a plan waits for this"], "2": ["No bread until then."], "3": ["the baking"]}
+
+
+def test_four_options_are_shown_and_noted(shop: Path):
+    put(shop, "7", GOOD.replace("thin crust.\n", "thin crust.\n- **C, Both**: One for each.\n- **D, None**: Buy it.\n"))
+    found = laid_out(shop)
+    assert [q.id for q in found.shown] == ["7"]
+    assert "7 has 4 options: is each one that somebody would take?" in found.notes
 
 
 def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):

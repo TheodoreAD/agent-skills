@@ -94,7 +94,8 @@ MOST = {
     "will": 12,
     "explains": 40,
 }
-FEWEST_OPTIONS, MOST_OPTIONS = 2, 3
+FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
+MANY_OPTIONS = 4  # allowed, and `check` says so
 MOST_PARTS = 2  # things to understand first: with more, it is more than one question
 # What an answer says that is no option: an option named so could not be told from it.
 RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
@@ -664,6 +665,8 @@ def _notes(ledger: decisions.Ledger, still_open: Sequence[Question], today: str)
         asked = question.record.front.get("asked", "")
         if (age := _days(asked, today)) > OLD:
             yield f"{question.id} was asked {age} days ago: does the work still need it?"
+        if len(question.record.options) >= MANY_OPTIONS:
+            yield f"{question.id} has {len(question.record.options)} options: is each one that somebody would take?"
         for link in question.record.links("blocks"):
             if ended := _ended_plan(ledger.root, link.ref):
                 yield f"{question.id} holds up {link.ref}, which is {ended}"

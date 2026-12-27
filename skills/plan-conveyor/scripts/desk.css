@@ -356,14 +356,16 @@ summary {
   margin: 0;
 }
 @media (max-width: 75rem) {
-  .options[style*="--n:4"] {
+  .options[style*="--n:4"],
+  .options[style*="--n:5"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.8rem;
   }
 }
 @media (max-width: 44rem) {
   .options,
-  .options[style*="--n:4"] {
+  .options[style*="--n:4"],
+  .options[style*="--n:5"] {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.8rem;
   }

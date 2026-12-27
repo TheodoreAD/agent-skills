@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
 SKILL = "pr-scribe"
 FORMAT_VERSION = 1
@@ -1171,7 +1171,7 @@ def said_of_checks(base: str, head: str, cwd: str | Path | None) -> dict[str, st
     """What the commits' own `Verified:` and `Not-verified:` lines say, as the bullets of the verification section.
     They are the author's words to go on from; the `Verified:` trailer still comes from the gate's record alone."""
     raw = git("log", "--reverse", "--format=%(trailers:only,unfold)", f"{base}..{head}", cwd=cwd).splitlines()
-    ran = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Verified: "))
+    ran = _without_repeats(dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Verified: ")))
     missed = dict.fromkeys(x.partition(": ")[2] for x in raw if x.startswith("Not-verified: "))
     return {
         "- <TODO: command — result>": "\n".join(f"- {x}" for x in ran),
@@ -1179,6 +1179,13 @@ def said_of_checks(base: str, head: str, cwd: str | Path | None) -> dict[str, st
             "- " + re.sub(r"^(.*\S) \((.*)\)$", r"\1 — \2", x) for x in missed
         ),
     }
+
+
+def _without_repeats(said: Iterable[str]) -> list[str]:
+    """Without a line that another one says and adds to: `X` beside `X; Y` or `X on the swept tree`. A line that
+    only goes on with another argument (`pytest tests/e2e`) is another run and stays."""
+    lines = list(said)
+    return [x for x in lines if not any(y.startswith((f"{x};", f"{x},", f"{x} on ")) for y in lines)]
 
 
 def commit_trailers(base: str, head: str, cwd: str | Path | None) -> list[str]:

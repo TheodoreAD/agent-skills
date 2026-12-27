@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-26
+status: in-progress
+updated: 2026-12-28
 ---
 
 # Keep what a later study of the sessions needs

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-27
+status: in-progress
+updated: 2026-12-28
 source_repo:
 source_session:
 source_moment:

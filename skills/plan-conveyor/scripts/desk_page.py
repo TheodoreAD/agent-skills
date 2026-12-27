@@ -6,22 +6,21 @@ answered and how long a text may be is settled in `desk.py`. The script is `desk
 from __future__ import annotations
 
 import html
+import json
 import re
 from collections.abc import Sequence
 from pathlib import PurePath
 from typing import Any
 from urllib.parse import quote
 
+import desk_voice
 from decisions import ELSEWHERE_RE
+from desk_words import button, for_script, label, link, sign
 
-ADVICE = {"sure": "Advice, sure", "leaning": "Advice, not sure"}
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
-# What is wrong with all the options, as a person sees it and as the agent reads it.
-REASONS = (
-    ("An option is missing", "an option is missing"),
-    ("It starts from something wrong", "the question is wrong"),
-    ("I need more to go on", "more has to be known first"),
-)
+# What is wrong with all the options: its button, and as the agent reads it.
+REASONS = (("missing", "an option is missing"), ("wrong", "the question is wrong"))
+REPEATS = 0.7  # from this share of its words standing above, a line says nothing new
 PICTURE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 Json = dict[str, Any]
@@ -105,7 +104,7 @@ def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool
             continue
         size = f' width="{file["width"]}" height="{file["height"]}"' if "width" in file else ""
         moves = f' data-moving="{address(name, view, "moving")}"' if file.get("moving") else ""
-        play = "<button type=button class=play>Play</button>" if moves else ""
+        play = button("play", "play") if moves else ""
         image = f'<img data-src="{address(name, view)}"{moves} alt="{esc(found["alt"])}"{size}'
         cut = _cut(found["crop"], file)
         inside = f"<span class=crop style='{cut[0]}'>{image} style='{cut[1]}'></span>" if cut else f"{image}>"
@@ -135,28 +134,25 @@ def question_screen(drawn: Json, subject: Json, question: Json, position: int, t
     advice = question["advice"]
     options = question["options"]
     chosen = next((option for option in options if option["key"] == advice["option"]), None)
-    holds = "".join(f"<p class=holds>{sentence(held)}</p>" for held in question["holds_up"])
-    stakes = f"<b>If you say nothing:</b> {sentence(question['otherwise'])}"
+    holds = "".join(f"<p class=holds>{label('blocks')} {sentence(held)}</p>" for held in question["holds_up"])
+    stakes = f"{label('otherwise')} {sentence(question['otherwise'])}"
     if question["undo"]["how"]:
         how = UNDO_WORDS.get(question["undo"]["how"], question["undo"]["how"])
-        stakes += f" <b>Can be changed later:</b> {esc(how)}. {sentence(question['undo']['why'])}"
+        stakes += f"</p><p class=stakes>{label('undone')} {sentence(how)} {sentence(question['undo']['why'])}"
     advised = ""
     if chosen:
-        sure = ADVICE.get(advice["sure"], "Advice")
-        advised = f"<p class=advice><b>{sure}:</b> {inline(chosen['label'])}. {sentence(advice['why'])}</p>"
+        advised = f"<p class=advice>{_advised(advice)} <b>{inline(chosen['label'])}.</b> {sentence(advice['why'])}</p>"
     elif options:
-        advised = f"<p class=advice><b>Your taste.</b> {sentence(advice['why'])}</p>"
+        advised = f"<p class=advice>{label('taste')} {sentence(advice['why'])}</p>"
     before = question.get("said_before")
-    said = f"<div class=before><p>What you said before:</p>{_spoken(before)}</div>" if before else ""
-    none = (
-        "<div class=why role=group aria-label='None of these, because'>"
-        f"<span><kbd>0</kbd> None of these:</span>{_reasons()}</div>"
-    )
+    said = f"<div class=before><p>{label('before')}</p>{_spoken(before)}</div>" if before else ""
+    none = f"<div class=why role=group aria-label='None of these'>{_reasons()}</div>"
+    details, more = _details(drawn, question), label("details")
     return (
         f'<section class="screen question" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}" '
         f'data-set="{esc(subject["topic"])}" hidden>'
-        "<nav class=where><a href='#'>All</a>"
-        f"<span>{inline(subject['title'])}, {position} of {total}</span>"
+        f"<nav class=where>{link('home', '#')}"
+        f"<span class=place>{inline(subject['title'])}, {position} of {total}</span>"
         "<span><button type=button class=prev aria-label='Previous question'>&larr;</button> "
         "<button type=button class=next aria-label='Next question'>&rarr;</button></span></nav>"
         f"<h1 tabindex=-1><small>{qid}</small> {inline(question['short'])}</h1>"
@@ -164,20 +160,24 @@ def question_screen(drawn: Json, subject: Json, question: Json, position: int, t
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
-        "<p class=back hidden><button type=button class=withdraw>Take it back</button></p>"
+        f"<p class=back hidden>{button('withdraw', 'withdraw')}</p>"
         f"<p class=prompt id='p{qid}' role=status hidden></p>{said}"
         f"<div class=answers>{none if 'none' in kinds else ''}"
-        "<button type=button class=choose data-kind=later data-said='not now'><kbd>N</kbd> Not now</button>"
-        "<button type=button class=choose data-kind=more data-said='show me more'>Ask for more</button>"
-        "<button type=button class=details aria-expanded=false><kbd>M</kbd> Details</button>"
-        f"<form class=own><label for='w{qid}'>Your words</label>"
-        f"<textarea class=draft id='w{qid}' rows=8 aria-describedby='h{qid}'></textarea>"
-        f"<button>Use my words</button><span class=hint id='h{qid}'>"
-        "Words you type go with the option you choose. Ctrl+Enter sends them alone.</span></form>"
+        f"{button('more', 'choose', _ATTRIBUTES['more'])}{button('later', 'choose', _ATTRIBUTES['later'], key='N')}"
+        f"<form class=own><label for='w{qid}'>{label('words')}</label>"
+        f"<textarea class=draft id='w{qid}' rows=8></textarea>"
+        f"{button('answer', 'usewords').replace('type=button', 'type=submit')}</form>"
         "</div>"
-        f"<div class=full hidden>{_details(drawn, question)}</div>"
+        f"{details and f'<div class=full><h2>{more}</h2>{details}</div>'}"
         "</section>"
     )
+
+
+_ATTRIBUTES = {"more": "data-kind=more data-said='show me more'", "later": "data-kind=later data-said='not now'"}
+
+
+def _advised(advice: Json) -> str:
+    return label("unsure" if advice["sure"] == "leaning" else "advised")
 
 
 def _spoken(given: Json) -> str:
@@ -188,9 +188,13 @@ def _spoken(given: Json) -> str:
 def _reasons() -> str:
     """One press says both that no option fits and why."""
     return "".join(
-        f'<button type=button class=choose data-kind=none data-said="none of these ({esc(reason)})" '
-        f'data-why="{esc(reason)}">{esc(label)}</button>'
-        for label, reason in REASONS
+        button(
+            name,
+            "choose",
+            f'data-kind=none data-said="none of these ({esc(reason)})" data-why="{esc(reason)}"',
+            key="" if i else "0",
+        )
+        for i, (name, reason) in enumerate(REASONS)
     )
 
 
@@ -224,9 +228,14 @@ def _options(drawn: Json, question: Json) -> str:
         f"<article><h2>{inline(option['label'])}</h2>"
         f"{picture(drawn, option['picture'], switch) if pictured else '<span></span>'}"
         f"<p>{sentence(option['differs'])}</p>"
-        f'<button type=button class=choose data-kind=option data-option="{esc(option["key"])}" '
-        f'data-said="{esc(option["label"])}"{_needs(option)}>'
-        f"<kbd>{i}</kbd> Choose<span class=sr>: {esc(option['label'])}</span></button></article>"
+        + button(
+            "choose",
+            "choose",
+            f'data-kind=option data-option="{esc(option["key"])}" data-said="{esc(option["label"])}"{_needs(option)}',
+            key=str(i),
+            of=esc(option["label"]),
+        )
+        + "</article>"
         for i, option in enumerate(options, 1)
     )
     shown = question["show"]
@@ -281,39 +290,58 @@ def _read_first(table: Json) -> str:
 
 
 def _details(drawn: Json, question: Json) -> str:
+    """What goes beyond the form, and nothing that already stands above it: "" where nothing does."""
     needed = {option["opens"] for option in question["options"] if option["opens"]}
     out = "".join(_read_first(table) for table in question["tables"] if table["title"] in needed)
-    out += f"<p><b>{inline(question['title'])}</b></p>{paragraphs(question['context'])}"
-    if question["rows"]:
+    out += paragraphs(_new_context(question))
+    own = {option["picture"] for option in question["options"]}
+    rows = [row for row in question["rows"] if row["kind"] != "pictures" or not own.issuperset(row["cells"])]
+    if rows:
         head = "".join(f"<th scope=col>{inline(option['name'])}</th>" for option in question["options"])
         body = "".join(
             f"<tr><th scope=row>{inline(row['label'])}</th>"
-            + "".join(f"<td>{_cell(drawn, row, cell)}</td>" for cell in row["cells"])
+            + "".join(f"<td>{_cell(drawn, row, cell, question['switch'])}</td>" for cell in row["cells"])
             + "</tr>"
-            for row in question["rows"]
+            for row in rows
         )
         out += f"<div class=wide><table><tr><td></td>{head}</tr>{body}</table></div>"
-    elif question["options"]:
-        out += "<ul>" + "".join(f"<li>{inline(option['name'])}</li>" for option in question["options"]) + "</ul>"
-    out += "".join(f"<div class=figure>{picture(drawn, name, caption=True)}</div>" for name in question["figures"])
+    else:
+        above = f"{question['short']} {question['about']}"
+        fuller = [o for o in question["options"] if not _repeats(o["name"], f"{above} {o['label']} {o['differs']}")]
+        items = "".join(f"<li><b>{inline(o['label'])}:</b> {inline(o['name'])}</li>" for o in fuller)
+        out += f"<ul>{items}</ul>" if items else ""
+    figures = (picture(drawn, name, question["switch"], caption=True) for name in question["figures"])
+    out += "".join(f"<div class=figure>{figure}</div>" for figure in figures)
     for table in (table for table in question["tables"] if table["title"] not in needed):
         out += f"<h3>{inline(table['title'])}</h3>{_table(table['head'], table['rows'])}{paragraphs(table['note'])}"
     if question["evidence"]:
         links = "".join(f"<li>{_source(e['label'], e['ref'])}</li>" for e in question["evidence"])
-        out += f"<p><b>Behind it:</b></p><ul>{links}</ul>"
+        out += f"<p>{label('sources')}</p><ul>{links}</ul>"
     if question["related"]:
         links = "".join(f"<li>{_related(drawn, other)}</li>" for other in question["related"])
-        out += f"<p><b>Related:</b></p><ul>{links}</ul>"
-    if question["asked_by"]:
-        out += f"<p>Asked by {esc(question['asked_by'])}.</p>"
+        out += f"<p>{label('related')}</p><ul>{links}</ul>"
+    if out and question["asked_by"]:
+        out += f"<p>{label('asker')} {esc(question['asked_by'])}</p>"
     return out
 
 
-def _source(label: str, ref: str) -> str:
+def _repeats(text: str, above: str) -> bool:
+    said, known = (set(re.findall(r"[^\W_]{2,}", part.lower())) for part in (text, above))
+    return len(said & known) >= REPEATS * len(said)
+
+
+def _new_context(question: Json) -> str:
+    """Without the person's words that `take` noted there, where they stand as said before."""
+    words = re.sub(r"\s+", " ", (question.get("said_before") or {}).get("words", "")).strip()
+    parts = re.split(r"\n\s*\n", question["context"])
+    return "\n\n".join(part for part in parts if not words or words not in re.sub(r"\s+", " ", part))
+
+
+def _source(text: str, ref: str) -> str:
     """What stands behind a question; one on another project's page is a way there."""
     if ELSEWHERE_RE.fullmatch(ref):
-        return f'<a href="{esc(ref)}">{esc(label)}</a>'
-    return f"{esc(label)}: <code>{esc(ref)}</code>"
+        return f'<a href="{esc(ref)}">{esc(text)}</a>'
+    return f"<code>{esc(ref)}</code>" if text == ref else f"{esc(text)}: <code>{esc(ref)}</code>"
 
 
 def _related(drawn: Json, other: Json) -> str:
@@ -324,9 +352,9 @@ def _related(drawn: Json, other: Json) -> str:
     return f"{number}. {inline(other['title'])}{why}"
 
 
-def _cell(drawn: Json, row: Json, cell: str) -> str:
+def _cell(drawn: Json, row: Json, cell: str, switch: Sequence[str]) -> str:
     if row["kind"] == "pictures" and cell and not cell.startswith("="):
-        return picture(drawn, cell, caption=True)
+        return picture(drawn, cell, switch, caption=True)
     return inline(cell.removeprefix("=") if row["kind"] == "pictures" else cell)
 
 
@@ -340,14 +368,13 @@ def _entry(drawn: Json, question: Json, *, topic: bool = False) -> str:
         advice = question["advice"]
         said = next((o["label"] for o in question["options"] if o["key"] == advice["option"]), "")
         return (
-            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {about}{sentence(question['will'])} "
-            f"<span class=sure>{ADVICE.get(advice['sure'], 'Advice')}</span></a>"
-            f'<span class=acts><button type=button class=yesone data-option="{esc(advice["option"])}" '
-            f'data-said="{esc(said)}">Yes<span class=sr> to {qid}</span></button>'
-            f"<button type=button class=leave aria-pressed=false>Leave out<span class=sr> {qid}</span></button>"
-            "</span></li>"
+            f"<li class=yes data-id='{qid}'><a href='#q{qid}'><small>{qid}</small> {about}"
+            f"{sentence(question['will'])}</a><span class=acts>{_advised(advice)}"
+            + button("yes", "yesone", f'data-option="{esc(advice["option"])}" data-said="{esc(said)}"', of=f"to {qid}")
+            + button("later", "laterone", of=qid)
+            + "</span></li>"
         )
-    held = "".join(f"<span class=holds>{sentence(held)}</span>" for held in question["holds_up"])
+    held = "".join(f"<span class=holds>{label('blocks')} {sentence(held)}</span>" for held in question["holds_up"])
     return (
         f"<li data-id='{qid}'><a href='#q{qid}'>{_thumb(drawn, question)}"
         f"<span><small>{qid}</small> {about}{inline(question['short'])}{held}</span></a></li>"
@@ -374,14 +401,14 @@ def _subject(drawn: Json, subject: Json) -> str:
     back = ""
     if last:
         said = f"\u201c{esc(last['said'])}\u201d" if last["own"] else inline(last["said"])
-        back = f"<p class=last>You said last: {said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"
+        back = f"<p class=last>{label('before')} {said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"
     entries = "".join(_entry(drawn, question, topic=subject["topic"] == "singles") for question in asked)
     several = sum(question["heap"] == "yes" for question in asked) > 1
-    everything = "<button type=button class=yesall>Yes to all the probably yes</button>" if several else ""
+    everything = button("yesall", "yesall") if several else ""
     return (
         f'<section class=heap data-topic="{esc(subject["topic"])}">'
         f"<h2>{inline(subject['title'])} <span class=count></span>"
-        "<button type=button class=putoff>Not now</button></h2>"
+        f"{button('laterall', 'putoff')}</h2>"
         f"{paragraphs(subject['intro'])}{back}<ul>{entries}</ul>"
         f"{everything}</section>"
     )
@@ -398,11 +425,19 @@ def _sight(sight: Json) -> str:
     )
     return (
         f"<li class=sight data-id='{sid}'><h3>{inline(sight['title'])}</h3>{paragraphs(sight['note'])}"
-        f"<div class=pic>{pictures}</div><p class=acts><button type=button class=fine>Fine</button>"
-        "<button type=button class=bad aria-expanded=false>Something is wrong</button></p>"
-        f"<form class='tell bad-words' hidden><label for='w{sid}'>What is wrong?</label>"
-        f"<textarea class=draft id='w{sid}' rows=4></textarea><button>Send</button></form></li>"
+        f"<div class=pic>{pictures}</div><p class=acts>{button('fine', 'fine')}"
+        f"{button('bad', 'bad', 'aria-expanded=false')}</p>"
+        f"<form class='tell bad-words' hidden><label for='w{sid}'>{label('words')}</label>"
+        f"<textarea class=draft id='w{sid}' rows=4></textarea>{_submit('sendwords')}</form></li>"
     )
+
+
+def _submit(name: str) -> str:
+    return button(name, "submit").replace("type=button", "type=submit")
+
+
+def _title(title: str, first: object) -> str:
+    return f"{sign('office')} {esc(title)}" if first else esc(title)
 
 
 def _home(drawn: Json) -> str:
@@ -421,41 +456,40 @@ def _home(drawn: Json) -> str:
     )
     return (
         "<section class=screen id=home>"
-        f"<nav class=where><b>Crowley</b>{'' if drawn['private'] else '<a href=/>All projects</a>'}"
-        f"<span>{esc(drawn['title'])}</span></nav>"
-        "<h1 tabindex=-1><span id=waiting></span></h1><p><button type=button class=start>Start</button></p>"
+        f"<nav class=where><b>Crowley</b>{'' if drawn['private'] else link('projects', '/')}"
+        f"<span>{_title(drawn['title'], drawn.get('first'))}</span></nav>"
+        f"<h1 tabindex=-1><span id=waiting></span></h1><p>{button('start', 'start')}</p>"
         "<p id=coming hidden></p><p class=since hidden><a href='#now'></a></p><p class=away role=status hidden></p>"
-        "<p id=changed hidden></p>"
+        "<p id=changed hidden></p><p class=voice id=greets hidden></p>"
         f"{subjects}"
         f"<section class=sights{'' if sights else ' hidden'}>"
-        f"<h2>To look at, when you like</h2><ul>{sights}</ul></section>"
+        f"<h2>{label('look')}</h2><ul>{sights}</ul></section>"
         "<details id=answered><summary></summary><ul></ul></details>"
-        f"<details id=putoff{'' if later else ' hidden'}><summary>Put off</summary><ul>{later}</ul></details>"
+        f"<details id=putoff{'' if later else ' hidden'}><summary>{label('later')}</summary><ul>{later}</ul></details>"
         f"{unready}</section>"
     )
 
 
 CHECK = (
-    "<section class=screen id=check hidden><nav class=where><a href='#'>All</a></nav>"
-    "<h1 tabindex=-1>Check your answers</h1><p class=away role=status hidden></p><ul id=answers></ul>"
-    "<div class=bysending hidden><p><button type=button class=done>Done, send them</button></p>"
-    "<p>They stay on this computer, for the sessions of this project.</p></div>"
-    "<p class=allsent hidden>Sent. <a href='#now'>See what happens now</a></p>"
-    "<div class=bycopy hidden><label for=message>The message</label><textarea id=message readonly rows=10></textarea>"
-    "<p><button type=button class=copy>Copy the message</button></p><p>Paste it into the chat.</p></div></section>"
+    f"<section class=screen id=check hidden><nav class=where>{link('home', '#')}</nav>"
+    f"<h1 tabindex=-1>{label('review')}</h1><p class=away role=status hidden></p><ul id=answers></ul>"
+    f"<div class=bysending hidden><p>{button('finish', 'done')}</p></div>"
+    f"<p class=allsent hidden>{label('state-sent')} {link('answers', '#now')}</p>"
+    "<div class=bycopy hidden><textarea id=message readonly rows=10 aria-label='The message'></textarea>"
+    f"<p>{button('copy', 'copy')}</p></div></section>"
 )
 NOW = (
-    "<section class=screen id=now hidden><nav class=where><a href='#'>All</a></nav><div id=onward></div>"
-    "<h1 tabindex=-1 aria-live=polite></h1><p class=counts></p>"
-    "<p><button type=button class=toask hidden>Show the question</button></p>"
+    f"<section class=screen id=now hidden><nav class=where>{link('home', '#')}</nav><div id=onward></div>"
+    f"<h1 tabindex=-1>{label('answers')}</h1><p class=counts aria-live=polite></p>"
+    f"<p>{button('toask', 'toask', 'hidden')}</p>"
     "<p class=away role=status hidden></p><ul id=after></ul></section>"
 )
 BAR = (
-    "<footer id=bar><span id=count></span><span class=said role=status></span>"
-    "<button type=button class=undo><kbd>U</kbd> Undo</button><button type=button class=fresh hidden></button>"
-    "<a class=tonow href='#now' hidden></a><a class=tocheck href='#check'>Check</a>"
-    "<button type=button class='done bysending' hidden>Done</button></footer>"
-    "<dialog id=big><button type=button class=close>Close</button><img alt=''></dialog>"
+    "<footer id=bar><span id=count></span><span class=said role=status></span><span class=voice id=aside></span>"
+    f"{button('undo', 'undo', key='U')}<button type=button class=fresh hidden></button>"
+    f"{link('answers', '#now', 'tonow')}{link('review', '#check', 'tocheck')}"
+    f"{button('finish', 'done bysending', 'hidden')}</footer>"
+    f"<dialog id=big>{button('close', 'close')}<img alt=''></dialog>"
 )
 
 
@@ -469,6 +503,12 @@ def _document(title: str, body: str, *, script: bool) -> str:
     )
 
 
+def _data(name: str, data: object) -> str:
+    """Something for the script to read, and nothing that runs."""
+    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    return f"<script type=application/json id={name}>{text}</script>"
+
+
 def project_page(drawn: Json) -> str:
     """The whole page of one project, from what `screens.json` holds."""
     questions = drawn["questions"]
@@ -478,19 +518,21 @@ def project_page(drawn: Json) -> str:
         screens += "".join(
             question_screen(drawn, subject, questions[number], i, len(numbers)) for i, number in enumerate(numbers, 1)
         )
+    words = _data("words", for_script()) + _data("voice", desk_voice.lines())
     return _document(
-        f"Crowley: {drawn['title']}", f"<main>{_home(drawn)}{screens}{CHECK}{NOW}</main>{BAR}", script=True
+        f"Crowley: {drawn['title']}", f"<main>{_home(drawn)}{screens}{CHECK}{NOW}</main>{BAR}{words}", script=True
     )
 
 
 def start_page(desks: Sequence[tuple[str, Json]]) -> str:
     """Every project with what waits in it: its folder's name, and its `waiting.json`."""
     entries = "".join(
-        f"<li><a href='/{quote(name)}/'><span><b>{esc(waiting['title'])}</b> {_waits(waiting)}</span></a></li>"
+        f"<li><a href='/{quote(name)}/'><span><b>{_title(waiting['title'], waiting.get('first'))}</b> "
+        f"{_waits(waiting)}</span></a></li>"
         for name, waiting in sorted(desks, key=_urgency)
     )
     shown = f"<ul>{entries}</ul>" if entries else "<p>No project has put anything here yet.</p>"
-    top = "<nav class=where><b>Crowley</b></nav><h1>What waits for you</h1>"
+    top = f"<nav class=where><b>Crowley</b></nav><h1>{label('waiting')}</h1>"
     body = f"<main><section class='screen heap' id=home>{top}{shown}</section></main>"
     return _document("Crowley", body, script=False)
 
@@ -507,5 +549,5 @@ def _waits(waiting: Json) -> str:
     held = sum(subject["blocking"] for subject in waiting["subjects"])
     parts = [f"{count} question{'' if count == 1 else 's'}, about {minutes} min" if count else "nothing waits"]
     parts += [f"{waiting['to_see']} to look at"] if waiting["to_see"] else []
-    stands = f"<span class=holds>{held} hold{'s' if held == 1 else ''} work up</span>" if held else ""
+    stands = f"<span class=holds>{label('blocks')} {held}</span>" if held else ""
     return f"{'; '.join(parts)}{stands}"

@@ -80,6 +80,8 @@ def who(only: str) -> str:
     for name in (
         "desk_listen.py",
         "desk_page.py",
+        "desk_words.py",
+        "desk_voice.py",
         "desk_state.py",
         "desk_ground.py",
         "desk.py",
@@ -135,6 +137,7 @@ class Listener(http.server.ThreadingHTTPServer):
     # On Windows this would let a second listener take the same port without an error.
     allow_reuse_address = False
     daemon_threads = True
+    request_queue_size = 128  # a question with many pictures asks for all of them at once; 5 turned some away
 
     def __init__(self, only: str = "", at: int = PORT, idle: float = IDLE) -> None:
         self.only, self.idle = only, idle

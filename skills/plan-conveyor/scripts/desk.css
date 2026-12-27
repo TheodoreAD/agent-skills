@@ -210,15 +210,27 @@ li.yes a {
 }
 .acts {
   display: flex;
+  align-items: center;
   gap: 0.4rem;
   padding: 0.4rem 0.6rem;
 }
-li.left a {
-  text-decoration: line-through;
-}
-.sure {
+/* a label: its sign and one word, before or beside what it is about */
+.label {
   font-weight: 600;
   white-space: nowrap;
+}
+.label:not(h1 *, h2 *, summary *, label *) {
+  color: var(--quiet);
+  margin-right: 0.35em;
+}
+.holds .label {
+  color: inherit !important;
+}
+/* the signs help the eye and never shout */
+.sign {
+  font-size: 0.95em;
+  font-weight: 400;
+  opacity: 0.9;
 }
 details {
   margin: 1rem 0;
@@ -423,11 +435,6 @@ summary {
   font-weight: 600;
   color: var(--accent);
 }
-.hint {
-  flex-basis: 100%;
-  color: var(--quiet);
-  font-size: 0.86rem;
-}
 .read li {
   margin: 0 0 0.4rem;
   max-width: 46em;
@@ -492,9 +499,6 @@ td {
 #putoff strong,
 #answered strong {
   display: block;
-}
-.change {
-  margin-right: 0.8rem;
 }
 /* Where the user writes: as wide as the page's text, eight lines at first and as tall as what is in
    it, set like reading text. */
@@ -567,10 +571,6 @@ textarea {
 }
 .state {
   font-weight: 600;
-}
-.mark {
-  display: inline-block;
-  width: 1.4em;
 }
 .understood {
   font-size: 1.05rem;
@@ -796,4 +796,19 @@ dialog .close {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: 0.5rem;
+}
+/* Crowley himself: a remark beside the work, never in it */
+.voice {
+  color: var(--quiet);
+  font-style: italic;
+}
+#aside {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 60rem) {
+  #aside {
+    display: none;
+  }
 }

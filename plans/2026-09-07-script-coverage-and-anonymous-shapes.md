@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-08
+status: landed
+updated: 2026-12-27
 ---
 
 # What the Python-code audit found in this repo's own scripts
@@ -77,10 +77,9 @@ one caller (3, one of which discards the `why`). Naming these buys nothing; the 
 counting them was a module where state was threaded through tuples nobody could follow, and this is
 not that. **Leave them.**]
 
-[NEEDS CLARIFICATION: **do the `_print_*` renderers want a typed payload?** Now fifteen functions
-taking `dict[str, Any]` produced by one function each. A dataclass per section would type them, and
-would also mean the `--json` output and the printer stop being the same object — which is currently
-a feature, since the JSON is the payload verbatim.]
+[DECISION: **the `_print_*` renderers keep their `dict[str, Any]`** (decided by an agent,
+2026-12-27; cheap to undo). The JSON output and the printer share one object today, so they cannot
+disagree, and a dataclass per section would give that up for types on fifteen printers.]
 
 `find_mutations.py` is still the reassuring half: 16 attribute assignments across all eight scripts
 (was 15), so these are near-stateless by construction. The two worth a look are unchanged in
@@ -103,3 +102,13 @@ worth watching.
    evidence: coverage said it went well, `count_shapes.py` said it drifted, and nothing was
    comparing the second one. Same argument `fitness.py derivable --compare <baseline>` already wins
    for a different metric — a baseline in `tests/fixtures/` is the shape, if this is worth gating.
+
+## Migrated to
+
+- `tests/unit/test_trigger.py` covers the stream reading, the scoring and the case files of
+  `trigger.py`: 60% of it, from 20%. The rest is `execute`, `main` and the other parts that start a
+  real agent. Two faults found that way are mended: a `claude` that failed counted as "no skill
+  fired", and a misspelled `expect` read as "nothing should fire".
+- `library.py` is at 90% by its own tests, measured 2026-12-27, so its lost coverage came back by
+  itself.
+- The shape counts get no gate: fourteen of them were looked at one by one and none was a fault.

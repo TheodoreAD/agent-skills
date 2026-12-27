@@ -85,12 +85,11 @@ figure in circulation is v2-vs-v1, i.e. Rust-validator-vs-Python-validator, and 
 never paid that Python-validator cost to begin with, so the Rust rewrite didn't touch the actual
 axis that differentiates it from a dataclass for unvalidated internal data. No reputable source
 found argues Pydantic should be a general internal-data default even post-Rust-core; the ones that
-address this directly
-(["Pydantic and Performance Spaghetti Code"](https://leehanchung.github.io/blogs/2025/07/03/pydantic-is-all-you-need-for-performance-spaghetti/),
-coining "SerDes Debt" for exactly this anti-pattern) argue the opposite. **No change to the existing
-split** — the case for `@dataclass(frozen=True)` internally rests on grounds the Rust core doesn't
-address at all (zero validation-library coupling, full transparency, stdlib-only dependency weight),
-not on a performance gap that's since closed.
+address this directly ("Pydantic and Performance Spaghetti Code", Han-Chung Lee, 2025-07-03, coining
+"SerDes Debt" for exactly this anti-pattern) argue the opposite. **No change to the existing split**
+— the case for `@dataclass(frozen=True)` internally rests on grounds the Rust core doesn't address
+at all (zero validation-library coupling, full transparency, stdlib-only dependency weight), not on
+a performance gap that's since closed.
 
 ## 2. Settings and secrets management
 

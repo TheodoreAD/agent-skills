@@ -19,7 +19,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -456,8 +456,10 @@ def test_the_head_office_stands_first(bakery: Path, office: Path, capsys: pytest
     assert desk.main(["subjects", "--all"]) == 0
     said = capsys.readouterr().out
     assert said.index("Head office:") < said.index("bakery:")
-    page = desk_page.start_page([(str(desk_of["title"]), desk_of) for desk_of in listed])
-    assert page.index("Head office</b>") < page.index("<b>bakery</b>")
+    page = desk_page.page([on_desk(bakery)[0], on_desk(office)[0]])
+    repos = [item["labels"]["repo"] for item in listed_on(page)]
+    assert repos == sorted(repos, key=lambda repo: "Head office" not in repo)
+    assert len(set(repos)) == 2
 
 
 def test_a_question_of_another_project_is_a_way_to_its_page(office: Path):
@@ -971,9 +973,9 @@ def test_questions_that_belong_together_stand_under_one_heading(bakery: Path):
     drawn, _ = on_desk(bakery)
     found = [(subject["title"], subject["questions"]) for subject in drawn["subjects"]]
     assert found == [("What goes in", ["2", "3", "4"]), ("One question each", ["1", "5", "6", "7"])]
-    page = desk_page.project_page(drawn)
-    assert "<small>Bells:</small>" in page
-    assert "<small>Salt:</small>" not in page
+    features = {item["id"]: item["labels"]["feature"] for item in listed_on(desk_page.project_page(drawn))}
+    assert features["3"] == "What goes in"
+    assert features["6"] == "Bells"
 
 
 def test_two_single_questions_keep_their_own_headings(bakery: Path):
@@ -1200,7 +1202,7 @@ def test_an_answer_over_the_page_is_kept_and_a_stale_one_is_not(bakery: Path):
     with listening() as server:
         code, page, headers = ask(server, home)
         assert code == 200
-        assert b'id="q1"' in page
+        assert f'id="q{home[1:]}1"'.encode() in page
         assert "script-src 'self'" in headers["Content-Security-Policy"]
         stale = {"id": "1", "kind": "option", "option": "A", "to": "0000000000"}
         code, said, _ = ask(server, f"{home}give", stale)
@@ -1209,7 +1211,10 @@ def test_an_answer_over_the_page_is_kept_and_a_stale_one_is_not(bakery: Path):
         assert store.untaken() == {}
         assert ask(server, f"{home}give", {**stale, "to": drawn["questions"]["1"]["to"]})[0] == 200
         status = json.loads(ask(server, f"{home}status")[1])
+        together = json.loads(ask(server, "/status")[1])
     assert store.untaken()["1"].front == "page"
+    assert list(together["given"]) == [f"{home[1:]}1"]
+    assert [entry["id"] for entry in together["after"]] == [f"{home[1:]}1"]
     assert list(status["given"]) == ["1"]
     assert [entry["state"] for entry in status["after"]] == ["sent"]
 
@@ -1263,13 +1268,12 @@ def test_a_clients_project_is_served_alone_and_on_no_list(bakery: Path):
     with listening() as server:
         listed = ask(server, "/")[1].decode("utf-8")
         assert ours in listed
-        assert "granary" not in listed
+        assert "granary" not in listed + ask(server, "/status")[1].decode("utf-8")
         assert ask(server, f"/{name}/")[0] == 404
     with listening(only=name) as server:
         page = ask(server, f"/{name}/")
         assert page[0] == 200
-        assert b'href="/"' not in page[1]
-        assert ask(server, "/")[0] == 404
+        assert ours.encode() not in page[1] + ask(server, "/")[1] + ask(server, "/status")[1]
         assert ask(server, f"/{ours}/")[0] == 404
     assert desk_listen.port_for(name) != desk_listen.port_for("") != 8791
 
@@ -1308,7 +1312,8 @@ def test_what_happens_now_follows_an_answer(bakery: Path, capsys: pytest.Capture
     assert take(bakery, "--understood", "Red.") == 0
     assert desk.main(["say", "1", "--path", path, "--state", "done"]) == 0
     assert now() == [("done", True)]
-    assert now(later=2 * 24 * 3600.0) == []
+    assert now(later=2 * 24 * 3600.0) == [("done", True)]  # in the Archive
+    assert now(later=2 * desk_listen.ARCHIVE) == []
 
 
 def test_the_listener_ends_when_nobody_is_there_and_stays_for_a_session(bakery: Path):
@@ -1480,7 +1485,7 @@ def test_the_page_has_a_dark_theme_and_no_other():
     style = (SCRIPTS / "desk.css").read_text(encoding="utf-8")
     assert "color-scheme: dark;" in style
     assert "prefers-color-scheme" not in style
-    assert "<meta name=color-scheme content=dark>" in desk_page.start_page([])
+    assert "<meta name=color-scheme content=dark>" in desk_page.page([])
 
 
 def test_the_page_measures_by_the_same_rule():
@@ -1556,9 +1561,9 @@ def test_a_moving_picture_stands_still_until_it_is_played(bakery: Path):
         page = ask(server, f"/{name}/")[1].decode("utf-8")
         got = [ask(server, f"/{name}/picture?name=loaf&view=&kind={kind}")[1] for kind in ("", "moving", "small")]
     assert got == [b"still", b"moving", b"small"]
-    assert 'data-src="picture?name=loaf&amp;view=" data-moving="picture?name=loaf&amp;view=&amp;kind=moving"' in page
+    at = f"/{name}/picture?name=loaf&amp;view="
+    assert f'data-src="{at}" data-moving="{at}&amp;kind=moving"' in page
     assert page.count('class="play"') == 1
-    assert '<img class=thumb loading=lazy src="picture?name=loaf&amp;view=&amp;kind=small"' in page
 
 
 def test_what_moves_needs_a_still(shop: Path):
@@ -1613,10 +1618,8 @@ def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):
             ask(server, f"/{name}/picture?name=tune.wav&view=", **({"Range": wanted} if wanted else {}))
             for wanted in ("", "bytes=4-7", "bytes=10-", "bytes=99-")
         )
-    assert (
-        'controls preload=metadata data-src="picture?name=tune.wav&amp;view=" aria-label="A bell that repeats"' in page
-    )
-    assert "class=thumb" not in page
+    at = f"/{name}/picture?name=tune.wav&amp;view="
+    assert f'controls preload=metadata data-src="{at}" aria-label="A bell that repeats"' in page
     assert "autoplay" not in page
     assert (whole[0], whole[1], whole[2]["Content-Type"]) == (200, b"RIFF0123456789", "audio/wav")
     assert (part[0], part[1], part[2]["Content-Range"]) == (206, b"0123", "bytes 4-7/14")
@@ -1664,10 +1667,16 @@ def test_the_script_names_only_labels_that_are_there():
     assert set(named) <= set(desk_words.LABELS)
 
 
+def listed_on(page: str) -> list[dict[str, Any]]:  # pyrefly: ignore[explicit-any]
+    """What the script makes its list of."""
+    start = page.index("id=items>") + len("id=items>")
+    return json.loads(page[start : page.index("</script>", start)])
+
+
 def drawn_question(repo: Path, text: str) -> str:
     (repo / "docs/decisions/1.md").write_text(text, encoding="utf-8")
     page = desk_page.project_page(on_desk(repo)[0])
-    return page[page.index('id="q1"') : page.index("id=check")]
+    return page[page.index('id="q1"') : page.index("id=entry")]
 
 
 def test_details_stand_open_and_only_where_there_are_any(bakery: Path):
@@ -1675,9 +1684,10 @@ def test_details_stand_open_and_only_where_there_are_any(bakery: Path):
     assert "class=full" not in bare
     told = "from now on?\n\nThe old one broke in March."
     full = drawn_question(bakery, about("ovens", asked_by="ovens-job").replace("from now on?", told))
-    details = full[full.index("<div class=full>") :]
+    details, facts = full[full.index("<div class=full>") :].split("<aside class=facts>")
     assert "The old one broke in March." in details
-    assert "ovens-job" in details
+    assert "ovens-job" not in details
+    assert "ovens-job" in facts
     assert "aria-expanded" not in full
 
 
@@ -1698,11 +1708,9 @@ def test_the_advice_is_a_label_beside_the_text(bakery: Path):
     text = about("ovens").replace("(sure)", "(leaning)")
     (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
     page = desk_page.project_page(on_desk(bakery)[0])
-    row = page[page.index("<li class=yes") : page.index("</li>", page.index("<li class=yes"))]
-    title, beside = row.split("</a>")
-    assert "Bread moves to the stone oven." in title
-    assert "Unsure" not in title
-    assert "Unsure" in beside
+    [row] = listed_on(page)
+    assert (row["short"], row["sign"]) == ("Which oven bakes the bread?", "unsure")
+    assert "Unsure" not in page[page.index("<h1") : page.index("</h1>")]
 
 
 def test_many_pictures_at_once_are_not_turned_away():

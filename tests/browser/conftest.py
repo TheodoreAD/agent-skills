@@ -106,7 +106,7 @@ def person(browser: Any, bakery: Bakery) -> Generator[Person, None, None]:
     somebody = Person(page)
     page.on("pageerror", lambda error: somebody.errors.append(str(error)))
     page.goto(bakery.address)
-    somebody.sees(".start")
+    somebody.reads("1")
     yield somebody
     page.close()
     assert somebody.errors == []

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,11 +15,18 @@ LOGIC = Path(__file__).parents[2] / "skills/plan-conveyor/scripts/desk_logic.js"
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="needs node")
 
-STATUS = {"questions": {"1": "a", "2": "b", "3": "c"}, "given": {"2": {"kind": "option"}}, "later": ["3"]}
-QUESTIONS = [{"id": "1", "set": "x"}, {"id": "2", "set": "y"}, {"id": "3", "set": "x"}, {"id": "4", "set": "x"}]
+ITEMS = [{"id": n, "sight": "/s-" in n} for n in ("b/1", "b/2", "b/3", "b/4", "b/s-1")]
+STATUS = {
+    "questions": {"b/1": "a", "b/2": "b", "b/3": "c"},
+    "given": {"b/2": {"kind": "option"}},
+    "later": ["b/3"],
+    "sights": ["b/s-1"],
+    "after": [{"id": "b/2", "state": "sent"}],
+    "news": None,
+}
 
 
-def ask(expression: str) -> object:
+def ask(expression: str) -> Any:  # pyrefly: ignore[explicit-any]
     code = f"const l = require({json.dumps(str(LOGIC))}); console.log(JSON.stringify({expression}) ?? 'null')"
     done = subprocess.run(
         [str(NODE), "-e", code], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30
@@ -26,35 +34,65 @@ def ask(expression: str) -> object:
     return json.loads(done.stdout)
 
 
+def where(unsent: object, status: object) -> dict[str, list[str]]:
+    return ask(f"l.places({json.dumps(ITEMS)}, {json.dumps(unsent)}, {json.dumps(status)})")
+
+
 @needs_node
-@pytest.mark.parametrize(
-    ("number", "answers", "status", "answered"),
-    [
-        pytest.param("1", {}, STATUS, False, id="open"),
-        pytest.param("1", {"1": {"kind": "option"}}, STATUS, True, id="answered here, not sent"),
-        pytest.param("2", {}, STATUS, True, id="sent, not read"),
-        pytest.param("3", {}, STATUS, True, id="put off"),
-        pytest.param("9", {}, STATUS, True, id="taken by a session"),
-        pytest.param("1", {}, None, False, id="the listener has not spoken yet"),
-    ],
-)
-def test_whether_a_question_still_needs_the_person(number: str, answers: object, status: object, answered: bool):
-    assert ask(f"l.isAnswered({json.dumps(number)}, {json.dumps(answers)}, {json.dumps(status)})") is answered
+def test_each_thing_stands_in_one_place():
+    """Question 4 is on the page and no longer known to the listener: a session took it."""
+    assert where({}, STATUS) == {"inbox": ["qb/1", "qb/s-1"], "outbox": ["ab/2"], "later": ["qb/3"], "archive": []}
+
+
+@needs_node
+def test_a_press_moves_it_at_once_before_it_has_arrived():
+    assert where({"b/1": {"kind": "option"}}, STATUS)["outbox"] == ["ab/2", "qb/1"]
+    assert where({"b/1": {"kind": "later"}}, STATUS)["later"] == ["qb/1", "qb/3"]
 
 
 @needs_node
 @pytest.mark.parametrize(
-    ("start", "done", "following"),
-    [
-        pytest.param("1", [], "3", id="the next of the same subject"),
-        pytest.param("4", [], "1", id="round to the start"),
-        pytest.param("1", ["3"], "4", id="past an answered one"),
-        pytest.param("1", ["3", "4"], None, id="none left, though another subject has one"),
-    ],
+    ("state", "place"),
+    [("sent", "outbox"), ("read", "outbox"), ("doing", "outbox"), ("done", "archive"), ("question", "inbox")],
 )
-def test_which_question_comes_next(start: str, done: list[str], following: str | None):
-    found = ask(f"l.nextIn({json.dumps(QUESTIONS)}, {json.dumps(start)}, (id) => {json.dumps(done)}.includes(id))")
-    assert found == following
+def test_where_an_answer_goes_from_state_to_state(state: str, place: str):
+    found = where({}, {**STATUS, "after": [{"id": "b/2", "state": state}]})
+    assert [name for name, ids in found.items() if "ab/2" in ids] == [place]
+
+
+@needs_node
+def test_the_news_come_first_until_they_are_seen():
+    assert where({}, {**STATUS, "news": {"seen": False}})["inbox"][0] == "news"
+    assert where({}, {**STATUS, "news": {"seen": True}})["archive"] == ["news"]
+
+
+@needs_node
+def test_what_holds_work_up_stands_before_every_label():
+    rows = [
+        {"key": "1", "labels": {"repo": "Bakery"}},
+        {"key": "2", "labels": {}},
+        {"key": "3", "labels": {"repo": "Mill"}, "blocks": True},
+        {"key": "4", "labels": {"repo": "Mill"}},
+        {"key": "5", "labels": {"repo": "Bakery"}},
+        {"key": "6", "labels": {}, "first": True},
+    ]
+    found = ask(f"l.grouped({json.dumps(rows)}, 'repo').map((g) => [g.title, g.rows.map((r) => r.key).join('')])")
+    assert found == [["", "6"], ["blocks", "3"], ["Bakery", "15"], ["Mill", "4"], ["none", "2"]]
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("start", "opens"),
+    [("a", "b"), ("c", "a"), ("gone", "a")],
+    ids=["the next in the list", "round to the start", "the first, from one that has left the list"],
+)
+def test_what_opens_next(start: str, opens: str):
+    assert ask(f"l.following(['a', 'b', 'c'], {json.dumps(start)})") == opens
+
+
+@needs_node
+def test_after_the_last_one_nothing_opens():
+    assert ask("l.following(['a'], 'a')") == ""
 
 
 @needs_node

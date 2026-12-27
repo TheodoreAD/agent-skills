@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,7 +62,7 @@ class Person:
     def answers(self, name: str) -> None:
         """By a key on an open question, as slowly as a person: the next one stands there before the next press."""
         before = self.page.url
-        self.sees(f"section.question[id='{before.split('#')[1]}']")
+        self.sees("section.question")
         self.key(name)
         for _ in range(200):
             if self.page.url != before:
@@ -72,16 +73,17 @@ class Person:
     def types(self, words: str) -> None:
         self.page.keyboard.type(words)
 
-    def has_sent_all(self) -> None:
-        """The count in the bar is empty. The page forbids Playwright's own way to wait for that."""
-        for _ in range(400):
-            if not self.page.text_content("#count"):
-                return
-            self.page.wait_for_timeout(25)
-        raise AssertionError(f"still there: {self.page.text_content('#count')}")
-
     def sees(self, what: str) -> None:
         self.page.locator(f"{what} >> visible=true").first.wait_for(timeout=10_000)
 
-    def at(self, place: str) -> None:
-        self.page.wait_for_url(f"**/#{place}", timeout=10_000)
+    def reads(self, number: str) -> None:
+        """This question is the one that is open."""
+        self.sees(f"section.question[data-id$='/{number}']")
+
+    def until(self, true: Callable[[], bool]) -> None:
+        """The page forbids Playwright's own way to wait for something."""
+        for _ in range(400):
+            if true():
+                return
+            self.page.wait_for_timeout(25)
+        raise AssertionError(f"it never came to that: {self.page.inner_text('body')[:600]}")

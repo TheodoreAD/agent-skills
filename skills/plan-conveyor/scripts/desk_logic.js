@@ -18,55 +18,66 @@ function groundOf(points) {
   return light / (points.length / 4) < MOST_LIGHT ? "dark" : "light";
 }
 
-// How far the answers are, in one line. `plain` gives a label as text.
-function headline(all, plain) {
-  const count = (state) => all.filter((entry) => entry.state === state).length;
-  const under = ["question", "sent", "read", "doing", "done"]
-    .filter(count)
-    .map((state) => `${plain(`state-${state}`)} ${count(state)}`)
-    .join(" \u00b7 ");
-  return { under, questions: count("question") };
-}
-
 // One of his lines, never the one before. `chance` is between 0 and 1.
 function lineOf(lines, before, chance) {
   const fresh = (lines ?? []).filter((line) => line !== before);
   return fresh[Math.floor(chance * fresh.length)] ?? "";
 }
 
-// The subjects that still have something to decide, in the order shown. `questions` is [{id, set, title}].
-function onward(questions, isDone) {
-  const out = [];
-  for (const { id, set, title } of questions) {
-    if (isDone(id)) continue;
-    let found = out.find((one) => one.set === set);
-    if (!found) out.push((found = { set, title, ids: [] }));
-    found.ids.push(id);
+// Where everything stands: the ids of the four places, each in the order of `items`. An answer that is
+// known by its receipt stands there as an entry, "a" before its id, because its question may be gone.
+// `unsent` was pressed here and has not arrived yet; `status` is what the listener said last, or null.
+function places(items, unsent, status) {
+  const inbox = [];
+  const outbox = [];
+  const later = [];
+  const archive = [];
+  if (status?.news) (status.news.seen ? archive : inbox).push("news");
+  for (const entry of status?.after ?? []) {
+    const place = entry.state === "question" ? inbox : entry.state === "done" ? archive : outbox;
+    place.push(`a${entry.id}`);
   }
-  return out;
+  for (const { id, sight } of items) {
+    if (unsent[id]) (unsent[id].kind === "later" ? later : outbox).push(`q${id}`);
+    else if (!status) inbox.push(`q${id}`);
+    else if (sight) {
+      if (status.sights.includes(id)) inbox.push(`q${id}`);
+    } else if (status.given[id]) {
+      if (status.given[id].kind === "later") later.push(`q${id}`);
+    } else if (status.later.includes(id)) later.push(`q${id}`);
+    else if (id in status.questions) inbox.push(`q${id}`);
+  }
+  return { inbox, outbox, later, archive };
 }
 
-// One line of the message to copy, as `decisions.py reply` reads it back.
-function messageLine(id, answer) {
-  const quoted = JSON.stringify(answer.words ?? "").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-  return `${id}: ${answer.said}${answer.words ? `: ${quoted}` : ""}`;
+// The rows of one place under their headings: what needs the person first, then by one label. A row without
+// that label stands last. `rows` is [{key, first, blocks, labels}].
+function grouped(rows, axis) {
+  const heads = [
+    { title: "", rows: rows.filter((row) => row.first) },
+    { title: "blocks", rows: rows.filter((row) => !row.first && row.blocks) },
+  ];
+  const named = new Map();
+  for (const row of rows) {
+    if (row.first || row.blocks) continue;
+    const title = row.labels[axis] || "";
+    if (!named.has(title)) named.set(title, []);
+    named.get(title).push(row);
+  }
+  const bare = named.get("");
+  named.delete("");
+  const groups = [...named].map(([title, own]) => ({ title, rows: own, label: true }));
+  if (bare) groups.push({ title: "none", rows: bare });
+  return [...heads, ...groups].filter((group) => group.rows.length);
 }
 
-// Whether a question needs nothing of the person now. `answers` were given here and may not be sent yet;
-// `status` is what the listener said last, or null before that.
-function isAnswered(id, answers, status) {
-  if (answers[id]) return true;
-  return Boolean(status) && Boolean(status.given[id] || !(id in status.questions) || status.later.includes(id));
-}
-
-// The next open question of the same subject, round to its start. `questions` is [{id, set}].
-function nextIn(questions, from, isDone) {
-  const { set } = questions.find(({ id }) => id === from);
-  const same = questions.filter((one) => one.set === set).map(({ id }) => id);
-  const at = same.indexOf(from) + 1;
-  return [...same.slice(at), ...same.slice(0, at)].find((id) => id !== from && !isDone(id));
+// What opens after `from`: the next one in the list as it stands, round to its start; "" when it was the last.
+function following(order, from) {
+  const at = order.indexOf(from);
+  const rest = at < 0 ? order : [...order.slice(at + 1), ...order.slice(0, at)];
+  return rest[0] ?? "";
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, headline, onward, messageLine, lineOf, isAnswered, nextIn };
+  module.exports = { groundOf, lineOf, places, grouped, following };
 }

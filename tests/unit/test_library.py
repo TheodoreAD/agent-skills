@@ -4252,3 +4252,15 @@ def test_an_image_that_cannot_be_asked_for_is_left_out_and_the_page_is_kept(tmp_
     capsys.readouterr()
     assert payload["images"] == 1
     assert any(str(error) in line for line in payload["images_left_out"])
+
+
+def test_an_asset_named_after_a_wiki_file_page_gets_a_name_windows_takes(tmp_path, capsys):
+    """A Commons `File:` page failed with `NotADirectoryError` on Windows, 2026-12-26."""
+    store = make_store(tmp_path)
+    page = "https://commons.wikimedia.org/wiki/File:Red_fox.jpg"
+    args = asset_args(store)
+    args.urls, args.page = [page], None
+    payload = library.cmd_asset(args, FakeGit(), fetch=FakeSvn({page: b"<html>fox</html>"}))
+    capsys.readouterr()
+    assert payload["name"] == "commons.wikimedia.org--File-Red_fox.jpg"
+    assert (store / "assets" / payload["name"] / "File-Red_fox.jpg").is_file()

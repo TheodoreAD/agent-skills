@@ -6312,12 +6312,19 @@ def asset_entry_name(page: str) -> str:
     segments = [urllib.parse.unquote(s) for s in parts.path.split("/") if s]
     if not parts.hostname or not segments:
         raise LibraryError(f"cannot name an entry from {page!r} — pass --name")
-    return f"{parts.hostname}--{segments[-1]}"
+    # A `File:` page of a wiki has a colon, which Windows refuses in a name (2026-12-26).
+    return f"{parts.hostname}--{windows_safe(segments[-1], '/' + chr(92)).rstrip('. ')}"
+
+
+def windows_safe(name: str, also: str = "") -> str:
+    """`name` with `-` for each character that Windows allows in no file name."""
+    refused = re.escape('<>:"|?*' + also)
+    return re.sub(rf"[{refused}\x00-\x1f]", "-", name)
 
 
 def _download_name(url: str) -> PurePosixPath | None:
     segments = [s for s in urllib.parse.urlsplit(url).path.split("/") if s]
-    return safe_relative(urllib.parse.unquote(segments[-1])) if segments else None
+    return safe_relative(windows_safe(urllib.parse.unquote(segments[-1]))) if segments else None
 
 
 def _archive_stem(name: str) -> str | None:

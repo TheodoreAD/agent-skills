@@ -799,8 +799,8 @@ def gather(at: decisions.Place) -> decisions.Ledger:
     """The ledger as the person should see it, whichever checkout asks.
 
     The main checkout's records hold. A question that was asked in another worktree and is not merged yet
-    is added, and so is an answer given there. Every number taken is a git ref that all worktrees see, so
-    only the numbers the main checkout lacks are looked for.
+    is added, and so is an answer taken there, "not now" included. Every number taken is a git ref that all
+    worktrees see, so only the numbers the main checkout lacks are looked for.
     """
     if at.root is None or not at.folder.is_relative_to(at.root):
         return decisions.load(at.folder, at.root)  # no git, or records in a store, which has one checkout
@@ -808,7 +808,7 @@ def gather(at: decisions.Place) -> decisions.Ledger:
     main, *others = _checkouts(at.root)
     ledger = decisions.load(main / rel, main)
     others = [checkout / rel for checkout in others if (checkout / rel).is_dir()]
-    records = [_ended_elsewhere(ledger, record, others) for record in ledger.records]
+    records = [_as_taken_elsewhere(ledger, record, others) for record in ledger.records]
     for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
         paths = (folder / f"{number}.md" for folder in others)
         records += [_parsed(path) for path in paths if path.is_file()][:1]
@@ -831,17 +831,24 @@ def _parsed(path: Path) -> decisions.Record:
     return decisions.parse(path.read_text(encoding="utf-8"), path.stem, path)
 
 
-def _ended_elsewhere(ledger: decisions.Ledger, record: decisions.Record, others: Sequence[Path]) -> decisions.Record:
-    """An open record as another worktree ended it. One of the same size there is taken as the same."""
+def _as_taken_elsewhere(ledger: decisions.Ledger, record: decisions.Record, others: Sequence[Path]) -> decisions.Record:
+    """An open record as another worktree ended it, or put off as it is there while the question here is still
+    the one that was put off. What the main checkout says about putting it off holds. One of the same size
+    there is taken as the same."""
     if record.path is None or ledger.state(record) not in (decisions.OPEN, decisions.WAITING):
         return record
     size = record.path.stat().st_size
+    put_off = record
     for path in (folder / record.path.name for folder in others):
         if path.is_file() and path.stat().st_size != size:
             other = _parsed(path)
             if other.own_state in (decisions.DECIDED, decisions.WITHDRAWN):
                 return other
-    return record
+            until = other.front.get("put-off", "")
+            if until.startswith(decisions.UNCHANGED) and "put-off" not in record.front:
+                there = replace(record, front={**record.front, "put-off": until})
+                put_off = there if decisions.is_put_off(ledger, there, "") else put_off
+    return put_off
 
 
 # ---------------------------------------------------------------- what a sidebar reads
@@ -1378,6 +1385,8 @@ def cmd_take(args: argparse.Namespace) -> int:
             print(f"{args.id}: already taken, given {done.at}")
             return 0
         raise decisions.DecisionError(f"nobody has answered {args.id} yet")
+    if args.ask_again and not args.still_open:
+        raise decisions.DecisionError("--ask-again goes with --still-open: what is settled is not asked again")
     if args.id.startswith(SIGHT):
         return _take_sight(store, given, args)
     at = decisions.place(args)
@@ -1394,10 +1403,21 @@ def cmd_take(args: argparse.Namespace) -> int:
                 raise decisions.DecisionError(f"{written.path} does not hold the answer; it still waits to be taken")
             print(f"written: {written.path}\ncommit it with your work")
     # Only now: until here the answer waits for whoever comes next.
-    store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+    rests = args.still_open and not args.ask_again and not record.answers
+    store.say(args.id, given.key, {"understood": _first_line(args.understood), "doing": RESTS if rests else ""})
+    if rests:
+        print(
+            f"{args.id} is not asked again until its words, options, table or advice change."
+            f" New only outside the record (a picture in the extras)? decisions.py set {args.id}"
+            f" --put-off {plans.today()} asks it again"
+        )
     store.finish(given)
     refresh_if_any(args.path)
     return 0
+
+
+# What the person reads about it until the session says more.
+RESTS = "You are not asked this again until the question has changed."
 
 
 def _first_line(text: str | None) -> str:
@@ -1412,8 +1432,8 @@ def _with_answer(
     front = {key: value for key, value in record.front.items() if key not in decisions.ANSWER_ENDS}
     if given.kind == LATER:
         why = f": {decisions.one_line(words)}" if words and keep_words else ""
-        mark = f"{decisions.UNCHANGED} {decisions.fingerprint(ledger, record)}{why}"
-        return replace(record, front={**record.front, "put-off": mark})
+        mark = decisions.until_it_changes(ledger, record)
+        return replace(record, front={**record.front, "put-off": f"{mark}{why}"})
     added = given.kind in AFTER and bool(record.answers)
     reads_as_then = given.kind in AFTER or given.to == decisions.text_mark(record)
     if not args.understood and (words or given.kind != OPTION or not reads_as_then):
@@ -1425,7 +1445,10 @@ def _with_answer(
     said = f'The user, {_day(given.at)}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
         noted = " ".join(part for part in (said, args.understood.strip()) if part)
-        return replace(record, context=f"{record.context}\n\n{noted}".strip())
+        still = {key: value for key, value in record.front.items() if key != "put-off"}
+        if not args.ask_again and not record.answers:
+            still["put-off"] = decisions.until_it_changes(ledger, record, or_looks=True)
+        return replace(record, front=still, context=f"{record.context}\n\n{noted}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
     wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
@@ -1659,7 +1682,12 @@ def _add_session_commands(commands: Any) -> None:
     take.add_argument("--option", help="the option their words come down to, where they chose none")
     take.add_argument("--changed", action="store_true", help="the words change that option (B, but smaller)")
     take.add_argument("--point", action="append", metavar="WISH", help="one thing they asked for beyond the choice")
-    take.add_argument("--still-open", action="store_true", help="it settles nothing: the question stays, with this")
+    take.add_argument(
+        "--still-open",
+        action="store_true",
+        help="it settles nothing: the question stays open, with this, and is not asked again until it has changed",
+    )
+    take.add_argument("--ask-again", action="store_true", help="with --still-open: ask it again at once, as it stands")
     take.set_defaults(dir=None)
 
     say = add("say", "what the person reads about their answer", cmd_say)

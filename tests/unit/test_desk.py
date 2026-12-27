@@ -636,6 +636,67 @@ def test_what_settles_nothing_leaves_the_question_open_with_what_was_said(
     assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
     record = decisions.load(bakery / "docs/decisions", bakery).by_id["1"]
     assert "What does stone cost?" in record.context
+    assert record.answers == ()
+    [subject] = subjects_of(bakery)
+    assert (subject["questions"], subject["put_off"]) == (0, 1)
+    assert on_desk(bakery)[1].receipt("1").doing == desk.RESTS
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("short: ", "short: Really, "), ("The stone oven**", "The old stone oven**")],
+    ids=["its words", "its options"],
+)
+def test_a_question_that_was_not_settled_comes_back_when_it_has_changed(
+    bakery: Path, capsys: pytest.CaptureFixture[str], old: str, new: str
+):
+    give(bakery, "1", capsys, kind="words", words="none of these, draw others")
+    assert take(bakery, "--understood", "Other pictures are wanted.", "--still-open") == 0
+    path = bakery / "docs/decisions/1.md"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    on_desk(bakery)
+    assert subjects_of(bakery)[0]["questions"] == 1
+
+
+def test_a_question_that_was_not_settled_is_asked_again_at_once_when_the_session_says_so(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    give(bakery, "1", capsys, kind="more", words="What does stone cost?")
+    assert take(bakery, "--understood", "It costs as much as steel.", "--ask-again") == 1
+    assert "--ask-again goes with --still-open" in capsys.readouterr().err
+    assert take(bakery, "--understood", "It costs as much as steel.", "--still-open", "--ask-again") == 0
+    assert subjects_of(bakery)[0]["questions"] == 1
+    assert on_desk(bakery)[1].receipt("1").doing == ""
+
+
+def test_a_question_can_be_asked_again_as_it_stands(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="more", words="Show me a photo.")
+    assert take(bakery, "--understood", "A photo is wanted.", "--still-open") == 0
+    today = desk.plans.today()
+    assert f"decisions.py set 1 --put-off {today}" in capsys.readouterr().out
+    assert decisions.main(["set", "1", "--put-off", today, "--path", str(bakery)]) == 0
+    on_desk(bakery)
+    assert subjects_of(bakery)[0]["questions"] == 1
+
+
+@pytest.mark.parametrize("flags", [(), ("--understood", "Other pictures are wanted.", "--still-open")])
+def test_what_was_put_off_in_a_worktree_is_not_asked_until_the_question_changes(
+    bakery: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+):
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    give(bakery, "1", capsys, kind="more" if flags else "later", words="other pictures" if flags else "")
+    assert take(tree, *flags) == 0
+    path = bakery / "docs/decisions/1.md"
+    text = path.read_text(encoding="utf-8")
+    assert "put-off" not in text
+    on_desk(bakery)
+    assert subjects_of(bakery)[0]["questions"] == 0
+
+    path.write_text(text.replace("short: ", "short: Really, ", 1), encoding="utf-8")
+    on_desk(bakery)
     assert subjects_of(bakery)[0]["questions"] == 1
 
 

@@ -516,11 +516,24 @@ def fingerprint(ledger: Ledger, record: Record) -> str:
     return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
 
 
+def looks(record: Record) -> str:
+    """All that a look at the question shows but its context, where the words that put it off are noted."""
+    said = [record.ask, *map(repr, record.options), *map(repr, record.rows)]
+    return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
+
+
+def until_it_changes(ledger: Ledger, record: Record, *, or_looks: bool = False) -> str:
+    """What `put-off` holds for that. `or_looks`: somebody asked for more, so a new picture or row in the
+    table is the change they wait for. After a plain "not now" it is none."""
+    return f"{UNCHANGED} {fingerprint(ledger, record)}{f'+{looks(record)}' if or_looks else ''}"
+
+
 def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
     """Until the question changes, until a day, or until something happens that no program can see."""
     until = record.front.get("put-off", "").strip()
     if until.startswith(f"{UNCHANGED} "):
-        return until.split()[1].rstrip(":") == fingerprint(ledger, record)
+        mark, _, seen = until.split()[1].rstrip(":").partition("+")
+        return mark == fingerprint(ledger, record) and seen in ("", looks(record))
     return bool(until) and not (DAY_RE.fullmatch(until) and until <= today)
 
 

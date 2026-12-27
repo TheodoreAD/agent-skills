@@ -40,3 +40,10 @@ installs per run, which is the cost a scheduled or path-filtered job exists for.
 Start with the stdlib-only snippets in the default suite, since they cost nothing to run and the one
 bug found was in one of them. Then decide the tier for the rest with its cost measured: time and
 download size for one run that installs every snippet's line.
+
+## Migrated to
+
+`tests/unit/test_reference_snippets.py` runs the snippets that need no package in the suite, and
+`tests/snippets` the others by hand; `AGENTS.md`, "Build & test", says when. The first run found
+three broken ones, all mended: an install line without `sqlalchemy`, one without `tzdata`, and a
+rate limiter whose clock was too coarse on Windows.

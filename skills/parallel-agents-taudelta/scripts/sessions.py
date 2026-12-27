@@ -4,6 +4,7 @@
     sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
     sessions.py start app --counter --folder ~/projects/app   # the one session that stays in its main folder
     sessions.py seat app                  # an open session in the main folder becomes its counter
+    sessions.py head-office               # this session's tab says that it is the head office
     sessions.py handover docs-site --folder ~/projects/app --kind judge --file plans/docs.md
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
@@ -215,6 +216,10 @@ REGENERATED = {
     ".hypothesis",
 }
 REBUILDABLE_FILE = ".worktree-rebuildable"  # what else a repository can make again, a line for each
+# Before a tab's title, and outside its count of letters: things of a shop, since each session has a creature of
+# its own. Both drew in colour and at one width in Herdr on 2026-12-27; a bell that rings reads as a notification.
+COUNTER_SIGN, OFFICE_SIGN = "\U0001f6ce", "\U0001f3e2"
+OFFICE_TITLE = f"{OFFICE_SIGN} Head office"
 TAKEOVER_AIM = 100_000  # tokens a driver holds once it has taken over: a guess until more takeovers are measured
 
 
@@ -1312,6 +1317,7 @@ def title_of(words: str | None, name: str) -> str:
 def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
     """Puts the title on the tab, which shows its number until somebody names it. A failure costs only the title."""
     title = record.get("title") or in_words(record["name"])
+    title = f"{COUNTER_SIGN} {title}" if record.get("counter") else title
     for attempt in range(5):
         try:
             runner(["herdr-app", "do", "tab.rename", "--id", record["tab"], "--name", title])
@@ -1321,6 +1327,30 @@ def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> 
             sleep(1)  # the window learns of a new terminal a moment after `hc run` returns
         else:
             return
+
+
+def office_file(session: str | None) -> Path:
+    """There while a session is the head office, so that whoever follows it takes the sign along."""
+    return state_folder("office") / f"{session or 'nobody'}.json"
+
+
+def own_tab(runner: Runner) -> str | None:
+    """The tab this session runs in. One that the person opened carries no label of it, so the window is asked."""
+    address = os.environ.get("HC_TERMINAL_ID")
+    tabs = (tab for space in spaces(runner) for tab in space["tabs"])
+    return next((tab["id"] for tab in tabs if any(t["terminal"] == address for t in tab["terminals"])), None)
+
+
+def head_office(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Says on this session's own tab that it is the head office."""
+    del args
+    tab = own_tab(runner)
+    if not (tab and this_session()):
+        raise Refused("this session has no tab in the Herdr window that could be named")
+    write(office_file(this_session()), {"since": now()})
+    retitle(runner, tab, OFFICE_TITLE)
+    print(f"this tab is the head office now: {OFFICE_TITLE}")
+    return 0
 
 
 def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> Record:
@@ -2191,6 +2221,9 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
     new = launch(args, owner, message, runner, sleep)
     if succession and before:
         pass_on(before, new["session"])
+        if office_file(before).is_file():
+            write(office_file(new["session"]), {"since": now()})
+            retitle(runner, new["tab"], OFFICE_TITLE)
         retitle(runner, tab_of(terminal_naming(runner, before)), f"Over, see {new['name']}")
     for record in taken:
         first = record.get("taken_from") or record["driver"]
@@ -2610,6 +2643,8 @@ def take_title(runner: Runner, running: dict[str, dict[str, Any]]) -> None:
         ended = json.loads((state_folder("ended") / f"{first}.json").read_text(encoding="utf-8"))["name"]
     except (OSError, ValueError, KeyError):
         ended = None
+    if office_file(this_session()).is_file():
+        return  # its tab says what it is, not what the first driver was called
     if title := ended or own.get("inherits_title"):
         retitle(runner, own.get("tab"), title)
 
@@ -2906,6 +2941,7 @@ def seat(args: argparse.Namespace, runner: Runner = run) -> int:
     need_free_seat(record["folder"], but=record["session"])
     record = {**record, "counter": True, "kept_for": SEAT, "finished": None, "resting": None, "handed_by": None}
     save(record)
+    name_tab(runner, record, time.sleep)
     words = state_folder("briefs") / f"{record['session']}-counter.md"
     words.parent.mkdir(parents=True, exist_ok=True)
     words.write_text(counter_words(record, ""), encoding="utf-8", newline="\n")
@@ -3625,6 +3661,9 @@ def build_parser() -> argparse.ArgumentParser:
     page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
     page.add_argument("--plan", metavar="FILE", help="the plan this session works by; kept, so name it once")
     page.set_defaults(act=job)
+
+    office = commands.add_parser("head-office", help="name this session's tab as the head office")
+    office.set_defaults(act=head_office)
 
     sit = commands.add_parser("seat", help="make an open session in a repository's main folder its counter")
     sit.add_argument("name")

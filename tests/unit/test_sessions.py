@@ -513,6 +513,28 @@ def test_an_open_session_in_the_main_folder_can_be_made_the_counter(machine: Mac
         act(machine, "seat", "job")
 
 
+def test_a_counters_tab_wears_a_bell_that_the_title_does_not_pay_for(machine: Machine):
+    counter(machine, "--title", "x" * 24)
+
+    assert machine.opened[-1][-1] == f"{sessions.COUNTER_SIGN} {'x' * 24}"
+
+
+def test_the_head_office_wears_its_sign_and_passes_it_to_who_follows(
+    machine: Machine, plan: Path, monkeypatch: pytest.MonkeyPatch
+):
+    machine.spaces[0]["tabs"] = [{"id": "main-tab", "terminals": [{"terminal": "t0", "pane": "p0"}]}]
+    with pytest.raises(sessions.Refused, match="no tab"):
+        act(machine, "head-office")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t0")
+
+    act(machine, "head-office")
+    hand_over(machine, plan, "--succeed")
+
+    named = [(command[command.index("--id") + 1], command[-1]) for command in machine.opened]
+    assert named[0] == ("main-tab", sessions.OFFICE_TITLE)
+    assert [title for _, title in named[-2:]] == ["heir", sessions.OFFICE_TITLE]
+
+
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
     tree = begin(machine)
     (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work

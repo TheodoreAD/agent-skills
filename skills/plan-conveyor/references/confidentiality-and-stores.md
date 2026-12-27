@@ -34,6 +34,14 @@ list itself never has to be written into a public repo.
 `[private] extra` is not optional decoration: an employer with no repo on this machine has no
 directory to derive from, and is invisible to the scan until someone adds it.
 
+**So are the names of your private repositories on GitHub**, whether a folder here holds them or
+not: `scan` asks `gh` for them, keeps the list for a day, and matches each as a whole word. A scan
+of one of those repositories leaves them out. Without network or login it goes on with the list it
+had, or without one, and prints `not checked:` with why: read that line, since a clean result then
+says nothing about them. Except a name that is an ordinary word in `[private] ignore`; `plans`,
+`notes`, `docs` and a few like them are excepted already. Confirmed 2026-12-27: a public repo named
+private repositories on dozens of lines, and every push scanned clean.
+
 **This machine's own hostname and OS username are terms too**, since the global rule forbids them in
 a published repo as firmly as a client's name. A generic account such as `root` or `runner` is
 skipped. Confirmed 2026-11-27: a plan for a public repo carried the machine's hostname in a

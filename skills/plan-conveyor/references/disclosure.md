@@ -9,10 +9,11 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `~/.config/plan-conveyor/config.toml` on every OS — on Windows, the pre-2026-11-08
   `%APPDATA%\plan-conveyor\` while the new path is absent, with a notice naming the move), the
   directory names under `projects_root` (to derive the private terms `scan` gates on — names only,
-  never contents), git history of the session repo and the stores, and, on Claude Code, the
-  transcript path named by `$CLAUDE_CODE_SESSION_ID` to anchor the cross-repo guard.
-  `migrate ledger` also reads that transcript's **contents**, or the one `--transcript` names: the
-  user's messages and the paths of files the session edited, nothing else.
+  never contents), the list of your private GitHub repositories that `gh` gives, git history of the
+  session repo and the stores, and, on Claude Code, the transcript path named by
+  `$CLAUDE_CODE_SESSION_ID` to anchor the cross-repo guard. `migrate ledger` also reads that
+  transcript's **contents**, or the one `--transcript` names: the user's messages and the paths of
+  files the session edited, nothing else.
 - **Runs**: `git` — read commands everywhere. It commits through `commit`, `rename --commit` and
   `migrate finish --delete-sources`, each in the repository the named paths are already in — the
   store for a store-held plan, the session repo for a repo-held one, never any other repository. In
@@ -30,8 +31,10 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `git clone` into it when it is absent. `fix --apply` commits the store files it converted, one
   commit per store. `rehearse` runs `git clone --local` of every store and of every repo holding
   plans, into a temporary directory it deletes afterwards, and runs the named command there in a
-  child process. The history-purge sequence in "Never let a client's identity reach a repo you
-  publish" is printed for you to run; the script never runs it.
+  child process. `scan` runs `gh repo list --visibility private`, at most once a day, and writes the
+  names to `$XDG_CACHE_HOME/plan-conveyor/private-repos.json`. The history-purge sequence in "Never
+  let a client's identity reach a repo you publish" is printed for you to run; the script never runs
+  it.
 - **Writes**: its own config, through `install`, `config set`, `config confirm`, `describe` and
   `uninstall` only — including the onboarding record (`[answered]` and `onboarded`). Plan files in
   the session repo's `plans/` and in both stores — `new`, `migrate start`, `set-status`, `move`,
@@ -98,10 +101,11 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
   `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and
   deletes them only with `--apply`.
-- **Network**: none with `sync = "off"`, the default — `push` and `sync` then say the machine is
-  local-only. Otherwise `push` and `sync` reach the remote each store already has; with
-  `sync = "auto"`, so do `absorb` (a fetch) and `commit` of a store-held plan (a fetch and a push).
-  `join` reaches the URL you give it, and **adds a remote only on a URL the user has confirmed**,
-  only to the shareable store — or, on a work device, to the one store, when `sanctioned_remotes`
-  covers it. It never pushes a repo, and refuses rather than publishing when the scan of its own
-  outgoing commits finds a private name. Every other command is offline.
+- **Network**: `scan` asks GitHub, through `gh`, for your own private repositories' names. Else none
+  with `sync = "off"`, the default — `push` and `sync` then say the machine is local-only. Otherwise
+  `push` and `sync` reach the remote each store already has; with `sync = "auto"`, so do `absorb` (a
+  fetch) and `commit` of a store-held plan (a fetch and a push). `join` reaches the URL you give it,
+  and **adds a remote only on a URL the user has confirmed**, only to the shareable store — or, on a
+  work device, to the one store, when `sanctioned_remotes` covers it. It never pushes a repo, and
+  refuses rather than publishing when the scan of its own outgoing commits finds a private name.
+  Every other command is offline.

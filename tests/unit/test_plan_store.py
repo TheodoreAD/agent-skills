@@ -1100,6 +1100,61 @@ def test_private_terms_honour_extra_and_ignore(ws):
     assert "client.com-bitbucket" not in terms
 
 
+def signed_in(monkeypatch, tmp_path, *names):
+    """`gh` answers with these private repositories, and the cache is this test's own."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(plans, "ask_github", lambda: tuple(f"my-user/{name}" for name in names))
+
+
+def gone_offline():
+    raise OSError("error connecting to api.github.com")
+
+
+def test_scan_finds_a_private_repository_no_folder_names_as_a_whole_word(ws, capsys, monkeypatch, tmp_path):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n[private]\nignore = ["Weather"]\n')
+    signed_in(monkeypatch, tmp_path, "secret-garden", "plans", "weather")
+    note = commit(ws.personal, "notes.md", "the plans for weather, secret-gardening and secret-garden-kit\n")
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 0
+
+    note.write_text("see Secret-Garden.\n", encoding="utf-8")
+
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 1
+    out = capsys.readouterr().out
+    assert "[Secret-Garden]" in out
+    assert "1 private repository name(s)" in out
+
+
+def test_scan_of_a_private_repository_may_name_the_others(ws, monkeypatch, tmp_path):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    signed_in(monkeypatch, tmp_path, "secret-garden", "kept-here")
+    url = "git@github.com:my-user/kept-here.git"
+    subprocess.run(["git", "remote", "set-url", "origin", url], cwd=ws.personal, check=True)
+    commit(ws.personal, "notes.md", "see secret-garden\n")
+
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 0
+
+
+def test_without_github_the_scan_goes_on_and_says_what_it_did_not_check(ws, capsys, monkeypatch, tmp_path):
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(plans, "ask_github", gone_offline)
+    commit(ws.personal, "notes.md", "see secret-garden\n")
+
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 0
+    assert "NOT checked: error connecting" in capsys.readouterr().err
+
+    signed_in(monkeypatch, tmp_path, "secret-garden")
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 1
+    cached = plans.own_names_cache()
+    said = json.loads(cached.read_text(encoding="utf-8")) | {"at": 0}
+    cached.write_text(json.dumps(said), encoding="utf-8")
+    monkeypatch.setattr(plans, "ask_github", gone_offline)
+    capsys.readouterr()
+
+    assert plans.main(["scan", "--path", str(ws.personal)]) == 1
+    assert "from a list" in capsys.readouterr().err
+
+
 def test_scan_fails_on_a_private_name_in_the_tree_and_passes_when_clean(ws, capsys):
     write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
     clean = commit(ws.personal, "notes.md", "nothing sensitive here\n")

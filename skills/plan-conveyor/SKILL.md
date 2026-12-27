@@ -1,7 +1,7 @@
 ---
 name: plan-conveyor
 description: "Use when capturing an idea, drafting a design, or tracking work-in-progress in a repo's plans/ directory — creating or updating a plans/YYYY-MM-DD-topic.md file (including a bug, idea or risk found in passing), asking what plans exist, searching them, or what to work on next, here or across every repo, advancing a status, retiring a landed/abandoned plan once its content has a permanent home, consolidating a session's plans and loose notes into one plan without loss, migrating a legacy PLAN.md/DESIGN.md onto this convention, or auditing AGENTS.md/README.md/docs for planning/status/future-work content that has drifted in and belongs in plans/ instead. Also owns where a plan file may live and what may be written in it: a work, client or employer repo that cannot take a plans/ directory keeps its plans in the store outside every working tree ($PLANS_HOME); an idea with no repo yet is filed unscoped and graduated later; and no plan committed to a repo you publish may name a client, employer or internal project."
-compatibility: Python 3.11+ (stdlib only) and git. Optional Claude Code, whose exported session id anchors the cross-repo guard and keys the conversation ledger, and whose transcript fills the user's words in; any other harness exports PLAN_CONVEYOR_SESSION_REPO and passes --ledger instead. No network access unless you set sync to manual or auto, which reaches only the git remote your store is joined to.
+compatibility: Python 3.11+ (stdlib only) and git. Optional Claude Code, whose exported session id anchors the cross-repo guard and keys the conversation ledger, and whose transcript fills the user's words in; any other harness exports PLAN_CONVEYOR_SESSION_REPO and passes --ledger instead. Network: scan asks gh for your private repository names, and sync set to manual or auto reaches the git remote your store is joined to; without either it works and says what it did not check.
 ---
 
 # Structured, stateful plan files
@@ -45,8 +45,9 @@ to follow it.
   its siblings), its config (`$PLAN_CONVEYOR_CONFIG`, else `~/.config/plan-conveyor/config.toml`),
   directory names under `projects_root`, git history of the repo and the stores, and on Claude Code
   the session's transcript path.
-- **Runs**: `git`. It commits only through its own commands, in the repository the named paths are
-  in, and pushes only a plans store, only after scanning what the push publishes.
+- **Runs**: `git`, and in `scan` `gh repo list` for your private repositories' names, kept for a day
+  in `~/.cache/plan-conveyor/`. It commits only through its own commands, in the repository the
+  named paths are in, and pushes only a plans store, only after scanning what the push publishes.
 - **Writes**: its config, plan files in the session repo's `plans/` and the stores, decision records
   beside them (`docs/decisions/`, or `_decisions/` in a store) with a git ref for each number taken,
   a per-session ledger under the state directory, and nothing in any other repo's working tree. It
@@ -54,9 +55,9 @@ to follow it.
   `crowley.py clean --apply`. The page for deciding (Crowley, `crowley.py`) keeps answers under the
   state directory and pictures of questions under `~/.local/share/plan-conveyor/`. The full
   inventory, command by command, is [`references/disclosure.md`](references/disclosure.md).
-- **Network**: none unless the store's `sync` is `manual` or `auto`, but for `crowley.py take`,
-  which asks GitHub whether the repo is private. `crowley.py open` starts a web server that only
-  this computer reaches and that ends by itself.
+- **Network**: none unless the store's `sync` is `manual` or `auto`, but for `scan`'s `gh` call,
+  `crowley.py take`, which asks GitHub whether the repo is private. `crowley.py open` starts a web
+  server that only this computer reaches and that ends by itself.
 
 ## Start here
 

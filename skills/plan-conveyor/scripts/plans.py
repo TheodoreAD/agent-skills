@@ -84,7 +84,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
 NEEDS_DECISION = 3
@@ -4051,6 +4051,94 @@ def machine_terms() -> set[str]:
     return found
 
 
+# --- the owner's private repositories, which no folder on the machine need name ------------------------
+
+OWN_NAMES_AGE = 24 * 3600  # how long a list from GitHub is taken before it is asked for again
+# Repository names that are ordinary words, so that finding one in a line says nothing: `plans` is the store's
+# own conventional name. Any other that is a word on this machine goes in `[private] ignore`.
+ORDINARY_REPO_NAMES = frozenset(
+    {"plans", "notes", "docs", "dotfiles", "config", "scripts", "tools", "test", "tests", "demo", "sandbox"}
+    | {"playground", "website"}
+)
+
+
+class OwnRepos(NamedTuple):
+    """The private repositories of the account `gh` is signed in to."""
+
+    names: tuple[str, ...]  # each as `owner/name`
+    unchecked: str | None  # what the scan could not check, or checked from an old list
+
+
+def own_names_cache() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "plan-conveyor" / "private-repos.json"
+
+
+def ask_github() -> tuple[str, ...]:
+    """Raises `OSError` or `ValueError` with why, when GitHub cannot be asked."""
+    command = ["gh", "repo", "list", "--visibility", "private", "--limit", "1000", "--json", "nameWithOwner"]
+    gh = shutil.which("gh")
+    if gh is None:
+        raise OSError("gh is not installed")
+    try:
+        done = subprocess.run(
+            [gh, *command[1:]],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise OSError("gh did not answer in 20 seconds") from error
+    if done.returncode:
+        raise OSError((done.stderr.strip().splitlines() or ["gh failed"])[0])
+    return tuple(str(repo["nameWithOwner"]) for repo in json.loads(done.stdout))
+
+
+def own_private_repos() -> OwnRepos:
+    """From the cache while it is fresh, else from GitHub. No network and no login never fail a scan: the list
+    there was is used, and what was not checked is said."""
+    account = os.environ.get("GH_CONFIG_DIR", "")  # another one may be another account
+    kept: dict[str, Any] = {}
+    with contextlib.suppress(OSError, ValueError):
+        kept = json.loads(own_names_cache().read_text(encoding="utf-8"))
+    if kept.get("account") != account:
+        kept = {}
+    age = time.time() - float(kept.get("at") or 0)
+    if kept and age < OWN_NAMES_AGE:
+        return OwnRepos(tuple(kept["names"]), None)
+    try:
+        names = ask_github()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        if kept:
+            old = f"your private repositories are taken from a list {age / 86400:.0f} day(s) old: {error}"
+            return OwnRepos(tuple(kept["names"]), old)
+        return OwnRepos((), f"the names of your private repositories on GitHub were NOT checked: {error}")
+    with contextlib.suppress(OSError):
+        own_names_cache().parent.mkdir(parents=True, exist_ok=True)
+        said = json.dumps({"account": account, "at": time.time(), "names": names})
+        own_names_cache().write_text(said, encoding="utf-8", newline="\n")
+    return OwnRepos(names, None)
+
+
+def own_repo_words(cfg: Config, root: Path | None) -> list[str]:
+    """The names to match as whole words in what `root` publishes, saying on stderr what could not be checked.
+    None for a repository that is itself one of the private ones: nothing it holds is published."""
+    own = own_private_repos()
+    if own.unchecked:
+        print(f"not checked: {own.unchecked}", file=sys.stderr)
+    if root is not None and own.names:
+        url = git(["remote", "get-url", "origin"], root) or ""
+        slug = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", url)
+        if slug and slug.group(1).casefold() in {name.casefold() for name in own.names}:
+            return []
+    excepted = ORDINARY_REPO_NAMES | {word.casefold() for word in cfg.private_ignore}
+    words = {name.rsplit("/", 1)[-1] for name in own.names}
+    return sorted(word for word in words if len(word) >= MIN_PRIVATE_TERM and word.casefold() not in excepted)
+
+
 class ScanHit(NamedTuple):
     """One line naming something that must not be published, and which term gave it away."""
 
@@ -4074,17 +4162,16 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def scan_text(text: str, terms: list[str]) -> list[ScanHit]:
-    """Every secret and every private term in the text, terms case-insensitively.
+def scan_text(text: str, terms: list[str], words: Sequence[str] = ()) -> list[ScanHit]:
+    """Every secret and every private term in the text, terms case-insensitively. A term matches anywhere,
+    one of `words` only as a whole word, of which a hyphen is a part.
 
     A secret is reported as `secret: <kind>` with the token itself redacted from the line, so the
     report never repeats what it found.
     """
-    pattern = (
-        re.compile("|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True)), re.IGNORECASE)
-        if terms
-        else None
-    )
+    parts = [re.escape(term) for term in sorted(terms, key=len, reverse=True)]
+    parts += [rf"(?<![\w-]){re.escape(word)}(?![\w-])" for word in sorted(words, key=len, reverse=True)]
+    pattern = re.compile("|".join(parts), re.IGNORECASE) if parts else None
     hits: list[ScanHit] = []
     for number, line in enumerate(text.splitlines(), start=1):
         secret = next(((kind, found) for kind, rx in SECRET_PATTERNS if (found := rx.search(line))), None)
@@ -10502,15 +10589,16 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     cfg = ws.config
     terms = ws.private_terms
     if args.list_terms:
-        return list_terms(cfg, terms)
+        return list_terms(cfg, sorted({*terms, *own_repo_words(cfg, None)}))
     require_onboarded(cfg, "scan")
     root = _scan_root(args)
     if args.json:
         # The notes `_scan_terms` prints go to stderr, so stdout stays one JSON document.
         with contextlib.redirect_stdout(sys.stderr):
             terms = _scan_terms(ws, root, terms)
-        return _scan_json(args, root, terms)
+        return _scan_json(args, root, terms, own_repo_words(cfg, root))
     terms = _scan_terms(ws, root, terms)
+    words = [word for word in own_repo_words(cfg, root) if word not in terms]
 
     tally: Counter[str] = Counter()
     hits = 0
@@ -10519,7 +10607,7 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
         # Said rather than implied: "0 hits" alone reads the same as a scan of commits that were clean.
         print("outgoing: nothing — this branch is level with its upstream, so a push publishes nothing")
     for target in plan.targets:
-        for hit in scan_text(target.text, terms):
+        for hit in scan_text(target.text, terms, words):
             if hits < args.samples:
                 print(f"{target.label}:{hit.line}: [{hit.term}] {hit.text[:160]}")
             tally[hit.term.lower()] += 1
@@ -10527,8 +10615,8 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
     if hits > args.samples:
         print(f"... {hits - args.samples} more (raise --samples to see them)")
     print(
-        f"\n{hits} hit(s) over {args.mode}, against {len(terms)} private term(s) from {cfg.projects_root} "
-        "and every secret pattern"
+        f"\n{hits} hit(s) over {args.mode}, against {len(terms)} private term(s) from {cfg.projects_root}, "
+        f"{len(words)} private repository name(s) and every secret pattern"
     )
     for term, count in tally.most_common(10):
         print(f"  {count:>5}  {term}")
@@ -10547,15 +10635,15 @@ def _scan_root(args: argparse.Namespace) -> Path | None:
     return root
 
 
-def _scan_json(args: argparse.Namespace, root: Path | None, terms: list[str]) -> int:
+def _scan_json(args: argparse.Namespace, root: Path | None, terms: list[str], words: list[str]) -> int:
     """`scan --json`: the same verdict and exit code, as data. Hits carry the matched term, exactly as
     the text output does, so the JSON is no safer to paste anywhere than the text is."""
     plan = scan_targets(root, args.mode, args.range) if root is not None else plain_targets(args.path)
-    found = [(target, hit) for target in plan.targets for hit in scan_text(target.text, terms)]
+    found = [(target, hit) for target in plan.targets for hit in scan_text(target.text, terms, words)]
     payload = {
         "mode": args.mode,
         "hits": len(found),
-        "terms": len(terms),
+        "terms": len({*terms, *words}),
         "targets": len(plan.targets),
         "by_term": dict(Counter(hit.term.lower() for _, hit in found).most_common()),
         "samples": [

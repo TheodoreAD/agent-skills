@@ -22,8 +22,8 @@ In parts, and nobody has put them together. Read these before searching for anyt
 - **Our flow**: the store's agent-skills/2026-12-23-the-flow-of-long-unattended-work.md (plans,
   harvest and compactions, measured); 2026-12-25-how-well-plan-conveyor-works-for-us.md;
   2026-12-25-how-one-person-works-with-many-agents.md (the user's side, with a trial that runs until
-  2027-01-08); this repo's plans/2026-12-26-a-driver-hands-over-and-one-ledger.md,
-  2026-12-26-the-driver-settles-its-sessions.md, 2026-12-23-many-cheap-agents-and-a-shared-limit.md;
+  2027-01-08); this repo's plans/2026-12-26-a-driver-hands-over-and-one-ledger.md (retired),
+  2026-12-26-the-driver-settles-its-sessions.md (retired), 2026-12-23-many-cheap-agents-and-a-shared-limit.md (retired);
   the review of session-harvest that the session `harvest-review` is about to publish.
 - **What others do**: the dev vault, 30-resources/knowledge-tooling/:
   the-life-of-a-subordinate-session.md (nine projects read in the source),
@@ -114,7 +114,7 @@ plan, in herdr-tsukimori).
   together in the clearest case. The other figures are lower, since a reopened session counts from
   zero. Merged and pushed at `ac2c2b2`, CI green on Linux and Windows. `session-harvest` is
   installed; `parallel-agents-taudelta` is still refused by its audit
-  (`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md`). Left: the 400k setting, the
+  (`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md (retired)`). Left: the 400k setting, the
   user's to decide, and `--autocompact` for started sessions, which hangs on it.
 
 ## Verdict, and what follows for this repo

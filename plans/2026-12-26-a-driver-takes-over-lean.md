@@ -63,7 +63,7 @@ Built on 2026-12-26 on the branch `worktree-lean-driver`:
    one. The numbers are in `references/rationale.md`.
 4. **Done**: `job` says what a successor holds, beside `TAKEOVER_AIM` (100,000, a guess). `job` also
    names the old driver's background commands by their description (fault 5 of
-   `2026-12-26-a-driver-hands-over-and-one-ledger.md`).
+   `2026-12-26-a-driver-hands-over-and-one-ledger.md (retired)`).
 5. **Prepared**: see "Proof".
 
 Sentences that a command makes needless were cut from SKILL.md: what `close` asks for when it
@@ -76,7 +76,7 @@ It also answers fault 6 of the handover plan for this one wait: `room` no longer
 
 Merged as pull request 5 (`5f74295`) on 2026-12-26, after the full gate on `efab548`. **Not
 installed**: `npx skills update` refused it with `SKILLS_AUDIT_BLOCKED` (Snyk, critical), which is
-`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md`. The older installed copy stays, so
+`2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md` (retired). The older installed copy stays, so
 nothing above reaches a session that loads the installed skill.
 
 `reader_cost.py` beside this plan gives the reader's start size again
@@ -108,7 +108,7 @@ this plan measures; the new driver does nothing extra.
 
 - `harvest-review` is about to publish in this repo, and each push to main before it costs that
   session half an hour. Work on a branch, and run the full gate only after it has published.
-- plans/2026-12-26-a-driver-hands-over-and-one-ledger.md there holds what was built today and seven
+- plans/2026-12-26-a-driver-hands-over-and-one-ledger.md (retired) there holds what was built today and seven
   faults of the first real handover. Fix those that lie on the way; leave the rest.
 - Whether the skill can be installed depends on its audit
   (plans/2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md). Nobody goes around it.

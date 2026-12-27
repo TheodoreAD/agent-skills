@@ -13,7 +13,7 @@ source_moment: 2026-09-05T14:25:20Z
 `plans/2026-09-05-a-piped-gate-that-cannot-lie.md` in this repo is `status: planned` and records
 layer 2 as landed in `repo-tasks` (`ba9e8e6`..`4c0bd3a`). **Layer 2's mechanism was replaced the
 same day**, in `repo-tasks` commits `d322392`..`7db8b29`, pushed 2026-09-05, CI green. The parent
-plan has not been told, and neither has `2026-09-05-quiet-gate-changes-what-the-instruments-see.md`,
+plan has not been told, and neither has `2026-09-05-quiet-gate-changes-what-the-instruments-see.md` (retired),
 which is filed in the store against this repo and reasons throughout from the old shape.
 
 Nothing here is a complaint about either plan. The replacement happened in a different session, in a
@@ -55,7 +55,7 @@ running **stock invoke**, because the env var is set nowhere. The honest reading
 gate did not reduce piping", which is the opposite of what it would show.
 
 This compounds with, and does not duplicate,
-`2026-09-05-quiet-gate-changes-what-the-instruments-see.md`: that one says the **instrument** moved
+`2026-09-05-quiet-gate-changes-what-the-instruments-see.md` (retired): that one says the **instrument** moved
 under the baseline, this one says the **subject** did. Either alone invalidates the comparison.
 
 [DECISION: do not re-baseline yet. The measurement wants a week of sessions actually in report mode,

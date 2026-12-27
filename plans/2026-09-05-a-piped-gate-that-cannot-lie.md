@@ -1,6 +1,6 @@
 ---
-status: planned
-updated: 2026-09-05
+status: in-progress
+updated: 2026-12-28
 ---
 
 # A piped gate that cannot lie: fix the shell, the gate and the scripts, not the sentence

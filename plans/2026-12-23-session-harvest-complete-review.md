@@ -12,10 +12,10 @@ is still open has its own plan:
 
 - `2026-12-26-filing-a-plan-faster-and-never-uncommitted.md`: one close of three left its filed plan
   uncommitted; `absorb` and `commit` are slow.
-- `2026-12-26-scan-does-not-know-private-repo-names.md`: a word this plan held had passed every
+- `2026-12-26-scan-does-not-know-private-repo-names.md` (retired): a word this plan held had passed every
   scan.
 - `2026-12-26-new-for-writes-an-absolute-source-repo.md`.
-- `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`: one case, on the Linux machine.
+- `2026-11-25-harvest-ci-check-misses-pull-request-runs.md` (retired): one case, on the Linux machine.
 - For later, no plan of its own: skills.sh shows Snyk's rating "high" for `session-harvest`, for the
   version of 2026-12-10 and not yet for this one: W007 (looks whether credential files exist, names
   only), W011 (reads titles of CI runs that others may have written) and W013 (can end orphaned

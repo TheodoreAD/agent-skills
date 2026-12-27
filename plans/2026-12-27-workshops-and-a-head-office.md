@@ -157,10 +157,13 @@ shows as a box is worse than none.
 - [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
       `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
 - [x] `start --counter`, `seat`, exempt from `tidy`, `finish`, `wait`; shown by `room` and `list`.
-- [ ] The signs: 🛎 counter, 🏢 head office (`sessions.py head-office`), before the title. Tried in
-      the running window: 🔔 🛎 🏢 🏛 all draw in colour (🏛 grey by design) at one width. 🛎 over 🔔,
-      which reads as a notification.
-- [ ] `fresh <counter>`.
+- [x] The signs: a U+1F6CE bell before a counter's title, U+1F3E2 for the head office
+      (`sessions.py head-office`). Shot of the window looked at; all candidates drew in colour at
+      one width.
+- [x] `fresh <counter>`, committed with tests.
+- [ ] A real run of `start --counter` and `fresh` on Haiku, in this repo's main folder (a scratch
+      repo gets Claude Code's trust question, also under a trusted folder: `need_trust` does not see
+      that).
 - [ ] SKILL.md and rationale.md.
 - [ ] Gate (`inv quality.precommit`), scan, merge into main, CI.
 

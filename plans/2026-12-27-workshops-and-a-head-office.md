@@ -188,10 +188,18 @@ it to auto improve".
   the next review shows it was worse.
 - Nothing leaves the machine; a client root's records stay apart.
 
+## Found when the head office was opened, not built
+
+- `handover` into a folder Claude Code does not trust is refused, rightly; the refusal could say how
+  the user answers that question (a bare `claude` opened there for them).
+- No one step hands sessions to a new counter: `handover --take`, then `seat`, then the counter's
+  words sent by hand.
+
 ## Progress, 2026-12-27
 
 - [x] The head office as the store's counter, `list --folder`, the one-merger wording.
-- [ ] The job data (section below), as a second merge.
+- [x] The job data (section below): `jobs.py`, one line per close, `review`, `close --technical`.
+- [ ] Its full gate, merge into main, CI, report to the head office.
 - [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
       `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
 - [x] `start --counter`, `seat`, exempt from `tidy`, `finish`, `wait`; shown by `room` and `list`.

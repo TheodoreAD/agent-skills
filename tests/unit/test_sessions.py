@@ -26,6 +26,11 @@ SCRIPT = REPO_ROOT / "skills" / "parallel-agents-taudelta" / "scripts" / "sessio
 
 
 def _load():
+    beside = importlib.util.spec_from_file_location("jobs", SCRIPT.with_name("jobs.py"))
+    assert beside is not None
+    assert beside.loader is not None
+    sys.modules["jobs"] = importlib.util.module_from_spec(beside)  # `sessions.py` imports it by its bare name
+    beside.loader.exec_module(sys.modules["jobs"])
     spec = importlib.util.spec_from_file_location("sessions_script", SCRIPT)
     assert spec is not None
     assert spec.loader is not None
@@ -728,6 +733,73 @@ def test_who_works_in_a_repository_is_listed_with_for_whom_and_on_which_plan(
     assert "on worktree-job" in job
     assert f"plan: {plan}" in job
     assert '"app", does every merge' in machine.started[-1][-1]
+
+
+def kept_lines() -> list[sessions.Record]:
+    path = sessions.state_folder("jobs") / "jobs.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def end_job(machine: Machine, *more: str) -> int:
+    return act(machine, "close", "job", "--read", "99999999", "--verdict", "enough", "--nothing-left", *more)
+
+
+def test_closing_a_job_keeps_one_line_of_it_and_review_reads_the_lines(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    of_kind(machine, "job", "--kind", "build", "--worktree")
+    session = sessions.pick("job", "open")["session"]
+    sent = [{"type": "tool_use", "id": "s1", "name": "SendMessage", "input": {"to": "x"}}]
+    machine.say(session, "assistant", "cccccccc", message={"content": sent}, timestamp="2026-01-01T10:00:00+00:00")
+    peer = {"type": "queued_command", "origin": {"kind": "peer"}, "prompt": "again"}
+    machine.say(session, "attachment", "dddddddd", attachment=peer)
+    ask = [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {}}]
+    machine.say(session, "assistant", "eeeeeeee", message={"content": ask}, timestamp="2026-01-01T10:00:00+00:00")
+    result = {"content": [{"type": "tool_result", "tool_use_id": "q1"}]}
+    machine.say(session, "user", "ffffffff", message=result, timestamp="2026-01-01T11:00:00+00:00")
+    machine.say(session, "assistant", "99999999", text="done\n\nLEFT: nothing")
+
+    assert end_job(machine, "--technical", "1") == 0
+
+    [row] = kept_lines()
+    assert (row["at"], row["kind"], row["model"], row["verdict"]) == ("worktree", "build", "sonnet", "enough")
+    assert (row["sent_back"], row["relays"], row["approvals"], row["technical"]) == (1, 2, 1, 1)
+    assert row["waited"]["user"] == 3600
+    assert not row["filled"]
+    capsys.readouterr()
+
+    assert act(machine, "review", "--since", "2000-01-01") == 0
+
+    page = capsys.readouterr().out
+    assert "1 jobs since 2000-01-01" in page
+    assert "1.0 h for user: job (app)" in page
+    assert "build: 1 judged" in page
+    assert "too few to say anything" in page
+
+
+def test_review_fills_in_the_jobs_closed_before_lines_were_kept(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    machine.say(sessions.pick("job", "open")["session"], "assistant", "99999999", text="done\n\nLEFT: nothing")
+    assert end_job(machine) == 0
+    (sessions.state_folder("jobs") / "jobs.jsonl").unlink()
+    capsys.readouterr()
+
+    assert act(machine, "review", "--since", "2000-01-01") == 0
+    assert "1 of them filled in" in capsys.readouterr().out
+    assert [row["filled"] for row in kept_lines()] == [True]
+
+
+def test_a_start_refused_for_room_is_counted_as_waiting_for_a_place(machine: Machine):
+    sessions.write(sessions.state_folder("place") / "job.json", {"since": sessions.time.time() - 600})
+    begin(machine)
+    assert 590 < sessions.pick("job", "open")["waited_place"] < 700
+
+
+def test_a_kind_that_often_fell_short_is_proposed_one_choice_up():
+    row = {"verdict": "fell-short", "kind": "build", "ordered": "2026-01-02", "approvals": 0, "at": "worktree"}
+    rows = [row | {"session": str(n), "name": "j", "repo": "app", "folder": "x"} for n in range(5)]
+    page = sessions.jobs.page(rows, "2026-01-01", lambda _folder: None)
+    assert "move build one choice up: 5 of 5 fell-short (agreed rule)" in page
 
 
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):

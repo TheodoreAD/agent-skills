@@ -4,6 +4,7 @@
     sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
     sessions.py start app --counter --folder ~/projects/app   # the one session that stays in its main folder
     sessions.py list --folder ~/repo      # who works there, for whom and on which plan
+    sessions.py review --since 2026-01-01 # waits, verdicts, technicalities and proposals, from the line kept per job
     sessions.py seat app                  # an open session in the main folder becomes its counter
     sessions.py fresh app                 # a new conversation in the counter's seat
     sessions.py head-office               # this session's tab says that it is the head office
@@ -126,6 +127,7 @@ Herdr or git could not be asked.
 import argparse
 import filecmp
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -139,10 +141,12 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from itertools import islice, pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
+
+import jobs
 
 Runner = Callable[[Sequence[str]], str]
 Record = dict[str, Any]
@@ -313,6 +317,81 @@ def now() -> str:
 
 def save(record: Record) -> None:
     write(state_folder() / f"{record['session']}.json", record)
+    if record.get("state") == "closed":
+        keep_job(record)
+
+
+# --- the data of every job: one line, written by whatever closes it --------------------------------------
+
+
+def jobs_file(folder: str) -> Path:
+    """Where the lines of a folder's jobs stand. Each client's root has a file of its own."""
+    root = client_root(folder)
+    apart = f"-{hashlib.sha256(root.encode()).hexdigest()[:8]}" if root else ""
+    return state_folder("jobs") / f"jobs{apart}.jsonl"
+
+
+def job_line(record: Record, filled: bool = False) -> dict[str, Any]:
+    path = transcript(record["session"])
+    questions = [q for q in records("questions") if q.get("session") == record["session"]]
+    return jobs.line(record, turns(path) if path else (), questions, spent(record, statuses()).cost, filled)
+
+
+def keep_job(record: Record) -> None:
+    try:
+        jobs.keep(jobs_file(record["folder"]), job_line(record))
+    except (OSError, ValueError, KeyError, TypeError) as error:  # the data never costs the command its work
+        print(f"the job's line was not kept: {error}", file=sys.stderr)
+
+
+def commits_behind(runner: Runner, folder: str) -> int | None:
+    """Of a main folder. Some old records name a worktree as theirs, which is not one."""
+    with suppress(Unavailable, Refused, OSError, ValueError):
+        if parts(repository(runner, folder, True)) != parts(folder):
+            return None
+        return int(runner(["git", "-C", folder, "rev-list", "--count", "HEAD..origin/HEAD"]).strip())
+    return None
+
+
+def looked_within(marker: Path, days: int | None) -> bool:
+    return bool(days) and marker.is_file() and time.time() - marker.stat().st_mtime < (days or 0) * 24 * 3600
+
+
+def review(args: argparse.Namespace, runner: Runner = run) -> int:
+    """What the jobs since a date say together. Closed jobs from before lines were kept are filled in first."""
+    path = jobs_file(str(Path.cwd()))
+    looked = path.with_suffix(".looked")
+    if looked_within(looked, args.if_older_than):
+        return 0
+    since = args.since or (datetime.now(UTC) - timedelta(days=max(7, args.if_older_than or 0))).date().isoformat()
+    known = {row["session"] for row in jobs.read(path)}
+    for record in records():
+        if record["state"] == "closed" and record["session"] not in known and jobs_file(record["folder"]) == path:
+            jobs.keep(path, job_line(record, filled=True))
+    print(jobs.page(jobs.read(path), since, lambda folder: commits_behind(runner, folder)))
+    looked.parent.mkdir(parents=True, exist_ok=True)
+    looked.write_text(now() + "\n", encoding="utf-8", newline="\n")
+    return 0
+
+
+def need_room_and_note(name: str, *room: Any) -> None:
+    """`need_room`, which notes since when a start of this name has been refused for it."""
+    try:
+        need_room(*room)
+    except Refused:
+        if not (note := state_folder("place") / f"{name}.json").is_file():
+            write(note, {"since": time.time()})
+        raise
+
+
+def waited_for_place(name: str) -> float:
+    """Since when a start of this name was refused for lack of room, in seconds, which ends with this call."""
+    note = state_folder("place") / f"{name}.json"
+    with suppress(OSError, ValueError, KeyError):
+        since = float(json.loads(note.read_text(encoding="utf-8"))["since"])
+        note.unlink()
+        return time.time() - since
+    return 0.0
 
 
 def forget(record: Record) -> None:
@@ -875,7 +954,7 @@ def look_for_merges(runner: Runner) -> None:
         if rest.get("branch") and not rest.get("merged"):
             with suppress(Unavailable, Refused):  # its branch went without a merge, which `wait` cannot judge
                 if is_merged(runner, record["folder"], rest["branch"]):
-                    save({**record, "resting": {**rest, "merged": True}})
+                    save({**record, "resting": {**rest, "merged": True}, "merged_at": time.time()})
 
 
 def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
@@ -883,7 +962,9 @@ def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
     if record.get("handed_by") or record["driver"] != this_session():
         raise Refused(f"this session does not drive {record['name']}")
     if args.over:
-        save({**record, "resting": None})
+        rest = record.get("resting") or {}
+        waited = float(record.get("waited") or 0) + (time.time() - rest["since"] if rest.get("since") else 0)
+        save({**record, "resting": None, "waited": waited})
         print(f"{record['name']} is named again when nobody settles it")
         return 0
     if args.until_merged:
@@ -1990,6 +2071,8 @@ def office_words(record: Record, order: str, plan: str | None = None) -> str:
         "(skill parallel-agents-taudelta).",
         "- Talk to the session that does a job directly. It hands its finished branch to the counter for the merge.",
         "- Ask the user here, in your own tab.",
+        f"- At the first job of a week run `{script} review --if-older-than 7`. A proposal it marks as the agreed"
+        " rule you make, and note with its numbers; one for the user you put to them as one question.",
         f"- Keep your notes in a plan here, so that a new conversation could go on from them alone, and name it with"
         f" `{script} job --plan <file>`.",
         f"\n{writing_words(record)}",
@@ -2458,7 +2541,8 @@ def launch(
     running = claude_sessions(runner)
     idle = counter and not (args.task or args.task_file)  # it says that it is there, and rests
     if not (args.over_limit or idle):
-        need_room(running, choice.model, args.worktree, "handed_by" in owner)
+        need_room_and_note(args.name, running, choice.model, args.worktree, "handed_by" in owner)
+    record["waited_place"] = waited_for_place(args.name)
     record["driver_name"] = running.get(this_session() or "", {}).get("name")
     record["started_by"] = {"session": this_session(), "name": record["driver_name"]}
     first = {"session": record.get("driver"), "name": record["driver_name"], "since": record["started"], "by": "start"}
@@ -2738,7 +2822,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if args.dry_run:
         print(f"would close {record['name']}: nothing speaks against it")
         return 0
-    ending = {"verdict": args.verdict, "note": args.note, "open_items": items}
+    ending = {"verdict": args.verdict, "note": args.note, "open_items": items, "technical": args.technical}
     if args.answered:
         ending["answered"] = args.answered
     if args.unreviewed:
@@ -3883,6 +3967,13 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--user-asked", action="store_true", help="the user told you to close it, though it is theirs")
     end.add_argument("--answered", metavar="WORDS", help="what the user asked it directly, and how that ended")
     end.add_argument("--dry-run", action="store_true", help="only say whether it would close")
+    end.add_argument(
+        "--technical",
+        type=int,
+        metavar="N",
+        help="how many of the answers it took from the user decided nothing: 0 if each was a decision (default: not"
+        " judged)",
+    )
     end.set_defaults(act=close)
 
     over = commands.add_parser("finish", help="end this session's job and print what it leaves")
@@ -4001,6 +4092,11 @@ def build_parser() -> argparse.ArgumentParser:
     spent = commands.add_parser("usage", help="which models and efforts this project's agents got, and the verdicts")
     spent.add_argument("--days", type=int, default=7)
     spent.set_defaults(act=usage)
+
+    back = commands.add_parser("review", help="what the jobs since a date say together, with at most three proposals")
+    back.add_argument("--since", metavar="YYYY-MM-DD", help="jobs ordered from this day on (default: a week ago)")
+    back.add_argument("--if-older-than", type=int, metavar="DAYS", help="say nothing if it ran within so many days")
+    back.set_defaults(act=review)
     return parser
 
 

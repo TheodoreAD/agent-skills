@@ -37,6 +37,7 @@ def _load(name: str, skill: str):
 
 _load("harvest", "session-harvest")  # `leftovers.py` imports it by its bare name
 leftovers = _load("leftovers", "session-harvest")
+_load("jobs", "parallel-agents-taudelta")  # `sessions.py` imports it by its bare name
 sessions = _load("sessions", "parallel-agents-taudelta")
 
 

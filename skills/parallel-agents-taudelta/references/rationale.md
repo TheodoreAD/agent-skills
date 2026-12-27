@@ -547,6 +547,13 @@ your suggestions for a few days".
 - **Signs**: a bell and a building, things of a shop, since sessions already have creatures. The
   reception bell, because the ringing one reads as a notification.
 
+## The data of every job
+
+The user, 2026-12-27: "as usual, make sure we keep all the data somehow and that we keep analysing
+it to auto improve". The commands write the line, since an agent asked to record something forgets
+it. Five judged jobs of a sort before anything is proposed: a judgement, not a measurement. An
+answer not judged at `close` is kept as unjudged and never counted as a decision.
+
 ## Questions for the user
 
 The user, 2026-12-22: "the most important next question, to me, is how questions are surfaced", and

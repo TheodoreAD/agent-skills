@@ -79,6 +79,18 @@ does no repo's work, and its file tools reach the plans alone.
   refuses while anything is at hand or unsaved. The counter cannot run it on itself.
 - **No clean-up closes a counter.** `close` takes the user's word (`--user-asked`).
 
+## What every job leaves
+
+Closing a session appends one line about its job to the skill's state folder: repo, kind, model, who
+ordered it, its times, what it waited for and whom, the answers it took from the user, cost and
+verdict. Nobody has to remember it, and it outlives the transcript.
+
+- **At `close`, say `--technical N`**: how many of the user's answers decided nothing.
+- **`review --if-older-than 7`** reads the lines on one page, with at most three proposals. The head
+  office runs it at the first job of a week. A proposal marked _agreed rule_ (a kind moves one
+  choice) is made, noted with its numbers, and undone if the next review shows it was worse. One
+  that changes a rule is one question to the user.
+
 ## What this skill reads, runs and writes
 
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
@@ -94,14 +106,15 @@ does no repo's work, and its file tools reach the plans alone.
   `session-harvest` where that skill is installed beside this one, and `git` where the steps below
   say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
-  starts (who started it, on which model, how that did and what it left undone), the settings it
-  starts with, what `wait` has said, and one record per question for the user (its choices, what it
-  holds up, the answer). `start` and `handover` make a worktree and a branch in the repo they are
-  given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the Herdr window, and
-  `head-office` and `seat` rename one. `fresh` ends a counter's old conversation once the new one
-  has answered. `close` ends a session it started and removes its tab. Its worktree and branch go
-  too, only where nothing in them is the only copy: no uncommitted change, no unpushed commit, and
-  no ignored file that neither the main checkout nor a command gives back, unless the caller passes
+  starts (who started it, on which model, how that did and what it left undone), one line per job in
+  `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
+  with, what `wait` has said, and one record per question for the user (its choices, what it holds
+  up, the answer). `start` and `handover` make a worktree and a branch in the repo they are given.
+  `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the Herdr window, and `head-office`
+  and `seat` rename one. `fresh` ends a counter's old conversation once the new one has answered.
+  `close` ends a session it started and removes its tab. Its worktree and branch go too, only where
+  nothing in them is the only copy: no uncommitted change, no unpushed commit, and no ignored file
+  that neither the main checkout nor a command gives back, unless the caller passes
   `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git. `tidy`, which
   `start`, `handover`, `close` and `finish` run too, does the same, by the same checks, to sessions
   that another one started with this script and nobody closes any more. `close` and `finish` also

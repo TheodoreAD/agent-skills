@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-27
 ---
 
@@ -13,8 +13,7 @@ test.
 - Code and tests written for all of them: the six absorbed plans dated 2026-12-26 and 2026-12-27 in
   `plans/`.
 
-## Next
+## Migrated to
 
-1. `inv quality.precommit`, commit per concern, merge to main, wait for CI.
-2. Retire the absorbed plans. Keep in the herald publish plan only its unfixed wish: grouping the
-   steps of one feature in commits mode.
+The code and tests of the six plans above. The leak found while landing them is
+`plans/2026-12-27-absorb-carries-private-repo-names-into-a-public-repo.md`.

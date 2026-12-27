@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-27
 source_repo: personal/power-user-linux-setup
 source_session: 6064be50-647e-4d6d-b16f-55427ad069dc.jsonl
@@ -32,3 +32,9 @@ passed, and `publish` worked at 123,715 characters.
   declared impact in the commit that carries it.
 - In commits mode, 230 of the 277 lines were steps of a feature that has since moved to another
   repo. A longer way of grouping them would help a reader more than a list of 124,000 characters.
+
+## Migrated to
+
+`fit_for_release` and `check_notes` in `skills/release-herald/scripts/herald.py`, step 8 of its
+`SKILL.md`; the wrong Breaking entry is `_reads_as_breaking`. The grouping wish is now
+`plans/2026-12-27-herald-groups-the-steps-of-one-feature.md`.

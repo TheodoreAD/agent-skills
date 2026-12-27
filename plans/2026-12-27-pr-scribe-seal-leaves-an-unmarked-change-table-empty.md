@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-27
 source_repo: a private repository
 source_session: 577f82fa-23f5-4c41-9d9a-09fb86faee57.jsonl
@@ -22,3 +22,7 @@ not match the diff: run `seal` (it recomputes the table)", on every repeat. Addi
 
 `seal` writes the table into a section that lacks the marker, or `check`'s error names the missing
 marker.
+
+## Migrated to
+
+`replace_section` and its comment.

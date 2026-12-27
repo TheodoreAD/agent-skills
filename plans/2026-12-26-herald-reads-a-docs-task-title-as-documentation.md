@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-26
 source_repo: personal/repo-tasks
 source_session: 0a2ba35e-9546-45ad-8028-4e919eecbc77.jsonl
@@ -26,3 +26,8 @@ None.
 Do not take `docs` for the verb when a dot and a word follow it (`\bdocs\b(?!\.\w)`), with a test on
 that title. An item that reaches `code` should also not be typed as documentation by its title
 alone.
+
+## Migrated to
+
+`change_type` and `TITLE_VERBS` in `skills/release-herald/scripts/herald.py`, cases in
+`tests/unit/test_herald.py`.

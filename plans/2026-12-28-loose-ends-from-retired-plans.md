@@ -7,7 +7,9 @@ updated: 2026-12-28
 
 ## Context
 
-What was still open in plans that were retired on 2026-12-28, one list per area. Each line names its plan, which `plans.py archive --show <file>` reads back. A line is given to somebody or struck; this plan goes when none is left.
+What was still open in plans that were retired on 2026-12-28, one list per area. Each line names its
+plan, which `plans.py archive --show <file>` reads back. A line is given to somebody or struck; this
+plan goes when none is left.
 
 ## Testing
 
@@ -21,11 +23,15 @@ What was still open in plans that were retired on 2026-12-28, one list per area.
 
 ### From 2026-11-08-bash-audit-heredoc-row-counts-sanctioned-rewrites.md, retired
 
-- [UNVERIFIED: the rows' counts over a real Bash corpus. The Windows machine's sessions use PowerShell, so its transcripts hold almost no Bash calls. Run `audit.py --days 30` on the Linux machine and read the three rows' samples.]
+- [UNVERIFIED: the rows' counts over a real Bash corpus. The Windows machine's sessions use
+  PowerShell, so its transcripts hold almost no Bash calls. Run `audit.py --days 30` on the Linux
+  machine and read the three rows' samples.]
 
 ### From 2026-11-25-harvest-ci-check-misses-pull-request-runs.md, retired
 
-- [UNVERIFIED: the original repro, the sweep of a session in that gitflow repo, on the Linux machine, after `skills update -g` there. That repo is not cloned on the Windows machine where this was built.]
+- [UNVERIFIED: the original repro, the sweep of a session in that gitflow repo, on the Linux
+  machine, after `skills update -g` there. That repo is not cloned on the Windows machine where this
+  was built.]
 
 ## Research
 
@@ -36,7 +42,8 @@ What was still open in plans that were retired on 2026-12-28, one list per area.
 
 ### From 2026-12-25-research-library-closed-pages-and-slow-drives.md, retired
 
-- A configured root that hangs still blocks; `screenshots` has no --despite-robots; UESP, wiki.gg and non-English Wikipedia are not in DOCUMENTED_APIS; no behaviour scenario for closed pages.
+- A configured root that hangs still blocks; `screenshots` has no --despite-robots; UESP, wiki.gg
+  and non-English Wikipedia are not in DOCUMENTED_APIS; no behaviour scenario for closed pages.
 
 ### From 2026-12-26-research-library-page-hang-and-url-crash.md, retired
 
@@ -50,29 +57,42 @@ What was still open in plans that were retired on 2026-12-28, one list per area.
 
 ### From 2026-12-23-many-cheap-agents-and-a-shared-limit.md, retired
 
-- [UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows, but the count was compared with real agents on Windows only.]
+- [UNVERIFIED: `room` with real agents on Linux and macOS. CI runs its tests on Linux and Windows,
+  but the count was compared with real agents on Windows only.]
 - Haiku roles on more than two documents, and whether 8 is the right machine limit.
 
 ### From 2026-12-26-a-driver-hands-over-and-one-ledger.md, retired
 
-- [UNVERIFIED: that a session renamed or started as "Main" beside another "Main" is reached by its address, and that background commands of the old one do not end with its tab.]
+- [UNVERIFIED: that a session renamed or started as "Main" beside another "Main" is reached by its
+  address, and that background commands of the old one do not end with its tab.]
 - [UNVERIFIED: that a session's `total_cost_usd` includes its subagents' cost.]
 - [UNVERIFIED: the address `driver` prints works on Linux.]
-- [DEFERRED: a process that stays while the wait on it changes hands (the decision page's listener) has no place in the handover.]
+- [DEFERRED: a process that stays while the wait on it changes hands (the decision page's listener)
+  has no place in the handover.]
 - [DEFERRED: Herdr's exit notices still go to the old driver.]
-- [DEFERRED: the user wrote three times into the old tab; a sign there, "handed over to X, write there", would help.]
-- [DEFERRED: a time written from memory was wrong five times in an evening; print the clock where a time gets written down.]
-- [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the command or its description.]
-- [DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a background command (a CI watch blocked a start for minutes; `claude agents --json` said busy, ListAgents said shell). If the two cannot be told apart from the JSON, say so in the refusal.]
-- [DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads like a failure.]
+- [DEFERRED: the user wrote three times into the old tab; a sign there, "handed over to X, write
+  there", would help.]
+- [DEFERRED: a time written from memory was wrong five times in an evening; print the clock where a
+  time gets written down.]
+- [DEFERRED: `job` lists the old driver's unfinished background commands by id alone; give the
+  command or its description.]
+- [DEFERRED: `room` and `start` count a session as an expensive agent at work while it only holds a
+  background command (a CI watch blocked a start for minutes; `claude agents --json` said busy,
+  ListAgents said shell). If the two cannot be told apart from the JSON, say so in the refusal.]
+- [DEFERRED: `close` ends a tab and Herdr then tells the starter "exited (exit 1)", which reads like
+  a failure.]
 - [UNVERIFIED: `total_cost_usd` includes what a session's subagents cost.]
 - [UNVERIFIED: the address `driver` prints works on Linux.]
-- [DEFERRED: a test that reads `harvest.py`'s `TASK_RE` (and `plans.py`'s `TRANSCRIPT_TASK_RE`) against the opening words `sessions.py` writes, and fails when they part. After pull request 2 is merged into this branch.]
-- Herdr exit notices still go to the old driver; `close` reads like a failure; `room` still counts some waiting sessions as expensive.
+- [DEFERRED: a test that reads `harvest.py`'s `TASK_RE` (and `plans.py`'s `TRANSCRIPT_TASK_RE`)
+  against the opening words `sessions.py` writes, and fails when they part. After pull request 2 is
+  merged into this branch.]
+- Herdr exit notices still go to the old driver; `close` reads like a failure; `room` still counts
+  some waiting sessions as expensive.
 
 ### From 2026-12-26-the-driver-settles-its-sessions.md, retired
 
-- Live tries still owed: `wait` over a real merge, question and typed words; `close` on a gigabyte worktree; `adopt` and `job` after a compaction; all of it on Linux.
+- Live tries still owed: `wait` over a real merge, question and typed words; `close` on a gigabyte
+  worktree; `adopt` and `job` after a compaction; all of it on Linux.
 
 ### From 2026-12-26-the-orchestration-skill-is-blocked-by-its-audit.md, retired
 

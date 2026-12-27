@@ -21,6 +21,11 @@ changed = "skills/**"
 tests = ["tests/unit/test_derivable.py"]
 why = "measures every skill against the recorded baseline"
 
+[[test.couplings]]
+changed = "skills/*/references/snippets/**"
+tests = ["tests/unit/test_reference_snippets.py"]
+why = "runs the snippets' own tests from copies"
+
 # The skills whose SKILL.md routes a reader to references through the script's own `guide`.
 [[test.couplings]]
 changed = ["skills/plan-conveyor/**", "skills/research-library/**"]

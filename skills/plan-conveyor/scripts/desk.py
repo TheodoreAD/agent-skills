@@ -294,6 +294,8 @@ class Question:
     def holds_up(self) -> list[str]:
         """What stands still until it is answered, in words: a path tells the person nothing."""
         links = self.record.links("blocks")
+        if links and not any(link.note or "/" in link.ref or link.ref[0].isdigit() for link in links):
+            return [self.record.front["blocks"]]  # words alone: a comma in them separates nothing
         return [link.note or ("a plan waits for this" if "/" in link.ref else link.ref) for link in links]
 
     def undo(self) -> tuple[str, str]:

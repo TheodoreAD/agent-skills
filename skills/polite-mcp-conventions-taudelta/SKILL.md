@@ -1,16 +1,16 @@
 ---
 name: polite-mcp-conventions-taudelta
-description: "Use when working in one of the *-polite-mcp personal automation repos (olx-polite-mcp, emag-polite-mcp, altex-polite-mcp, freshful-polite-mcp, temu-polite-mcp) or product-research-pipeline — implementing a new tool, running a live spike/CDP exploration against a real logged-in site, deciding whether an action needs confirmation before running it, or asking the user for several small per-item decisions (quantities, yes/no per item) during a reorder/shopping flow. Covers: confirming before the first live mutating action against a real personal account, batching interactive AskUserQuestion decisions instead of asking for a typed list, and writing spike/research findings into PLAN.md before or alongside implementing."
+description: "Use when working in one of the *-polite-mcp personal automation repos, or in a product-research pipeline built on them — implementing a new tool, running a live spike/CDP exploration against a real logged-in site, deciding whether an action needs confirmation before running it, or asking the user for several small per-item decisions (quantities, yes/no per item) during a reorder/shopping flow. Covers: confirming before the first live mutating action against a real personal account, batching interactive AskUserQuestion decisions instead of asking for a typed list, and writing spike/research findings into PLAN.md before or alongside implementing."
 ---
 
 # Polite-MCP family: agent collaboration conventions
 
-Behavioral conventions for this author's own shopping/classifieds automation family —
-`olx-polite-mcp` and its siblings, which exist on this author's machine and nowhere else — distinct
-from `mcp-server-shipping` (dev-loop/distribution mechanics for the same repos) and from whatever
-always-loaded instructions file the machine carries, which holds the truly universal conventions.
-These are specific to the domain: automation against a user's own live, logged-in personal accounts.
-Installed elsewhere, the conventions still read; the repo names are the author's.
+Behavioral conventions for this author's own shopping/classifieds automation family — private
+`*-polite-mcp` repos, which nobody else has — distinct from `mcp-server-shipping`
+(dev-loop/distribution mechanics for the same repos) and from whatever always-loaded instructions
+file the machine carries, which holds the truly universal conventions. These are specific to the
+domain: automation against a user's own live, logged-in personal accounts. Installed elsewhere, the
+conventions still read; the repos are the author's.
 
 ## Confirm before the first live mutating action
 
@@ -24,7 +24,7 @@ confirmed, subsequent same-kind actions in the same session don't need re-confir
 **Why:** this family already treats checkout/personal-account actions as a materially higher-stakes
 category than plain reads — every repo's own boundary docs say so (e.g. "checkout is never
 automated," no-CAPTCHA-solving). A first live mutation test against a real account fits that same
-category even when the specific action itself is small. Confirmed live in `freshful-polite-mcp`
+category even when the specific action itself is small. Confirmed live in one of these private repos
 (2026-08-14): asking before the first add-to-cart test got a clean, low-friction "yes, test on one
 cheap item" — the right default, not overcaution.
 
@@ -35,7 +35,7 @@ these 8 items do you want?"), use `AskUserQuestion` in batches of roughly 4, wit
 default pre-filled as the first option — don't present a big list and ask the user to type out
 answers for all of them in one reply.
 
-**Why:** explicit feedback during a Freshful reorder-flow session — "suggest some quantities for all
+**Why:** explicit feedback during a grocery reorder-flow session — "suggest some quantities for all
 those things, and ask me one by one, it needs to be interactive, if i have to type all that stuff
 out it kills the ux." Typing a long structured reply is worse UX than a short guided Q&A, even
 though both convey the same information.
@@ -63,7 +63,7 @@ reply was an index expression of two to eleven characters and none needed clarif
   and any reply ambiguous enough that the alternative is guessing.
 
 Not for a set of genuinely different either/or decisions: with no shared default, a table is a worse
-surface than the batched ask. Worked example: `freshful-polite-mcp`'s `reorder-suggest` skill.
+surface than the batched ask. Worked example: a `reorder-suggest` skill in one of the private repos.
 
 ## Write spike/research findings into PLAN.md before or alongside implementing
 
@@ -72,11 +72,12 @@ that change or confirm the plan, write them into the repo's `PLAN.md` first — 
 matching the doc's existing narrative style — before or alongside writing the actual implementation
 code. Don't just carry findings in conversation and go straight to code.
 
-**Why:** explicit instruction, `freshful-polite-mcp` (2026-08-14): "it's good to keep everything in
-the plan, then implement." Matches the existing pattern across this repo family, where `PLAN.md` (a
-single monolithic file — this family predates the `plans/YYYY-MM-DD-topic.md` convention documented
-in the `plan-conveyor` skill, and hasn't been migrated onto it) is the durable record of _why_ the
-architecture looks the way it does; code comments point back to it rather than re-explaining.
+**Why:** explicit instruction in one of these private repos (2026-08-14): "it's good to keep
+everything in the plan, then implement." Matches the existing pattern across this repo family, where
+`PLAN.md` (a single monolithic file — this family predates the `plans/YYYY-MM-DD-topic.md`
+convention documented in the `plan-conveyor` skill, and hasn't been migrated onto it) is the durable
+record of _why_ the architecture looks the way it does; code comments point back to it rather than
+re-explaining.
 
 **How to apply:** after any live-spike/research pass in one of these repos, update `PLAN.md`'s
 relevant section(s) — mark resolved open questions, add a dated findings section, restate/extend any

@@ -14,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 
 PROJECTS = Path.home() / ".claude/projects"
+# The run also matched one private repo's command, left out of this published copy.
 OURS = re.compile(
-    r"([\w-]+\.py)\s+([a-z][\w-]*)?|\binv(?:oke)?\s+([\w-]+\.[\w-]+)|\b(git (?:commit|merge|push|worktree add)|gh pr \w+|nexus \w+|hc \w+)"
+    r"([\w-]+\.py)\s+([a-z][\w-]*)?|\binv(?:oke)?\s+([\w-]+\.[\w-]+)|\b(git (?:commit|merge|push|worktree add)|gh pr \w+|hc \w+)"
 )
 KNOWN = {
     "plans.py",

@@ -4,10 +4,10 @@ How an agent should behave when it acts on your real, logged-in accounts.
 
 **This skill is personal.** It was written for one author's own shopping and classifieds automation
 repos, a family of `*-polite-mcp` servers that drive real, logged-in accounts on a handful of online
-shops. Its description names those repos, so it will rarely fire anywhere else, and installing it
-as-is gains you little. It is published as a worked example: three rules from real sessions that you
-could copy into your own conventions if your agent acts on anything of yours that is live. Like
-every `-taudelta` skill, it is one author's rulings rather than a neutral reference.
+shops. Its description is scoped to those repos, so it will rarely fire anywhere else, and
+installing it as-is gains you little. It is published as a worked example: three rules from real
+sessions that you could copy into your own conventions if your agent acts on anything of yours that
+is live. Like every `-taudelta` skill, it is one author's rulings rather than a neutral reference.
 
 ## The problem it answers
 
@@ -61,7 +61,7 @@ two to eleven characters, and none needed clarifying.
 npx skills add TheodoreAD/agent-skills --global --skill polite-mcp-conventions-taudelta
 ```
 
-It only fires when you work in one of the repos its description names. To use the rules elsewhere,
+It only fires when you work in one of the repos its description covers. To use the rules elsewhere,
 copy the ones you want into your own `AGENTS.md` or your own skill, in your own words and with your
 own repo names.
 

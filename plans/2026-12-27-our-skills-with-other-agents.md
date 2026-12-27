@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 updated: 2026-12-27
 ---
 
@@ -77,6 +77,57 @@ scripts.
   told when a command ends.
 - **Hooks**: no skill of ours needs one.
 
+## Step 1: what each agent was given (seen 2026-12-27, Windows)
+
+A clean clone of this repo, no window, one run of each question.
+
+| agent                   | rules for all projects                         | our skills                  | opens a skill by description         |
+| ----------------------- | ---------------------------------------------- | --------------------------- | ------------------------------------ |
+| **Codex** 0.179.0       | all of them, from `~/.codex/AGENTS.md`         | 16, by name only by default | no by default; yes with the flag off |
+| **Copilot CLI** 1.0.129 | **none**: only the repo's `AGENTS.md`          | 16, with descriptions       | yes                                  |
+| **Antigravity** 1.6.4   | **cut at 24,000 bytes of 56,539**, `GEMINI.md` | 16, with descriptions       | yes                                  |
+| **Cursor** 2026.12.15   | not seen                                       | not seen                    | not seen                             |
+
+- All three that ran read `~/.agents/skills/`, and the repo's `AGENTS.md`.
+- The test was "is the PyPI package `copier` maintained well enough to depend on", which
+  `research-library` owns and whose name does not say so.
+- **Codex**: `features.omit_skill_descriptions` is on by default.
+  `--disable
+  omit_skill_descriptions` restores all descriptions, seen with
+  `codex debug prompt-input` (no model call).
+- **Copilot**: `copilot instruction list` also takes `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`, and lists
+  `~/.agents/AGENTS.md` through it. Not tried with a model.
+- **Antigravity**: the cap is per rule file (its own `rules.md`), with 20,000 tokens for all rules.
+  The agent quoted the notice and the last heading it had.
+- **Cursor**: it has no sandbox on Windows, and Claude Code's auto mode refused running it without
+  one. Not tried another way. In WSL it would need a login.
+- **"cursor/grok"**: one program since 2026-11-30, as `power-user-linux-setup`'s `setup.toml` says,
+  and the installed `cursor-agent` takes a `GROK_BUILD_API_KEY`.
+- **The install changes are filed** for `power-user-linux-setup` (its store folder,
+  `2026-12-27-other-agents-miss-rules-and-skill-descriptions.md`). Nothing on this machine was
+  changed.
+
+For step 3, found on the way: Copilot sets `COPILOT_AGENT_SESSION_ID` and `COPILOT_CLI=1` in its
+shells (`copilot help environment`), Codex sets `CODEX_THREAD_ID` (its source). Antigravity's
+program names `ANTIGRAVITY_CONVERSATION_ID`. [UNVERIFIED: whether it is set in the shells it opens.]
+
+## Step 2: where to go on
+
+Stopped 2026-12-27 before any agent changed anything, to save the week's allowance; go on after the
+06:00 reset. The setup counter is mending the rules and descriptions gap.
+
+1. First ask each agent again what it was given, as in step 1, once the setup change is deployed.
+2. **Codex**, then **Copilot**: each in a fresh clone of `main` with nothing else in it, with one
+   change, from `plans.py absorb` to a merged pull request by `pr-scribe`. Keep the sandbox on:
+   Codex `exec -s workspace-write` with its own `config.toml` approvals (auto review), Copilot
+   `--sandbox` with `--allow-tool` for this run only.
+3. The changes: Codex adds to `mcp-server-shipping` how `codex`, `copilot` and `agy` register a
+   server (each has `mcp add`, seen in its `--help`), since the skill names only `claude mcp add`.
+   Copilot adds to `skill-authoring-taudelta`'s reload step how another agent reloads a skill.
+4. **Antigravity** after those: without a window it ends its turn at the first command it was not
+   allowed, so it needs per-run allow rules (`--settings`). Whether that counts as changing its
+   permission settings was not decided.
+
 ## The order, by what is missed first
 
 Each step is done when somebody has seen it work in the agent itself, not when its documentation
@@ -129,11 +180,8 @@ About four to five days of agent work in all. Steps 1 and 2 alone give a first d
 
 None of these holds the plan up; step 1 or 2 answers them.
 
-- [UNVERIFIED: whether Copilot and Cursor read `~/.agents/skills/` and the rules for all projects.]
-- [UNVERIFIED: which variable, if any, each agent sets for its session in the shells it opens. The
-  `skills` CLI knows agents by `AI_AGENT`; whether that is there in a running session is open.]
-- [UNVERIFIED: "cursor/grok" is read as Cursor's agent, which offers Grok models. xAI's own command
-  line, if that is meant, was not looked at.]
+- [UNVERIFIED: whether Cursor reads `~/.agents/skills/` and the rules for all projects.]
+- [UNVERIFIED: the session variables above, seen set in a running session.]
 - [UNVERIFIED: the agents inside an editor (Copilot in VS Code, Cursor's window, Antigravity's
   window). At a workplace these are likelier than a command line.]
 - [UNVERIFIED: Linux. The trial ran on Windows only.]

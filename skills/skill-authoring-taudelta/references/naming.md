@@ -141,6 +141,11 @@ With the measured median description of 226 characters, the mean catalog line is
 that default budget starts truncating at **~26 skills**. Anyone with a normal installed set is
 already in tier 2.
 
+**Since 0.179 the names-only form is the default**, whatever the budget: the feature
+`omit_skill_descriptions` is stable and on (`codex-rs/features/src/lib.rs` at `rust-v0.179.0`, read
+and probed 2026-12-27). With it off, 20 descriptions of 15,819 characters in all reached the model
+uncut, within 2% of a 272,000-token window.
+
 Codex is also the one place a name is a documented trigger token: "If the user names a skill (with
 `$SkillName` or **plain text**) OR the task clearly matches a skill's description…" — so there, a
 name colliding with ordinary English is a live false-trigger surface, which is what the corpus's

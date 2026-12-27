@@ -175,6 +175,13 @@ finding the source repo.
    though the loop were closed. Moved here from `session-harvest` 2026-09-13, which reports install
    state and no longer carries this sequence.
 
+**An agent other than Claude Code reads `~/.agents/skills/` itself** (seen 2026-12-27 on Windows in
+Codex 0.179.0, Copilot CLI 1.0.129 and Antigravity CLI 1.6.4, each of which opened a skill from it
+on a request that did not name one). **Codex gives its model the names alone unless
+`features.omit_skill_descriptions` is `false`**, and with that default it did not open the skill the
+others did. Before blaming a description for not triggering in another agent, ask that agent what it
+was given.
+
 **Renaming or deleting a skill needs a second step.** Installing is additive: the CLI adds and
 updates what the source publishes and never removes what it no longer does, so a renamed skill stays
 installed under its old name indefinitely, alongside the new one. Measured 2026-08-28 renaming one

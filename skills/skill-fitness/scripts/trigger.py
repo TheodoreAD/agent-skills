@@ -232,6 +232,10 @@ def load_cases(path: Path) -> list[dict[str, Any]]:
     cases = data["cases"] if isinstance(data, dict) else data
     if not isinstance(cases, list) or not cases:
         raise SystemExit(f"{path}: no cases found")
+    # A case that lacks the key reads as "nothing should fire", so a misspelled one would test the opposite.
+    for number, case in enumerate(cases, 1):
+        if not isinstance(case, dict) or not {"prompt", "expect"} <= case.keys():
+            raise SystemExit(f"{path}: case {number} needs `prompt` and `expect` (null where nothing should fire)")
     return cases
 
 

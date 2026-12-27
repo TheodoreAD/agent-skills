@@ -306,6 +306,8 @@ def test_cases_load_from_either_shape(tmp_path, data):
         pytest.param('{"case": []}', KeyError, id="no-cases-key"),
         pytest.param('{"cases": []}', SystemExit, id="empty"),
         pytest.param('{"cases": {"prompt": "a"}}', SystemExit, id="not-a-list"),
+        pytest.param('[{"prompt": "a", "expects": "alpha"}]', SystemExit, id="misspelled-expect"),
+        pytest.param('["a"]', SystemExit, id="case-not-an-object"),
     ],
 )
 def test_a_broken_case_file_stops_before_anything_runs(tmp_path, text, error):

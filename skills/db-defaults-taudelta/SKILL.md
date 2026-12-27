@@ -30,7 +30,7 @@ facing recommendation. Each category's "Escalate to" line is the pick for that s
 ## In-process ephemeral state
 
 - Snippet: [`references/snippets/in-process-state.py`](references/snippets/in-process-state.py)
-- Default: plain stdlib (`threading.Lock`, `time.monotonic`, a dict) — no library
+- Default: plain stdlib (`threading.Lock`, `time.perf_counter`, a dict) — no library
 - Why: no persistence needed; a library would be pure overhead for "hold one number, guarded by one
   lock"
 - Escalate to: n/a — once it needs to survive a restart, it's the Cache or Relational category

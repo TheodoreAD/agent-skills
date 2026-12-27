@@ -76,7 +76,9 @@ in a commit or a plan, never in an ignored folder.**
   filtered. `closing.py old` reads the names, sizes and dates in every session's scratch folder, and
   from each transcript whose folder it was; folders of sessions under a client's root it only
   counts. It also reads `references/leaves-behind.toml` of the skills installed beside this one and
-  `.leaves-behind.toml` of the repo, and looks in the temp folder for the names they declare.
+  `.leaves-behind.toml` of the repo, and looks in the temp folder for the names they declare. Of a
+  browser's profile among what it lists, `closing.py` counts the rows of saved logins and of visits
+  synced from another browser, and reads no address, name or password.
 - **Runs**: `git` (including `fetch` to each touched repo's own upstream unless `--no-fetch`, and
   `worktree remove` and `branch -D` for what `leftovers.py` removes), `claude agents --json`, `gh`
   when installed, `ps`/`ss` on Linux or PowerShell/`netstat` on Windows, and `plans.py` read-only:

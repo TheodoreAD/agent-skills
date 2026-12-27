@@ -4,4 +4,4 @@
 [[leaves]]
 what = "Profiles that Edge makes when it is started with --headless and no --user-data-dir"
 where = "{temp}/HeadlessEdge*"
-review = "Nothing to keep. Start it with --user-data-dir=<a folder in the scratchpad>, and it leaves none"
+review = "Nothing to keep, and it may hold the user's passwords and history. Start it with --user-data-dir=<a folder in the scratchpad>, and it leaves none"

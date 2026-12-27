@@ -5,9 +5,11 @@ the machine is made up here, so no test sees the user's own sessions."""
 # importable package, so every symbol it exposes is Any by construction.
 # pyright: reportAny=false
 
+import contextlib
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -820,3 +822,31 @@ def test_what_others_left_is_counted_and_goes_only_by_an_answer(temp: Temp):
     assert temp.close.run("answer", "--declared", "drop temp/HeadlessEdge*: the user agreed")[0] == 0
     assert temp.close.run("apply", "--declared")[0] == 0
     assert not older.exists()
+
+
+def test_a_profile_with_the_users_own_data_is_said_to_hold_it(temp: Temp):
+    """Edge started without a profile folder copied saved logins and synced history into temp, 2026-12-27."""
+    ours = temp.make("HeadlessEdge3806836014609", "Default/a.db")
+    database(ours / "Default" / "Login Data", "CREATE TABLE logins (x)", "INSERT INTO logins VALUES (1), (2)")
+    database(
+        ours / "Default" / "History",
+        "CREATE TABLE visit_source (id, source)",
+        "INSERT INTO visit_source VALUES (1, 0), (2, 1)",
+    )
+    words = "holds 2 saved logins and 1 visits synced from another browser, likely the user's own"
+    assert words in temp.close.run("list")[1]
+    assert "1 of them hold saved logins or synced visits" in temp.close.run("old")[1]
+    said = temp.close.run("apply")[1]
+    assert (words in said, ours.exists()) == (True, False)
+
+
+def test_a_profile_with_nothing_of_the_users_is_not_warned_about(temp: Temp):
+    ours = temp.make("HeadlessEdge3806836014609", "Default/History")  # not a database at all
+    database(ours / "Default" / "Login Data", "CREATE TABLE logins (x)")
+    assert "!!" not in temp.close.run("list")[1]
+
+
+def database(path: Path, *statements: str) -> None:
+    with contextlib.closing(sqlite3.connect(path)) as made, made:
+        for statement in statements:
+            made.execute(statement)

@@ -90,6 +90,11 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   office runs it at the first job of a week. A proposal marked _agreed rule_ (a kind moves one
   choice) is made, noted with its numbers, and undone if the next review shows it was worse. One
   that changes a rule is one question to the user.
+- **`scripts/measure.py --since <day>`** looks at the sessions themselves: what woke them and at
+  what cost, the time spent queued for tests, and with `--requests <file>` what each of the user's
+  requests waited for. Run it after a big batch, and change what causes the costliest fault, not
+  what is easiest to see. It prints names of sessions, so nothing of it goes into a public repo
+  unread.
 
 ## What this skill reads, runs and writes
 
@@ -100,7 +105,9 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   `~/.cache/claude-status/` about usage and contexts, where it does. For a question that points to a
   decision record, that record. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
-  config, where those exist. Otherwise only what the work needs.
+  config, where those exist. `scripts/measure.py` reads every transcript of the days it is asked
+  about, except those from a client's root, and the file of requests it is given. Otherwise only
+  what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
   worktree it makes (`uv run inv dev-env.setup` or `uv sync`), the clean-up script of
   `session-harvest` where that skill is installed beside this one, and `git` where the steps below

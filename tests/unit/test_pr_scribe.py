@@ -195,6 +195,9 @@ def resolve_all(text: str, repo: Path) -> str:
         ("mod.json", ("config", "shipped")),
         (".editorconfig", ("config", "dev")),
         ("dist/bundle.js", ("generated", "dev")),
+        ("ruff.toml", ("config", "dev")),
+        ("repo-tasks.toml", ("config", "dev")),
+        ("src/pkg/base/ruff.toml", ("config", "shipped")),
     ],
 )
 def test_a_changed_file_is_classified_by_kind_and_reach(path: str, expected: tuple[str, str]):
@@ -350,6 +353,39 @@ def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.M
     errors, warnings = findings(toy, monkeypatch, text)
     assert errors == []
     assert any("Verified" in w for w in warnings)
+
+
+PYPROJECT = (
+    '[project]\nname = "toy"\nversion = "{version}"\ndependencies = [{deps}]\n\n[dependency-groups]\ndev = [{dev}]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "floor"),
+    [
+        ({"version": "0.2.0.dev0", "dev": '"ruff==2"', "extra": "[tool.ruff]\nline-length = 100\n"}, "none"),
+        ({"version": "0.2.0"}, "patch"),
+        ({"deps": '"httpx"'}, "patch"),
+        ({"extra": "[tool.hatch.build]\nskip = true\n"}, "minor"),
+    ],
+)
+def test_a_manifest_and_tool_configs_that_reach_no_user_ask_no_release(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, after: dict[str, str], floor: str
+):
+    monkeypatch.chdir(toy)
+    start = {"version": "0.1.0", "deps": "", "dev": '"ruff==1"'}
+    git(toy, "checkout", "-q", "main")
+    write(toy / "pyproject.toml", PYPROJECT.format(**start))
+    write(toy / "ruff.toml", "line-length = 90\n")
+    base = commit(toy, "manifest")
+    write(toy / "pyproject.toml", PYPROJECT.format(**{**start, **after}) + after.get("extra", ""))
+    write(toy / "ruff.toml", "line-length = 100\nfix = true\n")
+    write(toy / "repo-tasks.toml", "[test]\nworkers = 8\n")
+    head = commit(toy, "tools")
+    facts = scribe.gather_facts(base, head, toy)
+    assert scribe.impact_floor(facts["changes"]["rows"], set(), facts["additions"]) == floor
+    changed = [c["name"] for c in facts["candidates"]]
+    assert changed == (["dependencies"] if "deps" in after else []), "a key of the tools' own is no candidate"
 
 
 def test_a_check_said_once_is_not_listed_again_beside_its_longer_forms(toy: Path, monkeypatch: pytest.MonkeyPatch):

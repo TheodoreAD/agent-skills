@@ -135,6 +135,48 @@ DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("config", "shipped", ("*.json", "*.toml", "*.yaml", "*.yml", "*.ini", "*.cfg")),
 )
 
+# A repository's own tool configuration, by its path from the root: it reaches only the people building it. The
+# same name further down may be a file the project ships, so it is left to the rules above.
+ROOT_TOOL_CONFIGS = frozenset(
+    {
+        "basedpyrightconfig.json",
+        "dprint.json",
+        "dprint.jsonc",
+        "lefthook.yml",
+        "lychee.toml",
+        "mypy.ini",
+        "pr-scribe.toml",
+        "pyrightconfig.json",
+        "pytest.ini",
+        "repo-tasks.toml",
+        "ruff.toml",
+        "taplo.toml",
+        "tox.ini",
+        "typos.toml",
+    }
+)
+
+# The tables of a `pyproject.toml` that only the people building the project read. `[tool.*]` tables not listed
+# here may steer what is built (hatch, setuptools, uv's sources), so a change to one counts as shipped.
+DEV_TOOL_TABLES = frozenset(
+    {
+        "basedpyright",
+        "black",
+        "codespell",
+        "coverage",
+        "dprint",
+        "isort",
+        "mypy",
+        "pylint",
+        "pyright",
+        "pytest",
+        "repo-tasks",
+        "ruff",
+        "ty",
+        "typos",
+    }
+)
+
 # Files whose public names and keys a change can break. A repository adds to this in its config.
 DEFAULT_SURFACE = (
     "mod.json",
@@ -324,6 +366,8 @@ def numstat(base: str, head: str, cwd: str | Path | None = None) -> list[FileCha
 class Settings:
     rules: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)
     surface: tuple[str, ...] = DEFAULT_SURFACE
+    dev_manifests: frozenset[str] = frozenset()
+    """The `pyproject.toml` files whose change, in this comparison, touches nothing a consumer gets."""
 
 
 def load_settings(cwd: str | Path | None) -> Settings:
@@ -349,11 +393,44 @@ def load_settings(cwd: str | Path | None) -> Settings:
 
 
 def classify(path: str, settings: Settings | None = None) -> tuple[str, str]:
-    rules = [*(settings.rules if settings else []), *DEFAULT_RULES]
-    for kind, scope, globs in rules:
+    for kind, scope, globs in settings.rules if settings else []:
+        if any(glob_match(path, g) for g in globs):
+            return kind, scope
+    if path in ROOT_TOOL_CONFIGS:
+        return "config", "dev"
+    if settings and path in settings.dev_manifests:
+        return "deps", "dev"
+    for kind, scope, globs in DEFAULT_RULES:
         if any(glob_match(path, g) for g in globs):
             return kind, scope
     return "code", "shipped"
+
+
+def _consumer_part(manifest: dict[str, Any], *, dev_version: bool) -> dict[str, Any]:
+    """A `pyproject.toml` without what never reaches somebody who installs the project."""
+    kept = {k: v for k, v in manifest.items() if k != "dependency-groups"}
+    tool = {k: v for k, v in (kept.get("tool") or {}).items() if k not in DEV_TOOL_TABLES}
+    if "uv" in tool:
+        tool["uv"] = {k: v for k, v in tool["uv"].items() if k != "dev-dependencies"}
+    kept["tool"] = {k: v for k, v in tool.items() if v}
+    if dev_version and "project" in kept:
+        kept["project"] = {k: v for k, v in kept["project"].items() if k != "version"}
+    return kept
+
+
+def dev_only_manifests(base: str, head: str, paths: list[str], cwd: str | Path | None) -> frozenset[str]:
+    """The `pyproject.toml` files whose change is dependency groups, a tool's settings or the version of the
+    next development cycle. A file that is added, removed or unreadable is not one."""
+    found = set()
+    for path in (p for p in paths if p.rsplit("/", 1)[-1] == "pyproject.toml"):
+        try:
+            old, new = (tomllib.loads(file_at(ref, path, cwd)) for ref in (base, head))
+            dev = bool(re.search(r"\.dev\d*$", str((new.get("project") or {}).get("version", ""))))
+            if old and new and _consumer_part(old, dev_version=dev) == _consumer_part(new, dev_version=dev):
+                found.add(path)
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return frozenset(found)
 
 
 def rows_for(changes: list[FileChange], settings: Settings | None = None) -> list[dict[str, Any]]:
@@ -502,8 +579,11 @@ def _is_private_manifest(head: str, path: str, cwd: str | Path | None) -> bool:
 
 
 def is_surface(path: str, settings: Settings) -> bool:
-    """A test's stub may be called `index.js` too, and nobody outside depends on it."""
-    return any(glob_match(path, g) for g in settings.surface) and classify(path, settings)[0] != "tests"
+    """A test's stub may be called `index.js` too, and nobody outside depends on it. Nor does anybody on a key of
+    the repository's own tool configuration, or of a manifest whose change stays with the people building it."""
+    kind, scope = classify(path, settings)
+    own = scope == "dev" and (path in ROOT_TOOL_CONFIGS or path in settings.dev_manifests)
+    return any(glob_match(path, g) for g in settings.surface) and kind != "tests" and not own
 
 
 def find_candidates(
@@ -1060,6 +1140,7 @@ def gather_facts(
     head = head_sha or commit_ref(head_ref, cwd)
     base = base_sha or git("merge-base", base_ref, head, cwd=cwd).strip()
     changes = numstat(base, head, cwd)
+    settings.dev_manifests = dev_only_manifests(base, head, [c.path for c in changes], cwd)
     rows = rows_for(changes, settings)
     candidates, additions = find_candidates(base, head, changes, settings, cwd)
     additions += new_config_files(base, head, settings, cwd)

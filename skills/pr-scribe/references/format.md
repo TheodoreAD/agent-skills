@@ -219,7 +219,10 @@ its own comment or open a nested one.
   `id`, `name` or `key`. A file of the tests is never surface.
 - **The declared impact is not below the floor.** A confirmed break is major, a new public name
   minor, a change to shipped code, configuration, infrastructure or dependencies patch, anything
-  else none.
+  else none. A repository's own tool configuration at its root (`ruff.toml`, `dprint.json`,
+  `repo-tasks.toml` and the like) is dev, and so is a `pyproject.toml` whose change is only its
+  dependency groups, a checker's or test runner's `[tool.*]` table, or a `.dev` version. Neither
+  raises candidates. A `[[rule]]` in `pr-scribe.toml` overrides it.
 - **`Co-Authored-By` names a model and a version**, because the history is how a later reader learns
   who wrote what, and `Claude` alone says nothing. A release carries its commits' co-authors, people
   included, so there one line that names a model is enough.

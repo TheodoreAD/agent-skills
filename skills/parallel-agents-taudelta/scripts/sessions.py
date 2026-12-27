@@ -2,6 +2,8 @@
 
     sessions.py start docs-fix --folder ~/projects/app --kind build --worktree --task-file brief.md
     sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
+    sessions.py start app --counter --folder ~/projects/app   # the one session that stays in its main folder
+    sessions.py seat app                  # an open session in the main folder becomes its counter
     sessions.py handover docs-site --folder ~/projects/app --kind judge --file plans/docs.md
     sessions.py list                      # the sessions this one started, and what keeps each open
     sessions.py read docs-fix             # its last reply, and the mark that `close` asks for
@@ -38,6 +40,10 @@ repository's setup command in it (`uv run inv dev-env.setup` where there is a re
 there is a uv.lock), and puts the project's .venv on the session's PATH. Its file tools refuse to write outside
 its folder, apart from the plans store and what `writable` in the [start] table of the config file lists.
 Neither crosses the border of a client root, as plan-conveyor's config names them under [activity].
+
+A counter (`start --counter`) is the one session that stays in a repository's main folder. `tidy`, `finish` and
+`wait` do not treat it as something to close, `list` and `room` name it, it takes a place only while it works, and
+`close` wants the person's word (--user-asked). It may start sessions itself.
 
 `close` ends a session only when nothing speaks against it, and says what does: it is still working, it has
 said something since you read it, the person typed into it, pinned it or is looking at it, or its worktree
@@ -376,6 +382,22 @@ def pick(name: str, state: str) -> Record:
     return matching[-1]
 
 
+# Kept on a counter's record as the reason it stays: an older copy of this script, which knows nothing of counters,
+# closes no session that has one.
+SEAT = "it is the counter"
+
+
+def counter_in(folder: str) -> Record | None:
+    """The counter that sits in a repository's main folder."""
+    rows = (r for r in records() if r["state"] == "open" and r.get("counter"))
+    return next((r for r in rows if parts(r["folder"]) == parts(folder)), None)
+
+
+def need_free_seat(folder: str, but: str | None = None) -> None:
+    if (sits := counter_in(folder)) and sits["session"] != but:
+        raise Refused(f"{sits['name']} sits at this counter already: send it the order, or `fresh {sits['name']}`")
+
+
 def this_session() -> str | None:
     return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
 
@@ -397,6 +419,8 @@ def driver(args: argparse.Namespace, runner: Runner = run) -> int:
     if record.get("handed_by"):
         raise Refused("this session owns its job, so nobody drives it: report to the user")
     running, over = claude_sessions(runner), record["driver"] or ""
+    if over not in running and record.get("counter"):
+        raise Refused("no head office runs now: ask and answer in your own tab")
     if over not in running:
         raise Refused("the session that drives this one is not running: finish, and end with your LEFT list")
     name = running[over].get("name") or record.get("driver_name") or over[:8]
@@ -784,7 +808,8 @@ def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Sta
     if rest and not (delivered and at - quiet > rest["since"] + UNNOTICED_SECONDS):
         return Stand("rests")
     if live is None:
-        stand = Stand("gone", f"its process is gone, its last word was {ago}, and it is not closed")
+        after = f"`reopen {record['name']}` brings it back" if record.get("counter") else "it is not closed"
+        stand = Stand("gone", f"its process is gone, its last word was {ago}, and {after}")
     elif delivered:
         stand = Stand("finished", f"delivered {ago}, not closed")
     elif RESTING_LINE.search(reply):
@@ -802,8 +827,13 @@ def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Sta
 
 
 def unsettled(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
-    """Why the session that started this one has to look at it now; "" when it need not."""
-    return "" if record.get("handed_by") or record.get("finished") else stands(record, running, at).why
+    """Why the session that started this one has to look at it now; "" when it need not. A counter that delivered
+    or rests is where it belongs: only a question, a process that is gone or a start that never came is news."""
+    if record.get("handed_by") or record.get("finished"):
+        return ""
+    stand = stands(record, running, at)
+    news = stand.word in ("asks", "gone") or stand.why.startswith("never began")
+    return "" if record.get("counter") and not news else stand.why
 
 
 def here() -> list[Record]:
@@ -909,7 +939,8 @@ def working_sessions(running: dict[str, dict[str, Any]], cheap: Sequence[str]) -
             continue
         record = record or {}
         model, own_tree = family(record.get("model")), bool(record.get("worktree"))
-        what = f"the session {live.get('name') or session[:8]}{', own worktree' if own_tree else ''}"
+        kind = "counter" if record.get("counter") else "session"
+        what = f"the {kind} {live.get('name') or session[:8]}{', own worktree' if own_tree else ''}"
         yield Agent(record.get("driver"), model, own_tree or model not in cheap, what)
 
 
@@ -961,6 +992,17 @@ def say_models(at: float) -> None:
         print(f"models: {'; '.join(words)}")
 
 
+def say_counters(running: dict[str, dict[str, Any]]) -> None:
+    """The seats, whoever opened them: one at rest takes no place."""
+    said: list[str] = []
+    for record in (r for r in records() if r["state"] == "open" and r.get("counter")):
+        live = running.get(record["session"])
+        word = "not running" if live is None else "works" if live.get("status") == "busy" else "at rest"
+        said.append(f"{record['name']} ({word})")
+    if said:
+        print(f"counters: {', '.join(said)}")
+
+
 def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], float] = time.time) -> int:
     """What runs now, whose it is, and whether one more expensive agent may start."""
     del args
@@ -976,6 +1018,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         print(f"{name}{' (this session)' if driver and driver == this_session() else ''}")
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
+    say_counters(running)
     say_usage(running, clock())
     say_models(clock())
     look_for_merges(runner)
@@ -1113,7 +1156,8 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
         state += " merged" if (record.get("resting") or {}).get("merged") else ""
         words, key = typed_words(transcript(record["session"]), record["prompts"]), f"typed {record['session']}"
-        if new := words[before.get(key) or 0 :]:
+        # Whoever walks up to a counter talks to the counter, not to the head office.
+        if (new := words[before.get(key) or 0 :]) and not record.get("counter"):
             lines += [f"USER, into {record['name']}: {text}" for text in new[-3:]]  # `read` has them all
             after[key] = len(words)
         if why and before.get(record["session"]) != state:
@@ -1137,6 +1181,9 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
     # looked up again: sessions start and close meanwhile
     job = {this_session() or "": "this session"} if args.own else of_this_job()
     marks = context_marks([c for c in args.context if "=" not in c], job.values())
+    counters = {r["session"] for r in here() if r.get("counter")}
+    for session in counters & job.keys():  # it starts again in its seat, so it is not let run to a compaction
+        marks[job[session]] = min(marks[job[session]], OWN_MARK)
     marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
     for session, name in job.items():
         share, key = (seen[session].context or 0 if session in seen else 0), f"context {session}"
@@ -1145,6 +1192,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
             after.pop(key, None)  # it was compacted
         elif last is None or share >= last + 5 or last < marks[name]:
             save = ": commit, make your plan true, and let it come" if session == this_session() else ""
+            save = f": `fresh {name}` once its batch is done" if session in counters else save
             lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%{save}")
             after[key] = share
     if runner:
@@ -1864,6 +1912,43 @@ def closing_words(answer_to: str) -> str:
     )
 
 
+def writing_words(record: Record) -> str:
+    return (
+        "Your file tools refuse to write anywhere else, apart from "
+        + (", ".join(writable(record)) or "nothing")
+        + ". Don't get around that with the shell. If the user asks you for a change elsewhere, they can open the"
+        " folder with /add-dir."
+    )
+
+
+def counter_words(record: Record, order: str, plan: str | None = None) -> str:
+    """The first message of a session that sits at a repository's counter."""
+    script = f'python3 "{Path(__file__).resolve().as_posix()}"'
+    words = [
+        "You are the counter of this repository: the one session that stays in its main folder, for the user who walks"
+        " in and for orders from the head office. Work here, and change no directory.\n",
+        "- The folder is yours: fetch and pull before work, merge what comes in, release, answer questions, and do"
+        " small jobs yourself, one at a time.",
+        "- Start a session with a worktree (skill parallel-agents-taudelta) only for a second writer at the same time,"
+        " take its work in, and bring this folder up to date after each merge.",
+        "- You are sonnet on medium and stay so: give a job that must settle what nobody has decided to a session of"
+        " the kind judge, and merge what comes back.",
+        "- Ask the user here, in your own tab. Before a step that cannot be undone, do and test everything else, then"
+        " ask once, with all that belongs to it in the same question.",
+        "- An order from another session gets one delivery back, sent with SendMessage to whoever sent it.",
+        f"- Keep your notes in the repo's plans, so that a new conversation could go on from them alone, and name the"
+        f" plan with `{script} job --plan <file>`. After a finished batch: commit, leave the folder clean, and say"
+        " that you are ready for `fresh`.",
+        f"\n{writing_words(record)}",
+        f"\nRun `{script} wait --own` in the background now. When it ends, commit, make your plan true, and start it"
+        " again.",
+    ]
+    if plan:
+        words.append(f"\nYour notes are in {plan}: read them first.")
+    words.append(f"\n{order}" if order.strip() else "\nNothing is ordered yet: say in one line that you are here.")
+    return "\n".join(words)
+
+
 def place_words(record: Record, base: str | None, failed: str | None) -> str:
     """What every new session is told about where it is."""
     words = ["\n\n---\nYou are at the root of your repo. Work here, and change no directory."]
@@ -1873,12 +1958,7 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
         words.append(f"Its setup did not finish, so see to that first: {failed}")
     elif active_venv(record["worktree"] or record["folder"]):
         words.append("The project's environment is set up and active: call its tools by their plain names.")
-    words.append(
-        "Your file tools refuse to write anywhere else, apart from "
-        + (", ".join(writable(record)) or "nothing")
-        + ". Don't get around that with the shell. If the user asks you for a change elsewhere, they can open the"
-        " folder with /add-dir."
-    )
+    words.append(writing_words(record))
     words.append(
         "Where your task names a plan filed for this repo, take that one in without asking (`plans.py absorb --apply"
         " --only <file>`), and leave the other filed plans to the session that merges, and old plans to the user."
@@ -1965,7 +2045,7 @@ def scratch_of(session: str) -> str | None:
 def what_succeeds(runner: Runner, before: str, taken: Sequence[Record]) -> Succession:
     """Refuses while one of the sessions cannot be reached: it would never learn who drives it now."""
     running = claude_sessions(runner)
-    if lost := [r["name"] for r in taken if r["session"] not in running]:
+    if lost := [r["name"] for r in taken if r["session"] not in running and not r.get("counter")]:
         raise Refused(f"not running, so they cannot be told who drives them: {', '.join(lost)} (`close` or `reopen`)")
     resting = tuple(f"{r['name']} waits for {r['resting']['for']}" for r in taken if r.get("resting"))
     return Succession(address_of(running, before), scratch_of(before), resting)
@@ -2051,20 +2131,28 @@ def held_by_git(runner: Runner, handover: Path) -> None:
 
 
 def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
-    task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task
-    if not task.strip():
+    task = Path(args.task_file).read_text(encoding="utf-8") if args.task_file else args.task or ""
+    if not task.strip() and not args.counter:
         raise Refused("the task is empty")
+    if args.counter and (args.worktree or args.base or args.clone):
+        raise Refused("a counter works in the main folder: no --worktree, --base or --clone")
     driver = this_session()
     mine = next((r for r in records() if r["session"] == driver and r["state"] == "open"), None)
-    if mine and not mine.get("handed_by") and mine["driver"] in claude_sessions(runner):
+    if mine and not (mine.get("handed_by") or mine.get("counter")) and mine["driver"] in claude_sessions(runner):
         raise Refused(
             f'"{mine["driver_name"] or mine["driver"][:8]}" started you, and a started session starts none: file the'
             " plan and ask that one for a session beside you, which it then owns and closes"
         )
-    owner = {"driver": driver, "clone": full(args.clone), "task": task.strip().splitlines()[0][:200]}
+    owner = {"driver": driver, "clone": full(args.clone)}
     owner["brief"] = full(args.task_file)
+    owner["task"] = task.strip().splitlines()[0][:200] if task.strip() else "the counter"
+    if args.counter:
+        owner |= {"counter": True, "kept_for": SEAT}
 
-    def message(answer_to: str | None, place: str) -> str:
+    def message(record: Record, place: str) -> str:
+        if args.counter:
+            return counter_words(record, task)
+        answer_to = record["driver_name"]
         return task + place + (closing_words(answer_to) if answer_to else "")
 
     record = launch(args, owner, message, runner, sleep)
@@ -2096,9 +2184,9 @@ def handover(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[fl
         live = claude_sessions(runner).get(before or "", {})
         owner["inherits_title"] = (own or {}).get("inherits_title") or live.get("name")
 
-    def message(answer_to: str | None, place: str) -> str:
+    def message(record: Record, place: str) -> str:
         said = transcript(before) if before else None
-        return handover_words(file, answer_to, said, names, succession) + place
+        return handover_words(file, record["driver_name"], said, names, succession) + place
 
     new = launch(args, owner, message, runner, sleep)
     if succession and before:
@@ -2197,6 +2285,13 @@ def choose(args: argparse.Namespace) -> Choice:
     if named:
         fits_the_choices(args)
     said = args.why or ("the user named it" if args.user_choice else None)
+    if getattr(args, "counter", False):
+        if args.again or args.kind not in (None, "build") or (named and not args.user_choice):
+            raise Refused(
+                "a counter is sonnet on medium and stays so: it gives a hard job to a session of the kind judge"
+            )
+        model, effort = (args.model, args.effort) if named else CHOICES[1]
+        return Choice(model, effort, "build", said or "counter")
     if args.again:
         if args.kind:
             raise Refused("--again keeps the kind of the one that fell short")
@@ -2213,10 +2308,20 @@ def choose(args: argparse.Namespace) -> Choice:
     return Choice(model, effort, args.kind, said or f"kind: {args.kind}")
 
 
+def folder_for(args: argparse.Namespace, runner: Runner, counter: bool) -> str:
+    """The checkout a new session works for, after the checks that concern the folder alone."""
+    folder = repository(runner, str(Path(args.folder).expanduser()), args.worktree or counter)
+    same_side(folder)
+    need_trust(folder)
+    if counter:
+        need_free_seat(folder)
+    return folder
+
+
 def launch(
     args: argparse.Namespace,
     owner: Record,
-    message: Callable[[str | None, str], str],
+    message: Callable[[Record, str], str],
     runner: Runner,
     sleep: Callable[[float], None],
 ) -> Record:
@@ -2232,14 +2337,13 @@ def launch(
         )
     if args.base and not args.worktree:
         raise Refused("--base says where a worktree starts: add --worktree")
-    folder = repository(runner, str(Path(args.folder).expanduser()), args.worktree)
-    same_side(folder)
-    need_trust(folder)
+    counter = bool(getattr(args, "counter", False))
+    folder = folder_for(args, runner, counter)
     session = str(uuid.uuid4())
     record: Record = {
         "session": session,
         "name": args.name,
-        "title": title_of(args.title, args.name),
+        "title": title_of(args.title or (args.name if counter else None), args.name),  # a repository keeps its hyphens
         "state": "open",
         **owner,
         "folder": folder,
@@ -2256,7 +2360,8 @@ def launch(
     if record["worktree"] and Path(record["worktree"]).exists():
         raise Refused(f"{record['worktree']} exists already; take another name")
     running = claude_sessions(runner)
-    if not args.over_limit:
+    idle = counter and not (args.task or args.task_file)  # it says that it is there, and rests
+    if not (args.over_limit or idle):
         need_room(running, choice.model, args.worktree, "handed_by" in owner)
     record["driver_name"] = running.get(this_session() or "", {}).get("name")
     record["started_by"] = {"session": this_session(), "name": record["driver_name"]}
@@ -2270,7 +2375,7 @@ def launch(
             print(f"the session is told to see to its setup: {failed}", file=sys.stderr)
     claude = ["--session-id", session, "--name", args.name, "--model", choice.model, "--effort", choice.effort]
     claude += ["--settings", str(settings_for(record))]
-    words = message(record["driver_name"], place_words(record, base, failed))
+    words = message(record, place_words(record, base, failed))
     brief = state_folder("briefs") / f"{record['session']}.md"  # for later study: scratch folders go
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(words, encoding="utf-8", newline="\n")
@@ -2336,7 +2441,9 @@ def reasons_to_keep(
     reasons: list[str] = []
     if record.get("handed_by") and not user_asked:
         reasons.append("it was handed over, so it is the person's: --user-asked once they told you to close it")
-    if record["driver"] != this_session() and record["driver"] in running:
+    if record.get("counter") and not user_asked:
+        reasons.append("it is the counter, which stays: --user-asked once the user told you to close it")
+    elif record["driver"] != this_session() and record["driver"] in running and not record.get("counter"):
         reasons.append("another session that is still running started it")
     if below := [r["name"] for r in records() if r["state"] == "open" and r["driver"] == record["session"]]:
         reasons.append(f"it has to close what it started first: {', '.join(below)}")
@@ -2584,7 +2691,7 @@ def end(
 
 def nobody_closes(record: Record, running: dict[str, dict[str, Any]]) -> tuple[str, int] | None:
     """Why the session that started it will not close it, and how long it rests first. None: it is in good hands."""
-    if record["session"] == this_session() or record.get("kept_for"):
+    if record["session"] == this_session() or record.get("kept_for") or record.get("counter"):
         return None
     if record.get("handed_by"):
         return "it was handed its job", ABANDONED_SECONDS
@@ -2678,9 +2785,18 @@ def tidy(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float]
 
 
 def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
-    record = pick(args.name, "closed")
-    if record["session"] in claude_sessions(runner):
+    running = claude_sessions(runner)
+    gone = [
+        r
+        for r in records()
+        if r["state"] == "open" and r.get("counter") and args.name in (r["name"], r["session"])
+        if r["session"] not in running
+    ]
+    record: Record = gone[-1] if gone else pick(args.name, "closed")
+    if record["session"] in running:
         raise Refused("that conversation is already running somewhere")
+    if record.get("counter") and (sits := counter_in(record["folder"])) and sits["session"] != record["session"]:
+        record = {**record, "counter": False}  # the seat is taken: it comes back as an ordinary session
     path = transcript(record["session"])
     if path is None:
         raise Refused("its transcript is gone")
@@ -2697,7 +2813,7 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
         "earlier_cost": None if counted.partial else counted.cost,
         "prompts": reading(path)[2],
         "finished": None,
-        "kept_for": None,
+        "kept_for": SEAT if record.get("counter") else None,
         "resting": None,
     }
     if not record.get("handed_by"):  # that one stays its own
@@ -2779,6 +2895,24 @@ def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
+def seat(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Makes an open session that works in a repository's main folder its counter."""
+    record = pick(args.name, "open")
+    if record["worktree"]:
+        raise Refused(f"{record['name']} works in a worktree: a counter sits in the main folder")
+    main = repository(runner, record["folder"], for_worktree=True)
+    if parts(main) != parts(record["folder"]):
+        raise Refused(f"{record['name']} is not in the main folder, {main}")
+    need_free_seat(record["folder"], but=record["session"])
+    record = {**record, "counter": True, "kept_for": SEAT, "finished": None, "resting": None, "handed_by": None}
+    save(record)
+    words = state_folder("briefs") / f"{record['session']}-counter.md"
+    words.parent.mkdir(parents=True, exist_ok=True)
+    words.write_text(counter_words(record, ""), encoding="utf-8", newline="\n")
+    print(f"{record['name']} is the counter now. It does not know yet: send it {words}")
+    return 0
+
+
 def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
     """What a driver that remembers nothing has to know of one session. A closed one is a line: `tree` says what
     it left."""
@@ -2786,7 +2920,8 @@ def on_one_job(record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
         many = len(record.get("open_items") or [])
         return [f"{record['name']}: closed, {record.get('verdict') or 'no verdict'}, {many or 'nothing'} left"]
     path, stand = transcript(record["session"]), stands(record, running, time.time())
-    lines = [f"{record['name']} ({record.get('title') or in_words(record['name'])}), in {record['folder']}"]
+    seat = ", the counter" if record.get("counter") else ""
+    lines = [f"{record['name']} ({record.get('title') or in_words(record['name'])}){seat}, in {record['folder']}"]
     lines.append(f"  asked: {record.get('brief') or record.get('task') or 'unknown'}")
     lines.append(f"  {stand.word}{f': {stand.why}' if stand.why else ''}")
     if record.get("resting"):
@@ -2832,6 +2967,7 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
     plan = own_plan(mine or "", own, args.plan)
     look_for_merges(runner)
     rows = [r for r in records() if mine and r["driver"] == mine and not r.get("finished")]
+    rows = [r for r in rows if r["state"] == "open" or not r.get("counter")]  # an earlier conversation of a seat
     for record in sorted(rows, key=lambda r: r["state"] != "open"):
         print("\n".join(on_one_job(record, running)))
     for question in (q for q in open_questions() if q["session"] == mine):
@@ -2858,21 +2994,29 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
     running = claude_sessions(runner)
     known = [r for r in records() if args.all or not r.get("handed_by")]
     look_for_merges(runner)
-    mine = [r for r in known if args.all or (r["state"] == "open" and r["driver"] in (this_session(), None))]
+    mine = [
+        r
+        for r in known
+        if args.all or (r["state"] == "open" and (r.get("counter") or r["driver"] in (this_session(), None)))
+    ]
     orphans = [r for r in known if r["state"] == "open" and r["driver"] not in running and r not in mine]
     for record in [*mine, *orphans]:
         line = f"{record['name']}  {record['model']}/{record['effort']}  {Path(record['folder']).name}"
+        line += "  counter" if record.get("counter") else ""
         if record["state"] != "open":
             print(f"{line}  {record.get('verdict') or 'no verdict'}  closed {record['closed']}: {record['left']}")
             continue
         status = running.get(record["session"], {}).get("status") or "not running"
         owner = "  (the session that started it is gone)" if record in orphans else ""
+        owner = "" if record.get("counter") else owner
         stand = stands(record, running, time.time())
         print(f"{line}  {status}, {stand.word}{owner}")
         if stand.word == "works" and not args.all:
             continue
         for said in filter(None, (unsettled(record, running, time.time()), waiting_words(record))):
             print(f"    {said}")
+        if record.get("counter"):
+            continue  # it stays, so nothing has to say what keeps it
         mark = reading(transcript(record["session"]))[0]
         for reason in [
             *reasons_to_keep(runner, record, mark, running),
@@ -2893,8 +3037,9 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
 def finish(args: argparse.Namespace, runner: Runner = run) -> int:
     """Ends the job of this session. What it prints is the end of the report to the user."""
     driver = this_session()
-    job = [r for r in records() if driver and r["driver"] == driver and not r.get("finished")]
-    if not job:
+    mine = [r for r in records() if driver and r["driver"] == driver and not r.get("finished")]
+    job = [r for r in mine if not r.get("counter")]
+    if not mine:
         raise Refused("this session has no unfinished job")
     leave = dict(pair.partition("=")[::2] for pair in args.leave)
     still_open = {r["name"]: r for r in job if r["state"] == "open"}
@@ -2922,6 +3067,8 @@ def finish(args: argparse.Namespace, runner: Runner = run) -> int:
     for record in job:
         save({**record, "finished": now(), "kept_for": leave.get(record["name"])})
     print(f"finished: {len(job)} session(s), {len(leave) + len(set(args.later))} left open")
+    for record in (r for r in mine if r.get("counter") and r["state"] == "open"):
+        print(f"  stays: {record['name']}, a counter")
     for record in job:
         if record["name"] in leave:
             print(f"  open: {record['name']}: {leave[record['name']]}")
@@ -3035,6 +3182,8 @@ def standing(record: Record, ledger: Ledger) -> list[str]:
     line = f"{record['name']}  {record['model']}/{record['effort']}"
     if record.get("handed_by"):
         line += "  handed over, the user's own"
+    if record.get("counter"):
+        line += "  counter"
     if record["state"] == "open":
         last = reading(transcript(session)).at
         line += f"  open, {state_of(session, ledger.running, last, ledger.at)}"
@@ -3216,7 +3365,7 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
     """Writes a question down where the user's list finds it. It outlives this session."""
     session, running = this_session(), claude_sessions(runner)
     mine = next((r for r in records() if r["session"] == session and r["state"] == "open"), None)
-    if mine and mine["driver"] in running:
+    if mine and mine["driver"] in running and not mine.get("counter"):
         raise Refused(f'"{running[mine["driver"]].get("name")}" started you: send it the question with SendMessage')
     given = [flag for flag in ("choice", "recommend", "otherwise") if getattr(args, flag)]
     if args.decision and (args.question or given):
@@ -3388,7 +3537,12 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument(
         "--clone", metavar="FOLDER", help="a clone it works in instead: `close` checks it, never removes it"
     )
-    task = one.add_mutually_exclusive_group(required=True)
+    one.add_argument(
+        "--counter",
+        action="store_true",
+        help="the one session that stays in the repository's main folder, on sonnet; a task is its first order",
+    )
+    task = one.add_mutually_exclusive_group()
     task.add_argument("--task", help="its first message")
     task.add_argument("--task-file", help="a file holding its first message")
     one.set_defaults(act=start)
@@ -3471,6 +3625,10 @@ def build_parser() -> argparse.ArgumentParser:
     page = commands.add_parser("job", help="this session's whole job on one page, for after a compaction")
     page.add_argument("--plan", metavar="FILE", help="the plan this session works by; kept, so name it once")
     page.set_defaults(act=job)
+
+    sit = commands.add_parser("seat", help="make an open session in a repository's main folder its counter")
+    sit.add_argument("name")
+    sit.set_defaults(act=seat)
 
     orphan = commands.add_parser("adopt", help="drive a session whose own starter is gone")
     orphan.add_argument("name")

@@ -367,6 +367,152 @@ def test_start_help_asks_the_questions_in_their_order(capsys: pytest.CaptureFixt
     assert "never a first pick" in out
 
 
+def counter(machine: Machine, *more: str) -> str:
+    """Opens the counter of the repository and returns its session id."""
+    assert act(machine, "start", "app", "--counter", "--folder", str(machine.repo), *more) == 0
+    return str(machine.terminals[f"t{len(machine.started)}"]["session"])
+
+
+def test_a_counter_sits_in_the_main_folder_on_sonnet_and_is_told_what_it_is(machine: Machine):
+    counter(machine)
+
+    [command] = machine.started
+    assert on(command) == ("sonnet", "medium")
+    assert Path(option(command, "--cwd")) == machine.repo
+    assert command[-1].startswith("You are the counter of this repository")
+    assert "Nothing is ordered yet" in command[-1]
+    assert "started you" not in command[-1]
+    record = sessions.pick("app", "open")
+    assert (record["counter"], record["worktree"], record["kind"], record["title"]) == (True, None, "build", "app")
+
+
+def test_asked_for_from_a_worktree_the_counter_still_sits_in_the_main_folder(machine: Machine):
+    tree = begin(machine)
+
+    act(machine, "start", "app", "--counter", "--folder", str(tree), "--task", "release it")
+
+    assert Path(option(machine.started[-1], "--cwd")) == machine.repo
+    assert "release it" in machine.started[-1][-1]
+
+
+@pytest.mark.parametrize(
+    ("words", "why"),
+    [
+        pytest.param(("--worktree",), "main folder", id="worktree"),
+        pytest.param(("--kind", "judge"), "stays so", id="another-kind"),
+        pytest.param(("--model", "opus", "--effort", "medium", "--why", "x"), "stays so", id="model"),
+    ],
+)
+def test_a_counter_is_refused_in_a_worktree_or_on_another_model(machine: Machine, words: tuple[str, ...], why: str):
+    with pytest.raises(sessions.Refused, match=why):
+        counter(machine, *words)
+
+    assert machine.started == []
+
+
+def test_a_repository_has_one_counter(machine: Machine):
+    counter(machine)
+
+    with pytest.raises(sessions.Refused, match="app sits at this counter already"):
+        act(machine, "start", "app-2", "--counter", "--folder", str(machine.repo))
+
+
+def test_nothing_that_closes_what_is_done_closes_a_counter(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    counter(machine)
+    ends_with(machine, "delivered\n\nLEFT: nothing")
+    rests(machine, 3 * 24 * 3600, seen=True)
+
+    assert act(machine, "finish") == 0
+    assert "stays: app, a counter" in capsys.readouterr().out
+    another()
+    act(machine, "tidy")
+
+    assert "nothing to tidy" in capsys.readouterr().out
+    assert "t1" in machine.terminals
+
+
+def test_wait_names_a_counter_for_a_question_and_not_for_a_delivery(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    session = counter(machine)
+    ends_with(machine, "delivered\n\nLEFT: nothing")
+    last_word(machine, 30)
+    queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "a walk-in"}
+    machine.say(session, "attachment", "dddddddd", attachment=queued)
+    capsys.readouterr()
+
+    assert watched(machine, "--hours", "0.1")[0] == 1
+    assert "walk-in" not in capsys.readouterr().out
+    machine.say(session, "assistant", "eeeeeeee", text="Shall I publish 1.2?")
+    last_word(machine, 30)
+
+    assert watched(machine, "--hours", "0.1")[0] == 0
+    assert "SESSION: app: asks" in capsys.readouterr().out
+
+
+def test_room_and_list_show_a_counter_which_takes_a_place_only_at_work(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    session = counter(machine)
+
+    at_rest = room(machine, capsys)[1]
+    act(machine, "list")
+    listed = capsys.readouterr().out
+    machine.running[session] |= {"status": "busy", "name": "app"}
+    at_work = room(machine, capsys)[1]
+
+    assert "counters: app (at rest)" in at_rest
+    assert "0 of 4 for this session" in at_rest
+    assert "app  sonnet/medium  app  counter" in listed
+    assert "keeps it open" not in listed
+    assert "the counter app" in at_work
+    assert "1 of 4 for this session" in at_work
+
+
+def test_a_counter_closes_with_the_users_word_even_under_another_driver(machine: Machine, another: Callable[[], None]):
+    counter(machine)
+    another()
+    words = ("close", "app", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+    with pytest.raises(sessions.Refused, match="it is the counter, which stays"):
+        act(machine, *words)
+
+    assert act(machine, *words, "--user-asked") == 0
+    assert "t1" not in machine.terminals
+
+
+def test_a_counter_starts_sessions_while_its_starter_runs(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    session = counter(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+
+    assert of_kind(machine, "second-writer", "--kind", "build", "--worktree") == 0
+
+
+def test_a_counter_whose_process_is_gone_comes_back_with_reopen(machine: Machine):
+    session = counter(machine)
+    machine.running.pop(session)
+    del machine.terminals["t1"]
+
+    act(machine, "reopen", "app")
+
+    assert option(machine.started[-1], "--resume") == session
+    assert sessions.pick("app", "open")["counter"] is True
+
+
+def test_an_open_session_in_the_main_folder_can_be_made_the_counter(machine: Machine):
+    of_kind(machine, "app", "--kind", "build")
+
+    assert act(machine, "seat", "app") == 0
+
+    record = sessions.pick("app", "open")
+    assert (record["counter"], record["kept_for"]) == (True, sessions.SEAT)
+    begin(machine)
+    with pytest.raises(sessions.Refused, match="works in a worktree"):
+        act(machine, "seat", "job")
+
+
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):
     tree = begin(machine)
     (tree / ".venv").mkdir()  # made again by a setup command, so it does not count as work

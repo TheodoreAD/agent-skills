@@ -1395,3 +1395,11 @@ def test_what_comes_next_is_said_for_a_day(bakery: Path, capsys: pytest.CaptureF
     assert store.next_note() == "A new shelf"
     assert desk.main(["next", "", *where]) == 0
     assert store.next_note() == ""
+
+
+def test_what_is_held_up_is_said_in_words(shop: Path):
+    held = {"1": "plans/ovens.md", "2": "plans/ovens.md (No bread until then.)", "3": "the baking"}
+    for number, blocks in held.items():
+        put(shop, number, about("ovens", blocks=blocks))
+    said = {q.id: q.holds_up() for q in laid_out(shop).shown}
+    assert said == {"1": ["a plan waits for this"], "2": ["No bread until then."], "3": ["the baking"]}

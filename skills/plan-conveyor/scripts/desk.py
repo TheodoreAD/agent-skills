@@ -287,8 +287,9 @@ class Question:
         return self.extra.options.get(option.key, Beside())
 
     def holds_up(self) -> list[str]:
-        """What stands still until it is answered, in words where the record has them."""
-        return [link.note or link.ref for link in self.record.links("blocks")]
+        """What stands still until it is answered, in words: a path tells the person nothing."""
+        links = self.record.links("blocks")
+        return [link.note or ("a plan waits for this" if "/" in link.ref else link.ref) for link in links]
 
     def undo(self) -> tuple[str, str]:
         how, _, why = self.record.front.get("undo", "").partition(": ")

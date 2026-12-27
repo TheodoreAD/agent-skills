@@ -128,7 +128,9 @@ two places to answer are worse than either.
    everything. `--short` has at most 15 words, each option says the one thing that sets it apart,
    and a look needs a picture: `crowley.py keep <file> --shows
    "<what it shows>"` keeps one
-   outside git and prints the line for the record. `new` names what is missing.
+   outside git and prints the line for the record. `new` names what is missing. **A matter of taste
+   is asked with a rough sketch, before anything is built.** A wrong turn then costs minutes, not
+   hours.
 2. **`crowley.py wait <number>… --who <your session>`, in the background, and go on with something
    else.** It ends with the answer. Without a number it waits for whatever no other session waits
    for. Never go on by your own advice because nobody has answered.
@@ -143,6 +145,9 @@ two places to answer are worse than either.
    reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
+
+**Crowley says a short line of his own now and then**, to the person and never to a session: they
+are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.
 
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only

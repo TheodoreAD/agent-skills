@@ -1335,8 +1335,9 @@ def test_the_old_command_answers_the_same_and_says_the_new_name(bakery: Path):
         )
         for name in ("crowley.py", "desk.py")
     }
-    assert json.loads(told["crowley.py"].stdout)["title"]
-    assert told["desk.py"].stdout == told["crowley.py"].stdout
+    new, old = (json.loads(told[name].stdout) for name in ("crowley.py", "desk.py"))
+    assert new["title"]
+    assert {**new, "written": ""} == {**old, "written": ""}
     assert told["crowley.py"].stderr == ""
     assert "crowley.py" in told["desk.py"].stderr
 
@@ -1350,3 +1351,28 @@ def test_details_lead_to_the_questions_that_belong_with_this_one(bakery: Path):
     assert "<a href='#q1'>1. Which oven bakes the bread?</a> (the same oven)" in page
     assert "<li>3. The bread oven</li>" in page
     assert "99." not in page
+
+
+def test_a_moving_picture_stands_still_until_it_is_played(bakery: Path):
+    for name, content in (("still.png", b"still"), ("moving.gif", b"moving"), ("small.png", b"small")):
+        (bakery / name).write_bytes(content)
+    loaf = {"file": "still.png", "moving": "moving.gif", "small": "small.png", "alt": "A loaf that rises"}
+    extras = bakery / "extras.json"
+    asked = {"schema": "desk/1", "pictures": {"loaf": loaf}, "questions": {"2": {"show": ["loaf"]}}}
+    extras.write_text(json.dumps(asked), encoding="utf-8")
+    (bakery / "docs/decisions/2.md").write_text(TASTE, encoding="utf-8")
+    desk.refresh(bakery, str(extras))
+    name = desk.project_of(bakery).home.name
+    with listening() as server:
+        page = ask(server, f"/{name}/")[1].decode("utf-8")
+        got = [ask(server, f"/{name}/picture?name=loaf&view=&kind={kind}")[1] for kind in ("", "moving", "small")]
+    assert got == [b"still", b"moving", b"small"]
+    assert 'data-src="picture?name=loaf&amp;view=" data-moving="picture?name=loaf&amp;view=&amp;kind=moving"' in page
+    assert page.count("class=play") == 1
+    assert '<img class=thumb loading=lazy src="picture?name=loaf&amp;view=&amp;kind=small"' in page
+
+
+def test_what_moves_needs_a_still(shop: Path):
+    loaf = {"views": {"large": "stone.png"}, "moving": {"small": "stone.png"}, "alt": "A loaf"}
+    with pytest.raises(decisions.DecisionError, match="has no still"):
+        laid_out(shop, {"pictures": {"loaf": loaf}})

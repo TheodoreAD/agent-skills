@@ -653,6 +653,13 @@ function run(heard, drafts) {
       fit(screen);
     },
     zoom: (one) => enlarge(one),
+    play: (one) => {
+      const img = $("img", one.parentElement);
+      const moves = one.textContent === "Stop";
+      if (!img.dataset.still) img.dataset.still = img.getAttribute("src");
+      img.src = moves ? img.dataset.still : img.dataset.moving;
+      one.textContent = moves ? "Play" : "Stop";
+    },
     close: () => $("#big").close(),
     fine: (_one, _screen, li) => sendSight(li, "fine"),
     bad: (one, _screen, li) => {

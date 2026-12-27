@@ -371,6 +371,10 @@ summary {
 .pic figure {
   margin: 0;
 }
+.pic .play {
+  display: block;
+  margin: 0.4rem auto 0;
+}
 .pic img {
   display: block;
   width: auto;

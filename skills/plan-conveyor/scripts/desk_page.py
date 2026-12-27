@@ -64,9 +64,11 @@ def paragraphs(text: str, kind: str = "") -> str:
 # ---------------------------------------------------------------- pictures
 
 
-def address(name: str, view: str) -> str:
-    """Where the listener gives a picture out: by its name in `screens.json`, never by a path."""
-    return f"picture?name={quote(name, safe='')}&amp;view={quote(view, safe='')}"
+def address(name: str, view: str, kind: str = "") -> str:
+    """Where the listener gives a picture out: by its name in `screens.json`, never by a path. `kind` is
+    "moving" or "small" for another file of the same picture."""
+    of = f"&amp;kind={kind}" if kind else ""
+    return f"picture?name={quote(name, safe='')}&amp;view={quote(view, safe='')}{of}"
 
 
 def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool = False) -> str:
@@ -80,11 +82,13 @@ def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool
         attrs = f' data-view="{esc(view)}"' if changes else ""
         attrs += " hidden" if changes and view != switch[0] else ""
         size = f' width="{file["width"]}" height="{file["height"]}"' if "width" in file else ""
-        image = f'<img data-src="{address(name, view)}" alt="{esc(found["alt"])}"{size}'
+        moves = f' data-moving="{address(name, view, "moving")}"' if file.get("moving") else ""
+        play = "<button type=button class=play>Play</button>" if moves else ""
+        image = f'<img data-src="{address(name, view)}"{moves} alt="{esc(found["alt"])}"{size}'
         cut = _cut(found["crop"], file)
         inside = f"<span class=crop style='{cut[0]}'>{image} style='{cut[1]}'></span>" if cut else f"{image}>"
         zoom = f'<button type=button class=zoom aria-label="Enlarge: {esc(found["alt"])}">{inside}</button>'
-        out += f"<figure{attrs}>{zoom}</figure>"
+        out += f"<figure{attrs}>{zoom}{play}</figure>"
     if caption and found["caption"]:
         out += f"<p class=cap>{inline(found['caption'])}</p>"
     return f"<div class=pic>{out}</div>"
@@ -329,7 +333,8 @@ def _thumb(drawn: Json, question: Json) -> str:
     named = [*compared, *(option["picture"] for option in question["options"]), *question["show"], *explained]
     for name in named:
         if found := drawn["pictures"].get(name):
-            return f'<img class=thumb loading=lazy src="{address(name, next(iter(found["views"])))}" alt="">'
+            kind = "small" if found.get("small") else ""
+            return f'<img class=thumb loading=lazy src="{address(name, next(iter(found["views"])), kind)}" alt="">'
     return ""
 
 

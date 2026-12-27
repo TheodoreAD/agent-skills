@@ -124,13 +124,16 @@ WORDS_A_MINUTE, PICTURE_SECONDS, CHOICE_SECONDS = 200, 8, 15
 
 @dataclass(frozen=True)
 class Picture:
-    """`views` is a file for each way to see it: one named "", or one for each screen size."""
+    """`views` is a file for each way to see it: one named "", or one for each screen size. Where `moving`
+    has a file for a view, the one in `views` is its still: a page moves nothing until it is told to."""
 
     alt: str
     caption: str = ""
     views: dict[str, Path] = field(default_factory=dict)
     heading: str = ""  # over it beside a question's options, where it is not today's
     crop: tuple[float, ...] = ()  # the share of it to see: left, top, right, bottom, each 0 to 1
+    moving: dict[str, Path] = field(default_factory=dict)
+    small: Path | None = None  # a small copy, for the list of questions
 
 
 class Table(NamedTuple):
@@ -244,15 +247,22 @@ def _texts(values: object) -> tuple[str, ...]:
 
 def _picture(data: dict[str, Any], root: Path) -> Picture:
     files = data["views"] if "views" in data else {"": data["file"]}
-    views = {str(view): (root / file).resolve() for view, file in files.items()}
-    for file in views.values():
+    moves = data.get("moving", {})
+    views, moving = (
+        {str(view): (root / file).resolve() for view, file in found.items()}
+        for found in (files, moves if isinstance(moves, dict) else {"": moves})
+    )
+    small = (root / data["small"]).resolve() if data.get("small") else None
+    if not moving.keys() <= views.keys():
+        raise TypeError(f"what moves has no still: {', '.join(moving.keys() - views.keys())}")
+    for file in (*views.values(), *moving.values(), *([small] if small else [])):
         if not file.is_relative_to(root):
             raise decisions.DecisionError(f"{file} is outside {root}")
     crop = tuple(float(share) for share in data.get("crop", ()))
     if crop and not (len(crop) == 4 and 0 <= crop[0] < crop[2] <= 1 and 0 <= crop[1] < crop[3] <= 1):
         raise TypeError(f"{list(crop)} is no part of a picture")
     alt, caption, heading = (str(data.get(name, "")) for name in ("alt", "caption", "heading"))
-    return Picture(alt, caption, views, heading, crop)
+    return Picture(alt, caption, views, heading, crop, moving, small)
 
 
 # ---------------------------------------------------------------- a question
@@ -508,7 +518,8 @@ def _picture_faults(question: Question, pictures: dict[str, Picture]) -> Iterato
     for name in (name for name in named if name in pictures):
         if not pictures[name].alt:
             yield f"picture {name!r} has no alt text"
-        for file in pictures[name].views.values():
+        picture = pictures[name]
+        for file in (*picture.views.values(), *picture.moving.values(), *([picture.small] if picture.small else [])):
             if not file.is_file():
                 yield f"{file} is not there"
             elif light := _light(file):
@@ -907,13 +918,18 @@ def _shorter(title: str) -> str:
 
 
 def _picture_json(picture: Picture) -> dict[str, object]:
-    views = {name: {"file": str(file), **_size(file)} for name, file in picture.views.items()}
+    views: dict[str, dict[str, object]] = {
+        name: {"file": str(file), **_size(file)} for name, file in picture.views.items()
+    }
+    for name, file in picture.moving.items():
+        views[name]["moving"] = str(file)
     return {
         "alt": picture.alt,
         "caption": picture.caption,
         "heading": picture.heading,
         "crop": list(picture.crop),
         "views": views,
+        **({"small": str(picture.small)} if picture.small else {}),
     }
 
 

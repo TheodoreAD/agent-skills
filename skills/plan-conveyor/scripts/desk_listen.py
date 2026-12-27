@@ -295,8 +295,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         store, number = Store(home), asked.get("id", "")
         file = ""
         if what == "picture":
-            views = read_json(home / "screens.json").get("pictures", {}).get(asked.get("name", ""), {}).get("views", {})
-            file = views.get(asked.get("view", ""), {}).get("file", "")
+            found = read_json(home / "screens.json").get("pictures", {}).get(asked.get("name", ""), {})
+            view = found.get("views", {}).get(asked.get("view", ""), {})
+            kind = asked.get("kind", "")
+            file = found.get("small", "") if kind == "small" else view.get("moving" if kind == "moving" else "file", "")
         elif what == "sight" and asked.get("n", "").isdigit():
             files = next((sight.files for sight in store.sights() if sight.id == number), ())
             file = dict(enumerate(files)).get(int(asked["n"]), "")

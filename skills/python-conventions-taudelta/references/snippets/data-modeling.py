@@ -1,4 +1,6 @@
-"""pip install pydantic
+"""pip install pydantic tzdata
+
+tzdata is for ZoneInfo on Windows, which has no system time zone database.
 
 Data modeling defaults: frozen dataclass for internal records, Pydantic v2
 for boundary/settings validation. NamedTuple only for the narrow escalation

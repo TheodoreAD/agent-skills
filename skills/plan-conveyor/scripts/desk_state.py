@@ -35,6 +35,7 @@ DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
 ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6})$")
+NEXT_LASTS = 24 * 3600.0  # seconds
 SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
 
 
@@ -252,6 +253,15 @@ class Store:
         made = Receipt(**fields)
         write_json(self.home / "receipts" / f"{number}.json", asdict(made))
         return made
+
+    def set_next(self, text: str) -> None:
+        """What the person will be asked next; empty when nothing more is said about it."""
+        write_json(self.home / "next.json", {"text": text, "at": time.time()})
+
+    def next_note(self) -> str:
+        """It is a promise for soon: one that nobody renewed is not shown any more."""
+        kept = read_json(self.home / "next.json")
+        return str(kept["text"]) if kept and time.time() - kept["at"] < NEXT_LASTS else ""
 
     # ---- things to see
 

@@ -149,12 +149,23 @@ colour scheme for a page in a browser.
 
 **Few subjects, because loading one is what costs the person most.** `--topic` names it. Topics that
 belong together get one heading: `group: <title>` in the frontmatter of `docs/decisions/<topic>.md`,
-which may also hold the subject's title and what is to be known about it once. Three or more
-subjects of a single question stand under "One question each" by themselves.
+which may also hold the subject's title, `order: <number>` for its place among the others, and what
+is to be known about it once. Three or more subjects of a single question stand under "One question
+each" by themselves.
 
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
-asked. `crowley.py open` opens the page. Its listener ends by itself some hours after the last page
-and session. Under a client's root the page has a listener of its own and is on no list.
+asked. `crowley.py next "<a few words>"` says for a day what is being prepared; the person sees it
+when nothing waits. `crowley.py open` opens the page. Its listener ends by itself some hours after
+the last page and session. Under a client's root the page has a listener of its own and is on no
+list.
+
+**A project's own drawing step** hands its pictures over in a JSON file, `open --extras <file>`: a
+file or one for each view, `moving` beside the still, which gets a Play button since nothing moves
+by itself, and `small` for the list.
+
+**The person may answer in the chat instead.** Then write it with
+`decisions.py answer <number> --by user --option <X> --effect "<what it means>"`. The question
+leaves the page; `take` and `say` are only for answers that came from there.
 
 **In a repo that is published the person's words stay out of the record**: `take` leaves them out,
 and your `--understood` is what everybody reads.

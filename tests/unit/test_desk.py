@@ -1376,3 +1376,22 @@ def test_what_moves_needs_a_still(shop: Path):
     loaf = {"views": {"large": "stone.png"}, "moving": {"small": "stone.png"}, "alt": "A loaf"}
     with pytest.raises(decisions.DecisionError, match="has no still"):
         laid_out(shop, {"pictures": {"loaf": loaf}})
+
+
+def test_what_comes_next_is_said_for_a_day(bakery: Path, capsys: pytest.CaptureFixture[str], monkeypatch):
+    _, store = on_desk(bakery)
+    where = ["--path", str(bakery)]
+    assert desk.main(["next", "Three colours\nfor the oven", *where]) == 0
+    with listening() as server:
+        status = json.loads(ask(server, f"/{store.home.name}/status")[1])
+    assert status["next"] == "Three colours for the oven"
+    assert desk.main(["next", "word " * 16, *where]) == 1
+    assert "has 16 words, at most 15" in capsys.readouterr().err
+
+    now = time.time()
+    monkeypatch.setattr(state.time, "time", lambda: now + 25 * 3600)
+    assert store.next_note() == ""
+    assert desk.main(["next", "A new shelf", *where]) == 0
+    assert store.next_note() == "A new shelf"
+    assert desk.main(["next", "", *where]) == 0
+    assert store.next_note() == ""

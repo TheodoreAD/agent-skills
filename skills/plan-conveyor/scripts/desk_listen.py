@@ -208,6 +208,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "waiting": waiters,
             "away": round(now - self.waited[name]),
             "after": after(store, time.time()),
+            "next": store.next_note(),
         }
 
 

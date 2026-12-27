@@ -321,6 +321,8 @@ function run(heard, drafts) {
     const waiting = ids.filter((id) => !isDone(id));
     $("#waiting").textContent = waiting.length ? `${waiting.length} ${waiting.length === 1 ? "waits" : "wait"} for you` : "Nothing waits for you";
     $(".start").hidden = !waiting.length;
+    const coming = waiting.length ? "" : (status?.next ?? "");
+    write($("#coming"), coming && `Being prepared: ${coming}`);
     for (const li of $$("#home .heap li")) {
       li.hidden = isDone(li.dataset.id);
       const leave = $(".leave", li);
@@ -426,7 +428,8 @@ function run(heard, drafts) {
   function drawOnward(added) {
     const box = $("#onward");
     const sets = onward(questions, isDone);
-    const key = JSON.stringify([sets, added]);
+    const coming = status?.next ?? "";
+    const key = JSON.stringify([sets, added, coming]);
     if (box.dataset.drawn === key) return;
     box.dataset.drawn = key;
     const focused = box.contains(document.activeElement);
@@ -444,7 +447,7 @@ function run(heard, drafts) {
     const left = sets.reduce((sum, one) => sum + one.ids.length, 0);
     const nothing = !parts.length;
     parts.push(button(nothing ? "home first" : "home", left ? `Main page: ${left} open` : "Back to the main page"));
-    if (nothing) parts.push(element("p", "nomore", "No more questions for now. New ones appear here."));
+    if (nothing) parts.push(element("p", "nomore", coming ? `Being prepared: ${coming}` : "No more questions for now. New ones appear here."));
     box.replaceChildren(...parts);
     if (focused) $("button", box).focus({ preventScroll: true });
   }

@@ -17,6 +17,7 @@ this file still answers to its old name.
     crowley.py wait 427 428                   # a session waits for its own questions; ends with the answer
     crowley.py take 427                       # the answer goes into the record, in this checkout
     crowley.py say 427 --doing "..."          # what the person reads about their answer
+    crowley.py next "Three colours for the oven"        # what is being prepared, where nothing waits
     crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
     crowley.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
@@ -112,7 +113,7 @@ WAITING_SCHEMA = "desk-waiting/1"
 SCREENS_SCHEMA = "desk-screens/1"
 LOOK_AGAIN = 4
 # Words of an agent's receipt, which the person has to read too.
-MOST_SAID = {"understood": 30, "doing": 25, "ask": 25, "explain": 90, "choice": 6}
+MOST_SAID = {"understood": 30, "doing": 25, "ask": 25, "explain": 90, "choice": 6, "next": 15}
 MOST_CHOICES = 4
 TITLE_LETTERS = 24  # of a subject, for a list beside other things
 # How long a question takes, until the page has measured it: reading speed, a look, making up one's mind.
@@ -1474,6 +1475,15 @@ def cmd_say(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_next(args: argparse.Namespace) -> int:
+    """What is being prepared, for the moment when nothing is left to decide."""
+    text = decisions.one_line(args.text)
+    if (count := words(text)) > MOST_SAID["next"]:
+        raise decisions.DecisionError(f"it has {count} words, at most {MOST_SAID['next']}")
+    Store(project_of(args.path).home).set_next(text)
+    return 0
+
+
 def _end_point(args: argparse.Namespace) -> None:
     at = decisions.place(args)
     record = decisions.load(at.folder, at.root).get(args.id)
@@ -1650,6 +1660,9 @@ def _add_session_commands(commands: Any) -> None:
     say.add_argument("--went-to", metavar="REF", help="in this plan or commit")
     say.add_argument("--no", metavar="WHY", help="it is not done, and why")
     say.set_defaults(dir=None)
+
+    coming = add("next", "what the person will be asked next, shown for a day where nothing waits", cmd_next)
+    coming.add_argument("text", help='in a few words; "" takes it away')
 
     show = add("show", "put a finished thing on the desk to look at; nothing is asked", cmd_show)
     show.add_argument("title")

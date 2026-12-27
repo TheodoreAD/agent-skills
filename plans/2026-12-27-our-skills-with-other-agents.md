@@ -116,9 +116,16 @@ program names `ANTIGRAVITY_CONVERSATION_ID`. [UNVERIFIED: whether it is set in t
 Stopped 2026-12-27 before any agent changed anything, to save the week's allowance; go on after the
 06:00 reset. The setup counter is mending the rules and descriptions gap.
 
-**First, merge step 1**: it is committed on the branch `worktree-other-agents` and not on `main`,
-since the full gate was stopped to free a test slot. Run `inv quality.precommit` once when the queue
-is clear, then push to `main`.
+**First, merge step 1**: it is committed on the branch `worktree-other-agents`, with `main` merged
+into it, and is not on `main`: the full gate was stopped twice to free a test slot. After 06:00 run
+`inv quality.precommit` once, then push to `main`. The related test files passed (304). The second
+stopped run showed four failures in the first fifth of the suite, not read: look at them in that
+run.
+
+**The setup change, seen 2026-12-28** (no model calls): Codex's `config.toml` has
+`omit_skill_descriptions = false` and its prompt lists the descriptions; `copilot instruction list`
+shows the global `copilot-instructions.md`. Antigravity's `GEMINI.md` is still the whole 56,772
+bytes, so it is still cut.
 
 1. First ask each agent again what it was given, as in step 1, once the setup change is deployed.
 2. **Codex**, then **Copilot**: each in a fresh clone of `main` with nothing else in it, with one

@@ -516,7 +516,10 @@ def test_what_is_named_or_waits_is_not_touched(place: Place, spoil: Callable[[Pl
     spoil(place)
     before = leftovers.contents(place.tree, ())
     assert apply(place) == 0
-    assert leftovers.contents(place.tree, ()) == before
+    after = leftovers.contents(place.tree, ())
+    # Windows brings the time that a listing gives for a folder up to date a moment late.
+    assert after.newest == pytest.approx(before.newest, abs=1)
+    assert replace(after, newest=0) == replace(before, newest=0)
     assert git(place.tree, "rev-parse", "--abbrev-ref", "HEAD") == "worktree-agent-a1"
 
 

@@ -1263,7 +1263,7 @@ TITLE_VERBS = (
         ),
     ),
     ("performance", re.compile(r"^(speed(s)? up|optimi[sz]e[sd]?)\b|\bfaster\b", re.IGNORECASE)),
-    ("documentation", re.compile(r"^(document(s|ed)?|docs)\b", re.IGNORECASE)),
+    ("documentation", re.compile(r"^(document(s|ed)?|docs(?!\.\w))\b", re.IGNORECASE)),
     ("feature", re.compile(r"^(add(s|ed)?|support(s|ed)?|allow(s|ed)?|introduce[sd]?|new)\b", re.IGNORECASE)),
 )
 
@@ -1293,7 +1293,9 @@ def change_type(item: dict[str, Any]) -> str:
     elif (files := item.get("files")) and set(files) == set(item["signals"].get("docs") or ()):
         return "documentation"
     title = AREA_RE.sub("", item["title"])
-    if verb := next((kind for kind, pattern in TITLE_VERBS if pattern.search(title)), None):
+    # A change that reaches code is not documentation because its title says so.
+    verbs = (v for v in TITLE_VERBS if v[0] != "documentation" or "code" not in (reach or ()))
+    if verb := next((kind for kind, pattern in verbs if pattern.search(title)), None):
         return verb
     return "feature" if _impact(item) in ("major", "minor") else "other"
 

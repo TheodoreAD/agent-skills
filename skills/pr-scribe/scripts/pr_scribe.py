@@ -168,7 +168,7 @@ HOTSPOT_BIG_GENERATED = 500
 TRAILER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*): (\S.*)$")
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 BULLET_RE = re.compile(r"^- (.*)$")
-CANDIDATE_RE = re.compile(r"^`([0-9a-f]{6})` (.*)$")
+CANDIDATE_RE = re.compile(r"^`([0-9a-f]{6})`(?=:|\s|$):?\s*(.*)$")
 
 
 class ToolError(Exception):

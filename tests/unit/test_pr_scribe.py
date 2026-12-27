@@ -360,6 +360,14 @@ def test_describe_makes_the_folder_it_writes_to(toy: Path, monkeypatch: pytest.M
     assert out.is_file()
 
 
+@pytest.mark.parametrize("after_the_id", [" nothing imports it", ": nothing imports it", ":nothing imports it"])
+def test_a_dismissed_candidate_may_have_a_colon_after_its_id(after_the_id: str):
+    section = f"Semver impact: **patch**\n\nNone.\n\nDismissed candidates:\n\n- `abc123`{after_the_id}"
+    parsed = scribe.parse_breaking(section)
+    assert parsed["errors"] == []
+    assert parsed["dismissed"] == [{"candidate": "abc123", "reason": "nothing imports it"}]
+
+
 def test_a_leftover_placeholder_fails_the_check(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = sealed(toy, monkeypatch, describe(toy))

@@ -1252,7 +1252,18 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
     front = _front_from(args, record.front)
     for key in args.drop or ():
         front.pop(key, None)
-    changed = replace(record, front=front)
+    said = (args.ask, args.context, args.otherwise)
+    if record.answers and any(text is not None for text in said):
+        raise DecisionError(f"{record.id} is answered, and an answer is to what was asked: write a new one")
+    if args.ask is not None and not one_line(args.ask):
+        raise DecisionError("--ask is empty: a question asks something")
+    changed = replace(
+        record,
+        front=front,
+        ask=record.ask if args.ask is None else one_line(args.ask),
+        context=record.context if args.context is None else args.context.strip(),
+        otherwise=record.otherwise if args.otherwise is None else one_line(args.otherwise),
+    )
     if args.put_off == UNCHANGED:
         # Of the question as it stands after the other flags, so that this very call does not wake it.
         front["put-off"] = f"{UNCHANGED} {fingerprint(ledger, changed)}"
@@ -1554,7 +1565,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name: str, func: Callable[[argparse.Namespace, Place], int], summary: str) -> argparse.ArgumentParser:
-        sub = commands.add_parser(name, help=summary, description=summary)
+        # A flag cut short is refused: `set --ask` once went into `asked-by`, and nothing said so.
+        sub = commands.add_parser(name, help=summary, description=summary, allow_abbrev=False)
         sub.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
         sub.add_argument("--dir", help="the folder of records, instead of the routed one")
         sub.set_defaults(func=func)
@@ -1608,8 +1620,15 @@ def build_parser() -> argparse.ArgumentParser:
     reply.add_argument("--on", metavar="DATE", help="the day, YYYY-MM-DD (default: today)")
     reply.add_argument("--apply", action="store_true", help="write what was understood")
 
-    setting = add("set", cmd_set, "links and fields of a record; a list flag adds")
+    setting = add(
+        "set",
+        cmd_set,
+        "links, fields and words of a record; a list flag adds, any other takes the place of what was there",
+    )
     setting.add_argument("id")
+    setting.add_argument("--ask", help="what is asked, in the place of what stands there")
+    setting.add_argument("--context", help="what is said around it, in the place of what stands there")
+    setting.add_argument("--otherwise", help="what happens without an answer")
     setting.add_argument("--withdrawn", metavar="WHY", help="nobody has to answer it any more")
     setting.add_argument("--drop", action="append", choices=KEYS, help="remove a field")
     _add_front_flags(setting)

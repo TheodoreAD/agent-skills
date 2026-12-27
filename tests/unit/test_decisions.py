@@ -644,3 +644,24 @@ def test_an_option_takes_a_short_label(repo, capsys):
     assert run(repo, "new", "Times", "--ask", "Round?", "--choice", choice, "--choice", "B: Keep | no loss") == 0
     assert ledger(repo).get("1").options[0].label == "Round up"
     assert "label has" not in capsys.readouterr().out
+
+
+def test_set_rewords_an_open_question_and_no_answered_one(repo, capsys):
+    (repo / "docs/decisions").mkdir(parents=True, exist_ok=True)
+    run(repo, "new", "Ovens", "--ask", "Too long.", "--asked-by", "ovens-job", "--choice", "A: Stone")
+    number = max(int(path.stem) for path in (repo / "docs/decisions").glob("*.md"))
+    run(repo, "set", str(number), "--ask", "Which oven?", "--otherwise", "Both.")
+    record = decisions.load(repo / "docs/decisions").by_id[str(number)]
+    assert (record.ask, record.otherwise, record.front["asked-by"]) == ("Which oven?", "Both.", "ovens-job")
+
+    run(repo, "answer", str(number), "--option", "A", "--by", "agent", "--effect", "Stone.")
+    capsys.readouterr()
+    assert run(repo, "set", str(number), "--ask", "Which pan?") == 1
+    assert "write a new one" in capsys.readouterr().err
+
+
+def test_a_flag_cut_short_is_refused(repo, capsys):
+    """`--ask` was once taken for `--asked-by`, and the question went there without a word."""
+    with pytest.raises(SystemExit):
+        run(repo, "set", "1", "--asked", "Which oven?")
+    assert "unrecognized arguments: --asked" in capsys.readouterr().err

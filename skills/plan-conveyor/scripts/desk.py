@@ -1597,7 +1597,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="crowley.py", description="Crowley: a project's open questions, to decide.")
     commands = parser.add_subparsers(dest="command", required=True)
     summary = "which open questions can be shown, and why others cannot"
-    check = commands.add_parser("check", help=summary, description=summary)
+    check = commands.add_parser("check", help=summary, description=summary, allow_abbrev=False)
     check.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
     check.add_argument("--dir", help="the folder of records, instead of the routed one")
     check.add_argument(
@@ -1607,7 +1607,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.set_defaults(func=lambda args: cmd_check(args, decisions.place(args)))
 
     summary = "what waits for the person, by subject"
-    subjects = commands.add_parser("subjects", help=summary, description=summary)
+    subjects = commands.add_parser("subjects", help=summary, description=summary, allow_abbrev=False)
     subjects.add_argument("--path", type=Path, default=Path.cwd(), help="the repo (default: here)")
     subjects.add_argument("--all", action="store_true", help="every project that has a desk on this computer")
     subjects.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
@@ -1619,7 +1619,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_session_commands(commands: Any) -> None:
     def add(name: str, summary: str, run: Callable[[argparse.Namespace], int]) -> argparse.ArgumentParser:
-        parser = cast("argparse.ArgumentParser", commands.add_parser(name, help=summary, description=summary))
+        parser = cast(
+            "argparse.ArgumentParser", commands.add_parser(name, help=summary, description=summary, allow_abbrev=False)
+        )
         parser.add_argument("--path", type=Path, default=Path.cwd(), help="the checkout (default: here)")
         parser.set_defaults(func=run)
         return parser

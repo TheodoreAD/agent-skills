@@ -7,6 +7,7 @@ import http.client
 import importlib.util
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -42,6 +43,8 @@ decisions = _load("decisions")
 state = _load("desk_state")
 desk_ground = _load("desk_ground")
 desk = _load("desk")
+desk_words = _load("desk_words")
+desk_voice = _load("desk_voice")
 desk_page = _load("desk_page")
 desk_listen = _load("desk_listen")
 
@@ -452,7 +455,7 @@ def test_the_head_office_stands_first(bakery: Path, office: Path, capsys: pytest
     said = capsys.readouterr().out
     assert said.index("Head office:") < said.index("bakery:")
     page = desk_page.start_page([(str(desk_of["title"]), desk_of) for desk_of in listed])
-    assert page.index("<b>Head office</b>") < page.index("<b>bakery</b>")
+    assert page.index("Head office</b>") < page.index("<b>bakery</b>")
 
 
 def test_a_question_of_another_project_is_a_way_to_its_page(office: Path):
@@ -792,6 +795,22 @@ def test_what_was_put_off_in_a_worktree_is_not_asked_until_the_question_changes(
     path.write_text(text.replace("short: ", "short: Really, ", 1), encoding="utf-8")
     on_desk(bakery)
     assert subjects_of(bakery)[0]["questions"] == 1
+
+
+def test_a_question_that_the_main_checkout_lacks_is_taken_in_one_of_several_worktrees(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    first, second = (bakery / f".claude/worktrees/{name}" for name in ("a", "b"))
+    git(bakery, "worktree", "add", "-q", str(first))
+    asked = ["--ask", "Which flour?", "--topic", "flour", "--anyway", "--path", str(first)]
+    assert decisions.main(["new", "The flour", *asked]) == 0
+    (first / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+    git(bakery, "worktree", "add", "-q", str(second))
+    (second / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+    give(bakery, "2", capsys, kind="option", option="A")
+    assert take(second, number="2") == 0
+    on_desk(bakery)
+    assert [subject["topic"] for subject in subjects_of(bakery)] == ["ovens"]
 
 
 def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsys: pytest.CaptureFixture[str]):
@@ -1245,7 +1264,7 @@ def test_a_clients_project_is_served_alone_and_on_no_list(bakery: Path):
     with listening(only=name) as server:
         page = ask(server, f"/{name}/")
         assert page[0] == 200
-        assert b"All projects" not in page[1]
+        assert b'href="/"' not in page[1]
         assert ask(server, "/")[0] == 404
         assert ask(server, f"/{ours}/")[0] == 404
     assert desk_listen.port_for(name) != desk_listen.port_for("") != 8791
@@ -1534,7 +1553,7 @@ def test_a_moving_picture_stands_still_until_it_is_played(bakery: Path):
         got = [ask(server, f"/{name}/picture?name=loaf&view=&kind={kind}")[1] for kind in ("", "moving", "small")]
     assert got == [b"still", b"moving", b"small"]
     assert 'data-src="picture?name=loaf&amp;view=" data-moving="picture?name=loaf&amp;view=&amp;kind=moving"' in page
-    assert page.count("class=play") == 1
+    assert page.count('class="play"') == 1
     assert '<img class=thumb loading=lazy src="picture?name=loaf&amp;view=&amp;kind=small"' in page
 
 
@@ -1612,3 +1631,93 @@ def test_a_project_adds_what_is_behind_a_question(bakery: Path):
     page = desk_page.project_page(drawn)
     assert "<p>Both ovens are old.</p><p>The stone one came first.</p>" in page
     assert "<li>The two ovens: <code>docs/ovens.md</code></li><li>The bill: <code>docs/bill.md</code></li>" in page
+
+
+# ---------------------------------------------------------------- words and signs on the pages
+
+
+MORE_THAN_ONE_WORD: dict[str, str] = {}  # a label's name: why one word would not do
+
+
+@pytest.mark.parametrize("name", sorted(desk_words.LABELS))
+def test_a_button_or_label_is_one_word_with_its_sentence(name: str):
+    found = desk_words.LABELS[name]
+    assert len(found.word.split()) == 1 or name in MORE_THAN_ONE_WORD
+    assert len(found.full.split()) > 1
+
+
+def test_one_meaning_has_one_sign():
+    signs = list(desk_words.SIGNS.values())
+    assert len(set(signs)) == len(signs)
+    assert {found.sign for found in desk_words.LABELS.values()} == set(desk_words.SIGNS)
+
+
+def test_the_script_names_only_labels_that_are_there():
+    script = re.sub(r"element\([^()]*\)", "", (SCRIPTS / "desk.js").read_text(encoding="utf-8"))
+    named = re.findall(r'plain\("([\w-]+)"\)', script)
+    named += re.findall(r'worded(?:Button|Label)?\((?:[^\n]*?, )??"([\w-]+)"(?:, [^\n"]*)?\)', script)
+    assert len(named) > 10
+    assert set(named) <= set(desk_words.LABELS)
+
+
+def drawn_question(repo: Path, text: str) -> str:
+    (repo / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+    page = desk_page.project_page(on_desk(repo)[0])
+    return page[page.index('id="q1"') : page.index("id=check")]
+
+
+def test_details_stand_open_and_only_where_there_are_any(bakery: Path):
+    bare = drawn_question(bakery, about("ovens"))
+    assert "class=full" not in bare
+    told = "from now on?\n\nThe old one broke in March."
+    full = drawn_question(bakery, about("ovens", asked_by="ovens-job").replace("from now on?", told))
+    details = full[full.index("<div class=full>") :]
+    assert "The old one broke in March." in details
+    assert "ovens-job" in details
+    assert "aria-expanded" not in full
+
+
+def test_details_do_not_repeat_what_stands_above(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    told = "from now on?\n\nThe old one broke in March."
+    text = about("ovens").replace("from now on?", told)
+    (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+    give(bakery, "1", capsys, kind="more", words="What does stone cost?")
+    assert take(bakery, "--understood", "It costs as much.", "--still-open", "--ask-again") == 0
+    page = drawn_question(bakery, (bakery / "docs/decisions/1.md").read_text(encoding="utf-8"))
+    assert page.count("What does stone cost?") == 1
+    details = page[page.index("<div class=full>") :]
+    assert "The bread oven" not in details  # its title
+    assert "The stone oven" not in details  # an option's name, which its label and text already say
+
+
+def test_the_advice_is_a_label_beside_the_text(bakery: Path):
+    text = about("ovens").replace("(sure)", "(leaning)")
+    (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+    page = desk_page.project_page(on_desk(bakery)[0])
+    row = page[page.index("<li class=yes") : page.index("</li>", page.index("<li class=yes"))]
+    title, beside = row.split("</a>")
+    assert "Bread moves to the stone oven." in title
+    assert "Unsure" not in title
+    assert "Unsure" in beside
+
+
+def test_many_pictures_at_once_are_not_turned_away():
+    assert desk_listen.Listener.request_queue_size >= 100
+
+
+def test_crowley_has_enough_to_say_in_each_place_and_says_it_shortly():
+    assert set(desk_voice.LINES) == {"greeting", "empty", "sent", "later", "back"}
+    said = [line for lines in desk_voice.LINES.values() for line in lines]
+    assert len(set(said)) == len(said)
+    assert all(len(lines) >= 5 for lines in desk_voice.LINES.values())
+    assert max(len(line.split()) for line in said) <= 14
+    # No counting, of days or of what waits.
+    assert not any(re.search(r"\d|\bdays?\b|\bweeks?\b", line) for line in said)
+
+
+def test_crowley_is_turned_off_with_one_setting(bakery: Path):
+    line = desk_voice.LINES["empty"][0]
+    assert line in desk_page.project_page(on_desk(bakery)[0])
+    config = Path(os.environ["PLAN_CONVEYOR_CONFIG"])
+    config.write_text(config.read_text(encoding="utf-8") + "\n[crowley]\nvoice = false\n", encoding="utf-8")
+    assert line not in desk_page.project_page(on_desk(bakery)[0])

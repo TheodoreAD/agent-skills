@@ -2,13 +2,10 @@
 // to the listener (desk_listen.py). What may be asked and answered is settled in desk.py, not here.
 "use strict";
 
-const STATES = {
-  question: ["?", "Question for you"],
-  sent: ["\u2192", "Sent, not read yet"],
-  read: ["\u25CB", "Read"],
-  doing: ["\u25D0", "Being worked on"],
-  done: ["\u2713", "Done"],
-};
+// Every button, label and state: its sign, its word and the full sentence. From desk_words.py, with the page.
+const fromPage = (name) => (typeof document === "undefined" ? {} : JSON.parse(document.getElementById(name).textContent));
+const WORDS = fromPage("words");
+const VOICE = fromPage("voice"); // Crowley's lines by occasion, from desk_voice.py; empty where he is turned off
 
 // The rule of desk_ground.py, for every picture that it could not look into: from which brightness a point
 // is light, and from which share of such points the whole picture is. A clear point shows the dark page.
@@ -38,21 +35,26 @@ function measure(img) {
   }
 }
 
-// The one line to read first, and the counts under it.
+// How far the answers are, in one line.
 function headline(all) {
   const count = (state) => all.filter((entry) => entry.state === state).length;
-  const n = all.length;
-  let title = `Claude read your ${n === 1 ? "answer" : `${n} answers`}`;
-  if (!n) title = "Nothing sent yet";
-  else if (count("question")) title = count("question") === 1 ? "1 question for you" : `${count("question")} questions for you`;
-  else if (count("done") === n) title = n === 1 ? "Done" : `All ${n} done`;
-  else if (count("sent") === n) title = "Sent. Not read yet.";
-  const parts = [["done", "done"], ["doing", "being worked on"], ["read", "read"], ["sent", "not read yet"]];
-  const under = parts
-    .filter(([state]) => count(state))
-    .map(([state, words]) => `${count(state)} ${words}`)
-    .join(", ");
-  return { title, under, questions: count("question") };
+  const under = ["question", "sent", "read", "doing", "done"]
+    .filter(count)
+    .map((state) => `${plain(`state-${state}`)} ${count(state)}`)
+    .join(" \u00b7 ");
+  return { under, questions: count("question") };
+}
+
+// A label as text, for a line that is written whole.
+function plain(name) {
+  const [sign, word] = WORDS[name] ?? ["", name];
+  return `${sign} ${word}`.trim();
+}
+
+// One of his lines, never the one before. `chance` is between 0 and 1.
+function lineOf(lines, before, chance) {
+  const fresh = (lines ?? []).filter((line) => line !== before);
+  return fresh[Math.floor(chance * fresh.length)] ?? "";
 }
 
 // The subjects that still have something to decide, in the order shown. `questions` is [{id, set, title}].
@@ -73,7 +75,7 @@ function messageLine(id, answer) {
   return `${id}: ${answer.said}${answer.words ? `: ${quoted}` : ""}`;
 }
 
-if (typeof module !== "undefined") module.exports = { groundOf, headline, onward, messageLine, STATES };
+if (typeof module !== "undefined") module.exports = { groundOf, headline, onward, messageLine, lineOf };
 if (typeof document !== "undefined") start();
 
 function element(tag, className, text) {
@@ -88,6 +90,22 @@ function button(className, text) {
   made.type = "button";
   return made;
 }
+
+// The sign, the word and what comes after it, with the sentence as tooltip.
+function worded(node, name, after = "") {
+  const [sign, word, full] = WORDS[name];
+  const text = after ? `${word} ${after}` : word;
+  if (node.dataset.worded === name + text) return node;
+  node.dataset.worded = name + text;
+  const mark = element("span", "sign", sign);
+  mark.setAttribute("aria-hidden", "true");
+  node.replaceChildren(mark, document.createTextNode(` ${text}`));
+  node.title = full;
+  return node;
+}
+
+const wordedButton = (className, name, after) => worded(button(className), name, after);
+const wordedLabel = (name, after) => worded(element("span", "label"), name, after);
 
 // Only what differs is written, so a reader's selection and the screen reader are left alone.
 function write(node, text) {
@@ -116,6 +134,7 @@ function run(heard, drafts) {
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const KEY = `desk:${location.pathname}`;
   const AWAY_LONG = 60_000; // without the listener, after which copying is offered
+  const LONG = 12 * 3600_000; // since the last press here, after which one has been away
   const AWAY = 300; // seconds: between two rounds a session is gone for a moment, which says nothing
   const screens = $$("section.question");
   const ids = screens.map((s) => s.dataset.id);
@@ -125,7 +144,7 @@ function run(heard, drafts) {
   const questions = screens.map((s) => ({
     id: s.dataset.id,
     set: s.dataset.set,
-    title: $(".where span", s).textContent.replace(/, \d+ of \d+$/, ""),
+    title: $(".where .place", s).textContent.replace(/, \d+ of \d+$/, ""),
   }));
 
   // The browser may refuse to keep anything (private window): the listener keeps it too.
@@ -139,7 +158,7 @@ function run(heard, drafts) {
   // What was clicked while the listener was gone is only here, so the newer of the two counts.
   const mine = local();
   const kept = (mine.at ?? 0) > (heard.at ?? 0) ? mine : heard;
-  const state = { answers: kept.answers ?? {}, left: kept.left ?? [], at: kept.at ?? 0 };
+  const state = { answers: kept.answers ?? {}, at: kept.at ?? 0 };
   const history = [];
   let status = null;
   let online = true;
@@ -202,10 +221,42 @@ function run(heard, drafts) {
   const isDone = (id) => Boolean(state.answers[id] || given(id) || gone(id) || later(id));
   const pending = () => ids.filter((id) => state.answers[id]);
   const current = () => $$("main > section").find((s) => !s.hidden);
-  const sayOf = (a) => (a.words ? `${a.said}: "${a.words}"` : a.said);
+  // As the button says it; "said" itself is for the agents.
+  const saidOf = (a) => (a.kind === "later" ? WORDS.later[1] : a.said);
+  const sayOf = (a) => (a.words ? `${saidOf(a)}: "${a.words}"` : saidOf(a));
   const say = (text) => ($("#bar .said").textContent = text);
 
+  // ---- Crowley himself ---------------------------------------------------------------------------
+
+  // Quiet where something is hard: work that stands still, a session that asks back, no listener.
+  const quiet = () =>
+    !online || Boolean(headline(status?.after ?? []).questions) || $$("#home .heap li").some((li) => !li.hidden && $(".holds", li));
+
+  function speak(occasion) {
+    const line = quiet() ? "" : lineOf(VOICE[occasion], localStorage.getItem("crowley") ?? "", Math.random());
+    if (line) localStorage.setItem("crowley", line);
+    return line;
+  }
+  // Without a place to remember his last line he says nothing.
+  function voice(node, occasion) {
+    try {
+      write(node, occasion ? speak(occasion) : "");
+    } catch {
+      write(node, "");
+    }
+  }
+  let greeted = "";
+  function greet(waiting) {
+    if (!status) return; // not before it is known what waits
+    const occasion = waiting ? (greeted ? "greeting" : Date.now() - (kept.at ?? Date.now()) > LONG ? "back" : "greeting") : "empty";
+    const now = quiet() ? "quiet" : waiting ? "waits" : "empty";
+    if (greeted === now) return;
+    greeted = now;
+    voice($("#greets"), now === "quiet" ? "" : occasion);
+  }
+
   function set(changes) {
+    voice($("#aside"), "");
     history.push(changes.map(([id]) => [id, state.answers[id] ?? null]));
     for (const [id, answer] of changes) {
       if (answer) state.answers[id] = { ...answer, to: screenOf(id).dataset.to };
@@ -244,6 +295,8 @@ function run(heard, drafts) {
     if (running) return;
     running = true;
     const refused = [];
+    // Whoever says that the question is no good is not in the mood for a remark.
+    const content = pending().every((id) => ["option", "later"].includes(state.answers[id].kind));
     try {
       for (const id of pending()) {
         const answer = state.answers[id];
@@ -257,6 +310,7 @@ function run(heard, drafts) {
       sending = false;
       history.length = 0;
       say(refused.length ? `Not sent: ${refused.join("; ")}.` : "Sent.");
+      voice($("#aside"), refused.length || !content ? "" : "sent");
       save();
     } catch {
       say("Kept. It is sent when Crowley is back.");
@@ -306,11 +360,9 @@ function run(heard, drafts) {
     const li = element("li");
     const link = element("a", "", `${id}. ${shortOf(id)}`);
     link.href = `#q${id}`;
-    const change = element("a", "change", "Change");
-    change.href = `#q${id}`;
-    li.append(link, element("strong", "", text), change);
+    li.append(link, element("strong", "", text));
     if (withRemove) {
-      const remove = button("", "Remove");
+      const remove = wordedButton("", "remove");
       remove.addEventListener("click", () => set([[id, null]]));
       li.append(remove);
     }
@@ -319,20 +371,12 @@ function run(heard, drafts) {
 
   function draw() {
     const waiting = ids.filter((id) => !isDone(id));
-    $("#waiting").textContent = waiting.length ? `${waiting.length} ${waiting.length === 1 ? "waits" : "wait"} for you` : "Nothing waits for you";
+    worded($("#waiting"), "waiting", String(waiting.length));
     $(".start").hidden = !waiting.length;
+    greet(waiting.length);
     const coming = waiting.length ? "" : (status?.next ?? "");
-    write($("#coming"), coming && `Being prepared: ${coming}`);
-    for (const li of $$("#home .heap li")) {
-      li.hidden = isDone(li.dataset.id);
-      const leave = $(".leave", li);
-      if (leave) {
-        const left = state.left.includes(li.dataset.id);
-        leave.setAttribute("aria-pressed", String(left));
-        leave.firstChild.textContent = left ? "Left out" : "Leave out";
-        li.classList.toggle("left", left);
-      }
-    }
+    write($("#coming"), coming && `${plain("soon")}: ${coming}`);
+    for (const li of $$("#home .heap li")) li.hidden = isDone(li.dataset.id);
     for (const heap of $$("#home .heap")) {
       const open = $$("li", heap).filter((li) => !li.hidden);
       $(".count", heap).textContent = `${open.length} open`;
@@ -345,15 +389,15 @@ function run(heard, drafts) {
       ...ids.filter((id) => given(id) && !state.answers[id]).map((id) => item(id, sayOf(given(id)), false)),
     ];
     $("#answered").hidden = !answered.length;
-    $("#answered summary").textContent = `Answered (${answered.length})`;
+    worded($("#answered summary"), "given", `(${answered.length})`);
     $("#answered ul").replaceChildren(...answered);
     for (const screen of screens) {
       const id = screen.dataset.id;
       const answer = state.answers[id];
       $(".now", screen).textContent = answer
-        ? `Your answer: ${sayOf(answer)}`
+        ? `${plain("given")}: ${sayOf(answer)}`
         : given(id)
-          ? `Sent: ${sayOf(given(id))}. A new answer takes its place until it is read.`
+          ? `${plain("state-sent")}: ${sayOf(given(id))}. A new answer takes its place until it is read.`
           : gone(id)
             ? "This is decided, or it was withdrawn."
             : "";
@@ -370,7 +414,8 @@ function run(heard, drafts) {
     }
     $("#answers").replaceChildren(...pending().map((id) => item(id, sayOf(state.answers[id]), true)));
     $("#message").value = ["My decisions", ...pending().map((id) => messageLine(id, state.answers[id]))].join("\n");
-    $("#count").textContent = `${pending().length} to send`;
+    $("#count").textContent = pending().length ? `${pending().length} unsent` : "";
+    $("#bar .tocheck").hidden = !pending().length;
     $("#bar .undo").disabled = !history.length;
     drawAfter();
   }
@@ -400,25 +445,23 @@ function run(heard, drafts) {
     }
     for (const [id, li] of entries) li.hidden = !all.some((now) => now.id === id);
     const head = headline(all);
-    const title = sending ? "Kept, not sent yet" : head.title;
-    write($("#now h1"), title);
-    write($("#now .counts"), head.under);
+    write($("#now .counts"), sending ? "Kept, not sent yet" : head.under || "Nothing sent yet");
     // Entries never move, so the way to the agent's question is a button and not a new order.
     $(".toask").hidden = !head.questions;
     const link = $("#bar .tonow");
     link.hidden = !all.length || current()?.id === "now";
-    link.textContent = head.questions ? head.title : "What happens now";
+    worded(link, head.questions ? "toask" : "answers", head.questions ? `(${head.questions})` : "");
     link.classList.toggle("asks", head.questions > 0);
     const since = $("#home .since");
     since.hidden = !all.length;
-    $("a", since).textContent = `What happens now: ${head.title}${head.under ? ` (${head.under})` : ""}`;
+    write($("a", since), `${plain("answers")}: ${head.under}`);
     document.title = document.title.replace(/^(\(\d+\) )?/, head.questions ? `(${head.questions}) ` : "");
     for (const li of $$(".sight")) li.hidden = Boolean(status) && !status.sights.includes(li.dataset.id);
     $(".sights").hidden = $$(".sight").every((li) => li.hidden);
     const added = newOnes();
     const fresh = $("#bar .fresh");
     fresh.hidden = !added.length;
-    fresh.textContent = added.length === 1 ? "1 new question: show" : `${added.length} new questions: show`;
+    worded(fresh, "new", `(${added.length})`);
     drawOnward(added);
   }
 
@@ -436,18 +479,18 @@ function run(heard, drafts) {
     // The next one and a few more: all of them stand on the first screen.
     const parts = sets.slice(0, 4).map((one, index) => {
       const count = one.ids.length;
-      const go = button(index ? "go" : "go first", index ? `${one.title} (${count})` : `Next questions: ${count} on ${one.title}`);
+      const go = index ? button("go", `${one.title} (${count})`) : wordedButton("go first", "next", `\u00b7 ${one.title} (${count})`);
       go.dataset.go = one.ids[0];
       return go;
     });
     if (added.length) {
-      parts.push(button(parts.length ? "fresh" : "fresh first", added.length === 1 ? "1 new question is ready" : `${added.length} new questions are ready`));
+      parts.push(wordedButton(parts.length ? "fresh" : "fresh first", "new", `(${added.length})`));
     }
     // Never a dead end: the first screen is one press away, and with nothing left it is the way on.
     const left = sets.reduce((sum, one) => sum + one.ids.length, 0);
     const nothing = !parts.length;
-    parts.push(button(nothing ? "home first" : "home", left ? `Main page: ${left} open` : "Back to the main page"));
-    if (nothing) parts.push(element("p", "nomore", coming ? `Being prepared: ${coming}` : "No more questions for now. New ones appear here."));
+    parts.push(wordedButton(nothing ? "home first" : "home", "home", left ? `(${left})` : ""));
+    if (nothing) parts.push(element("p", "nomore", coming ? `${plain("soon")}: ${coming}` : "No more questions for now. New ones appear here."));
     box.replaceChildren(...parts);
     if (focused) $("button", box).focus({ preventScroll: true });
   }
@@ -482,7 +525,7 @@ function run(heard, drafts) {
 
   function loadPictures(screen) {
     for (const img of $$("img[data-src], audio[data-src]", screen)) {
-      if (img.closest(".full[hidden]") || img.closest("[data-view][hidden]")) continue;
+      if (img.closest("[data-view][hidden]")) continue;
       img.src = img.dataset.src;
       img.removeAttribute("data-src");
     }
@@ -543,7 +586,8 @@ function run(heard, drafts) {
     const made = !one && before ? { ...before, words } : { kind: fresh.kind, option: fresh.option, said: fresh.said, why: fresh.why, words };
     unask(screen);
     set([[id, made]]);
-    say(`${id}: ${made.said}.`);
+    say(`${id}: ${saidOf(made)}.`);
+    if (made.kind === "later") voice($("#aside"), "later");
     const next = nextOpen(id);
     location.hash = next ? `q${next}` : "check";
   }
@@ -555,10 +599,8 @@ function run(heard, drafts) {
     one.classList.add("pending");
     const prompt = $(".prompt", screen);
     write(prompt, `${one.dataset.said}: ${one.dataset.say}`);
-    const opens = "opens" in one.dataset;
-    if (opens && $(".full", screen).hidden) toggleDetails(screen);
     fieldOf(screen.dataset.id).focus({ preventScroll: true });
-    prompt.scrollIntoView({ block: opens ? "start" : "center" });
+    prompt.scrollIntoView({ block: "opens" in one.dataset ? "start" : "center" });
   }
 
   function unask(screen) {
@@ -567,14 +609,7 @@ function run(heard, drafts) {
     $(".prompt", screen).hidden = true;
   }
 
-  function toggleDetails(screen) {
-    const full = $(".full", screen);
-    full.hidden = !full.hidden;
-    $(".details", screen).setAttribute("aria-expanded", String(!full.hidden));
-    if (full.hidden) return;
-    loadPictures(screen);
-    full.scrollIntoView({ block: "nearest" });
-  }
+  const toDetails = (screen) => $(".full", screen)?.scrollIntoView({ block: "start" });
 
   function yes(numbers) {
     const changes = numbers.map((id) => {
@@ -586,11 +621,11 @@ function run(heard, drafts) {
     say(`Yes to ${numbers.join(", ")}.`);
   }
 
-  // A whole subject, with one press; undone like any other answer.
-  function putOff(topic) {
-    const numbers = questions.filter((q) => q.set === topic && !isDone(q.id)).map((q) => q.id);
+  // One, or a whole subject with one press; undone like any other answer.
+  function putOff(numbers) {
     set(numbers.map((id) => [id, { kind: "later", option: "", said: "not now", why: "", words: "" }]));
-    say(`Not now: ${numbers.join(", ")}. Press Done to send it.`);
+    say(`Later: ${numbers.join(", ")}. Not sent yet.`);
+    voice($("#aside"), "later");
   }
 
   async function copy() {
@@ -626,20 +661,17 @@ function run(heard, drafts) {
     go: (one) => (location.hash = `q${one.dataset.go}`),
     home: () => (location.hash = ""),
     choose: (one, screen) => answer(screen, one),
-    details: (_one, screen) => toggleDetails(screen),
     prev: () => step(-1),
     next: () => step(1),
     start: () => (location.hash = `q${ids.find((id) => !isDone(id))}`),
     yesone: (_one, _screen, li) => yes([li.dataset.id]),
     yesall: (one) =>
-      yes($$("li.yes", one.closest("section")).filter((l) => !l.hidden && !state.left.includes(l.dataset.id)).map((l) => l.dataset.id)),
-    leave: (_one, _screen, li) => {
-      const id = li.dataset.id;
-      state.left = state.left.includes(id) ? state.left.filter((x) => x !== id) : [...state.left, id];
-      save();
-      draw();
+      yes($$("li.yes", one.closest("section")).filter((l) => !l.hidden).map((l) => l.dataset.id)),
+    laterone: (_one, _screen, li) => putOff([li.dataset.id]),
+    putoff: (one) => {
+      const { topic } = one.closest("section").dataset;
+      putOff(questions.filter((q) => q.set === topic && !isDone(q.id)).map((q) => q.id));
     },
-    putoff: (one) => putOff(one.closest("section").dataset.topic),
     copy: () => copy(),
     done: () => done(),
     undo: () => undo(),
@@ -660,10 +692,11 @@ function run(heard, drafts) {
     zoom: (one) => enlarge(one),
     play: (one) => {
       const img = $("img", one.parentElement);
-      const moves = one.textContent === "Stop";
+      const moves = one.dataset.moves === "yes";
       if (!img.dataset.still) img.dataset.still = img.getAttribute("src");
       img.src = moves ? img.dataset.still : img.dataset.moving;
-      one.textContent = moves ? "Play" : "Stop";
+      one.dataset.moves = moves ? "" : "yes";
+      worded(one, moves ? "play" : "stop");
     },
     close: () => $("#big").close(),
     fine: (_one, _screen, li) => sendSight(li, "fine"),
@@ -737,13 +770,10 @@ function run(heard, drafts) {
     if (!asked) return;
     if (key === "arrowleft") step(-1);
     else if (key === "arrowright") step(1);
-    else if (key === "m") toggleDetails(screen);
-    else if (key === "0") {
-      // It has a reason to pick: the focus goes to the first, Tab to the others.
-      event.preventDefault();
-      $('.choose[data-kind="none"]', screen)?.focus();
-    } else {
-      const one = key === "n" ? $('.choose[data-kind="later"]', screen) : $$("article .choose", screen)[Number(key) - 1];
+    else if (key === "m") toDetails(screen);
+    else {
+      const kinds = { n: "later", 0: "none" };
+      const one = key in kinds ? $(`.choose[data-kind="${kinds[key]}"]`, screen) : $$("article .choose", screen)[Number(key) - 1];
       if (one && !event.repeat) {
         event.preventDefault();
         answer(screen, one);
@@ -762,7 +792,7 @@ function run(heard, drafts) {
   poll();
 }
 
-// One answer under "What happens now". Made once and then changed in place, so nothing flickers, scrolls
+// One answer under "Answers". Made once and then changed in place, so nothing flickers, scrolls
 // or loses the cursor when an agent says something new.
 function entry(first, add) {
   const id = first.id;
@@ -770,11 +800,7 @@ function entry(first, add) {
   const link = element("a", "q");
   link.href = `#q${id}`;
   link.append(element("small", "", id), document.createTextNode(first.short));
-  const mark = element("span", "mark");
-  mark.setAttribute("aria-hidden", "true");
-  const label = element("span");
   const line = element("p", "state");
-  line.append(mark, label);
   const understood = element("p", "understood");
   const doing = element("p", "doing");
   const shown = element("div", "result");
@@ -782,14 +808,14 @@ function entry(first, add) {
   const ask = element("p", "ask");
   const choices = element("div", "choices");
   const asking = element("div", "asking");
-  const reply = field(`r${id}`, "Your answer", "Send my answer");
+  const reply = field(`r${id}`);
   asking.append(explain, ask, choices, reply);
   const chose = element("p", "chose");
   const words = element("p", "words");
   const said = element("div", "said");
   said.append(chose, words);
-  const wrong = button("wrong", "That is not what I meant");
-  const fix = field(`f${id}`, "What did you mean?", "Send the correction");
+  const wrong = wordedButton("wrong", "misread");
+  const fix = field(`f${id}`);
   const toggle = (open) => {
     fix.hidden = !open;
     wrong.setAttribute("aria-expanded", String(open));
@@ -813,13 +839,11 @@ function entry(first, add) {
   sends(reply, "reply");
 
   li.draw = (now) => {
-    const [sign, state] = STATES[now.state];
     const says = now.reply;
     li.dataset.state = now.state;
-    mark.textContent = sign;
-    write(label, state);
+    worded(line, `state-${now.state}`);
     understood.classList.toggle("stale", Boolean(says) && !now.heard);
-    write(understood, says?.understood ? `${now.heard ? "Understood" : "Understood before your last words"}: ${says.understood}` : "");
+    write(understood, says?.understood ? `${plain("understood")}${now.heard ? "" : " (before your last words)"}: ${says.understood}` : "");
     write(doing, now.heard ? (says?.doing ?? "") : "");
     // The time makes a new result a new picture.
     const show = now.heard && says?.show ? `result?id=${encodeURIComponent(id)}&at=${encodeURIComponent(says.at)}` : "";
@@ -827,7 +851,7 @@ function entry(first, add) {
       shown.dataset.show = show;
       shown.replaceChildren();
       if (show) {
-        const open = element("a", "", "Open the result");
+        const open = worded(element("a"), "result");
         open.href = show;
         open.target = "_blank";
         open.rel = "noopener";
@@ -853,20 +877,23 @@ function entry(first, add) {
         );
       }
     }
-    write(chose, now.chose ? `You said: ${now.chose}` : "");
+    write(chose, now.chose ? `${plain("given")}: ${now.chose}` : "");
     write(words, now.words);
     wrong.hidden = now.state === "sent" && !says;
   };
   return li;
 }
 
-function field(id, labelText, sendText) {
+function field(id) {
   const form = element("form", "tell");
-  const label = element("label", "", labelText);
+  const label = element("label");
+  label.append(wordedLabel("words"));
   label.htmlFor = id;
   const box = element("textarea", "draft");
   box.id = id;
   box.rows = 6;
-  form.append(label, box, element("button", "", sendText));
+  const send = wordedButton("", "sendwords");
+  send.type = "submit";
+  form.append(label, box, send);
   return form;
 }

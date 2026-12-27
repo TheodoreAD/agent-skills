@@ -44,8 +44,8 @@ Nothing moves or blinks. One setting turns him off.]
 
 ### Which tone
 
-[NEEDS CLARIFICATION: which of three tones? Asked on the page with these nine lines. The thirty are
-written in the one that is chosen, not before.]
+[DECISION: grumbling and fond (the user, 2026-12-27, decision 13). The lines are in
+`skills/plan-conveyor/scripts/desk_voice.py`.]
 
 | **Tone**               | **Something waits**                                                       | **Nothing waits**                                      | **Not now**                                    |
 | ---------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------- |

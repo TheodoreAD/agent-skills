@@ -23,13 +23,13 @@ Crowley and gives that page up, then Crowley moves (the look over all our tools,
 driver, 2026-12-27). Its page changed 28 times in December beside this one; moving first would leave
 three versions.]
 
-Nothing of this is built yet.
+Of step 1 the five gaps below are closed; the game's change-over and all of step 2 are not begun.
 
 ## Step 1: what the game's page has and ours lacks
 
 Read from both pages' code on 2026-12-27, not from memory.
 
-**Ours has to gain, before the game can live on it:**
+**Ours had to gain, before the game can live on it. All five were built on 2026-12-27:**
 
 1. **A moving picture**: the first frame, with a Play button, so that nothing moves by itself. Five
    of the game's picture sources make them, though none of its twelve open questions has one now.
@@ -92,8 +92,7 @@ listener deleted.
 
 ## Recommended direction
 
-1. The five things above, each a small commit here, after the name and the character.
-2. The game changes over.
-3. `plans.py where` says whether the root is public.
-4. His repo, with the gate, the tests that exist, and the command. Then the short skill, the
+1. The game changes over, by a session in its repo, once this version is installed.
+2. `plans.py where` says whether the root is public.
+3. His repo, with the gate, the tests that exist, and the command. Then the short skill, the
    installs, and the two lines left behind.

@@ -371,6 +371,11 @@ summary {
 .pic figure {
   margin: 0;
 }
+.pic audio {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+}
 .pic .play {
   display: block;
   margin: 0.4rem auto 0;

@@ -1403,3 +1403,26 @@ def test_what_is_held_up_is_said_in_words(shop: Path):
         put(shop, number, about("ovens", blocks=blocks))
     said = {q.id: q.holds_up() for q in laid_out(shop).shown}
     assert said == {"1": ["a plan waits for this"], "2": ["No bread until then."], "3": ["the baking"]}
+
+
+def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):
+    (bakery / "tune.wav").write_bytes(b"RIFF0123456789")
+    asked = TASTE.replace("from now on?\n", "from now on?\n\n![A bell that repeats](tune.wav)\n")
+    (bakery / "docs/decisions/2.md").write_text(asked, encoding="utf-8")
+    desk.refresh(bakery)
+    name = desk.project_of(bakery).home.name
+    with listening() as server:
+        page = ask(server, f"/{name}/")[1].decode("utf-8")
+        whole, part, rest, beyond = (
+            ask(server, f"/{name}/picture?name=tune.wav&view=", **({"Range": wanted} if wanted else {}))
+            for wanted in ("", "bytes=4-7", "bytes=10-", "bytes=99-")
+        )
+    assert (
+        'controls preload=metadata data-src="picture?name=tune.wav&amp;view=" aria-label="A bell that repeats"' in page
+    )
+    assert "class=thumb" not in page
+    assert "autoplay" not in page
+    assert (whole[0], whole[1], whole[2]["Content-Type"]) == (200, b"RIFF0123456789", "audio/wav")
+    assert (part[0], part[1], part[2]["Content-Range"]) == (206, b"0123", "bytes 4-7/14")
+    assert (rest[0], rest[1]) == (206, b"6789")
+    assert (beyond[0], beyond[1]) == (200, b"RIFF0123456789")

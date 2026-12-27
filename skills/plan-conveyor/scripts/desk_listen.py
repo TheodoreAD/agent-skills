@@ -21,11 +21,12 @@ import http.server
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from http import HTTPStatus
 from pathlib import Path
@@ -50,7 +51,8 @@ DAY = 24 * 3600.0
 NEW_GROUP, NO_WINDOW, OUT_OF_JOB = 0x00000200, 0x08000000, 0x01000000
 KEPT = "page.json"  # what was clicked and not sent
 POLICY = (
-    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+    "default-src 'none'; img-src 'self'; media-src 'self'; script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 PICTURES = {
@@ -61,6 +63,7 @@ PICTURES = {
     ".webp": "image/webp",
     ".svg": "image/svg+xml",
 }
+NO_MORE: Mapping[str, str] = {}
 OWN_FILES = {"/desk.js": "text/javascript", "/desk.css": "text/css"}
 
 
@@ -227,13 +230,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             and self.headers.get_content_type() == "application/json"
         )
 
-    def _send(self, status: HTTPStatus, body: bytes = b"", kind: str = "application/json") -> None:
+    def _send(
+        self, status: HTTPStatus, body: bytes = b"", kind: str = "application/json", more: Mapping[str, str] = NO_MORE
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8" if kind.startswith("text/") else kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in more.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -310,7 +317,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not file or not path.is_file():
             self._send(HTTPStatus.NOT_FOUND)
             return
-        self._send(HTTPStatus.OK, path.read_bytes(), PICTURES.get(path.suffix.lower(), "text/plain"))
+        content, suffix = path.read_bytes(), path.suffix.lower()
+        if suffix in desk_page.SOUNDS:
+            self._sound(content, desk_page.SOUNDS[suffix])
+        else:
+            self._send(HTTPStatus.OK, content, PICTURES.get(suffix, "text/plain"))
+
+    def _sound(self, content: bytes, kind: str) -> None:
+        """Whole, or the part asked for: without parts a browser cannot jump within a sound."""
+        part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        first = int(part[1]) if part else 0
+        last = min(int(part[2]) if part and part[2] else len(content) - 1, len(content) - 1)
+        if not part or first > last:
+            self._send(HTTPStatus.OK, content, kind, {"Accept-Ranges": "bytes"})
+            return
+        about = {"Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{len(content)}"}
+        self._send(HTTPStatus.PARTIAL_CONTENT, content[first : last + 1], kind, about)
 
     def do_POST(self) -> None:
         size = int(self.headers.get("Content-Length") or 0)

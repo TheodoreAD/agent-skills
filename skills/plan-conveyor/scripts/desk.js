@@ -481,7 +481,7 @@ function run(heard, drafts) {
   }
 
   function loadPictures(screen) {
-    for (const img of $$("img[data-src]", screen)) {
+    for (const img of $$("img[data-src], audio[data-src]", screen)) {
       if (img.closest(".full[hidden]") || img.closest("[data-view][hidden]")) continue;
       img.src = img.dataset.src;
       img.removeAttribute("data-src");
@@ -493,6 +493,7 @@ function run(heard, drafts) {
     const screen = ["check", "now"].includes(hash) ? $(`#${hash}`) : (screens.find((s) => s.id === hash) ?? $("#home"));
     for (const other of screens) unask(other);
     for (const other of $$("main > section")) other.hidden = other !== screen;
+    for (const sound of $$("audio")) if (!screen.contains(sound)) sound.pause();
     if (screen.classList.contains("question")) {
       loadPictures(screen);
       const next = nextOpen(screen.dataset.id);
@@ -652,6 +653,7 @@ function run(heard, drafts) {
     view: (one, screen) => {
       for (const other of $$(".view", screen)) other.setAttribute("aria-pressed", String(other === one));
       for (const view of $$("[data-view]", screen)) view.hidden = view.dataset.view !== one.dataset.show;
+      for (const sound of $$("[data-view][hidden]", screen)) sound.pause?.();
       loadPictures(screen);
       fit(screen);
     },

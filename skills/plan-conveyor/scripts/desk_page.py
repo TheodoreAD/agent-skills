@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Sequence
+from pathlib import PurePath
 from typing import Any
 from urllib.parse import quote
 
@@ -64,6 +65,20 @@ def paragraphs(text: str, kind: str = "") -> str:
 # ---------------------------------------------------------------- pictures
 
 
+SOUNDS = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+}
+
+
+def is_sound(file: str) -> bool:
+    return PurePath(file).suffix.lower() in SOUNDS
+
+
 def address(name: str, view: str, kind: str = "") -> str:
     """Where the listener gives a picture out: by its name in `screens.json`, never by a path. `kind` is
     "moving" or "small" for another file of the same picture."""
@@ -72,7 +87,8 @@ def address(name: str, view: str, kind: str = "") -> str:
 
 
 def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool = False) -> str:
-    """A picture in each of its views, loaded when its screen is near (`data-src`)."""
+    """A picture in each of its views, loaded when its screen is near (`data-src`). A sound stands there as a
+    player, and starts only when it is told to."""
     found = drawn["pictures"].get(name)
     if not found:
         return "<p class=none>No picture</p>"
@@ -81,6 +97,10 @@ def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool
         changes = bool(view) and view in switch
         attrs = f' data-view="{esc(view)}"' if changes else ""
         attrs += " hidden" if changes and view != switch[0] else ""
+        if is_sound(file["file"]):
+            out += f'<audio{attrs} controls preload=metadata data-src="{address(name, view)}" '
+            out += f'aria-label="{esc(found["alt"])}"></audio>'
+            continue
         size = f' width="{file["width"]}" height="{file["height"]}"' if "width" in file else ""
         moves = f' data-moving="{address(name, view, "moving")}"' if file.get("moving") else ""
         play = "<button type=button class=play>Play</button>" if moves else ""
@@ -332,7 +352,8 @@ def _thumb(drawn: Json, question: Json) -> str:
     explained = [name for part in question["explains"] for name in part["pictures"]]
     named = [*compared, *(option["picture"] for option in question["options"]), *question["show"], *explained]
     for name in named:
-        if found := drawn["pictures"].get(name):
+        found = drawn["pictures"].get(name)
+        if found and not is_sound(next(iter(found["views"].values()))["file"]):
             kind = "small" if found.get("small") else ""
             return f'<img class=thumb loading=lazy src="{address(name, next(iter(found["views"])), kind)}" alt="">'
     return ""
@@ -360,9 +381,11 @@ def _subject(drawn: Json, subject: Json) -> str:
 def _sight(sight: Json) -> str:
     sid = esc(sight["id"])
     pictures = "".join(
-        f'<figure><button type=button class=zoom aria-label="Enlarge"><img loading=lazy src="sight?id={sid}&amp;n={i}" '
-        f'alt="{esc(sight["title"])}"></button></figure>'
-        for i in range(len(sight["files"]))
+        f'<audio controls preload=metadata src="sight?id={sid}&amp;n={i}" aria-label="{esc(sight["title"])}"></audio>'
+        if is_sound(file)
+        else '<figure><button type=button class=zoom aria-label="Enlarge">'
+        f'<img loading=lazy src="sight?id={sid}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'
+        for i, file in enumerate(sight["files"])
     )
     return (
         f"<li class=sight data-id='{sid}'><h3>{inline(sight['title'])}</h3>{paragraphs(sight['note'])}"

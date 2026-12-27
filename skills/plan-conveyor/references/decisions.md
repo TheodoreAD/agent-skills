@@ -161,7 +161,9 @@ list.
 
 **A project's own drawing step** hands its pictures over in a JSON file, `open --extras <file>`: a
 file or one for each view, `moving` beside the still, which gets a Play button since nothing moves
-by itself, and `small` for the list.
+by itself, and `small` for the list. A sound is named the same way, by its file (`.wav`, `.mp3`,
+`.ogg`, `.opus`, `.flac`, `.m4a`), and gets a player; in a record too,
+`![A tune of forty seconds](docs/tune.wav)`.
 
 **The person may answer in the chat instead.** Then write it with
 `decisions.py answer <number> --by user --option <X> --effect "<what it means>"`. The question

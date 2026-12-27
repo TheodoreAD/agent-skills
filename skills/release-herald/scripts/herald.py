@@ -2078,6 +2078,9 @@ def check_notes(text: str, collected: dict[str, Any], dropped: Iterable[str] = (
     words = notes_words(text)
     links = _check_links(CODE_SPAN_RE.sub("", words), collected, findings)
     _check_computed(text, collected, findings)
+    if len(text) > RELEASE_LIMIT:
+        message = f"the notes are {len(text)} characters and a release takes 125,000: `publish` shortens the changelog"
+        findings.append(Finding("warning", message))
     _check_known(collected, links, findings)
     _check_words(words, collected, findings)
     _check_sections(FENCE_RE.sub("(code)", COMMENT_RE.sub("", text)), str(collected["range"]["delta"]), findings)
@@ -2864,6 +2867,23 @@ def cmd_propose(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
     return 1 if errors else 0
 
 
+def fit_for_release(args: argparse.Namespace, repo: Repo) -> Path:
+    """The notes file, or a shortened copy of it where the host would refuse it. The given file is not changed."""
+    notes: Path = args.notes_file
+    text = notes.read_text(encoding="utf-8") if notes.is_file() else ""
+    if len(text) <= RELEASE_LIMIT:
+        return notes
+    collected = load_collected(repo, args.tag, None)
+    dropped = {*args.dropped.split(","), *(notes_data(text).get("dropped") or ())}
+    short = seal_notes(text, collected, dropped, limit=RELEASE_LIMIT)
+    copy = repo_state_dir(repo) / f"{_safe(args.tag)}.published.md"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_text(short, encoding="utf-8", newline="\n")
+    left_out = notes_data(short).get("omitted", 0)
+    print(f"the notes were too long for a release: {left_out} changes left out of the list, in {copy}")
+    return copy
+
+
 def cmd_publish(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
     if args.notes_from_pr:
         args.notes_file, _ = notes_from_proposal(gh, repo, args.tag, args.notes_from_pr)
@@ -2876,6 +2896,7 @@ def cmd_publish(args: argparse.Namespace, gh: Gh, repo: Repo) -> int:
         if errors:
             print(f"refusing to publish: {errors} error(s) above (fix them, or pass --no-check)", file=sys.stderr)
             return 1
+    args.notes_file = fit_for_release(args, repo)
     req = PublishRequest(args.tag, args.notes_file, args.title, args.live, args.update, args.prerelease)
     url = publish(gh, repo, req)
     print(f"{'updated' if args.update else 'published' if args.live else 'created as a draft'}: {url}")

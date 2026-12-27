@@ -116,7 +116,9 @@ script. Every subcommand takes `--json`.
 8. **Only when asked, create the release**: `publish --tag <tag> --notes-file <draft>` makes a
    **draft**. `--live` publishes, and needs the user's words saying so. `--update` replaces the
    notes of an existing release. `publish` refuses when the tag is not on the remote — it never
-   creates a tag — and when a release already exists without `--update`. It re-runs `check` first.
+   creates a tag — and when a release already exists without `--update`. It re-runs `check` first. A
+   notes file over the host's 125,000 characters goes out as a shortened copy: the least important
+   changes leave the list, and it says how many. `check` warns beforehand.
 
 ## Read them before they go out
 

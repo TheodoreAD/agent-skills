@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-28
+status: landed
+updated: 2026-12-27
 source_repo: github.com-personal/power-user-linux-setup
 source_session: 0f1cf863-8d2d-4023-b8de-0202ff9c1837.jsonl
 source_moment: 2026-09-28
@@ -61,3 +61,9 @@ print both paths with their sizes and last-write times, and exit non-zero asking
 `--session
 <path>`. Add a test with a fake jobs directory holding a resumed record, and cite this
 case in `_job_transcript`'s docstring next to the 2026-09-01 one.
+
+## Migrated to
+
+`_both` in `skills/session-bash-audit/scripts/audit.py` and in
+`skills/session-harvest/scripts/harvest.py`, which had the same fault, each with a test. Nothing is
+left.

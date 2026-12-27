@@ -48,7 +48,7 @@ uv tool install -e <path-to-your-checkout>
 Once you just want to use it:
 
 ```shell
-uv tool install git+https://github.com/<owner>/bookshop-mcp
+uv tool install git+https://github.com/your-name/bookshop-mcp
 ```
 
 Either way, registration is the same line, run once:

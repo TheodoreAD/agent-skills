@@ -71,7 +71,7 @@ Install **from GitHub** once not actively iterating (pin `@<tag>`/`@<sha>` for r
 for the default branch):
 
 ```shell
-uv tool install git+https://github.com/<owner>/bookshop-mcp
+uv tool install git+https://github.com/your-name/bookshop-mcp
 ```
 
 Either way, registration is the same one-liner, independent of which source was installed:

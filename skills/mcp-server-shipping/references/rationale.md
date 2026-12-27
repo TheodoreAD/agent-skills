@@ -13,7 +13,7 @@ at this scale. `uv tool install` already resolves straight from a git remote and
 shim:
 
 ```shell
-uv tool install git+https://github.com/<owner>/bookshop-mcp
+uv tool install git+https://github.com/your-name/bookshop-mcp
 ```
 
 so the GitHub repo itself is the artifact store. This needs nothing beyond a `[project.scripts]`

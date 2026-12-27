@@ -160,7 +160,8 @@ class FakeClaude:
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.script = root / "script.json"
         self.seen = root / "seen.json"
-        self.processes: list[subprocess.Popen[Any]] = []  # pyright: ignore[reportExplicitAny] - text or bytes, as the caller opens it
+        # Text or bytes, as the caller opens it.
+        self.processes: list[subprocess.Popen[Any]] = []  # pyright: ignore[reportExplicitAny]  # pyrefly: ignore[explicit-any]
         program = root / "fake_claude.py"
         program.write_text(FAKE_CLAUDE, encoding="utf-8")
         real_popen = subprocess.Popen

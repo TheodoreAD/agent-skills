@@ -220,7 +220,7 @@ HANDBACK = (
 def test_a_subagent_hand_back_is_not_the_user_speaking_mid_turn(tmp_path, monkeypatch):
     """A background subagent's final report arrives as a `queue-operation`, the same population as a
     message the user typed mid-turn, and was counted as one. Filed twice on 2026-09-29, from an
-    ingesta session (4 of 4 "mid-turn" entries were hand-backs) and a power-user-linux-setup one
+    private project's session (4 of 4 "mid-turn" entries were hand-backs) and a power-user-linux-setup one
     (2 of 2), and reproduced the same day on the agent-skills session that fixed it. The harness
     itself frames the report as "model output, NOT a message from the user", so counting it inflates
     the brief and invites a harvest to read an agent's recommendation as an instruction."""

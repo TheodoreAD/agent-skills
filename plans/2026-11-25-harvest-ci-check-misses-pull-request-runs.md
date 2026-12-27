@@ -1,7 +1,7 @@
 ---
 status: in-progress
 updated: 2026-11-29
-source_repo: github.com-personal/hekate
+source_repo: # a private repo
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-25T17:18:00Z
 source_plan:
@@ -11,10 +11,10 @@ source_plan:
 
 ## Context
 
-`harvest.py sweep` printed, for the hekate repo:
+`harvest.py sweep` printed, for a private repo:
 
 ```text
-== CI /home/me/projects/github.com-personal/hekate ==
+== CI /home/me/projects/github.com-personal/<repo> ==
   no runs since this session began
 ```
 
@@ -32,15 +32,15 @@ follows. A red PR run that the session ignored before merging would be reported 
 ## Evidence
 
 - The cited session, at `source_moment`: the sweep's CI section above, and
-  `gh run list --repo TheodoreAD/hekate --json headBranch,event,conclusion` listing six runs since
-  session start on `feature/ci` (twice), `feature/hekate-core`, `feature/settings`,
+  `gh run list --repo TheodoreAD/<repo> --json headBranch,event,conclusion` listing six runs since
+  session start on `feature/ci` (twice), `feature/core`, `feature/settings`,
   `feature/process-per-task` and `feature/app-retries`, all `pull_request`, all `success`.
 - `gh run watch` calls in the same transcript, one per PR, which the sweep could have used to find
   the run ids.
 - Twice more in the same session: the second harvest (seven runs, PRs #14 to #18) and the third
   (2026-11-25T18:29Z, three more runs, `feature/system-retries`, `feature/outbox` and
   `feature/migration-lock`, all `success`). Each harvest printed "no runs since this session began"
-  for hekate. All ten runs were read as JSON by `gh run view` in the session itself.
+  for it. All ten runs were read as JSON by `gh run view` in the session itself.
 
 ## Recommended direction
 
@@ -71,8 +71,9 @@ follows. A red PR run that the session ignored before merging would be reported 
   when the session made no commits.
 - `harvest.py sweep --only ci` ran against this session's two repos.
 
-[UNVERIFIED: the original repro, a gitflow hekate session's sweep on the Linux machine, after
-`skills update -g` there. That repo is not cloned on the Windows machine where this was built.]
+[UNVERIFIED: the original repro, the sweep of a session in that gitflow repo, on the Linux machine,
+after `skills update -g` there. That repo is not cloned on the Windows machine where this was
+built.]
 
 ## Answered 2026-12-26
 

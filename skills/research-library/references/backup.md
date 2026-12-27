@@ -33,10 +33,10 @@ uv run $S/scripts/backup.py status                         # what is backed up, 
 
 ## Where this sits
 
-The vault tool in the nexus repo (`scripts/backup_vaults.py`) backs up the vaults only, with dated
-full snapshots. This tool is the general one: its config names any folder, so the vaults and the
-plans store are added with `add-source`, and the library's roots register themselves. Nothing runs
-on a schedule; a person or an agent runs it, and `roots` says when it is overdue only by never
+The vault tool in a repo of the author's (`scripts/backup_vaults.py`) backs up the vaults only, with
+dated full snapshots. This tool is the general one: its config names any folder, so the vaults and
+the plans store are added with `add-source`, and the library's roots register themselves. Nothing
+runs on a schedule; a person or an agent runs it, and `roots` says when it is overdue only by never
 having been done.
 
 ## Limits

@@ -1,7 +1,7 @@
 ---
 status: idea
 updated: 2026-09-03
-source_repo: github.com-personal/ingesta
+source_repo: # a private repo
 source_session: 7dab6dae-7c67-454f-bba1-981fe3845089.jsonl
 source_moment: 2026-09-03T10:47:32Z
 ---
@@ -13,7 +13,7 @@ Found while retiring a plan with eight inbound references.
 
 ## The case
 
-`ingesta`'s driving-case plan carried, in its own recommended direction:
+A private project's driving-case plan carried, in its own recommended direction:
 
 > 5. **Labs and monitoring schedules**, both of which belong with "conditions, treatments and
 >    outcomes" (the link target is elided) rather than here.

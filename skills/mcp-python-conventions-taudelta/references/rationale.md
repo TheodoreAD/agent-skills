@@ -6,8 +6,8 @@ is a separate install.
 
 ## 9. MCP-stdio logging discipline
 
-**Scope: stdio-transport MCP servers only** (the `*-polite-mcp` family) — not
-`power-user-linux-setup` itself, which has no MCP server and no stdio-framing constraint.
+**Scope: stdio-transport MCP servers only** — not `power-user-linux-setup` itself, which has no MCP
+server and no stdio-framing constraint.
 
 **The spec is unambiguous, fetched directly, not inferred.** MCP specification, stdio transport page
 (2026-07-28 revision) —
@@ -151,17 +151,17 @@ message — **Anthropic's "detailed over concise" bar is the better fit here**, 
 claim that OpenAI's advice is wrong in its own context.
 
 **Ground truth: this family's own code is already unusually strong practice, well beyond the
-Anthropic floor — worth naming specifically what it does right.** Read directly from
-`olx-polite-mcp/olx_polite_mcp/server.py` and `freshful-polite-mcp/freshful_polite_mcp/server.py`
-(both `fastmcp==3.4.7`, no `description=` override anywhere — every tool relies on docstring
-parsing): `get_listing_details_batch`'s docstring **disambiguates from the sibling
-`get_listing_details` tool by name, inline**, states argument provenance ("pass `listing_url` from a
-`search_listings` result"), and explains its batch cap as a deliberate anti-misuse guard, not just a
-number ("specifically to keep that from being a one-call blanket-enrichment shortcut"), preempting a
-plausible LLM misuse pattern rather than only documenting the ceiling. `list_favorites` explicitly
-contrasts itself against `list_usuals` and `search_products`. `get_shopping_patterns`'s docstring
-states a measured response-size number (~69KB for 200 products, against a ~64KB cap) as the reason a
-smaller default shape exists — response-shape documentation, not just tool-purpose documentation.
+Anthropic floor — worth naming specifically what it does right.** Read directly from the `server.py`
+of two of the author's servers (both `fastmcp==3.4.7`, no `description=` override anywhere — every
+tool relies on docstring parsing): `get_listing_details_batch`'s docstring **disambiguates from the
+sibling `get_listing_details` tool by name, inline**, states argument provenance ("pass
+`listing_url` from a `search_listings` result"), and explains its batch cap as a deliberate
+anti-misuse guard, not just a number ("specifically to keep that from being a one-call
+blanket-enrichment shortcut"), preempting a plausible LLM misuse pattern rather than only
+documenting the ceiling. `list_favorites` explicitly contrasts itself against `list_usuals` and
+`search_products`. `get_shopping_patterns`'s docstring states a measured response-size number (~69KB
+for 200 products, against a ~64KB cap) as the reason a smaller default shape exists — response-shape
+documentation, not just tool-purpose documentation.
 
 **Two concrete, checkable gaps found — mechanism, not content quality.** (1) None of the ~11 tools
 grepped use `Annotated[x, Field(description=...)]` or a docstring `Args:` section — every parameter
@@ -169,7 +169,7 @@ description lives only in free-form prose, so the JSON-Schema
 `inputSchema.properties.<param>.description` field itself is empty for every parameter in both files
 (checkable via `tools/list`). Functionally this mostly still reaches the LLM (most clients send the
 whole description), but it's unexercised as FastMCP's parameter-description mechanism is designed to
-work. (2) `add_to_cart`/`remove_from_cart` in `freshful-polite-mcp` — real-money-adjacent, clearly
+work. (2) `add_to_cart`/`remove_from_cart` in one of them — real-money-adjacent, clearly
 destructive/write operations — have no `annotations=` set (`readOnlyHint`/`destructiveHint`/etc., a
 structurally separate field from `description`, per the MCP spec). FastMCP's own docs state clients
 "use annotation hints to determine when to skip confirmation prompts" — a client capable of

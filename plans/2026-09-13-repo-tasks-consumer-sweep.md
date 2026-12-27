@@ -36,8 +36,8 @@ an earlier plan there had wrongly stated it was not one — it has had `tasks.py
 
 Being recorded changed nothing, because measuring still meant somebody deciding to go and look, and
 for three days nobody did. What found it was `inv consumers.diff` landing in `repo-tasks` on
-2026-09-13: **this repo came out of its first run item-for-item as drifted as `ingesta`**, which was
-the worst of the three consumers measured by hand earlier that day.
+2026-09-13: **this repo came out of its first run item-for-item as drifted as a private repo**,
+which was the worst of the three consumers measured by hand earlier that day.
 
 That is worth stating plainly here rather than only in the producer's plan: membership and
 measurement are different problems, and being on the list is not being looked at.
@@ -174,7 +174,7 @@ This is the third occurrence of the same thing and the pattern is now clear:
 | repo                     | where                                  | when       |
 | ------------------------ | -------------------------------------- | ---------- |
 | `power-user-linux-setup` | two test modules                       | 2026-09-05 |
-| `ingesta`                | four modules, two shipped in the wheel | 2026-09-13 |
+| a private repo           | four modules, two shipped in the wheel | 2026-09-13 |
 | `agent-skills`           | one test module                        | 2026-09-13 |
 
 **This one is the mildest of the three**, and that matters for how it is fixed: the import is in a
@@ -243,10 +243,10 @@ exist here (`>=3.11`), so this is a check that passes rather than a blocker.]
   whose one meaningful line is a job-level `uses:` naming `repo-tasks`' `security-reusable.yml` at a
   full 40-character SHA, with the readable version in a trailing comment. **Since 2026-09-26
   `inv consumers.diff` reports it**, as a missing caller or one whose SHA is behind. It is now a
-  two-repo item rather than a family-wide one. `scaffoldapy` and `ingesta` both carry current
-  callers pinned `d17c607`, and `ingesta`'s was copied from `scaffoldapy`'s template. What is left
-  is this repo and `power-user-linux-setup`, which the template cannot reach. `d17c607` is right
-  only because `security-reusable.yml` has never been edited since, so copying either existing
+  two-repo item rather than a family-wide one. `scaffoldapy` and a private repo both carry current
+  callers pinned `d17c607`, and a private repo's was copied from `scaffoldapy`'s template. What is
+  left is this repo and `power-user-linux-setup`, which the template cannot reach. `d17c607` is
+  right only because `security-reusable.yml` has never been edited since, so copying either existing
   caller verbatim is correct today, and the reporter is what notices when that stops being true.
 
   **The Windows question answers itself:** `security-reusable.yml` fixes `runs-on: ubuntu-latest`

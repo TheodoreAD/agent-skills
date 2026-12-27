@@ -116,9 +116,9 @@ problem."
   research-library`, then one documented command run from the installed
   path (`library.py wiki-info
   <url>` and `dossier.py --help`).
-- **ataraxia follow-up (do not do from here):** reduce `tasks/games.py` to a thin wrapper that calls
-  `~/.agents/skills/research-library/scripts/dossier.py` with its `docs/research/games/games.yaml`
-  as `--registry` (add
+- **Follow-up in the game's repo (do not do from here):** reduce `tasks/games.py` to a thin wrapper
+  that calls `~/.agents/skills/research-library/scripts/dossier.py` with its
+  `docs/research/games/games.yaml` as `--registry` (add
   `topic: {marker: games, prefix: games, table_fields: [projection, floors,
   translucency, fog_los, camera, ui_density, person_height]}`
   and the section list to that file's top, and wrap the list in `subjects:`), `critics.yaml`
@@ -172,11 +172,11 @@ the main user ssd."
   `references/lenses.md`, written first), `roots add --volume LABEL` and `roots first`, and
   `scripts/backup.py` (config `backup.toml`, state `backup-state.json`, restore test, history).
   `roots`, `check`, `ask` and `lens report` say `backed up DATE` or `NOT BACKED UP`.
-- **Backup search**: the nexus repo has `scripts/backup_vaults.py` (vaults only, dated full
+- **Backup search**: a private repo has `scripts/backup_vaults.py` (vaults only, dated full
   snapshots) and win-configs has game-save backup inside `drive-salvage`; neither is general, so the
   tool is new and a source can be added for the vaults.
-- **Relocation, 2026-12-12**: the lens `ataraxia` is every `pages/*`, `assets/*` and `docs/*` entry,
-  excluding `repos/*` (its file is kept outside the ataraxia repo for now; see Handoff). Dry run:
+- **Relocation, 2026-12-12**: the game's lens is every `pages/*`, `assets/*` and `docs/*` entry,
+  excluding `repos/*` (its file is kept outside the game's repo for now; see Handoff). Dry run:
   1,862 entries, 2.51 GB of 10.4 GB. Copied to the root `research` on the volume labelled Freighter
   (F:, found by label): 25,753 files, 2,594.8 MB, 48 s, then a second pass compared every file by
   sha256: 25,753 kept, 0 copied, 0 conflicts. F: is read first; C: stays primary. **Nothing was
@@ -188,12 +188,12 @@ the main user ssd."
 
 ## Handoff, lenses, backup and relocation
 
-- **Ataraxia hardcodes the library path** in `tasks/_art_boards.py`, `_art_study.py`,
+- **The game's repo hardcodes the library path** in `tasks/_art_boards.py`, `_art_study.py`,
   `_sound_references.py`, `_games_library.py` and `know.py`: each reads `$RESEARCH_HOME/assets` (or
   `~/research`). They keep working while C: holds the originals. Before the C: copies are ever
   deleted, those five must read through the roots (or the library's `ask`/`export`). Reported, not
   edited.
-- **Add the lens to the ataraxia repo** as `.research/lens-ataraxia.toml`:
+- **Add the lens to the game's repo** as `.research/lens-<name>.toml`:
   `include = ["pages/*",
   "assets/*", "docs/*"]`, `exclude = ["repos/*"]`, keywords isometric,
   pixel art, sprite, tileset, x-com, fallout, fog of war; wants isometric wall cutaways, x-com

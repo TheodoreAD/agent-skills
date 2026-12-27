@@ -19,18 +19,18 @@ The user's framing of the cost, 2026-09-05: _"it's disruptive and can lie about 
 Both halves are measured, over the seven days to 2026-09-05 (60 main sessions, 14,611 Bash calls,
 `session-bash-audit --days 7 --json` plus two one-off scripts over the dump):
 
-| what                                            | count              |
-| ----------------------------------------------- | ------------------ |
-| calls with a pipe                               | 6,080 (41%)        |
-| … whose last stage is `tail`                    | 2,109              |
-| … whose last stage is `head`                    | 1,966              |
-| calls tagged `exit-masked`                      | 2,646              |
-| `inv quality.*` runs                            | 1,396              |
-| … piped through `head`/`tail`                   | **812 (58%)**      |
-| … per repo (skills / ingesta / tasks / setup)   | 65 / 64 / 58 / 41% |
-| `tail -N` on a gate, N=3..8                     | 466 of 812         |
-| re-runs after a truncated first run             | 244                |
-| share of `exit-masked` calls that were the gate | 31%                |
+| what                                                | count              |
+| --------------------------------------------------- | ------------------ |
+| calls with a pipe                                   | 6,080 (41%)        |
+| … whose last stage is `tail`                        | 2,109              |
+| … whose last stage is `head`                        | 1,966              |
+| calls tagged `exit-masked`                          | 2,646              |
+| `inv quality.*` runs                                | 1,396              |
+| … piped through `head`/`tail`                       | **812 (58%)**      |
+| … per repo (skills / a private one / tasks / setup) | 65 / 64 / 58 / 41% |
+| `tail -N` on a gate, N=3..8                         | 466 of 812         |
+| re-runs after a truncated first run                 | 244                |
+| share of `exit-masked` calls that were the gate     | 31%                |
 
 **The lie.** `<gate> 2>&1 \| tail -N` returns `tail`'s exit status, which is 0 whatever the gate
 did. Every green claim followed to the end so far held (17 + 6 + 3 + 3 claims across four samples),

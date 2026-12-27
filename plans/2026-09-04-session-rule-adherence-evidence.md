@@ -541,10 +541,10 @@ looking at the session for another reason.]
 
 ## An eleventh sample, 2026-09-27 — and the truncation counter cannot see `tail`
 
-Merged 2026-09-27 from `2026-09-27-truncation-counter-cannot-see-tail.md`, filed from
-`freshful-polite-mcp` (session `85dbbcbf-3342-4aed-ad2c-cfa67141452f`, 2026-09-27T19:07:49+03:00)
-and absorbed out of the store the same day. Its filer asked for it to land here, in the plan that
-added the counter and holds the corpus its samples accumulate in.
+Merged 2026-09-27 from `2026-09-27-truncation-counter-cannot-see-tail.md`, filed from a private repo
+(session `85dbbcbf-3342-4aed-ad2c-cfa67141452f`, 2026-09-27T19:07:49+03:00) and absorbed out of the
+store the same day. Its filer asked for it to land here, in the plan that added the counter and
+holds the corpus its samples accumulate in.
 
 **The defect.** `session-bash-audit`'s `head/tail` row prints
 `n actually cut output (exit
@@ -569,8 +569,8 @@ list it had been run to obtain. The audit reported
 been cut. The session noticed only because it had written the script and knew what its first line
 was.
 
-**The row, for the corpus.** `claude-opus-5`, freshful-polite-mcp, against `2026-09-12.json`,
-`--until` the harvest boundary:
+**The row, for the corpus.** `claude-opus-5`, a private repo, against `2026-09-12.json`, `--until`
+the harvest boundary:
 
 ```
 n=79  chain=11%(-22pp OK)  head/tail=5%(-15pp OK)  exit-masked=3% (0 wrapped a gate)

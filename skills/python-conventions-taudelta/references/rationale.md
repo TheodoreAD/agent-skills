@@ -319,13 +319,12 @@ makes tests able to construct an independent, isolated object instead of fightin
 state. This is the precise shape of the `globals.py` pattern described: a class, one default
 module-level instance, freely re-instantiable for tests.
 
-**Validated against this family's actual code, not just the abstract pattern:** none of the
-`*-polite-mcp` repos has a config/settings module today, but all three implemented ones
-(`olx-polite-mcp`, `freshful-polite-mcp`, `temu-polite-mcp`) already use exactly this shape for
-stateful managers — `_fetcher = PoliteBrowserFetcher()`, `_watch_state = WatchState()`,
-`_product_cache = ProductCache()` at module level in each `server.py`. **The `globals.py`
-settings-object pattern is a natural, consistent generalization of an already-established
-convention, not a new direction being introduced.**
+**Validated against this family's actual code, not just the abstract pattern:** none of the author's
+MCP servers has a config/settings module today, but all three implemented ones already use exactly
+this shape for stateful managers — `_fetcher = PoliteBrowserFetcher()`,
+`_watch_state = WatchState()`, `_product_cache = ProductCache()` at module level in each
+`server.py`. **The `globals.py` settings-object pattern is a natural, consistent generalization of
+an already-established convention, not a new direction being introduced.**
 
 **Known pitfalls, documented so they're designed around rather than discovered later:**
 
@@ -522,28 +521,28 @@ that doesn't catch bugs.
 ## 12. Async and concurrency
 
 **Ground truth first, since this shapes everything below**: zero `async def`/`await`/`asyncio.`
-matches across all five `*-polite-mcp` repos — every implemented site MCP is 100% synchronous code
-today. `product-research-pipeline` (the fan-out orchestrator) has no code at all yet — its own
-roadmap states "research-before-build" deliberately. The sub-decisions below for the orchestrator
-are therefore forward-looking design decisions, not extraction from existing practice — flagged
-honestly rather than dressed up as already-proven.
+matches across all five of the author's site servers — every implemented site MCP is 100%
+synchronous code today. The planned fan-out orchestrator has no code at all yet — its own roadmap
+states "research-before-build" deliberately. The sub-decisions below for the orchestrator are
+therefore forward-looking design decisions, not extraction from existing practice — flagged honestly
+rather than dressed up as already-proven.
 
 **Sync-vs-async boundary — FastMCP forces the answer for MCP tool code, verified directly from
 installed source (`fastmcp==3.4.7`), not docs alone.** `FunctionTool.run()` branches on
 `is_coroutine_function`: an `async def` tool is awaited directly on the event loop; a plain `def`
 tool is dispatched via `anyio.to_thread.run_sync` — a **thread pool**, not the event loop,
 explicitly noted as "safe for functions that depend on context (like dependency injection)" since it
-propagates contextvars. **This is exactly the mechanism `olx-polite-mcp`'s `RateLimiter` docstring
-is defending against**: "Thread-safe since FastMCP may dispatch concurrent tool calls... across
-threads" — verified correct, not a guess, which is why `RateLimiter` uses `threading.Lock`, not
-`asyncio.Lock` (an `asyncio.Lock` would be useless across FastMCP's thread pool — it only guards
+propagates contextvars. **This is exactly the mechanism the classifieds server's `RateLimiter`
+docstring is defending against**: "Thread-safe since FastMCP may dispatch concurrent tool calls...
+across threads" — verified correct, not a guess, which is why `RateLimiter` uses `threading.Lock`,
+not `asyncio.Lock` (an `asyncio.Lock` would be useless across FastMCP's thread pool — it only guards
 concurrent tasks on one event loop).
 
 **Decision: `def`, not `async def`, for site-MCP tool functions** — matches 100% of existing code,
 and FastMCP already gives a sync tool function real concurrency (thread-pool dispatch) for free;
 `async def` would only be justified by needing structured control over _that_ concurrency inside one
 tool call (e.g. fanning out to several upstream URLs within a single tool response) — decide
-per-tool if that need arises, not as a blanket switch. **Decision: `product-research-pipeline`'s
+per-tool if that need arises, not as a blanket switch. **Decision: the planned orchestrator's
 orchestrator should be async** — it's structurally the fan-out-then-merge case below, the opposite
 of a single-request-at-a-time MCP server (inferred from its own roadmap architecture, not working
 code — flagged as the one part of this section resting on doc inference).
@@ -573,7 +572,7 @@ decision above, and stays that way — it would not compose directly inside genu
 blocking `with` inside a coroutine freezes the entire event loop for however long it's held,
 defeating the point of being async). Two load-bearing, source-confirmed design points in the
 existing code: `throttle()` holds its lock for the **entire request**, not just the pre-send wait —
-its docstring cites a real 2026-08-13 production incident (olx.ro connection resets from concurrent
+its docstring cites a real 2026-08-13 production incident (connection resets from concurrent
 `get_listing_details` calls) as the reason a naive "just space out request starts" version was
 insufficient; and `retry_with_backoff()`'s docstring requires retries to happen _inside_ the
 throttled call, not wrapped around it, or a slow retry's backoff sleep holds the site-wide lock too.
@@ -598,21 +597,22 @@ through an async client.
 
 ## 13. HTTP client, sessions, timeouts, and retry/backoff
 
-**Ground truth first.** `olx-polite-mcp/olx_polite_mcp/core/fetch.py` is the only file in the family
-importing `requests` — one `requests.Session()` per `PoliteFetcher` instance (itself a module-level
-singleton per site, §5's `globals.py` pattern), explicit `REQUEST_TIMEOUT_SECONDS = 15` on every
-call, and a hand-rolled `retry_with_backoff()` scoped to exactly `ConnectionError`/
+**Ground truth first.** One module of the classifieds server, its `fetch.py`, is the only file in
+the family importing `requests` — one `requests.Session()` per `PoliteFetcher` instance (itself a
+module-level singleton per site, §5's `globals.py` pattern), explicit `REQUEST_TIMEOUT_SECONDS = 15`
+on every call, and a hand-rolled `retry_with_backoff()` scoped to exactly `ConnectionError`/
 `ChunkedEncodingError`/`Timeout` — deliberately **excluding** `HTTPError`, with a comment explaining
 why: "a 404/403 is a real answer from the site, not a network blip, and retrying it would just be
-hammering the site for no reason." `freshful-polite-mcp`/`temu-polite-mcp` don't use a plain HTTP
-client at all for their main fetch path — both sites are anti-bot-hardened enough that Playwright
-over CDP is the working approach. All three fetch robots.txt via stdlib `urllib.request` directly,
-not `RobotFileParser.read()` — a documented, deliberate workaround for a real bug (a live incident
-where `publi24.ro` 403s the default `Python-urllib` UA, and `RobotFileParser`'s own `disallow_all`
-latch on a 401/403 never resets), not a general client-library preference. No async anywhere
-(`rg -c
-'async def'` returns zero across all `server.py` files) — the premise that async-concurrency
-work forces httpx adoption doesn't currently hold; noted honestly rather than assumed.
+hammering the site for no reason." The grocery server and the marketplace server don't use a plain
+HTTP client at all for their main fetch path — both sites are anti-bot-hardened enough that
+Playwright over CDP is the working approach. All three fetch robots.txt via stdlib `urllib.request`
+directly, not `RobotFileParser.read()` — a documented, deliberate workaround for a real bug (a live
+incident where one site 403s the default `Python-urllib` UA, and `RobotFileParser`'s own
+`disallow_all` latch on a 401/403 never resets), not a general client-library preference. No async
+anywhere (`rg -c
+'async def'` returns zero across all `server.py` files) — the premise that
+async-concurrency work forces httpx adoption doesn't currently hold; noted honestly rather than
+assumed.
 
 **Update 2026-12-21: the default is `httpx2`, not `httpx`.** The user: "httpx had maintainer woes, i
 think httpx2 is what serious projects switched to, so we can update our conventions." Checked the
@@ -626,20 +626,19 @@ Everything below that says "httpx" describes behaviour `httpx2` inherits; it is 
 because the sources quoted are httpx's own pages, and the rename is the whole migration. Not
 verified: how many "serious projects" have switched (the user's recollection, not counted).
 
-**HTTP client library — httpx is the default for any new plain-HTTP fetch path** (what `emag-`/
-`altex-polite-mcp` should reach for once they get real code). requests' own docs, fetched directly,
-name httpx as the answer to requests' own biggest gap: "If you are concerned about the use of
-blocking IO... some excellent examples are... **httpx**." httpx's own site, fetched directly:
+**HTTP client library — httpx is the default for any new plain-HTTP fetch path** (what the two
+planned shop servers should reach for once they get real code). requests' own docs, fetched
+directly, name httpx as the answer to requests' own biggest gap: "If you are concerned about the use
+of blocking IO... some excellent examples are... **httpx**." httpx's own site, fetched directly:
 "builds on the well-established usability of `requests`, and gives you a broadly requests-compatible
 API" — confirming low migration cost from the existing `PoliteFetcher` shape if ever done — plus
 "Strict timeouts everywhere" as a named feature (see below), HTTP/2, and async-ready if any
-`@mcp.tool()` function ever does go async. **Not a recommendation to churn
-`olx-polite-mcp/core/fetch.py` today** — it's small, already handles the real gotchas, and rewriting
-working code with no concrete driving need contradicts this project's own §4 "lean toward
-duplication / don't fix what isn't measured-broken" stance (this "don't migrate working code" half
-is this research's own inference from that existing stance, not separately sourced). Stdlib `urllib`
-stays the deliberate, correct choice for the robots.txt case specifically — not a general-purpose
-contender.
+`@mcp.tool()` function ever does go async. **Not a recommendation to churn that `fetch.py` today** —
+it's small, already handles the real gotchas, and rewriting working code with no concrete driving
+need contradicts this project's own §4 "lean toward duplication / don't fix what isn't
+measured-broken" stance (this "don't migrate working code" half is this research's own inference
+from that existing stance, not separately sourced). Stdlib `urllib` stays the deliberate, correct
+choice for the robots.txt case specifically — not a general-purpose contender.
 
 **Session/connection reuse — already correctly done, now stated as an explicit convention.**
 `PoliteFetcher.__init__` constructs one `Session` and reuses it for the object's lifetime; requests'
@@ -650,7 +649,7 @@ perf argument, and direct service to the "polite" mission (fewer distinct connec
 that isn't expecting bulk traffic), the same instinct visible in `RateLimiter.throttle()`'s own
 comment about a live connection-reset incident from concurrent in-flight requests. **Decision: one
 `Client`/`Session` per fetcher instance, constructed once and reused for its lifetime** — the direct
-`httpx.Client()` equivalent applies unchanged if `olx-polite-mcp` ever migrates.
+`httpx.Client()` equivalent applies unchanged if the classifieds server ever migrates.
 
 **Timeout defaults — requests has no default timeout, confirmed directly from requests' own docs, a
 real and well-sourced gotcha that is already avoided here.** "By default, requests do not time out
@@ -658,9 +657,9 @@ unless a timeout value is set explicitly. Without a timeout, your code may hang 
 — but `REQUEST_TIMEOUT_SECONDS = 15` is already passed on every call, and a separate
 `ROBOTS_FETCH_TIMEOUT_SECONDS = 10.0` guards the robots.txt fetch. httpx ships a safer default
 (`Timeout(5.0)`, "Strict timeouts everywhere" as a stated feature) but 5s is generic, not tuned to
-any site's actual latency profile the way `olx-polite-mcp`'s 15s deliberately is — so the operative
-convention is **"keep setting an explicit, site-tuned timeout regardless of which client is in
-use,"** not "httpx's default is safe enough to skip setting one."
+any site's actual latency profile the way the classifieds server's 15s deliberately is — so the
+operative convention is **"keep setting an explicit, site-tuned timeout regardless of which client
+is in use,"** not "httpx's default is safe enough to skip setting one."
 
 **Retry/backoff — tenacity is the default for retry/backoff logic going forward.** What exists
 today: `retry_with_backoff()` is small and already does the two things that matter most for a
@@ -684,15 +683,15 @@ is already satisfied structurally. `Retry-After` handling is the one genuine gap
 retry paths currently parse or honor it, the more impolite of the two behaviors given the family's
 whole premise.
 
-**Decision: tenacity going forward** — for `emag-`/`altex-polite-mcp`'s new retryable-HTTP code, and
-as the natural next iteration of `retry_with_backoff()` itself, should someone pick that improvement
-up (not a mandate to do so now). Scoping rules to carry forward, all already true in spirit of the
-existing hand-rolled code: **retry only transient network conditions and a narrow retryable-status
-set (429/502/503/504), never 4xx "real answers" like 404/403; keep attempts low (the existing
-`RETRY_ATTEMPTS = 3` is a reasonable ceiling to preserve, not a floor to raise — more retries
-against a low-traffic personal tool cuts against the politeness mission); and parse and honor
-`Retry-After` when present, in preference to the computed backoff delay.** One architectural detail
-that must survive any tenacity migration: `RateLimiter.throttle()`'s docstring documents the
+**Decision: tenacity going forward** — for the two planned shop servers' new retryable-HTTP code,
+and as the natural next iteration of `retry_with_backoff()` itself, should someone pick that
+improvement up (not a mandate to do so now). Scoping rules to carry forward, all already true in
+spirit of the existing hand-rolled code: **retry only transient network conditions and a narrow
+retryable-status set (429/502/503/504), never 4xx "real answers" like 404/403; keep attempts low
+(the existing `RETRY_ATTEMPTS = 3` is a reasonable ceiling to preserve, not a floor to raise — more
+retries against a low-traffic personal tool cuts against the politeness mission); and parse and
+honor `Retry-After` when present, in preference to the computed backoff delay.** One architectural
+detail that must survive any tenacity migration: `RateLimiter.throttle()`'s docstring documents the
 retry-vs-throttle ordering as a deliberate, incident-informed choice — the throttle call must be
 _inside_ the retried function, not wrapping the whole retry loop, or a slow retry's backoff sleep
 holds the site-wide rate-limit lock too. A tenacity-decorated replacement needs to preserve this
@@ -745,9 +744,9 @@ MCP-scoped logging gap by the sections now living in `mcp-python-conventions-tau
 **general logging conventions for non-MCP code** (log levels, structured logging vs. stdlib
 `logging`, applicable to `power-user-linux-setup` itself and any future CLI tool in the family — the
 MCP skill covers only the stdio stdout/stderr constraint, not logging style broadly) and
-**CLI-argument-parsing conventions** (no CLI-heavy repo in the family yet to ground against —
-`product-research-pipeline`'s orchestrator is the most likely first real case). Two narrower
-follow-ups surfaced during the MCP-docstring and retry research, worth tracking even though they are
-not new topics: adopting `Annotated[x, Field(description=...)]` for per-parameter MCP tool
-descriptions, and adding `Retry-After` handling to the family's retry logic — both concrete gaps in
-existing code, not new conventions to decide.
+**CLI-argument-parsing conventions** (no CLI-heavy repo in the family yet to ground against — the
+planned orchestrator is the most likely first real case). Two narrower follow-ups surfaced during
+the MCP-docstring and retry research, worth tracking even though they are not new topics: adopting
+`Annotated[x, Field(description=...)]` for per-parameter MCP tool descriptions, and adding
+`Retry-After` handling to the family's retry logic — both concrete gaps in existing code, not new
+conventions to decide.

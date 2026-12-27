@@ -9,8 +9,8 @@ compatibility: uv and the claude CLI. The dev-loop section names the author's ow
 Workflow for repos whose entire purpose is producing an MCP server for personal, cross-project use,
 rather than a library other code imports. Covers going from a working repo to "loadable in any
 project," and how that differs between the dev machine and everywhere else. The worked examples name
-the author's own servers — a family of `*-polite-mcp` repos — because a concrete name reads better
-than a placeholder; substitute your own everywhere.
+an invented server, `bookshop-mcp`, because a concrete name reads better than a placeholder;
+substitute your own everywhere.
 
 Shipping an **Agent Skill** is a different job with a different mechanism — see the
 `skill-authoring-taudelta` skill, which also covers getting an edit to an existing skill deployed.
@@ -54,11 +54,11 @@ the mistake this section exists to prevent, and it does not depend on which runn
 ## One entry point, `uv tool install` for a stable PATH binary
 
 Add a `[project.scripts]` entry point to the MCP repo's `pyproject.toml` (e.g.
-`olx-polite-mcp = "olx_polite_mcp.server:main"`) before writing `server.py`, not as a retrofit. Then
-install it as a real tool via `uv tool` (validated end-to-end in `olx-polite-mcp/README.md`) rather
-than pointing `claude mcp add` at a `uv run`/`uvx` invocation — `uv tool install` builds an isolated
-env and drops a shim on `PATH` (`~/.local/bin/` by default), so registration itself becomes a bare
-binary name with no path/flags to keep in sync:
+`bookshop-mcp = "bookshop_mcp.server:main"`) before writing `server.py`, not as a retrofit. Then
+install it as a real tool via `uv tool` (tried from end to end with one of the author's servers)
+rather than pointing `claude mcp add` at a `uv run`/`uvx` invocation — `uv tool install` builds an
+isolated env and drops a shim on `PATH` (`~/.local/bin/` by default), so registration itself becomes
+a bare binary name with no path/flags to keep in sync:
 
 Install against the **local working tree** while actively developing (editable — picks up local
 edits without reinstalling, so the repo has to stay put at that path):
@@ -71,22 +71,21 @@ Install **from GitHub** once not actively iterating (pin `@<tag>`/`@<sha>` for r
 for the default branch):
 
 ```shell
-uv tool install git+https://github.com/TheodoreAD/olx-polite-mcp
+uv tool install git+https://github.com/<owner>/bookshop-mcp
 ```
 
 Either way, registration is the same one-liner, independent of which source was installed:
 
 ```shell
-claude mcp add --scope user olx-polite-mcp olx-polite-mcp
+claude mcp add --scope user bookshop-mcp bookshop-mcp
 ```
 
 Switching sources is `uv tool install` again with the other source (uv replaces the existing tool) —
 no `claude mcp remove`/re-`add` needed, since the registered command name never changes.
 `--scope user` (not `local`/`project`) matches how skills already install globally, so the server is
 available in every project on this machine, not just one. Use `--scope project` instead only for a
-_consumer_ repo that wants the server offered automatically to anyone who clones it (see
-`olx-polite-mcp/README.md`'s project-scope example) — a different case than personal cross-project
-use.
+_consumer_ repo that wants the server offered automatically to anyone who clones it — a different
+case than personal cross-project use.
 
 Editable and from-GitHub installs can't be combined (editable needs a real working directory uv can
 point at; a git-sourced install doesn't expose one) — for "edit locally, sourced as if from GitHub,"

@@ -308,7 +308,7 @@ that pass are worth carrying forward as the procedure's own lessons, not just it
   it, the same way narrative docs do. A scoped grep of only the "obvious" narrative locations misses
   these; grep the whole repo for the filename instead.
 
-### Worked example: migrating a legacy `PLAN.md` (`freshful-polite-mcp`, 2026-08-14)
+### Worked example: migrating a legacy `PLAN.md` (2026-08-14)
 
 This repo predated the convention entirely: one `PLAN.md` accumulated remote-research notes, a
 live-spike log, several fully-landed design decisions, and one genuinely still-open thread (whether
@@ -343,19 +343,18 @@ is actually deleted, any `AGENTS.md` prose citing that exact path needs to be re
 the content actually migrated) or have the dead reference dropped.
 
 `AGENTS.md` also accumulates drift independent of any single plan's retirement, and periodically
-deserves the same scrutiny on its own. Worked example: the same `freshful-polite-mcp` session above
-continued with a second `/plan-conveyor` pass, this time auditing `AGENTS.md` itself per an explicit
-ask to leave it clean of "any planning or ideation." That surfaced the two patterns "Keeping
-AGENTS.md itself clean" (`SKILL.md`) now names concretely — a "Status: ... exercised live
-2026-08-14" heading that was pure changelog framing wrapped around otherwise-fine architecture
-facts, and a "Parsing" section still describing three functions as raising `NotImplementedError`, a
-claim `rg
-NotImplementedError` showed was no longer true anywhere in the file: the functions had
-been fully implemented in an earlier, unrelated session, and nobody had gone back to update the
-prose that said otherwise. Neither was a `plans/*.md` retirement in the formal sense — no
-frontmatter, no file to delete — but both are the same underlying failure mode as a stale plan
-reference: prose asserting something about the repo's state that stopped being true, with nothing
-forcing a revisit.
+deserves the same scrutiny on its own. Worked example: the same session above continued with a
+second `/plan-conveyor` pass, this time auditing `AGENTS.md` itself per an explicit ask to leave it
+clean of "any planning or ideation." That surfaced the two patterns "Keeping AGENTS.md itself clean"
+(`SKILL.md`) now names concretely — a "Status: ... exercised live 2026-08-14" heading that was pure
+changelog framing wrapped around otherwise-fine architecture facts, and a "Parsing" section still
+describing three functions as raising `NotImplementedError`, a claim `rg
+NotImplementedError` showed
+was no longer true anywhere in the file: the functions had been fully implemented in an earlier,
+unrelated session, and nobody had gone back to update the prose that said otherwise. Neither was a
+`plans/*.md` retirement in the formal sense — no frontmatter, no file to delete — but both are the
+same underlying failure mode as a stale plan reference: prose asserting something about the repo's
+state that stopped being true, with nothing forcing a revisit.
 
 ## Where a plan lives: the repo, or the store outside it
 

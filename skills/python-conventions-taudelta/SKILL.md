@@ -142,8 +142,8 @@ rather than a call site.
   early. Worse, near a fold `==` and `-` disagree — an ambiguous datetime and its own UTC equivalent
   subtract to exactly zero while comparing unequal — so any branch on instant equality is wrong.
   Normalising on the way in is what makes every later comparison mean elapsed time. Measured live
-  2026-08-27 in `ingesta`, where both failures were real and neither was visible by reading the
-  code.
+  2026-08-27 in a private project, where both failures were real and neither was visible by reading
+  the code.
 - The canonical spelling, for a project that has Pydantic:
 
   ```python

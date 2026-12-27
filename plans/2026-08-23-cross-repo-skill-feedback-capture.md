@@ -7,7 +7,7 @@ depends_on: [power-user-linux-setup]
 ## Context
 
 The skills in this repo are read in every other repo the user works in, and that is where their
-problems surface — mid-task in `repo-tasks`, `scaffoldapy`, an `*-polite-mcp` repo: a skill fails to
+problems surface — mid-task in `repo-tasks`, `scaffoldapy`, an MCP server's repo: a skill fails to
 trigger on the request it exists for, an `~/AGENTS.md` rule turns out to be wrong or missing, a
 correction the user just gave should have been permanent.
 
@@ -70,7 +70,7 @@ Checked before designing. Nobody has published this loop; the pieces exist separ
   [MindStudio writeups](https://www.mindstudio.ai/blog/how-to-build-learnings-loop-claude-code-skills))
   — contribute the _capture at the moment of friction_ idea and a `.learnings/` append target. All
   of them capture **into the current repo**, which is precisely the failure mode here: a learning
-  about a published skill filed in `olx-polite-mcp/.learnings/` is invisible everywhere else.
+  about a published skill filed in one repo's `.learnings/` is invisible everywhere else.
 - [Dachary Carey, "Agent skill mega repo woes"](https://dacharycarey.com/2026/03/13/agent-skill-mega-repo-woes/)
   — a constraint, not a solution: skill count is a context tax and overlapping descriptions degrade
   trigger selection. Argues against "add a new skill for this".

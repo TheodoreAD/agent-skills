@@ -38,9 +38,9 @@ gigabytes to answer.
 ## Session 1: does the library contain it?
 
 ```text
-> library.py ask --lens ataraxia "isometric wall cutaways"
+> library.py ask --lens isogame "isometric wall cutaways"
 
-lens ataraxia (.research/lens-ataraxia.toml): 41 entries of interest, 4 roots read, 1 offline
+lens isogame (.research/lens-isogame.toml): 41 entries of interest, 4 roots read, 1 offline
 asked: isometric wall cutaways
 
 held (3)
@@ -54,7 +54,7 @@ held (3)
 
 not held
   "cutaway" is in only one entry
-  next: library.py screenshots <store page> --lens ataraxia   |   library.py page <article URL>
+  next: library.py screenshots <store page> --lens isogame   |   library.py page <article URL>
 ```
 
 - The lens narrows the search to its interests first, so it answers fast, then widens to the whole
@@ -68,21 +68,21 @@ not held
 ## Session 2: setting a lens up
 
 ```text
-> library.py lens init ataraxia --keywords "isometric,pixel art,sprite,tileset,x-com,fallout" \
+> library.py lens init isogame --keywords "isometric,pixel art,sprite,tileset,x-com,fallout" \
       --include 'pages/store.steampowered.com--*' --include 'docs/*wiki' --exclude 'repos/*'
-wrote .research/lens-ataraxia.toml (edit it freely)
+wrote .research/lens-isogame.toml (edit it freely)
 
-> library.py lens index --lens ataraxia --dry-run
+> library.py lens index --lens isogame --dry-run
 root primary   online   2188 entries read   29 would be of interest   1.4 GB
 root bulk      online      3 entries read    3 would be of interest   0.2 GB
 root archive   OFFLINE     (last catalog: 14 entries, 2 of interest)
 
-> library.py lens suggest --lens ataraxia
+> library.py lens suggest --lens isogame
 8 entries match your keywords and are not yet of interest:
   + pages/rockpapershotgun.com--cataclysm-dda-review   (matches: isometric)
   ...
-  library.py lens suggest --lens ataraxia --apply     to add them as `auto`
-  library.py lens tag --lens ataraxia <entry>...      to add one by hand
+  library.py lens suggest --lens isogame --apply     to add them as `auto`
+  library.py lens tag --lens isogame <entry>...      to add one by hand
 ```
 
 `lens index` writes `INTEREST.jsonl` into each online root, and nothing else: the index can be
@@ -95,7 +95,7 @@ that are not yet members, and `--apply` tags them after you have seen the list. 
 ## Session 3: what is missing, and is it safe?
 
 ```text
-> library.py lens report --lens ataraxia
+> library.py lens report --lens isogame
 
 of interest: 41 entries, 3.1 GB     primary 29 (1.4 GB)   bulk 9 (1.5 GB)   archive 3 (offline)
 backed up:   bulk yes (2026-12-10)   primary NOT BACKED UP   archive unknown (offline)
@@ -118,7 +118,7 @@ wants (lens file)                          held
 - `.research/lens-NAME.toml` in the project repo (committed: it is the project's own list):
 
 ```toml
-name = "ataraxia"
+name = "isogame"
 about = "isometric pixel RPG: game research, not third-party source clones"
 keywords = ["isometric", "pixel art", "sprite", "tileset", "x-com", "fallout"]
 include = ["pages/store.steampowered.com--*", "docs/*wiki"] # entry globs: always of interest

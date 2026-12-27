@@ -5531,8 +5531,8 @@ def test_one_addition_to_two_mirrors_of_a_plan_names_its_topic_once():
     topic = "2026-09-26-robots-wildcards-are-inert.md"
     detail = "adds " + plans._unstamped("Added 2026-09-26: the venv rebuild breaks the server")
     changes = [
-        plans.Change(Path("github.com-personal/temu-mcp") / topic, "edited", detail),
-        plans.Change(Path("github.com-personal/olx-mcp") / topic, "edited", detail),
+        plans.Change(Path("github.com-personal/toys-mcp") / topic, "edited", detail),
+        plans.Change(Path("github.com-personal/oven-mcp") / topic, "edited", detail),
     ]
     subject = plans.derive_subject("store", changes)
     assert subject == "store: robots-wildcards-are-inert: adds the venv rebuild breaks the server"

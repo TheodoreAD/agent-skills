@@ -24,7 +24,7 @@ from pydantic import Field
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("example-polite-mcp")
+mcp = FastMCP("example-mcp")
 
 
 class ListingNotFoundError(Exception):

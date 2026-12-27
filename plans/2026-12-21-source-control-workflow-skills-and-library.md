@@ -122,7 +122,7 @@ the existing `_require_merged_pr` asks the PR's state, not git).
    cache, a checker, a CLI) are a project, not a script. A skill folder is copied by the `skills`
    CLI and has no environment, so a script that imports `pydantic` cannot run from it.
 3. What it costs is small: the repo family already ships tools this way (`uv tool install` from git,
-   `repo-tasks`, the `*-polite-mcp` servers, `scaffoldapy` to stamp the project).
+   `repo-tasks`, the author's MCP servers, `scaffoldapy` to stamp the project).
 
 Layers, with the logic in the first only:
 
@@ -397,7 +397,7 @@ to 40 PRs, `--synthetic`) has not been run.
 - [NEEDS CLARIFICATION: **the pending credential-store plan** is filed for power-user-linux-setup,
   whose next session is offered it by `absorb`; the Jira remote needs its answer, so say whether to
   absorb it there now.]
-- [UNVERIFIED: the FastMCP version the `*-polite-mcp` repos pin, and whether it is 3.1 or later,
+- [UNVERIFIED: the FastMCP version the author's MCP servers pin, and whether it is 3.1 or later,
   which the search transform needs.]
 - [UNVERIFIED: that a managed Claude Code organisation can forbid MCP servers while allowing shell
   commands, which is what "the CLI alone has to be enough" assumes. The managed-MCP page is in the

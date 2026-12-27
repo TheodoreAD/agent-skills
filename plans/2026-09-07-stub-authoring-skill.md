@@ -25,7 +25,7 @@ are not, each of which cost a session to discover.
 into a shareable artifact, and this repo is mid-pilot. As of 2026-09-07 it has just shipped 0.3.0,
 whose consumer cleanup has not happened yet, and two of its own verification items are still owed by
 other repos. Writing the skill now would freeze guesses about which parts generalise. The start
-condition is concrete: 0.3.0 consumed by `repo-tasks` with its casts removed, `ingesta`'s
+condition is concrete: 0.3.0 consumed by `repo-tasks` with its casts removed, a private project's
 suppression count measured after taking it, and no open `UNVERIFIED` tag in
 `invoke-stubs/plans/2026-08-30-missing-collection-and-context-stubs.md`.
 

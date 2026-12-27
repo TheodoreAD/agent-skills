@@ -13,7 +13,7 @@ at this scale. `uv tool install` already resolves straight from a git remote and
 shim:
 
 ```shell
-uv tool install git+https://github.com/TheodoreAD/olx-polite-mcp
+uv tool install git+https://github.com/<owner>/bookshop-mcp
 ```
 
 so the GitHub repo itself is the artifact store. This needs nothing beyond a `[project.scripts]`
@@ -24,11 +24,12 @@ be pip-installable as a transitive dependency of something else, which doesn't a
 MCP server.
 
 An earlier draft used `uvx --from git+URL` / `uv run --directory <path>` directly in
-`claude mcp add`'s command. Revised after cross-checking against `olx-polite-mcp/README.md` — the
-first sibling repo to reach a real "Installation" section — which settled on `uv tool install`
-instead: one stable `PATH` binary name that registration points at regardless of source, versus a
-path/flag baked into the MCP registration itself that has to change by hand when switching source.
-Recorded here as the reason the skill reads the way it does now, not the way it first did.
+`claude mcp add`'s command. Revised after cross-checking against the README of one of the author's
+servers — the first sibling repo to reach a real "Installation" section — which settled on
+`uv tool install` instead: one stable `PATH` binary name that registration points at regardless of
+source, versus a path/flag baked into the MCP registration itself that has to change by hand when
+switching source. Recorded here as the reason the skill reads the way it does now, not the way it
+first did.
 
 ## Why `--scope user` for `claude mcp add`
 

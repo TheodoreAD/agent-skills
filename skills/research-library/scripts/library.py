@@ -8749,11 +8749,11 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "import": ("import ../study --dry-run", "import /mnt/usb/research"),
     "lens": (
-        "lens init ataraxia --keywords isometric,sprite --include 'docs/*wiki'",
-        "lens index --lens ataraxia --dry-run",
-        "lens report --lens ataraxia",
+        "lens init isogame --keywords isometric,sprite --include 'docs/*wiki'",
+        "lens index --lens isogame --dry-run",
+        "lens report --lens isogame",
     ),
-    "ask": ("ask --lens ataraxia 'isometric wall cutaways'", "ask --all 'tileset'"),
+    "ask": ("ask --lens isogame 'isometric wall cutaways'", "ask --all 'tileset'"),
     "roots": ("roots", "roots drives", "roots add bulk /path/you/chose --kind bulk --create", "roots remove bulk"),
     "move": ("move docs/www.example.org--wiki --to bulk --dry-run", "move docs/www.example.org--wiki --to bulk"),
     "prune": (

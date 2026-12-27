@@ -11,10 +11,10 @@ reading this.
 Across a chat session, or across different models/sessions working on the same repo family, the
 "right" storage tech for a given need gets re-litigated each time — SQLite vs SQLAlchemy vs a cache
 library, TinyDB vs raw SQL, Chroma vs Qdrant — with no memory of what was already decided elsewhere.
-That's real, observed drift, not a hypothetical: the `*-polite-mcp` family (`olx-polite-mcp`,
-`freshful-polite-mcp`, `temu-polite-mcp`) independently arrived at the same cache/relational split
-purely because each pass happened to reason it through carefully — nothing enforced that
-consistency, and a less careful session could easily have reached for something else.
+That's real, observed drift, not a hypothetical: three MCP servers of the author's, each for one
+website, independently arrived at the same cache/relational split purely because each pass happened
+to reason it through carefully — nothing enforced that consistency, and a less careful session could
+easily have reached for something else.
 
 This skill exists to short-circuit that re-litigation for common cases, not to forbid a real
 analysis when one is actually warranted (see SKILL.md's "Escalate to" lines). Picks favor the
@@ -24,11 +24,11 @@ using one tool, because it's the better tool for both, not because of a drive to
 
 ## In-process ephemeral state / Cache / Relational-simple
 
-Confirmed by reading the actual code across all three `*-polite-mcp` repos: `diskcache` for TTL'd
-HTTP-response caching (24h TTL, keyed by URL, identical in all three), raw stdlib `sqlite3` for
-`freshful-polite-mcp`'s structured product/order stores, and a bare `threading.Lock` + `float` for
-`olx-polite-mcp`'s in-process rate limiter. No library beats "nothing" for the last one, and no ORM
-was needed for the two/three-table SQLite stores.
+Confirmed by reading the actual code across all three of them: `diskcache` for TTL'd HTTP-response
+caching (24h TTL, keyed by URL, identical in all three), raw stdlib `sqlite3` for the second one's
+structured product/order stores, and a bare `threading.Lock` + `float` for the first one's
+in-process rate limiter. No library beats "nothing" for the last one, and no ORM was needed for the
+two/three-table SQLite stores.
 
 ## Relational — complex/OLTP vs. Analytical/OLAP
 

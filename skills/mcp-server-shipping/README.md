@@ -48,13 +48,13 @@ uv tool install -e <path-to-your-checkout>
 Once you just want to use it:
 
 ```shell
-uv tool install git+https://github.com/TheodoreAD/olx-polite-mcp
+uv tool install git+https://github.com/<owner>/bookshop-mcp
 ```
 
 Either way, registration is the same line, run once:
 
 ```shell
-claude mcp add --scope user olx-polite-mcp olx-polite-mcp
+claude mcp add --scope user bookshop-mcp bookshop-mcp
 ```
 
 ## Which parts are Claude Code specific

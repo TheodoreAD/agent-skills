@@ -7,9 +7,9 @@ updated: 2026-11-29
 
 ## Context
 
-On 2026-11-25, a session handing work over from the ataraxia repo reported this repo's test suite as
-slow on the Windows machine. Nobody acted on it then. The measurements below were taken 2026-11-27
-on that machine. Each is from a single run, all of them local:
+On 2026-11-25, a session handing work over from another repo reported this repo's test suite as slow
+on the Windows machine. Nobody acted on it then. The measurements below were taken 2026-11-27 on
+that machine. Each is from a single run, all of them local:
 
 - `uv run inv quality.precommit` takes 7.5–8.5 minutes, nearly all of it pytest: 1477 passed and 17
   skipped, in 453–506 s.

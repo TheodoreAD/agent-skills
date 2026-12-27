@@ -20,15 +20,14 @@ matching its source, and every install target gitignored:
 | repo                       | authored skills | installed through           | install targets gitignored |
 | -------------------------- | --------------- | --------------------------- | -------------------------- |
 | **agent-skills**           | 16              | `inv agents.install-skills` | yes, from 2026-11-28       |
-| **ataraxia**               | 3               | AGENTS.md's `npx` line      | yes                        |
-| **freshful-polite-mcp**    | 2               | AGENTS.md's `npx` line      | yes                        |
-| **nexus**                  | 2               | AGENTS.md's `npx` line      | yes                        |
+| **private repo A**         | 3               | AGENTS.md's `npx` line      | yes                        |
+| **private repo B**         | 2               | AGENTS.md's `npx` line      | yes                        |
+| **private repo C**         | 2               | AGENTS.md's `npx` line      | yes                        |
 | **win-configs**            | 2               | AGENTS.md's `npx` line      | yes                        |
 | **power-user-linux-setup** | 0               | nothing to install          | no, not needed             |
 | **repo-tasks**             | 0               | nothing to install          | yes                        |
 
-ataraxia's `ataraxia-render-verify`, a Claude-only copy on 2026-11-27, was reinstalled from a
-session there.
+One skill of repo A, a Claude-only copy on 2026-11-27, was reinstalled from a session there.
 
 [DECISION: agent-skills installs its own skills into the repo. The question was whether a project
 copy beside the user-wide install of the same name would be listed twice. It is listed once.]
@@ -41,10 +40,10 @@ Re-probed with a skill present in both places. `plan-conveyor` on Windows, and `
 appear. So the project install is read only for names with no user-wide copy. AGENTS.md now says
 that and how to work around it.
 
-[DECISION: no per-repo bootstrap in the repos that do not use repo-tasks. ataraxia, nexus and
-freshful-polite-mcp have their own invoke tasks, and win-configs has none. Their AGENTS.md install
-lines already produce the universal layout, and the survey shows they did. Wiring repo-tasks into
-them only for this would beat a one-line command that works.]
+[DECISION: no per-repo bootstrap in the repos that do not use repo-tasks. The three private repos
+have their own invoke tasks, and win-configs has none. Their AGENTS.md install lines already produce
+the universal layout, and the survey shows they did. Wiring repo-tasks into them only for this would
+beat a one-line command that works.]
 
 ## Open questions
 

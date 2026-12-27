@@ -29,11 +29,11 @@
       "expect": "mcp-server-shipping"
     },
     {
-      "prompt": "I'm in olx-polite-mcp and I'm about to run a tool that posts something to my real account for the first time. Anything I should do before that?",
+      "prompt": "I'm in bookshop-polite-mcp and I'm about to run a tool that posts something to my real account for the first time. Anything I should do before that?",
       "expect": "polite-mcp-conventions-taudelta"
     },
     {
-      "prompt": "Working on freshful-polite-mcp: I need to ask the user quantities for about twelve items in a reorder flow. What's the right way to ask?",
+      "prompt": "Working on greengrocer-polite-mcp: I need to ask the user quantities for about twelve items in a reorder flow. What's the right way to ask?",
       "expect": "polite-mcp-conventions-taudelta"
     },
     {

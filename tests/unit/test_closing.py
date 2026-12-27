@@ -824,8 +824,9 @@ def test_what_others_left_is_counted_and_goes_only_by_an_answer(temp: Temp):
     assert not older.exists()
 
 
-def test_a_profile_with_the_users_own_data_is_said_to_hold_it(temp: Temp):
+def test_a_profile_with_the_users_own_data_is_said_to_hold_it(temp: Temp, monkeypatch: pytest.MonkeyPatch):
     """Edge started without a profile folder copied saved logins and synced history into temp, 2026-12-27."""
+    monkeypatch.setattr(closing, "HOUR", -60)  # elsewhere than on Windows what was just written stays
     ours = temp.make("HeadlessEdge3806836014609", "Default/a.db")
     database(ours / "Default" / "Login Data", "CREATE TABLE logins (x)", "INSERT INTO logins VALUES (1), (2)")
     database(

@@ -1190,7 +1190,7 @@ def apply(args: argparse.Namespace) -> int:
         problem = (busy(entry, others or ()) if declared else "") or put_away(entry, record)
         save(record)
         if declared and problem and not entry.state:  # another session's, most likely, and no fault of this one
-            print(f"stays: {entry.path} ({problem})")
+            print(f"stays: {entry.path} ({problem})" + warned(entry))
             continue
         failed += bool(problem)
         said = f"held until {entry.until}" if entry.state == HELD else entry.state or "stays"

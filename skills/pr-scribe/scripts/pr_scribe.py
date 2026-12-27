@@ -2246,7 +2246,7 @@ def cmd_describe(args: argparse.Namespace) -> int:
     data = derive_data(text, facts)
     text = replace_data(text, data)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
+        write(Path(args.out), text)
         todo = "fill every <TODO>, then `seal`, then `check`" if TODO_RE.search(text) else "complete as written"
         print(f"wrote {args.out}: {todo}")
     else:
@@ -2780,7 +2780,7 @@ def cmd_squash(args: argparse.Namespace) -> int:
     )
     message = squash_message(text)
     if args.out:
-        Path(args.out).write_text(message, encoding="utf-8", newline="\n")
+        write(Path(args.out), message)
         print(f"wrote {args.out}")
     else:
         print(message, end="")

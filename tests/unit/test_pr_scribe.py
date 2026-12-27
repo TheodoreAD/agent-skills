@@ -352,6 +352,14 @@ def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.M
     assert any("Verified" in w for w in warnings)
 
 
+def test_describe_makes_the_folder_it_writes_to(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    out = toy / ".cache" / "job" / "pr.md"
+    args = scribe.build_parser().parse_args(["describe", "--base", "main", "--out", str(out)])
+    assert scribe.cmd_describe(args) == 0
+    assert out.is_file()
+
+
 def test_a_leftover_placeholder_fails_the_check(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = sealed(toy, monkeypatch, describe(toy))

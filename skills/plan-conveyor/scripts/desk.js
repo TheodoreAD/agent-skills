@@ -3,25 +3,9 @@
 "use strict";
 
 // Every button, label and state: its sign, its word and the full sentence. From desk_words.py, with the page.
-const fromPage = (name) => (typeof document === "undefined" ? {} : JSON.parse(document.getElementById(name).textContent));
+const fromPage = (name) => JSON.parse(document.getElementById(name).textContent);
 const WORDS = fromPage("words");
 const VOICE = fromPage("voice"); // Crowley's lines by occasion, from desk_voice.py; empty where he is turned off
-
-// The rule of desk_ground.py, for every picture that it could not look into: from which brightness a point
-// is light, and from which share of such points the whole picture is. A clear point shows the dark page.
-const LIGHT = 200;
-const MOST_LIGHT = 0.25;
-const PAGE = 16;
-
-function groundOf(points) {
-  let light = 0;
-  for (let i = 0; i < points.length; i += 4) {
-    const solid = points[i + 3] / 255;
-    const bright = 0.299 * points[i] + 0.587 * points[i + 1] + 0.114 * points[i + 2];
-    if (bright * solid + PAGE * (1 - solid) >= LIGHT) light += 1;
-  }
-  return light / (points.length / 4) < MOST_LIGHT ? "dark" : "light";
-}
 
 function measure(img) {
   const canvas = document.createElement("canvas");
@@ -35,48 +19,13 @@ function measure(img) {
   }
 }
 
-// How far the answers are, in one line.
-function headline(all) {
-  const count = (state) => all.filter((entry) => entry.state === state).length;
-  const under = ["question", "sent", "read", "doing", "done"]
-    .filter(count)
-    .map((state) => `${plain(`state-${state}`)} ${count(state)}`)
-    .join(" \u00b7 ");
-  return { under, questions: count("question") };
-}
-
 // A label as text, for a line that is written whole.
 function plain(name) {
   const [sign, word] = WORDS[name] ?? ["", name];
   return `${sign} ${word}`.trim();
 }
 
-// One of his lines, never the one before. `chance` is between 0 and 1.
-function lineOf(lines, before, chance) {
-  const fresh = (lines ?? []).filter((line) => line !== before);
-  return fresh[Math.floor(chance * fresh.length)] ?? "";
-}
-
-// The subjects that still have something to decide, in the order shown. `questions` is [{id, set, title}].
-function onward(questions, isDone) {
-  const out = [];
-  for (const { id, set, title } of questions) {
-    if (isDone(id)) continue;
-    let found = out.find((one) => one.set === set);
-    if (!found) out.push((found = { set, title, ids: [] }));
-    found.ids.push(id);
-  }
-  return out;
-}
-
-// One line of the message to copy, as `decisions.py reply` reads it back.
-function messageLine(id, answer) {
-  const quoted = JSON.stringify(answer.words ?? "").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-  return `${id}: ${answer.said}${answer.words ? `: ${quoted}` : ""}`;
-}
-
-if (typeof module !== "undefined") module.exports = { groundOf, headline, onward, messageLine, lineOf };
-if (typeof document !== "undefined") start();
+start();
 
 function element(tag, className, text) {
   const made = document.createElement(tag);
@@ -217,8 +166,7 @@ function run(heard, drafts) {
   // `given` waits to be read by a session; once it has, the question leaves `status.questions`.
   const given = (id) => status?.given[id];
   const gone = (id) => Boolean(status) && !(id in status.questions);
-  const later = (id) => Boolean(status?.later.includes(id)) || state.answers[id]?.kind === "later";
-  const isDone = (id) => Boolean(state.answers[id] || given(id) || gone(id) || later(id));
+  const isDone = (id) => isAnswered(id, state.answers, status);
   const pending = () => ids.filter((id) => state.answers[id]);
   const current = () => $$("main > section").find((s) => !s.hidden);
   // As the button says it; "said" itself is for the agents.
@@ -230,7 +178,7 @@ function run(heard, drafts) {
 
   // Quiet where something is hard: work that stands still, a session that asks back, no listener.
   const quiet = () =>
-    !online || Boolean(headline(status?.after ?? []).questions) || $$("#home .heap li").some((li) => !li.hidden && $(".holds", li));
+    !online || Boolean(headline(status?.after ?? [], plain).questions) || $$("#home .heap li").some((li) => !li.hidden && $(".holds", li));
 
   function speak(occasion) {
     const line = quiet() ? "" : lineOf(VOICE[occasion], localStorage.getItem("crowley") ?? "", Math.random());
@@ -444,7 +392,7 @@ function run(heard, drafts) {
       entries.get(now.id).draw(now);
     }
     for (const [id, li] of entries) li.hidden = !all.some((now) => now.id === id);
-    const head = headline(all);
+    const head = headline(all, plain);
     write($("#now .counts"), sending ? "Kept, not sent yet" : head.under || "Nothing sent yet");
     // Entries never move, so the way to the agent's question is a button and not a new order.
     $(".toask").hidden = !head.questions;
@@ -518,9 +466,7 @@ function run(heard, drafts) {
 
   function nextOpen(from) {
     // Within its subject: the end of one is where the answers are checked and sent.
-    const same = ids.filter((id) => screenOf(id).dataset.set === screenOf(from).dataset.set);
-    const at = same.indexOf(from) + 1;
-    return [...same.slice(at), ...same.slice(0, at)].find((id) => !isDone(id) && id !== from);
+    return nextIn(questions, from, isDone);
   }
 
   function loadPictures(screen) {

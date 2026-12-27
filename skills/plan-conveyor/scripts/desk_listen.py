@@ -64,7 +64,7 @@ PICTURES = {
     ".svg": "image/svg+xml",
 }
 NO_MORE: Mapping[str, str] = {}
-OWN_FILES = {"/desk.js": "text/javascript", "/desk.css": "text/css"}
+OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript", "/desk.css": "text/css"}
 
 
 def port_for(only: str) -> int:
@@ -87,6 +87,7 @@ def who(only: str) -> str:
         "desk.py",
         "decisions.py",
         "desk.js",
+        "desk_logic.js",
         "desk.css",
     ):
         code.update((HERE / name).read_bytes())

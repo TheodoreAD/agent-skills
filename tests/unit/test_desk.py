@@ -1481,7 +1481,7 @@ def test_the_page_has_a_dark_theme_and_no_other():
 
 def test_the_page_measures_by_the_same_rule():
     """The browser holds back every picture until desk.js has measured it, also one of another kind."""
-    script = (SCRIPTS / "desk.js").read_text(encoding="utf-8")
+    script = (SCRIPTS / "desk_logic.js").read_text(encoding="utf-8")
     for name in ("LIGHT", "MOST_LIGHT", "PAGE"):
         assert f"const {name} = {getattr(desk_ground, name)};" in script
 

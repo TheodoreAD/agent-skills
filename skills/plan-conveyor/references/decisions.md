@@ -91,7 +91,7 @@ not say what sets it apart, an unsure advice on something hard to undo. Mend it 
 notes what is left. The limits stand in `desk.py` alone.
 
 **What has to be understood first** stands above the choice: in `--context`, each `### A line`
-begins one thing to know, in one or two sentences and with at least one picture (`desk.py keep`
+begins one thing to know, in one or two sentences and with at least one picture (`crowley.py keep`
 prints the line for it). At most two of them.
 
 `list` shows what waits for an answer. The answer goes on the same record:
@@ -112,9 +112,9 @@ prints the line for it). At most two of them.
 
 ## On the page
 
-`scripts/desk.py` puts the open questions on a page, by subject, for this computer only. Asking
-needs nothing but the record: once `desk.py subjects` or `open` has run in a project, every new
-question is on its page by itself.
+**Crowley** (`scripts/crowley.py`, named after the demon of the crossroads) puts the open questions
+on a page, by subject, for this computer only. Asking needs nothing but the record: once
+`crowley.py subjects` or `open` has run in a project, every new question is on its page by itself.
 
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
 two places to answer are worse than either.
@@ -124,24 +124,24 @@ two places to answer are worse than either.
    far" behind the "whether"? Ask the "whether" alone, and the rest only if the answer needs it.
    Several small ones are answered sooner than one that holds everything. `--short` has at most 15
    words, each option says the one thing that sets it apart, and a look needs a picture:
-   `desk.py keep <file> --shows
-   "<what it shows>"` keeps one outside git and prints the line for
-   the record. `new` names what is missing.
-2. **`desk.py wait <number>… --who <your session>`, in the background, and go on with something
+   `crowley.py keep <file> --shows
+   "<what it shows>"` keeps one outside git and prints the line
+   for the record. `new` names what is missing.
+2. **`crowley.py wait <number>… --who <your session>`, in the background, and go on with something
    else.** It ends with the answer. Without a number it waits for whatever no other session waits
    for. Never go on by your own advice because nobody has answered.
 3. **Read the words before you act.** They can take the chosen option back, and often hold more than
    one wish.
-4. **`desk.py take <number>`** writes the answer into the record, in your checkout. With words it
+4. **`crowley.py take <number>`** writes the answer into the record, in your checkout. With words it
    wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
    one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
    nothing. Commit the record with your work.
-5. **`desk.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person reads
-   this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
+5. **`crowley.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person
+   reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
 
-**The desk is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
+**The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only
 that can be looked into. A question whose picture in the repo is light is not shown. Draw it with
 light lines and letters on a dark ground, such as `#16181d`: `facecolor` for a chart, the dark
@@ -152,9 +152,9 @@ belong together get one heading: `group: <title>` in the frontmatter of `docs/de
 which may also hold the subject's title and what is to be known about it once. Three or more
 subjects of a single question stand under "One question each" by themselves.
 
-`desk.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
-asked. `desk.py open` opens the page. Its listener ends by itself some hours after the last page and
-session. Under a client's root the page has a listener of its own and is on no list.
+`crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
+asked. `crowley.py open` opens the page. Its listener ends by itself some hours after the last page
+and session. Under a client's root the page has a listener of its own and is on no list.
 
 **In a repo that is published the person's words stay out of the record**: `take` leaves them out,
 and your `--understood` is what everybody reads.

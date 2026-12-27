@@ -5,20 +5,21 @@ Loading a subject costs a person more than answering, so a subject's questions s
 order that builds up. A question is a record of the decision ledger (`decisions.py`), its `topic` is
 the subject, and `<topic>.md` beside the records may say once what one needs to know about it. What
 only the page needs comes from a JSON file that the project writes, `--extras`: pictures, tables and
-what stands beside an option. The desk starts nothing of the project's.
+what stands beside an option. The desk starts nothing of the project's. The command is `crowley.py`;
+this file still answers to its old name.
 
-    desk.py check                          # which open questions can be shown, and why others cannot
-    desk.py check --extras build/desk.json
-    desk.py subjects                       # what waits, by subject; --json for other programs
-    desk.py subjects --all --json          # over every project that has a desk
+    crowley.py check                          # which open questions can be shown, and why others cannot
+    crowley.py check --extras build/desk.json
+    crowley.py subjects                       # what waits, by subject; --json for other programs
+    crowley.py subjects --all --json          # over every project that has a desk
 
-    desk.py open                           # the page, in the browser; its listener ends by itself
-    desk.py wait 427 428                   # a session waits for its own questions; ends with the answer
-    desk.py take 427                       # the answer goes into the record, in this checkout
-    desk.py say 427 --doing "..."          # what the person reads about their answer
-    desk.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
-    desk.py keep oven.png --shows "..."     # a picture for a question, outside git
-    desk.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
+    crowley.py open                           # the page, in the browser; its listener ends by itself
+    crowley.py wait 427 428                   # a session waits for its own questions; ends with the answer
+    crowley.py take 427                       # the answer goes into the record, in this checkout
+    crowley.py say 427 --doing "..."          # what the person reads about their answer
+    crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
+    crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
+    crowley.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
 
 `subjects`, and every command that changes something, writes `desk.json`, `screens.json` and
 `waiting.json` in the project's folder under `~/.local/state/plan-conveyor/desk/`. `screens.json` holds
@@ -1092,7 +1093,7 @@ def _look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Led
     ledger = gather(at)
     desk = lay_out(ledger, given, plans.today())
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
-    run = [sys.executable, str(Path(__file__).resolve())]
+    run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]
     write_json(project.home / "desk.json", {**about, "extras": file, "run": run})
     return project, ledger, desk, publish(project.home, screens(desk, ledger, given, project, title))
 
@@ -1132,7 +1133,7 @@ def cmd_subjects(args: argparse.Namespace) -> int:
             later = f", {subject['put_off']} put off" if subject["put_off"] else ""
             print(f"  {subject['title']}: {subject['questions']}, about {subject['minutes']} min{stands}{later}")
         if desk["not_shown"]:
-            print(f"  {desk['not_shown']} open ones cannot be shown yet: desk.py check says why")
+            print(f"  {desk['not_shown']} open ones cannot be shown yet: crowley.py check says why")
     return 0
 
 
@@ -1292,7 +1293,7 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
         print(f"THE USER on {given.id}: {said}{about}{f', because: {given.why}' if given.why else ''}")
         print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
     print(
-        "Now, for each: desk.py take <number>."
+        "Now, for each: crowley.py take <number>."
         " With words, read them first: --understood says what you took them to mean."
     )
 
@@ -1464,7 +1465,7 @@ def cmd_show(args: argparse.Namespace) -> int:
     files = [_file(name) for name in args.file]
     sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "")
     refresh(args.path)
-    print(f"{sight.id}: on the desk; desk.py wait {sight.id} tells you what they say")
+    print(f"{sight.id}: on the page; crowley.py wait {sight.id} tells you what they say")
     return 0
 
 
@@ -1543,7 +1544,7 @@ def _told(desk: Desk) -> Iterable[str]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="desk.py", description="The desk: a project's open questions, to decide.")
+    parser = argparse.ArgumentParser(prog="crowley.py", description="Crowley: a project's open questions, to decide.")
     commands = parser.add_subparsers(dest="command", required=True)
     summary = "which open questions can be shown, and why others cannot"
     check = commands.add_parser("check", help=summary, description=summary)
@@ -1651,4 +1652,5 @@ if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    print("desk.py is called crowley.py now, and both work", file=sys.stderr)
     raise SystemExit(main())

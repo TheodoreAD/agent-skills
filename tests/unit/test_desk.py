@@ -366,7 +366,7 @@ def test_subjects_says_what_waits_and_writes_it_down(bakery: Path, capsys: pytes
     about_it, waits = files_of(bakery)
     assert json.loads(capsys.readouterr().out) == waits
     assert (about_it["repo"], about_it["title"], about_it["private"]) == (str(bakery), "bakery", False)
-    assert about_it["run"] == [sys.executable, str(SCRIPTS / "desk.py")]
+    assert about_it["run"] == [sys.executable, str(SCRIPTS / "crowley.py")]
     assert waits["subjects"] == [
         {
             "topic": "ovens",
@@ -1311,3 +1311,21 @@ def test_the_page_measures_by_the_same_rule():
 def test_a_question_too_heavy_for_one_look_is_not_shown(shop, was, becomes, why):
     assert GOOD.count(was) == 1
     assert why_not(shop, GOOD.replace(was, becomes)) == [why]
+
+
+def test_the_old_command_answers_the_same_and_says_the_new_name(bakery: Path):
+    """Sessions that wait now were told `desk.py`, and read what it prints: only stderr may differ."""
+    told = {
+        name: subprocess.run(
+            [sys.executable, str(SCRIPTS / name), "subjects", "--json", "--path", str(bakery)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        for name in ("crowley.py", "desk.py")
+    }
+    assert json.loads(told["crowley.py"].stdout)["title"]
+    assert told["desk.py"].stdout == told["crowley.py"].stdout
+    assert told["crowley.py"].stderr == ""
+    assert "crowley.py" in told["desk.py"].stderr

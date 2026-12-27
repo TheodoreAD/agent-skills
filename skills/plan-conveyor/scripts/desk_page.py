@@ -373,7 +373,7 @@ def _home(drawn: Json) -> str:
     )
     return (
         "<section class=screen id=home>"
-        f"<nav class=where>{'' if drawn['private'] else '<a href=/>All projects</a>'}"
+        f"<nav class=where><b>Crowley</b>{'' if drawn['private'] else '<a href=/>All projects</a>'}"
         f"<span>{esc(drawn['title'])}</span></nav>"
         "<h1 tabindex=-1><span id=waiting></span></h1><p><button type=button class=start>Start</button></p>"
         "<p class=since hidden><a href='#now'></a></p><p class=away role=status hidden></p><p id=changed hidden></p>"
@@ -429,7 +429,9 @@ def project_page(drawn: Json) -> str:
         screens += "".join(
             question_screen(drawn, subject, questions[number], i, len(numbers)) for i, number in enumerate(numbers, 1)
         )
-    return _document(f"Decide: {drawn['title']}", f"<main>{_home(drawn)}{screens}{CHECK}{NOW}</main>{BAR}", script=True)
+    return _document(
+        f"Crowley: {drawn['title']}", f"<main>{_home(drawn)}{screens}{CHECK}{NOW}</main>{BAR}", script=True
+    )
 
 
 def start_page(desks: Sequence[tuple[str, Json]]) -> str:
@@ -439,8 +441,9 @@ def start_page(desks: Sequence[tuple[str, Json]]) -> str:
         for name, waiting in sorted(desks, key=_urgency)
     )
     shown = f"<ul>{entries}</ul>" if entries else "<p>No project has put anything here yet.</p>"
-    body = f"<main><section class='screen heap' id=home><h1>What waits for you</h1>{shown}</section></main>"
-    return _document("Decide", body, script=False)
+    top = "<nav class=where><b>Crowley</b></nav><h1>What waits for you</h1>"
+    body = f"<main><section class='screen heap' id=home>{top}{shown}</section></main>"
+    return _document("Crowley", body, script=False)
 
 
 def _urgency(desk: tuple[str, Json]) -> tuple[bool, bool, str]:

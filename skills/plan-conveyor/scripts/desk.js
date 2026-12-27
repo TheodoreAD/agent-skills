@@ -259,7 +259,7 @@ function run(heard, drafts) {
       say(refused.length ? `Not sent: ${refused.join("; ")}.` : "Sent.");
       save();
     } catch {
-      say("Kept. It is sent when the desk is back.");
+      say("Kept. It is sent when Crowley is back.");
       offline();
     } finally {
       running = false;
@@ -277,7 +277,7 @@ function run(heard, drafts) {
       if (got.status === 204 && before?.words && !fieldOf(id).value) fieldOf(id).value = before.words;
     } catch {
       offline();
-      say("Not taken back: the desk is not there.");
+      say("Not taken back: Crowley is not there.");
     }
     await poll();
   }
@@ -292,7 +292,7 @@ function run(heard, drafts) {
       }
     } catch {
       offline();
-      say("Not sent: the desk is not there. It stays in the field.");
+      say("Not sent: Crowley is not there. It stays in the field.");
       return false;
     }
     say("Sent.");
@@ -381,7 +381,7 @@ function run(heard, drafts) {
     for (const part of $$(".bysending")) part.hidden = !count;
     $(".allsent").hidden = count > 0 || !status?.after.length;
     let line = "";
-    if (!online) line = "The desk is not running. What you answer is kept in this browser and sent when it is back.";
+    if (!online) line = "Crowley is not running. What you answer is kept in this browser and sent when it is back.";
     else if (status && status.away > AWAY) line = "No session is waiting right now. Everything is kept, and read when one is back.";
     for (const part of $$(".away")) {
       write(part, line);

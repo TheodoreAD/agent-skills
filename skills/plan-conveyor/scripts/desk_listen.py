@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The listener behind the desk's pages: this computer only, and it ends by itself.
 
-`desk.py open` starts it when somebody wants to decide. It draws the pages from each desk's
+`crowley.py open` starts it when somebody wants to decide. It draws the pages from each desk's
 `screens.json`, keeps what is answered through `desk.keep_answer`, and says what became of it. A project
 under a client's root gets a listener of its own on a port of its own, and is on no list.
 
@@ -283,7 +283,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif not what and self.path.split("?")[0].endswith("/"):
             drawn = read_json(home / "screens.json")
             if drawn.get("schema") != desk.SCREENS_SCHEMA:
-                self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"not drawn yet: desk.py subjects", "text/plain")
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"not drawn yet: crowley.py subjects", "text/plain")
                 return
             self._send(HTTPStatus.OK, desk_page.project_page(drawn).encode("utf-8"), "text/html")
             self.ours.look_again(name, home)

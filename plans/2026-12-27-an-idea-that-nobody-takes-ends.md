@@ -3,49 +3,39 @@ status: planned
 updated: 2026-12-27
 ---
 
-# An idea that nobody takes ends
+# No idea ends by its age, and each is checked some day
+
+The file keeps its first name, because records and commits cite it. It proposed the opposite.
 
 ## Context
 
 Counted on 2026-12-27 with `plans.py list --scope family --json`: 612 open plans in 20 places, 377
-of them ideas. **147 ideas were not touched for 60 days.** In 30 days five repos added 740 plan
-files and retired 317.
-
-What it costs is not space. The user decided on 2026-11-29 that a certain sync is to be off on every
-machine. One repo did it the same week. For the other machine it was filed as an `idea`, and lay
+of them ideas, 147 of those not touched for 60 days. In 30 days five repos added 740 plan files and
+retired 317. What it costs is not space: a decision of the user's was filed as an `idea` and lay
 there for four weeks among the others, while every session paid for it.
 
-Two causes, both in `skills/plan-conveyor/`:
+[DECISION: ideas stay, whatever their age. Each has to be checked at some point for whether it is
+superseded, or whether something has already done a part of it. The user, 2026-12-27, decision 14 in
+`docs/decisions/14.md`.]
 
-- **Rule 7 of `SKILL.md`**: "Anything turned up incidentally gets a plan". It makes a file of every
-  passing thought.
-- **A decision that only has to be carried out looks like any idea.** Its status says `idea` though
-  nothing in it is open.
+Looked for on the same day in every skill's text and script: nothing ends or hides an idea by its
+age. `list` counts ideas in one line and names them with `--all`, all alike.
 
 ## Recommended direction
-
-One session, in this order. Each step is a commit.
 
 1. **A decided thing is never filed as an `idea`.** `new --for` with the user's words in it asks for
    `--status planned`, and `list` shows plans filed for this repo that are `planned` and older than
    a week first, in one line.
-2. **Rule 7 gets smaller.** A finding in passing goes as one line into the plan that owns the
-   subject. It gets a file of its own only when somebody could start on it tomorrow. Otherwise it is
-   said in the report and not kept.
-3. **`plans.py list --quiet-for 60d`** prints the ideas nobody touched for so long, by title, a line
-   each. It reads only.
-4. **After decision 14** (`docs/decisions/14.md`), if the answer is A: the titles go before the user
-   once, as one question for each repo, and what they don't name is retired as `abandoned` in one
-   commit for each repo, with the list in its message. `plans.py archive` gets any of them back.
+2. **What a check found is written on the idea**, in one line with its day: still wanted, partly
+   done (by which commit or plan), or superseded (by what). Only the last one may end it, and it
+   names what took its place.
 
-Steps 1 to 3 wait for nobody. Step 4 waits for the answer.
-
-**Undo**: the rule and the flag are one commit each; a retired idea comes back with `archive`.
-
-**Done when** the count of ideas untouched for 60 days is below 20, and a month later more plans
-have ended than begun.
+[DEFERRED: when and how ideas are checked. Proposal: not on a day and not all at once, but when work
+begins on a subject: `plans.py search` finds its ideas, and whoever does the work checks those few,
+since they know then what has been done. `list --unchecked` would name the ones nobody has looked
+at, for a quiet hour. Nothing is asked about it now.]
 
 ## Not known
 
-- [UNVERIFIED: that the count of old ideas includes few that somebody still wants. The titles were
-  not read.]
+- [UNVERIFIED: that the check at the start of work reaches most ideas. After a month, count how many
+  carry such a line.]

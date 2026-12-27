@@ -116,6 +116,22 @@ the deploy sees an untouched file).
   region argument in PowerShell (`'--region=0.6,0,1,0.45'`), or the shell splits it.
 - Close what you open: a dialog left open is a test that did not clean up.
 
+## Looking without a window on the person's screen
+
+A second Herdr with a home of its own shows nothing of the person's, and on Windows it can run on a
+desktop nobody sees, so their focus and screen stay theirs (done 2026-12-25, app 0.1.21).
+
+- **A home of its own**: point `HERDR_APP_HOME`, `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA`
+  into an empty folder, set `HC_SESSION` to a name of its own, and set `HERDR_TELEMETRY=0` and
+  `HERDR_APP_NO_UPDATE=1`. The `demo` task of
+  [herdr-tsukimori](https://github.com/TheodoreAD/herdr-tsukimori) does this.
+- **An unseen desktop**: `CreateDesktopW`, then `CreateProcessW` with `lpDesktop` set to
+  `WinSta0\<name>` (Python's `ctypes` is enough; `subprocess` cannot name a desktop).
+- `herdr-app shot`, `do` and `status` work there with `HERDR_APP_HOME` set, drawing is real, and
+  keys can be posted to the window from a thread that has called `SetThreadDesktop`.
+- **The clipboard is shared between desktops**: don't test a paste there, it takes the person's.
+- End the process you started, by its id, and give it a time limit: nobody sees a window left open.
+
 ## When a probe cannot answer
 
 A probe shows what the engine does on this machine's Herdr version. The manual and the type files

@@ -94,6 +94,9 @@ macOS behaviour is from the manual only.
   and starts it again, and sends its output to a file (a pipe stays open until the dead process is
   gone). It asks again for one answer only, `interrupted`, which a busy machine gives any mod
   (`engine-and-limits.md`); every other answer, good or bad, stands.
+- **A busy machine can take far longer than that**: one check took 25 ms and then 30 s within
+  minutes while other sessions ran tests (2026-12-25). A deadline of 20 s for starting the app or a
+  check is not safe there.
 - **From PowerShell, neither `$LASTEXITCODE` nor a timing of `herdr-app check` means anything.**
   `herdr-app.exe` is a windowed program, so PowerShell does not wait for it. Run it through Python's
   `subprocess`, with a timeout and the output in a file.
@@ -108,6 +111,25 @@ macOS behaviour is from the manual only.
 - `herdr-app` writes `seen.json` (every mod name it has loaded) and creates `data/<mod>` folders. A
   probe leaves entries in both.
 
+## Sessions, keyboard and text fields
+
+Seen while building a full-window scene, 2026-12-25 and 26 (app 0.1.21, Windows).
+
+- **`spaces()[i].folder`** (where the space's new terminals start) stays the same when a space is
+  made anew, so it is a good key for what a mod remembers about a project; `id` is not.
+- **`agents()[i].since`** is when the agent's state last changed. Looking at a finished agent leaves
+  it, though its `status` goes from `done` to `idle`.
+- **`pane.close` on the last session of a space brings Herdr's own "Close space?"**; on any other it
+  closes at once.
+- **After `pane.close`, `space.select`, `tab.select` or `pane.focus` the keyboard is with a
+  terminal**, seen or not: keys meant for a scene that covers it then reach that terminal. A mod
+  that wants the keyboard back focuses its handle at once and again about 80 ms later, after
+  checking it is still shown.
+- **`TextareaState` says `submit` for Enter and for Ctrl+Enter alike**, and adds a new line both
+  times, so the two cannot be told apart. 2,000 letters through `replace()` took 4 ms.
+- **`shared.json` can hold a key with an empty name**, which PowerShell's `ConvertFrom-Json` refuses
+  without `-AsHashtable` (seen again 2026-12-27). Read it with Python.
+
 ## Things that look like API facts and are not
 
 - Types in the type files say `Buffer` is a module export; it is also a global. They say nothing of
@@ -119,8 +141,13 @@ macOS behaviour is from the manual only.
 
 ## Drawing, and what the user's terminal does to it
 
-Each of these was found by looking at the running app while building the Tsukimori mods; none
-of\nthem shows in a test.
+Each of these was found by looking at the running app while building the Tsukimori mods; none of
+them shows in a test.
+
+- **`image()` does not draw an animated WebP at all**, neither moving nor still; a PNG is drawn
+  (2026-12-25).
+- **`image("data/<folder>/x.png")` works** for a file under the app's own `data/`, so a picture a
+  mod writes there can be shown (2026-12-25).
 
 - **`line_height` takes pixels as a string (`"22px"`); a bare number is a multiple of the text
   size.** Pixel-art glyphs drawn with a number drew eight rows low.

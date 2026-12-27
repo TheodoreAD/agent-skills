@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 import decisions
+import desk_ground
 from desk_state import (
     AFTER,
     CORRECTION,
@@ -80,6 +81,7 @@ HEAP_TITLES = {BLOCKS: "work stands still", EYE: "for the eye", YES: "probably y
 # Words the person has to read, at most.
 MOST = {
     "short": 15,
+    "asked": 40,
     "label": 6,
     "differs": 12,
     "say": 12,
@@ -88,9 +90,10 @@ MOST = {
     "undo_why": 10,
     "blocks": 15,
     "will": 12,
-    "explains": 90,
+    "explains": 40,
 }
-FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
+FEWEST_OPTIONS, MOST_OPTIONS = 2, 3
+MOST_PARTS = 2  # things to understand first: with more, it is more than one question
 # What an answer says that is no option: an option named so could not be told from it.
 RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
 # A picture in a record: what it shows, an id or a file, and how to make it again.
@@ -340,7 +343,15 @@ class Question:
     def seconds(self) -> int:
         """About how long it takes: what is in sight is read and looked at, then decided."""
         record, (_, undo_why) = self.record, self.undo()
-        texts = [record.front.get("short", ""), record.recommended.note, record.otherwise, undo_why, *self.holds_up()]
+        asked = PICTURE_RE.sub("", record.ask)
+        texts = [
+            record.front.get("short", ""),
+            asked,
+            record.recommended.note,
+            record.otherwise,
+            undo_why,
+            *self.holds_up(),
+        ]
         texts += [f"{self.label(option)} {option.differs}" for option in record.options]
         texts += [f"{part.title} {part.words}" for part in self.explains]
         read = sum(map(words, texts)) * 60 / WORDS_A_MINUTE
@@ -393,10 +404,13 @@ def _question_faults(question: Question) -> Iterator[str]:
     if not short:
         yield "no short question"
     yield from _too_long("the question", short, "short")
+    yield from _too_long("what is asked", PICTURE_RE.sub("", question.record.ask), "asked")
     if not question.record.options and not question.only_look:
         yield "no options, and no picture to look at"
     elif question.record.options and not FEWEST_OPTIONS <= len(question.record.options) <= MOST_OPTIONS:
         yield f"{len(question.record.options)} options, {FEWEST_OPTIONS} to {MOST_OPTIONS}"
+    if len(question.explains) > MOST_PARTS:
+        yield f"{len(question.explains)} things to understand first, at most {MOST_PARTS}: ask them one after the other"
     for part in question.explains:
         yield from _too_long("the title of what is explained", part.title, "short")
         yield from _too_long(f"what {part.title!r} explains", part.words, "explains")
@@ -463,6 +477,24 @@ def _undo_faults(question: Question) -> Iterator[str]:
         yield from _too_long("what will happen", will, "will")
 
 
+def _light(file: Path) -> str:
+    """Why a picture that lies in a repo is too light to be shown. Measuring takes a second or two, so each
+    file is measured once. One that cannot be looked into is measured by the page itself."""
+    if file.suffix.lower() != ".png":
+        return ""
+    found = file.stat()
+    of = f"{found.st_size} {found.st_mtime_ns} {file}"
+    known = desks_home() / "grounds" / f"{hashlib.sha256(of.encode()).hexdigest()[:16]}.json"
+    share = read_json(known).get("light")
+    if share is None:
+        try:
+            share = desk_ground.light_share(file)
+        except desk_ground.UnreadableError:
+            return ""
+        write_json(known, {"light": share})
+    return desk_ground.too_light(file.name, share)
+
+
 def _picture_faults(question: Question, pictures: dict[str, Picture]) -> Iterator[str]:
     if question.extra.look and not question.has_picture():
         yield "about a look, with no picture"
@@ -472,7 +504,11 @@ def _picture_faults(question: Question, pictures: dict[str, Picture]) -> Iterato
     for name in (name for name in named if name in pictures):
         if not pictures[name].alt:
             yield f"picture {name!r} has no alt text"
-        yield from (f"{file} is not there" for file in pictures[name].views.values() if not file.is_file())
+        for file in pictures[name].views.values():
+            if not file.is_file():
+                yield f"{file} is not there"
+            elif light := _light(file):
+                yield light
     if question.extra.switch and not any(
         set(question.extra.switch) <= set(pictures[n].views) for n in named if n in pictures
     ):
@@ -1409,9 +1445,12 @@ def _end_point(args: argparse.Namespace) -> None:
 
 
 def _file(name: str) -> Path:
+    """A file that goes on the desk: it is there, and no picture on a light ground."""
     file = Path(name)
     if not file.is_file():
         raise decisions.DecisionError(f"no file {name}")
+    if light := desk_ground.why_not(file):
+        raise decisions.DecisionError(light)
     return file
 
 

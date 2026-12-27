@@ -1,24 +1,21 @@
+/* Dark, and nothing else: there is no light theme, whatever the browser asks for. */
 :root {
-  --paper: #faf9f6;
-  --card: #ffffff;
-  --ink: #16181d;
-  --quiet: #555a66;
-  --line: #c9c6bd;
-  --accent: #0a5ea8;
-  --on-accent: #ffffff;
-  --hold: #8a4b00;
+  color-scheme: dark;
+  --paper: #101116;
+  --card: #191b22;
+  --ink: #eceae2;
+  --quiet: #adb0bb;
+  --line: #3a3d49;
+  --accent: #7cc4ff;
+  --on-accent: #08131d;
+  --hold: #f0b35c;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #101116;
-    --card: #191b22;
-    --ink: #eceae2;
-    --quiet: #adb0bb;
-    --line: #3a3d49;
-    --accent: #7cc4ff;
-    --on-accent: #08131d;
-    --hold: #f0b35c;
-  }
+/* A picture is seen once desk.js has measured its ground, and one on a light ground is turned dark. */
+img:not([data-ground]) {
+  visibility: hidden;
+}
+img[data-ground="light"] {
+  filter: invert(1) hue-rotate(180deg);
 }
 * {
   box-sizing: border-box;

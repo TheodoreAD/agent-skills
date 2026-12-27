@@ -10,6 +10,34 @@ const STATES = {
   done: ["\u2713", "Done"],
 };
 
+// The rule of desk_ground.py, for every picture that it could not look into: from which brightness a point
+// is light, and from which share of such points the whole picture is. A clear point shows the dark page.
+const LIGHT = 200;
+const MOST_LIGHT = 0.25;
+const PAGE = 16;
+
+function groundOf(points) {
+  let light = 0;
+  for (let i = 0; i < points.length; i += 4) {
+    const solid = points[i + 3] / 255;
+    const bright = 0.299 * points[i] + 0.587 * points[i + 1] + 0.114 * points[i + 2];
+    if (bright * solid + PAGE * (1 - solid) >= LIGHT) light += 1;
+  }
+  return light / (points.length / 4) < MOST_LIGHT ? "dark" : "light";
+}
+
+function measure(img) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const brush = canvas.getContext("2d", { willReadFrequently: true });
+  try {
+    brush.drawImage(img, 0, 0, 128, 128);
+    img.dataset.ground = groundOf(brush.getImageData(0, 0, 128, 128).data);
+  } catch {
+    img.dataset.ground = "light"; // it cannot be told, so it is not shown as it is
+  }
+}
+
 // The one line to read first, and the counts under it.
 function headline(all) {
   const count = (state) => all.filter((entry) => entry.state === state).length;
@@ -45,7 +73,7 @@ function messageLine(id, answer) {
   return `${id}: ${answer.said}${answer.words ? `: ${quoted}` : ""}`;
 }
 
-if (typeof module !== "undefined") module.exports = { headline, onward, messageLine, STATES };
+if (typeof module !== "undefined") module.exports = { groundOf, headline, onward, messageLine, STATES };
 if (typeof document !== "undefined") start();
 
 function element(tag, className, text) {
@@ -68,6 +96,9 @@ function write(node, text) {
 }
 
 async function start() {
+  // Before anything is drawn: a picture stays hidden until its ground is known.
+  document.addEventListener("load", (event) => event.target instanceof HTMLImageElement && measure(event.target), true);
+  for (const img of document.images) if (img.complete && img.naturalWidth) measure(img);
   const read = async (what) => {
     try {
       const got = await fetch(what);
@@ -572,6 +603,7 @@ function run(heard, drafts) {
   function enlarge(one) {
     const img = $("img", one);
     const big = $("#big img");
+    delete big.dataset.ground;
     big.src = img.getAttribute("src") ?? img.dataset.src;
     big.alt = img.alt;
     const own = Number(img.getAttribute("width")) || img.naturalWidth;

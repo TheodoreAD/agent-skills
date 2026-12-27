@@ -414,7 +414,7 @@ def _document(title: str, body: str, *, script: bool) -> str:
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        f"<meta name=color-scheme content='light dark'><title>{esc(title)}</title>"
+        f"<meta name=color-scheme content=dark><title>{esc(title)}</title>"
         f"<link rel=stylesheet href=/desk.css></head><body>{body}"
         f"{'<script src=/desk.js></script>' if script else ''}</body></html>"
     )

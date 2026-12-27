@@ -156,6 +156,7 @@ class Listener(http.server.ThreadingHTTPServer):
         self.waited: dict[str, float] = {}  # when a session last waited, by desk
         self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
+        self.reading = threading.Lock()
         self.news: tuple[float, dict[str, Any]] = (0.0, {})  # when it was read, and what there is to tell
         super().__init__(("127.0.0.1", at), Handler)
 
@@ -179,9 +180,13 @@ class Listener(http.server.ThreadingHTTPServer):
         repo = Path(str(read_json(home / "desk.json").get("repo")))
 
         def look() -> None:
-            # A record half written by somebody is no reason to end: the next look finds it whole.
-            with contextlib.suppress(plans.PlanError, plans.NeedsDecision, StateError, OSError, ValueError):
-                desk_screens.refresh(repo)
+            # In a process of its own, and one desk after the other: reading some hundred records in here
+            # made every answer wait for seconds. One that fails is read again at the next look.
+            command = [sys.executable, str(HERE / "crowley.py"), "subjects", "--path", str(repo)]
+            quiet: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
+            quiet |= {"stderr": subprocess.DEVNULL, "creationflags": NO_WINDOW if sys.platform == "win32" else 0}
+            with self.reading, contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(command, cwd=HERE, timeout=120, check=False, **quiet)
 
         thread = threading.Thread(target=look, daemon=True)
         thread.start()

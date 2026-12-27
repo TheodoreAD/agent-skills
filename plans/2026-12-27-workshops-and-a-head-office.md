@@ -20,9 +20,9 @@ updated: 2026-12-27
 > deliveries back. the customers (i or someone else using our stack) could either send their larger
 > orders to the head office, or they could walk into any workshop and get something there quickly.
 
-It departs from an earlier decision record (2026-12-25), which had compared "one lasting
-session per repo" and not chosen it: "conversations grow without end, and one model does
-everything". **The change is meant** (below).
+It departs from an earlier decision record (2026-12-25), which had compared "one lasting session per
+repo" and not chosen it: "conversations grow without end, and one model does everything". **The
+change is meant** (below).
 
 ## The user's yes, 2026-12-27, whole
 
@@ -45,8 +45,9 @@ everything". **The change is meant** (below).
   user had to be asked to let it be pulled.
 - **Main folders nobody owns fall behind**: agent-skills 148 commits, power-user-linux-setup 15,
   repo-tasks 8, win-configs 4. Work goes out from worktrees, and nothing brings it home.
-- **Most repos are quiet**: of 13, five had more than 100 commits in 30 days (one repo with many writers, power-user-linux-setup, agent-skills, repo-tasks, herdr-tsukimori); the other eight had 60 or
-  fewer.
+- **Most repos are quiet**: of 13, five had more than 100 commits in 30 days (one repo with many
+  writers, power-user-linux-setup, agent-skills, repo-tasks, herdr-tsukimori); the other eight had
+  60 or fewer.
 - The user twice typed into another session's tab what was meant for the driver: tabs do not say who
   is who.
 
@@ -78,10 +79,10 @@ everything". **The change is meant** (below).
 
 ## Trial before any rule changes
 
-Repo-tasks, one week: the session there goes, a counter named `repo-tasks` takes its place in the main
-folder on Sonnet. Counted: how often the user had to approve something that was no decision, how far
-the main folder falls behind, the time from order to delivery, the cost. Then the skill is changed,
-or not.
+Repo-tasks, one week: the session there goes, a counter named `repo-tasks` takes its place in the
+main folder on Sonnet. Counted: how often the user had to approve something that was no decision,
+how far the main folder falls behind, the time from order to delivery, the cost. Then the skill is
+changed, or not.
 
 ## Models and guards: two questions, not one
 
@@ -152,7 +153,19 @@ A bell for the counter, a building for the head office, in front of the tab's na
 shop, not creatures, which stay with each session. Tried in the real window first: an emoji that
 shows as a box is worse than none.
 
+## The head office sits in the plans store
+
+Decided by the user, 2026-12-27: "would it make more sense to set up shop in the plans repo, since
+that already contains all the work we need to do that is outside other projects?" One on the
+machine, at the root of `$PLANS_HOME`; its file tools reach the plans and nothing else; it sends
+orders and does no workshop's work; every busy repo then has a counter.
+
 ## Progress, 2026-12-27
+
+- [ ] `start <name> --counter --folder <store>`: the head office. Building sign, title "Head
+      office", its own first message, no `writable` folders beyond the store. Then README-free
+      close-out: gate (`inv quality.precommit`), `plans.py scan --mode outgoing`, merge into main,
+      push, CI, report to the driver (120 words, commands, shot path, weak points, LEFT).
 
 - [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
       `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
@@ -164,7 +177,7 @@ shows as a box is worse than none.
 - [ ] A real run of `start --counter` and `fresh` on Haiku, in this repo's main folder (a scratch
       repo gets Claude Code's trust question, also under a trusted folder: `need_trust` does not see
       that).
-- [ ] SKILL.md and rationale.md.
+- [x] SKILL.md and rationale.md.
 - [ ] Gate (`inv quality.precommit`), scan, merge into main, CI.
 
 **Found, and it changes step 3 of "Clearing":** a Herdr tab goes when its terminal ends, title and

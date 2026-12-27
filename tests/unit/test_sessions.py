@@ -472,7 +472,7 @@ def test_room_and_list_show_a_counter_which_takes_a_place_only_at_work(
 
     assert "counters: app (at rest)" in at_rest
     assert "0 of 4 for this session" in at_rest
-    assert "app  sonnet/medium  app  counter" in listed
+    assert "app  sonnet/medium  app  counter  idle, at rest" in listed
     assert "keeps it open" not in listed
     assert "the counter app" in at_work
     assert "1 of 4 for this session" in at_work

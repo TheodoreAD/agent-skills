@@ -59,6 +59,24 @@ whether you may:
 wants the result back from you. If their words fit both, take the first: it can be handed over later
 and the other way round cannot.
 
+## Counters and the head office
+
+A repo the user wants to walk into has a **counter**: one lasting session in its main folder, never
+in a worktree. The session that sends work to counters is the **head office**.
+
+- **Open one on the first visit or order**: `start <repo> --counter --folder <repo>` (a task is its
+  first order). `seat <name>` makes an open session in a main folder the counter. The head office
+  runs `head-office`, so that its tab says what it is.
+- **The counter owns the main folder**: it pulls, merges, releases, answers and does small jobs
+  itself, one at a time. A worktree is only for a second writer at the same time.
+- **An order goes to the counter, never past it**, and one delivery comes back. A counter the user
+  is typing to is not interrupted: the order waits in the repo's plans.
+- **It is Sonnet on medium and stays so.** A hard job goes out as _judge_.
+- **The seat stays, the conversation does not**: after a finished batch, before an order on another
+  subject, or at 75% of its context, `fresh <counter>` starts a new conversation in the same tab. It
+  refuses while anything is at hand or unsaved. The counter cannot run it on itself.
+- **No clean-up closes a counter.** `close` takes the user's word (`--user-asked`).
+
 ## What this skill reads, runs and writes
 
 - **Reads**: with `scripts/sessions.py`, the lists of Claude Code sessions and of Herdr's spaces and
@@ -77,16 +95,17 @@ and the other way round cannot.
   starts (who started it, on which model, how that did and what it left undone), the settings it
   starts with, what `wait` has said, and one record per question for the user (its choices, what it
   holds up, the answer). `start` and `handover` make a worktree and a branch in the repo they are
-  given. `start`, `handover`, `reopen` and `show` open tabs in the Herdr window. `close` ends a
-  session it started and removes its tab. Its worktree and branch go too, only where nothing in them
-  is the only copy: no uncommitted change, no unpushed commit, and no ignored file that neither the
-  main checkout nor a command gives back, unless the caller passes `--drop-ignored`. Otherwise it
-  refuses, and it never passes `--force` to git. `tidy`, which `start`, `handover`, `close` and
-  `finish` run too, does the same, by the same checks, to sessions that another one started with
-  this script and nobody closes any more. `close` and `finish` also run `session-harvest`'s
-  clean-up, which removes other agents' worktrees in that repo that are merged, clean, unlocked,
-  used by nobody and a day old, and logs each. Sessions and agents write in their own repos and
-  worktrees.
+  given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the Herdr window, and
+  `head-office` and `seat` rename one. `fresh` ends a counter's old conversation once the new one
+  has answered. `close` ends a session it started and removes its tab. Its worktree and branch go
+  too, only where nothing in them is the only copy: no uncommitted change, no unpushed commit, and
+  no ignored file that neither the main checkout nor a command gives back, unless the caller passes
+  `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git. `tidy`, which
+  `start`, `handover`, `close` and `finish` run too, does the same, by the same checks, to sessions
+  that another one started with this script and nobody closes any more. `close` and `finish` also
+  run `session-harvest`'s clean-up, which removes other agents' worktrees in that repo that are
+  merged, clean, unlocked, used by nobody and a day old, and logs each. Sessions and agents write in
+  their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -123,40 +142,39 @@ why another repo's work goes to a session there.
 
 ## Which model and effort
 
-Four choices, cheapest first, for a subagent and for a session alike. **Take the first row that fits
-the task**, on every start: the task decides, not the job it belongs to. And if a command can answer
+**The kind of work picks the model**, for a subagent and for a session alike: the first question
+answered yes, on every start. The task decides, not the job it belongs to. If a command can answer
 it, use no agent.
 
-| Choice               | For                                                                                              | Never for                        |
-| -------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------- |
-| **Haiku on medium**  | A short look-up that edits nothing and is easy to check: find files, count, read one page or log | Edits, or a job of many steps    |
-| **Sonnet on medium** | The default: work with a clear brief, edits and tests included                                   | Settling what nobody has decided |
-| **Opus on medium**   | Design, a hard merge, a review against decisions, or what Sonnet got wrong                       | Work Sonnet does as well         |
-| **Opus on xhigh**    | Work with a high chance of failure, work that cannot be undone, or when medium fell short        | A first try at ordinary work     |
+| Kind        | The question                                                                                                                   | Model and effort |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| **look-up** | Does it change nothing, and is the answer easy to check?                                                                       | Haiku on medium  |
+| **judge**   | Must it settle what nobody has decided: a design, a merge where two changes contradict each other, a review against decisions? | Opus on medium   |
+| **build**   | Everything else, releases and ordinary merges among it                                                                         | Sonnet on medium |
 
-- **Prefer many agents of the first row to one of the second** where a job splits into look-ups that
-  fit it: one Haiku agent for each part, with `model: "haiku"` in the call. In another harness the
-  first row is the cheapest model it offers.
-- **Fell short? Move one row down**, with what went wrong in the new brief. Look at the brief first:
-  a missing file or an unclear goal is not fixed by a stronger model. **Twice? Stop, and ask the
-  user**, with what went wrong.
-- **Opus on `xhigh` is for the rare case**, at nearly twice the price of medium. It improves the
-  odds a little and makes nothing safe: before a step that cannot be undone, have a fresh agent on
-  Opus on medium check the work too.
+- **Fell short?** Look at the brief first: a missing file or an unclear goal is not fixed by a
+  stronger model. Then `close` it with `--verdict fell-short` and `start --again <it>`, one choice
+  up, with what went wrong in the brief. **Twice short: ask the user.** Opus on `xhigh` is reached
+  only so, or by the user's choice.
+- **What cannot be undone picks a guard, never a model.** With a tested command (a release, a
+  deploy): checks green, one yes of the user's, run it, look at it from outside. Without one (a
+  history rewrite, a deletion by a list): try it on a copy, keep a way back, have a fresh _judge_
+  read the plan, then the yes. **One yes, asked by the session that will act**, when all else is
+  done and tested, with all that belongs to it.
+- **Prefer many look-ups to one build** where a job splits so (`model: "haiku"` in the call). In
+  another harness that is its cheapest model.
 - **Use nothing else on your own.** If the user names another choice, theirs wins
-  (`start --user-choice`). `max`, `ultra` and `ultracode` are never used.
+  (`start --model --effort --user-choice`). `max`, `ultra` and `ultracode` are never used.
 - **A subagent: leave `model` and `effort` out of the call** for the default. This author's is
   Sonnet on medium, set with `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` in the
   `env` of `~/.claude/settings.json`. Where neither is set, a subagent inherits the session's model,
   so an Opus session starts Opus subagents: pass `model: "sonnet"` there.
-- **A session: choose for its job**, never copied from your own. `scripts/sessions.py start` takes
-  only these four, and asks for a reason for Opus.
+- **A session: `scripts/sessions.py start --kind …`**, never a model copied from your own.
 - **Choose at the start, never in the middle.** A model that takes over a conversation reads all of
   it again at full price. For another model, start another agent with a new brief.
 
-Say in the plan or the report when a task got anything but Sonnet on medium, why, and whether it was
-enough. **`sessions.py usage`** counts what this project's agents really got and marks what is not
-one of the four: run it at the end of a long job, and correct the brief or the rule it came from.
+**`sessions.py usage`** counts what agents got and how they did, by kind: run it at the end of a
+long job, and correct the brief or the question that chose wrong.
 
 ## Several at once
 
@@ -197,8 +215,7 @@ opened themselves stays, and no command here touches it. A session that was star
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
 
-1. **`start <name> --title "<plain words>" --folder <repo> --model … --effort … --worktree
-   --task-file <brief>`**
+1. **`start <name> --title "<plain words>" --folder <repo> --kind … --worktree --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is
    its address; the title is what the user reads on the tab: two or three words, 14 letters if
    possible, 24 at most. The thing first: `Slow harbours`, no project, article or verb.

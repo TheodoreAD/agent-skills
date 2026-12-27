@@ -3054,7 +3054,8 @@ def list_sessions(args: argparse.Namespace, runner: Runner = run) -> int:
         owner = "  (the session that started it is gone)" if record in orphans else ""
         owner = "" if record.get("counter") else owner
         stand = stands(record, running, time.time())
-        print(f"{line}  {status}, {stand.word}{owner}")
+        word = "at rest" if record.get("counter") and stand.word in ("stopped", "finished") else stand.word
+        print(f"{line}  {status}, {word}{owner}")
         if stand.word == "works" and not args.all:
             continue
         for said in filter(None, (unsettled(record, running, time.time()), waiting_words(record))):

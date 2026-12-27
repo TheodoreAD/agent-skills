@@ -66,11 +66,13 @@ their own, and none was tried.
     It is the first to add if verdicts show medium falling short.
   - The top step is Opus on `xhigh`, not on high. High gains 1.1 points over medium for a quarter
     more, which over 322 tasks is within what chance could give; `xhigh` gains 2.1 for nearly twice
-    the price. The user, 2026-12-22: "wouldn't it make more sense to choose opus xhigh if we really
-    want a difference for those rare cases where the work has high chance of failure or is crucial?"
-    A rare step may be dear, and two steps that differ give verdicts that mean something.
-  - The check by a fresh agent before a step that cannot be undone is a judgement, not a
-    measurement: a second reader can question an assumption that the first one keeps.
+    the price.
+  - **The kind of work picks the model, and what cannot be undone picks a guard** (2026-12-27).
+    Until then "work that cannot be undone" chose `xhigh`. The user: "if releases trigger that, and
+    i still have to manually approve them, then the rule might force opus xhigh everywhere". A
+    release is easy and final, and a stronger model makes nothing about it safer. So `xhigh` is
+    reached by evidence: `--again`, after a choice that was judged to fall short. `--model` without
+    `--user-choice` is still taken, because drivers that run on older instructions pass it.
   - Haiku 5.5 is on the coding index only at `max`. On the wider
     [intelligence index](https://artificialanalysis.ai/models/claude-haiku-5-5) it scores 22 for
     $0.46 a task on medium and 26 for $0.84 on high, where Sonnet on medium scores 49 for $0.74. So
@@ -525,6 +527,25 @@ The user, 2026-12-27: "yes, drop the hand over at 300k rule". A driver saves its
 context and lets the compaction come. Not known: whether quality suffers from more compactions,
 since the replay priced tokens only. `handover --succeed` stays, for a job that changes its machine
 or its kind, or when the user asks.
+
+## Workshops
+
+The user, 2026-12-27: "i do want a persistent session in each repo, because i want to see all the
+repos in herdr and be able to ask them things in there. we could think of each repo as a small
+workshop where there's always someone at the counter, and the orchestrator session as the head
+office that sends work to the workshops and gets deliveries back." A trial, on their word: "try with
+your suggestions for a few days".
+
+- **What was wrong**: work went out from worktrees and nothing brought it home. Main folders were
+  behind by 148, 28 and 15 commits, and a release cut from one needed the user's yes to pull it.
+- **One lasting session a repo had been weighed and not chosen** two days earlier: the conversation
+  grows without end, and one model does everything. `fresh` and `--kind judge` answer those two.
+- **`fresh`, not `/clear` and `/model`**: two things typed into a running program, and nothing shows
+  that they took. A new process takes both on its command line, and its transcript says what it got.
+- **The new terminal joins the tab before the old one leaves.** A Herdr tab goes with its last
+  terminal, title and place with it (tried 2026-12-27), and so a failure also leaves the old one.
+- **Signs**: a bell and a building, things of a shop, since sessions already have creatures. The
+  reception bell, because the ringing one reads as a notification.
 
 ## Questions for the user
 

@@ -151,3 +151,23 @@ context. Never while the user is talking to it.
 A bell for the counter, a building for the head office, in front of the tab's name: things of a
 shop, not creatures, which stay with each session. Tried in the real window first: an emoji that
 shows as a box is worse than none.
+
+## Progress, 2026-12-27
+
+- [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
+      `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
+- [x] `start --counter`, `seat`, exempt from `tidy`, `finish`, `wait`; shown by `room` and `list`.
+- [ ] The signs: 🛎 counter, 🏢 head office (`sessions.py head-office`), before the title. Tried in
+      the running window: 🔔 🛎 🏢 🏛 all draw in colour (🏛 grey by design) at one width. 🛎 over 🔔,
+      which reads as a notification.
+- [ ] `fresh <counter>`.
+- [ ] SKILL.md and rationale.md.
+- [ ] Gate (`inv quality.precommit`), scan, merge into main, CI.
+
+**Found, and it changes step 3 of "Clearing":** a Herdr tab goes when its terminal ends, title and
+place with it. So `fresh` starts the new terminal beside the old one in the same tab, reads model
+and effort back from the new transcript's first assistant record, and only then ends the old one. A
+failure half-way leaves the old conversation sitting.
+
+The repo-tasks counter opened on 2026-12-27 is an ordinary session in the records: `seat <name>`
+makes it the counter once this is installed.

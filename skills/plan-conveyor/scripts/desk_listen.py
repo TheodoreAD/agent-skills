@@ -121,7 +121,7 @@ def after(store: Store, now: float) -> list[dict[str, object]]:
             {
                 "id": number,
                 "short": next((given.short for given in reversed(answers) if given.short), ""),
-                "chose": next((given.said for given in reversed(answers) if given.kind not in AFTER), ""),
+                "chose": next((given.you_said for given in reversed(answers) if given.kind not in AFTER), ""),
                 "words": "\n\n".join(words),
                 "state": state,
                 "heard": heard,

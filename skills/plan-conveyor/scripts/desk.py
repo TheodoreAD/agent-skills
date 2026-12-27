@@ -1077,7 +1077,7 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
         question["given"] = asdict(given) if given else None
         # What was sent is shown as said, and never stands in the field again to be sent a second time.
         said = store.taken(number)
-        question["said_before"] = asdict(said) if said and not given else None
+        question["said_before"] = {**asdict(said), "said": said.you_said} if said and not given else None
         question["receipt"] = asdict(receipt) if receipt else None
     sights = [sight for sight in store.sights() if sight.id not in untaken]
     drawn["sights"] = [asdict(sight) for sight in sights]

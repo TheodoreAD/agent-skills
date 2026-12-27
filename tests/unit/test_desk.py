@@ -639,6 +639,17 @@ def test_what_settles_nothing_leaves_the_question_open_with_what_was_said(
     assert subjects_of(bakery)[0]["questions"] == 1
 
 
+def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    import desk_listen  # noqa: PLC0415 - as the scripts do
+
+    give(bakery, "1", capsys, kind="words", words="rye")
+    assert take(bakery, "--understood", "Rye.", "--still-open") == 0
+    drawn, store = on_desk(bakery)
+    assert drawn["questions"]["1"]["said_before"]["said"] == "in your own words"
+    [entry] = desk_listen.after(store, time.time())
+    assert entry["chose"] == "in your own words"
+
+
 def test_in_a_public_repo_the_words_stay_out_of_the_record(
     bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

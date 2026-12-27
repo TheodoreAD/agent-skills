@@ -30,6 +30,8 @@ OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
 FINE, WRONG = "fine", "wrong"  # of a thing to see
 REPLY, CORRECTION = "reply", "correction"  # after an answer: to an agent's question, or to what it understood
 AFTER = (REPLY, CORRECTION)
+# Where the person reads what they did. `Given.said` is for the agents.
+YOU_SAID = {WORDS: "in your own words", REPLY: "your reply", CORRECTION: "your correction"}
 KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, *AFTER)
 DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
@@ -101,6 +103,10 @@ class Given:
     said: str = ""
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
+
+    @property
+    def you_said(self) -> str:
+        return YOU_SAID.get(self.kind, self.said)
 
 
 @dataclass(frozen=True)

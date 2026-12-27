@@ -189,6 +189,16 @@ def test_subjects_come_whole_and_what_holds_work_up_first(shop):
     assert [s.intro for s in found] == ["", "", "One is stone, one is steel.", ""]
 
 
+def test_a_project_can_say_which_subject_comes_first(shop):
+    for number, topic in (("1", "flour"), ("2", "ovens"), ("3", "yeast"), ("4", "apples")):
+        put(shop, number, about(topic))
+        put(shop, f"1{number}", about(topic))
+    put(shop, "5", about("zest", blocks="work (No cake until then.)"))
+    (shop / "ledger" / "ovens.md").write_text("---\norder: 2\n---\n\n# Ovens\n", encoding="utf-8")
+    first = {"subjects": {"yeast": {"title": "Yeast", "order": 1}}}
+    assert [s.title for s in laid_out(shop, first).subjects] == ["Zest", "Yeast", "Ovens", "Apples", "Flour"]
+
+
 def test_a_question_comes_after_the_one_it_rests_on(shop):
     put(shop, "1", about("ovens", depends_on="3"))
     put(shop, "2", about("ovens", depends_on="1", blocks="work (No bread until then.)"))
@@ -1329,3 +1339,14 @@ def test_the_old_command_answers_the_same_and_says_the_new_name(bakery: Path):
     assert told["desk.py"].stdout == told["crowley.py"].stdout
     assert told["crowley.py"].stderr == ""
     assert "crowley.py" in told["desk.py"].stderr
+
+
+def test_details_lead_to_the_questions_that_belong_with_this_one(bakery: Path):
+    folder = bakery / "docs/decisions"
+    (folder / "2.md").write_text(about("ovens", related="1 (the same oven), 3, 99"), encoding="utf-8")
+    (folder / "3.md").write_text(GOOD + "\n## Answered 2026-12-24 by the user: A\n\n> stone\n", encoding="utf-8")
+    drawn, _ = on_desk(bakery)
+    page = desk_page.project_page(drawn)
+    assert "<a href='#q1'>1. Which oven bakes the bread?</a> (the same oven)" in page
+    assert "<li>3. The bread oven</li>" in page
+    assert "99." not in page

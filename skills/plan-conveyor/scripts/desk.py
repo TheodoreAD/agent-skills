@@ -105,6 +105,7 @@ PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 FULL = 7  # open questions in one subject, above which `check` says so
 OLD = 14  # days
 NO_SUBJECT = "No subject"
+UNORDERED = 10**6  # the place of a subject to which the project gives none
 SINGLES, FEWEST_SINGLES = "singles", 3  # subjects of one question that then stand under one heading
 MOST_OF_THE_LAST, FEW_WORDS = 12, 3  # words of the person's last answer; too few to say anything
 WAITING_SCHEMA = "desk-waiting/1"
@@ -187,6 +188,7 @@ class Extras:
     pictures: dict[str, Picture] = field(default_factory=dict)
     kept: Path | None = None  # where the pictures lie that records name with `pic:`
     subjects: dict[str, tuple[str, str]] = field(default_factory=dict)  # title and intro, by topic
+    order: dict[str, int] = field(default_factory=dict)  # which subject comes first, by topic
 
 
 def read_extras(path: Path, root: Path) -> Extras:
@@ -205,6 +207,7 @@ def read_extras(path: Path, root: Path) -> Extras:
             questions={str(n): _extra(q) for n, q in data.get("questions", {}).items()},
             pictures={str(n): _picture(p, root.resolve()) for n, p in data.get("pictures", {}).items()},
             subjects={str(t): (s["title"], s.get("intro", "")) for t, s in data.get("subjects", {}).items()},
+            order={str(t): int(s["order"]) for t, s in data.get("subjects", {}).items() if "order" in s},
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
@@ -571,32 +574,43 @@ def in_order(questions: Iterable[Question]) -> list[Question]:
     return out
 
 
-def _page_of(folder: Path, topic: str) -> tuple[str, str, str]:
-    """A subject's title, what is said once about it, and the group it belongs to, from `<topic>.md`
-    where there is one."""
+class Page(NamedTuple):
+    """What is said once about a subject, the group it belongs to and its place among the others."""
+
+    title: str
+    intro: str = ""
+    group: str = ""
+    order: int = UNORDERED
+
+
+def _page_of(folder: Path, topic: str) -> Page:
+    """From `<topic>.md` where there is one."""
     page = folder / f"{topic}.md"
     if not topic or not page.is_file():
-        return topic.replace("-", " ").capitalize() or NO_SUBJECT, "", ""
+        return Page(topic.replace("-", " ").capitalize() or NO_SUBJECT)
     text = page.read_text(encoding="utf-8")
     lines = text.splitlines()
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]
     title = next((line[2:].strip() for line in lines if line.startswith("# ")), topic)
     intro = "\n".join(line for line in lines if not line.startswith("# ")).strip()
-    return title, intro, plans.parse_frontmatter(text).get("group") or ""
+    front = plans.parse_frontmatter(text)
+    order = front.get("order") or ""
+    return Page(title, intro, front.get("group") or "", int(order) if order.isdecimal() else UNORDERED)
 
 
 def _subjects(folder: Path, extras: Extras, shown: Sequence[Question], later: Sequence[Question]) -> list[Subject]:
     """Topics, joined where the project says that they belong together. Loading a subject costs a person the
     most, so what is left with a single question that holds nothing up goes under one heading."""
-    pages: dict[str, tuple[str, str, str]] = {}
+    pages: dict[str, Page] = {}
     held: dict[str, list[Question]] = {}
     for question in (*shown, *later):
         topic = question.record.front.get("topic", "")
         if topic not in pages:
-            title, intro, group = _page_of(folder, topic)
-            pages[topic] = (*(extras.subjects.get(topic) or (title, intro)), group)
-        held.setdefault(question.extra.group or pages[topic][2] or pages[topic][0], []).append(question)
+            page = _page_of(folder, topic)
+            title, intro = extras.subjects.get(topic) or (page.title, page.intro)
+            pages[topic] = Page(title, intro, page.group, extras.order.get(topic, page.order))
+        held.setdefault(question.extra.group or pages[topic].group or pages[topic].title, []).append(question)
     waits = {question.id for question in shown}
     made = [_subject(title, questions, pages, waits) for title, questions in held.items()]
     single = [s for s in made if len(s.questions) == 1 and not s.blocking() and not s.later]
@@ -605,16 +619,21 @@ def _subjects(folder: Path, extras: Extras, shown: Sequence[Question], later: Se
         topics = tuple(topic for subject in single for topic in subject.topics)
         made = [s for s in made if s not in single]
         made.append(Subject(SINGLES, "One question each", questions=tuple(joined), topics=topics))
-    return sorted(made, key=lambda s: (not s.blocking(), s.topic == SINGLES, not s.topic, s.title.casefold()))
+
+    def place(subject: Subject) -> tuple[bool, bool, int, bool, str]:
+        order = min(pages[topic].order for topic in subject.topics)
+        return not subject.blocking(), subject.topic == SINGLES, order, not subject.topic, subject.title.casefold()
+
+    return sorted(made, key=place)
 
 
-def _subject(title: str, asked: Sequence[Question], pages: dict[str, tuple[str, str, str]], waits: set[str]) -> Subject:
+def _subject(title: str, asked: Sequence[Question], pages: dict[str, Page], waits: set[str]) -> Subject:
     topics = tuple(dict.fromkeys(question.record.front.get("topic", "") for question in asked))
-    alone = len(topics) == 1 and title == pages[topics[0]][0]
+    alone = len(topics) == 1 and title == pages[topics[0]].title
     return Subject(
         topics[0] if alone else re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-"),
         title,
-        pages[topics[0]][1] if alone else "\n\n".join(pages[topic][1] for topic in topics if pages[topic][1]),
+        pages[topics[0]].intro if alone else "\n\n".join(pages[topic].intro for topic in topics if pages[topic].intro),
         tuple(in_order(question for question in asked if question.id in waits)),
         tuple(question for question in asked if question.id not in waits),
         topics,
@@ -914,7 +933,7 @@ def _size(file: Path) -> dict[str, int]:
     return {"width": width, "height": height}
 
 
-def _screen(question: Question) -> dict[str, object]:
+def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
     """All that a page draws of one question. What it may answer stands in `may`."""
     record, extra = question.record, question.extra
     how, why = question.undo()
@@ -954,6 +973,11 @@ def _screen(question: Question) -> dict[str, object]:
         "tables": [table._asdict() for table in extra.tables],
         "switch": list(extra.switch),
         "evidence": [{"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")],
+        "related": [
+            {"id": link.ref, "title": ledger.by_id[link.ref].title, "why": link.note}
+            for link in record.links("related")
+            if link.ref in ledger.by_id
+        ],
         "asked_by": record.front.get("asked-by", ""),
         "seconds": question.seconds(),
     }
@@ -1009,7 +1033,7 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
             }
             for subject in desk.subjects
         ],
-        "questions": {question.id: _screen(question) for question in drawn},
+        "questions": {question.id: _screen(question, ledger) for question in drawn},
         "pictures": {name: _picture_json(known[name]) for name in named if name in known},
         "not_shown": len(desk.refused),
     }

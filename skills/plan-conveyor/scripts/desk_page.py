@@ -275,9 +275,20 @@ def _details(drawn: Json, question: Json) -> str:
     if question["evidence"]:
         links = "".join(f"<li>{esc(e['label'])}: <code>{esc(e['ref'])}</code></li>" for e in question["evidence"])
         out += f"<p><b>Behind it:</b></p><ul>{links}</ul>"
+    if question["related"]:
+        links = "".join(f"<li>{_related(drawn, other)}</li>" for other in question["related"])
+        out += f"<p><b>Related:</b></p><ul>{links}</ul>"
     if question["asked_by"]:
         out += f"<p>Asked by {esc(question['asked_by'])}.</p>"
     return out
+
+
+def _related(drawn: Json, other: Json) -> str:
+    """Another question: a way to it where it stands on this page, else what it is called."""
+    number, why = esc(other["id"]), f" ({inline(other['why'])})" if other["why"] else ""
+    if found := drawn["questions"].get(other["id"]):
+        return f"<a href='#q{number}'>{number}. {inline(found['short'])}</a>{why}"
+    return f"{number}. {inline(other['title'])}{why}"
 
 
 def _cell(drawn: Json, row: Json, cell: str) -> str:

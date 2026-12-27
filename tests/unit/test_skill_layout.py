@@ -11,13 +11,14 @@ values this gate exists to measure, because a description long enough to breach 
 enough to have been wrapped across lines. Measured 2026-08-30: `python-conventions-taudelta` read as 612
 characters to the old scan and 1302 in fact, so the one real violation in the corpus was the one
 the gate could not see. Keeping the no-dependency stance is fine; keeping the flat-block assumption
-was not.
+was not. The scan says nothing about whether the header is YAML, which one test asks a parser.
 """
 
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / "skills"
@@ -294,6 +295,19 @@ def test_no_stale_cap_debt():
 def test_only_known_entries(skill: Path):
     unexpected = sorted(p.name for p in skill.iterdir() if p.name not in ALLOWED_ENTRIES)
     assert not unexpected, f"{skill.name} contains {unexpected}; allowed: {sorted(ALLOWED_ENTRIES)}"
+
+
+@each_skill
+def test_frontmatter_is_yaml(skill: Path):
+    """The `skills` CLI reads the header as YAML and skips a skill whose header does not parse, with a warning
+    nobody sees. The line scan above reads such a header without complaint: an unquoted `Network: ` inside
+    `compatibility` left plan-conveyor uninstallable while every other test here passed (2026-12-27)."""
+    header = (skill / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[1]
+    try:
+        loaded = yaml.safe_load(header)
+    except yaml.YAMLError as error:
+        pytest.fail(f"{skill.name}/SKILL.md has a header that is not YAML; quote the value: {error}")
+    assert isinstance(loaded, dict), f"{skill.name}/SKILL.md has no `key: value` header"
 
 
 @each_skill

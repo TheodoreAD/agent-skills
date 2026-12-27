@@ -811,7 +811,9 @@ def gather(at: decisions.Place) -> decisions.Ledger:
     records = [_as_taken_elsewhere(ledger, record, others) for record in ledger.records]
     for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
         paths = (folder / f"{number}.md" for folder in others)
-        records += [_parsed(path) for path in paths if path.is_file()][:1]
+        found = [_parsed(path) for path in paths if path.is_file()][:1]
+        # Several worktrees may have it, and only one of them the answer.
+        records += [_as_taken_elsewhere(decisions.Ledger((r,), main / rel, main), r, others) for r in found]
     return decisions.Ledger(tuple(sorted(records, key=decisions.sort_key)), ledger.folder, main)
 
 

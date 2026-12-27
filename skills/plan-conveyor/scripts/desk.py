@@ -181,6 +181,8 @@ class Extra:
     switch: tuple[str, ...] = ()  # views to change between, the first one shown
     explains: tuple[Part, ...] = ()  # after those of the record itself
     group: str = ""  # the title of the subject it stands under, where that is not its topic's
+    context: str = ""  # said around it, after what the record says
+    evidence: tuple[tuple[str, str], ...] = ()  # a label and where it lies, after those of the record
 
 
 NO_EXTRA = Extra()
@@ -222,6 +224,8 @@ def _extra(data: dict[str, Any]) -> Extra:
     return Extra(
         look=bool(data.get("look")),
         group=str(data.get("group", "")),
+        context=str(data.get("context", "")).strip(),
+        evidence=tuple((str(link["label"]), str(link["ref"])) for link in data.get("evidence", [])),
         options={
             key: Beside(o.get("picture", ""), o.get("say", ""), o.get("opens", ""))
             for key, o in data.get("options", {}).items()
@@ -966,7 +970,7 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
         "title": record.title,
         "short": record.front.get("short", ""),
         "about": record.ask,
-        "context": question.context,
+        "context": "\n\n".join(text for text in (question.context, extra.context) if text),
         "explains": [part._asdict() for part in question.explains],
         "heap": question.heap,
         "holds_up": question.holds_up(),
@@ -993,7 +997,10 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
         "figures": list(extra.figures),
         "tables": [table._asdict() for table in extra.tables],
         "switch": list(extra.switch),
-        "evidence": [{"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")],
+        "evidence": [
+            *({"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")),
+            *({"label": label, "ref": ref} for label, ref in extra.evidence),
+        ],
         "related": [
             {"id": link.ref, "title": ledger.by_id[link.ref].title, "why": link.note}
             for link in record.links("related")

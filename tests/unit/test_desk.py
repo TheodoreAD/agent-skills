@@ -1433,3 +1433,16 @@ def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):
     assert (part[0], part[1], part[2]["Content-Range"]) == (206, b"0123", "bytes 4-7/14")
     assert (rest[0], rest[1]) == (206, b"6789")
     assert (beyond[0], beyond[1]) == (200, b"RIFF0123456789")
+
+
+def test_a_project_adds_what_is_behind_a_question(bakery: Path):
+    asked = GOOD.replace("\n## Options", "\nBoth ovens are old.\n\n## Options")
+    asked = asked.replace("will:", "evidence: docs/ovens.md (The two ovens)\nwill:")
+    (bakery / "docs/decisions/2.md").write_text(asked, encoding="utf-8")
+    more = {"context": "The stone one\ncame first.", "evidence": [{"label": "The bill", "ref": "docs/bill.md"}]}
+    (bakery / "extras.json").write_text(json.dumps({"schema": "desk/1", "questions": {"2": more}}), encoding="utf-8")
+    desk.refresh(bakery, str(bakery / "extras.json"))
+    drawn, _ = on_desk(bakery)
+    page = desk_page.project_page(drawn)
+    assert "<p>Both ovens are old.</p><p>The stone one came first.</p>" in page
+    assert "<li>The two ovens: <code>docs/ovens.md</code></li><li>The bill: <code>docs/bill.md</code></li>" in page

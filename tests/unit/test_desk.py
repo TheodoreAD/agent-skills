@@ -432,6 +432,14 @@ def test_the_plans_store_has_a_desk_of_its_own(bakery: Path, office: Path, capsy
     assert on_desk(bakery)[1].taken("1") is None
 
 
+def test_an_answer_is_kept_on_a_desk_that_an_older_version_wrote(bakery: Path):
+    drawn, store = on_desk(bakery)
+    del drawn["first"]
+    desk.keep_answer(store.home, state.Given("1", "option", "A", to=drawn["questions"]["1"]["to"]), drawn)
+    assert store.untaken()["1"].option == "A"
+    assert files_of(bakery)[1]["first"] is False
+
+
 def test_the_head_office_stands_first(bakery: Path, office: Path, capsys: pytest.CaptureFixture[str]):
     import desk_page  # noqa: PLC0415 - as the scripts do
 

@@ -1131,10 +1131,11 @@ def waiting_of(drawn: dict[str, Any]) -> dict[str, object]:
                 "last": subject["last"],
             }
         )
-    kept = {name: drawn[name] for name in ("written", "repo", "title", "private", "first")}
+    kept = {name: drawn[name] for name in ("written", "repo", "title", "private")}
     return {
         "schema": WAITING_SCHEMA,
         **kept,
+        "first": drawn.get("first", False),  # not in a file that was written before the head office
         "subjects": subjects,
         "not_shown": drawn["not_shown"],
         "to_see": len(drawn["sights"]),

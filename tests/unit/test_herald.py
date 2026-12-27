@@ -640,6 +640,8 @@ def declared(impact: str, shipped: tuple[str, ...] = ("python",), **over: Any) -
         ("docs.link-check takes any URI scheme as external", {"declared": declared("patch", ("code",))}, "other"),
         ("docs.link-check takes any URI scheme as external", {}, "other"),
         ("Document the flags", {"declared": declared("patch", ("code",))}, "other"),
+        ("Rework the loop", {"trailers": {"impact": "none"}, "signals": {"breaking": ["text"]}}, "other"),
+        ("Rework the loop", {"trailers": {"impact": "none"}, "signals": {"breaking": ["label"]}}, "breaking"),
     ],
 )
 def test_the_type_of_a_change_comes_from_what_was_said_then_from_its_title(title, over, expected):

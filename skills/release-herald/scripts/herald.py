@@ -1268,6 +1268,14 @@ TITLE_VERBS = (
 )
 
 
+def _reads_as_breaking(signals: list[str], impact: str | None) -> bool:
+    """Words in a commit ("Action required: redeploy") are contradicted by an `Impact:` below major beside
+    them; a label or a `!:` title is not."""
+    if signals == ["text"] and impact in ("none", "patch", "minor"):
+        return False
+    return bool(signals) or impact == "major"
+
+
 def change_type(item: dict[str, Any]) -> str:
     """What kind of change this is: what somebody said (a declared break, a `Type:` trailer, a breaking signal
     nobody contradicted, a conventional title, a label), then what it reaches, then its title's verb, then its
@@ -1279,7 +1287,7 @@ def change_type(item: dict[str, Any]) -> str:
         return "breaking"
     if typed:
         return typed
-    if not declared and (item["signals"]["breaking"] or trailers.get("impact") == "major"):
+    if not declared and _reads_as_breaking(item["signals"]["breaking"], trailers.get("impact")):
         return "breaking"
     conventional = CONVENTIONAL_RE.match(item["title"])
     for word in (conventional.group(1) if conventional else "", *item.get("labels", ())):

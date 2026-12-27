@@ -68,6 +68,8 @@ class Machine:
         self.focused: str | None = None
         self.started: list[list[str]] = []
         self.opened: list[list[str]] = []
+        self.answers_as: str | None = None  # the model a new conversation runs on, when not the one asked for
+        self.silent = False  # a new session that never answers
 
     def __call__(self, command: Sequence[str]) -> str:  # noqa: C901 - one case per program asked
         match list(command):
@@ -116,12 +118,17 @@ class Machine:
         assert Path(option(command, "--cwd")).is_dir()
         if not resumed:
             self.say(session, "user", "aaaaaaaa", origin={"kind": "human"})
-            self.say(session, "assistant", "bbbbbbbb", text="all done")
+        if not resumed and not self.silent:
+            model = self.answers_as or option(command, "--model")
+            message = {"model": model, "content": [{"type": "text", "text": "all done"}]}
+            self.say(session, "assistant", "bbbbbbbb", message=message, effort=option(command, "--effort"))
         return json.dumps({"address": address})
 
     def say(self, session: str, kind: str, uuid: str, text: str = "", **more: object) -> None:
         self.transcripts.mkdir(parents=True, exist_ok=True)
-        record = {"type": kind, "uuid": uuid, "message": {"content": [{"type": "text", "text": text}]}, **more}
+        content = [{"type": "text", "text": text}]
+        record: dict[str, object] = {"type": kind, "uuid": uuid, "message": {"content": content}}
+        record |= more
         with (self.transcripts / f"{session}.jsonl").open("a", encoding="utf-8") as lines:
             lines.write(json.dumps(record) + "\n")
 
@@ -175,7 +182,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> 
 
 def act(machine: Machine, *words: str) -> int:
     args = sessions.build_parser().parse_args(words)
-    if args.command in ("start", "handover", "close", "reopen"):
+    if args.command in ("start", "handover", "close", "reopen", "fresh"):
         return args.act(args, machine, lambda _seconds: None)
     return args.act(args, machine)
 
@@ -533,6 +540,153 @@ def test_the_head_office_wears_its_sign_and_passes_it_to_who_follows(
     named = [(command[command.index("--id") + 1], command[-1]) for command in machine.opened]
     assert named[0] == ("main-tab", sessions.OFFICE_TITLE)
     assert [title for _, title in named[-2:]] == ["heir", sessions.OFFICE_TITLE]
+
+
+def noted(machine: Machine, text: str = "- [ ] next") -> Path:
+    plan = machine.repo / "notes.md"
+    plan.write_text(text, encoding="utf-8")
+    git(machine.repo, "add", "notes.md")
+    git(machine.repo, "commit", "-q", "-m", "notes")
+    return plan
+
+
+def test_fresh_puts_a_new_conversation_beside_the_old_and_then_ends_the_old(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    old = counter(machine)
+    plan = noted(machine)
+
+    assert act(machine, "fresh", "app", "--plan", str(plan)) == 0
+
+    first, second = machine.started
+    tab = [next(w for w in command if w.startswith("herdr.tab=")) for command in (first, second)]
+    assert tab[0] == tab[1]
+    assert option(second, "--name") != "app"  # the terminal's, while the old one lives
+    assert on(second[second.index("claude") :]) == ("sonnet", "medium")
+    assert option(second[second.index("claude") :], "--name") == "app"
+    assert f"Your notes are in {plan.resolve()}" in second[-1]
+    assert list(machine.terminals) == ["t2"]
+    assert sessions.pick("app", "open")["session"] != old
+    assert sessions.pick(old, "closed")["left"] == "a new conversation took its seat"
+    assert "read back from its transcript: sonnet on medium" in capsys.readouterr().out
+
+
+def is_working(machine: Machine, session: str) -> None:
+    machine.running[session]["status"] = "busy"
+
+
+def runs_a_command(machine: Machine, session: str) -> None:
+    content = [{"type": "tool_use", "id": "c1", "name": "PowerShell", "input": {"command": "inv test"}}]
+    machine.say(session, "assistant", "cccccccc", message={"content": content})
+    result = {"content": [{"type": "tool_result", "tool_use_id": "c1"}]}
+    machine.say(session, "user", "dddddddd", message=result, toolUseResult={"backgroundTaskId": "b1"})
+
+
+def asks_the_user(machine: Machine, session: str) -> None:
+    machine.say(session, "assistant", "cccccccc", text="Shall I publish it?")
+
+
+def is_watched(machine: Machine, _session: str) -> None:
+    looked_at(machine, Path())
+
+
+def left_a_file(machine: Machine, _session: str) -> None:
+    (machine.repo / "half.txt").write_text("x", encoding="utf-8")
+
+
+def has_a_session_open(machine: Machine, session: str) -> None:
+    where = ("--folder", str(machine.repo), "--kind", "build", "--task", "x")
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("CLAUDE_CODE_SESSION_ID", session)
+        act(machine, "start", "helper", *where)
+
+
+def was_typed_to(machine: Machine, session: str) -> None:
+    queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "one thing"}
+    machine.say(session, "attachment", "dddddddd", attachment=queued)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (is_working, "it is working"),
+        (runs_a_command, "background commands of its own"),
+        (asks_the_user, "asks the user something"),
+        (is_watched, "looking at it"),
+        (left_a_file, "main folder is not clean"),
+        (has_a_session_open, "close what it started first: helper"),
+        (was_typed_to, "typed into it"),
+    ],
+)
+def test_fresh_is_refused_while_the_conversation_has_something_at_hand(
+    machine: Machine, change: Callable[[Machine, str], None], reason: str
+):
+    session = counter(machine)
+    plan = noted(machine)
+    change(machine, session)
+    before = len(machine.started)
+
+    with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "fresh", "app", "--plan", str(plan))
+
+    assert len(machine.started) == before
+    assert "t1" in machine.terminals
+
+
+def test_fresh_wants_notes_that_are_committed_and_name_a_next_step(machine: Machine):
+    counter(machine)
+    with pytest.raises(sessions.Refused, match="no plan of its is known"):
+        act(machine, "fresh", "app")
+    plan = noted(machine, "all done")
+    with pytest.raises(sessions.Refused, match="names no next step"):
+        act(machine, "fresh", "app", "--plan", str(plan))
+    outside = machine.repo.parent / "loose.md"
+    outside.write_text("- [ ] x", encoding="utf-8")
+    with pytest.raises(sessions.Refused, match="no git repository"):
+        act(machine, "fresh", "app", "--plan", str(outside))
+
+    assert act(machine, "fresh", "app", "--plan", str(plan), "--nothing-open") == 0
+
+
+def test_fresh_is_for_a_counter_and_not_for_itself(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    begin(machine)
+    with pytest.raises(sessions.Refused, match="no counter"):
+        act(machine, "fresh", "job")
+    session = counter(machine)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    with pytest.raises(sessions.Refused, match="cannot end itself"):
+        act(machine, "fresh", "app")
+
+
+@pytest.mark.parametrize(
+    ("silent", "answers_as", "why"),
+    [
+        pytest.param(True, None, "has not answered", id="never-answers"),
+        pytest.param(False, "claude-opus-5-6", "was asked for", id="another-model"),
+    ],
+)
+def test_a_new_conversation_that_does_not_come_up_as_asked_leaves_the_old_one_sitting(
+    machine: Machine, silent: bool, answers_as: str | None, why: str
+):
+    session = counter(machine)
+    machine.silent, machine.answers_as = silent, answers_as
+
+    with pytest.raises(sessions.Refused, match=why) as refusal:
+        act(machine, "fresh", "app", "--nothing-open")
+
+    assert "old conversation still sits" in refusal.value.args[-1]
+    assert list(machine.terminals) == ["t1"]
+    assert sessions.pick("app", "open")["session"] == session
+
+
+def test_fresh_fills_a_seat_whose_conversation_is_gone(machine: Machine):
+    session = counter(machine)
+    machine.running.pop(session)
+    del machine.terminals["t1"]
+
+    assert act(machine, "fresh", "app") == 0
+
+    assert sessions.pick("app", "open")["session"] != session
 
 
 def test_closing_takes_the_tab_the_worktree_and_the_branch(machine: Machine):

@@ -4,6 +4,7 @@
     sessions.py start docs-fix-2 --folder ~/projects/app --again docs-fix --task-file brief.md
     sessions.py start app --counter --folder ~/projects/app   # the one session that stays in its main folder
     sessions.py seat app                  # an open session in the main folder becomes its counter
+    sessions.py fresh app                 # a new conversation in the counter's seat
     sessions.py head-office               # this session's tab says that it is the head office
     sessions.py handover docs-site --folder ~/projects/app --kind judge --file plans/docs.md
     sessions.py list                      # the sessions this one started, and what keeps each open
@@ -188,6 +189,7 @@ HOSTS = {
     "AO_SESSION_ID": "Agent Orchestrator",
 }
 START_SECONDS = 40
+FRESH_SECONDS = 180  # until a new conversation has answered once
 LEFTOVERS = Path(__file__).resolve().parents[2] / "session-harvest" / "scripts" / "leftovers.py"
 CLOSING = LEFTOVERS.with_name("closing.py")
 LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and delete
@@ -1353,23 +1355,29 @@ def head_office(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
-def open_tab(runner: Runner, record: Record, claude: Sequence[str]) -> Record:
+def open_tab(runner: Runner, record: Record, claude: Sequence[str], beside: Record | None = None) -> Record:
     """Runs claude in a tab of its own and returns the terminal's address and the tab's id, for the record.
 
     A space id Herdr does not know becomes a new space in the terminal's folder. --outlive-parent keeps a
     session working when the one that started it ends; without it both end together.
+
+    With `beside`, a terminal that lives: the new one joins its tab, which keeps its title and place. A tab goes
+    with its last terminal, so this is the only way to keep it.
     """
     space = space_for(record["folder"], spaces(runner))
-    tab = f"{record['name']}-{uuid.uuid4().hex[:6]}"
+    tab, name = f"{record['name']}-{uuid.uuid4().hex[:6]}", record["name"]
+    old = (beside or {}).get("labels") or {}
+    if beside:  # a terminal's name is one among the live ones, and the old one still has it
+        tab, name = old.get("herdr.tab") or record["tab"], f"{name[:27]}-{record['session'][:4]}"
     labels = {
-        "herdr.space": space["id"] if space else f"space-{record['session'][:8]}",
+        "herdr.space": old.get("herdr.space") or (space["id"] if space else f"space-{record['session'][:8]}"),
         "herdr.tab": tab,
         "worker": record["session"],
     }
     answer = ask(
         runner,
         *("hc", "run", "--bg", "--json", "--keep", "--outlive-parent"),
-        *("--name", record["name"], "--cwd", record["worktree"] or record["folder"]),
+        *("--name", name, "--cwd", record["worktree"] or record["folder"]),
         *(word for key, value in labels.items() for word in ("--label", f"{key}={value}")),
         "--",
         "claude",
@@ -3495,6 +3503,160 @@ def settle(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
+# --- a new conversation in a counter's seat ----------------------------------------------------------
+
+
+def still_busy(runner: Runner, record: Record, running: dict[str, dict[str, Any]]) -> list[str]:
+    """What the conversation in a seat still has at hand. Something that cannot be known counts."""
+    session = record["session"]
+    reasons = ["it is working"] if running[session].get("status") == "busy" else []
+    terminal = terminal_of(runner, record)
+    if terminal is None:
+        return [*reasons, "it runs in a terminal this script did not start"]
+    said = terminal_reasons(runner, terminal, bool(running[session].get("own_wait")))
+    reasons += [reason for reason in said if "pinned" not in reason]  # a pin keeps the seat, which stays
+    path = transcript(session)
+    if path is None:
+        return [*reasons, "its transcript was not found"]
+    if tasks := asked_and_running(path)[1]:
+        reasons.append(f"background commands of its own still run: {'; '.join(called(path, tasks))}")
+    agents = working_subagents(running, limits().cheap, time.time())
+    reasons += [f"its subagent still works: {agent.what}" for agent in agents if agent.driver == session]
+    if below := [r["name"] for r in records() if r["state"] == "open" and r["driver"] == session]:
+        reasons.append(f"it has to close what it started first: {', '.join(below)}")
+    asked = [q["question"] for q in open_questions() if q["session"] == session]
+    reasons += [f"its question to the user is open: {question}" for question in asked]
+    reply, prompts = reading(path)[1:3]
+    if question := last_question(reply):
+        reasons.append(f"its last reply asks the user something: {question[:200]}")
+    if prompts > record["prompts"]:
+        reasons += typed_reasons(record, terminal, answered=True)
+    return reasons
+
+
+def unsaved_notes(runner: Runner, record: Record, plan: str | None, nothing_open: bool) -> list[str]:
+    """What the next conversation would not find."""
+    reasons = [f"the main folder is not clean: {said}" for said in uncommitted(runner, record["folder"])]
+    if plan is None:
+        if not nothing_open:
+            reasons.append(
+                "no plan of its is known: have it name one with `job --plan <file>`, give --plan <file>, or say"
+                " --nothing-open when its batch is finished and nothing is next"
+            )
+        return reasons
+    try:
+        held_by_git(runner, Path(plan))
+    except Refused as refusal:
+        return [*reasons, *refusal.args]
+    if not nothing_open and not OPEN_BOX.search(Path(plan).read_text(encoding="utf-8")):
+        reasons.append(f"{plan} names no next step (an open `- [ ]` box): have it written, or say --nothing-open")
+    return reasons
+
+
+def first_reply(path: Path | None) -> tuple[str, str | None] | None:
+    """Model and effort of the first answer in a transcript."""
+    for row in turns(path) if path else ():
+        model = (row.get("message") or {}).get("model")
+        if row.get("type") == "assistant" and model and model != "<synthetic>":
+            return model, row.get("effort")
+    return None
+
+
+def read_back(runner: Runner, record: Record, sleep: Callable[[float], None]) -> None:
+    """Waits for the new conversation's first answer and refuses one on another model or effort than asked."""
+    for _ in range(FRESH_SECONDS):
+        if found := first_reply(transcript(record["session"])):
+            break
+        if record["session"] not in claude_sessions(runner) and terminal_of(runner, record) is None:
+            raise Refused("the new conversation ended while starting")
+        sleep(1)
+    else:
+        raise Refused(f"the new conversation has not answered in {FRESH_SECONDS} seconds")
+    model, effort = found
+    if family(model) != family(record["model"]) or (effort and effort != record["effort"]):
+        raise Refused(f"it runs on {model} on {effort}, and {record['model']} on {record['effort']} was asked for")
+    print(f"read back from its transcript: {model} on {effort or 'an effort it does not record'}")
+
+
+def drop_terminal(runner: Runner, record: Record, sleep: Callable[[float], None]) -> bool:
+    """Ends a terminal this script started and takes it off the list. False: it still runs."""
+    if (terminal := terminal_of(runner, record)) is None:
+        return True
+    if terminal.get("state") == "live":
+        runner(["hc", "kill", record["terminal"], "--json"])
+        for _ in range(10):
+            if record["session"] not in claude_sessions(runner):
+                break
+            sleep(1)
+        else:
+            return False
+    runner(["hc", "rm", record["terminal"], "--json"])
+    return True
+
+
+def give_up(runner: Runner, record: Record, old_sits: bool, why: Refused, sleep: Callable[[float], None]) -> Refused:
+    """The new conversation did not come up as asked: what is left to sit in, and how."""
+    name = record["name"]
+    if not old_sits and terminal_of(runner, record) is not None:
+        save(record)
+        return Refused(*why.args, f"the new one is in the tab all the same, and is the counter: look at it ({name})")
+    drop_terminal(runner, record, sleep)
+    (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
+    if old_sits:
+        how = f"the old conversation still sits in the tab and nothing was lost: run `fresh {name}` again"
+    else:
+        how = f"nobody sits there now: run `fresh {name}` again, or `reopen {name}` for the old conversation"
+    return Refused(*why.args, how)
+
+
+def fresh(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    """A new conversation in a counter's seat: the same tab, name, title, model and effort."""
+    record = pick(args.name, "open")
+    if not record.get("counter"):
+        raise Refused(f"{record['name']} is no counter: `close` it and start another")
+    if record["session"] == this_session():
+        raise Refused("a conversation cannot end itself: the head office or another session runs `fresh`")
+    if after := followed_by():
+        raise Refused(f'"{after["name"]}" follows you as driver, so you start nothing more: ask it')
+    running = claude_sessions(runner)
+    sits = record["session"] in running
+    note = state_folder("plan") / f"{record['session']}.json"
+    plan = full(args.plan)
+    with suppress(OSError, ValueError, KeyError):
+        plan = plan or str(json.loads(note.read_text(encoding="utf-8"))["plan"])
+    if sits:
+        reasons = still_busy(runner, record, running) + unsaved_notes(runner, record, plan, args.nothing_open)
+        if reasons:
+            raise Refused(*reasons)
+    need_trust(record["folder"])
+    if args.dry_run:
+        print(f"would start a new conversation for {record['name']}: nothing speaks against it")
+        return 0
+    old = terminal_of(runner, record)
+    beside = old if old and old.get("state") == "live" else None
+    session = str(uuid.uuid4())
+    new = {**record, "session": session, "started": now(), "prompts": 1, "reopened": None, "earlier_cost": None}
+    words = counter_words(new, "", plan)
+    claude = ["--session-id", session, "--name", record["name"], "--model", record["model"]]
+    claude += ["--effort", record["effort"], "--settings", str(settings_for(new)), "--", words]
+    new |= open_tab(runner, new, claude, beside)
+    try:
+        read_back(runner, new, sleep)
+    except Refused as why:
+        raise give_up(runner, new, sits, why, sleep) from why
+    save(new)
+    if plan:
+        write(state_folder("plan") / f"{session}.json", {"plan": plan})
+    ended = drop_terminal(runner, record, sleep)
+    save({**record, "state": "closed", "closed": now(), "left": "a new conversation took its seat", "open_items": []})
+    (state_folder("settings") / f"{record['session']}.json").unlink(missing_ok=True)
+    name_tab(runner, new, sleep)
+    print(f"{record['name']} has a new conversation ({session[:8]}); `claude --resume {record['session']}` is the old")
+    if not ended:
+        print(f"the old one still runs beside it in the tab: close its pane ({record['terminal']}) by hand")
+    return 0
+
+
 # --- sessions started with `claude --bg` -------------------------------------------------------------
 
 
@@ -3664,6 +3826,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     office = commands.add_parser("head-office", help="name this session's tab as the head office")
     office.set_defaults(act=head_office)
+
+    anew = commands.add_parser("fresh", help="a new conversation in a counter's seat, once its notes are saved")
+    anew.add_argument("name")
+    anew.add_argument("--plan", metavar="FILE", help="the plan that holds its notes (default: the one it named)")
+    anew.add_argument("--nothing-open", action="store_true", help="its batch is finished and nothing is next")
+    anew.add_argument("--dry-run", action="store_true", help="only say whether it would")
+    anew.set_defaults(act=fresh)
 
     sit = commands.add_parser("seat", help="make an open session in a repository's main folder its counter")
     sit.add_argument("name")

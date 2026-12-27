@@ -350,11 +350,28 @@ def _by_content(expect: str, cwd: Path) -> list[Path]:
     return sorted(hits, key=lambda p: -p.stat().st_mtime)
 
 
+def _both(session: str, redirected: Path) -> str:
+    """The question when a job's id also names a transcript of its own. Either can be the right one: on
+    2026-09-01 the file of that name was a stranger's session, on 2026-09-26 it was the job's own run and
+    the redirect led to a later resumption. Nothing in either file tells which, so nobody guesses."""
+    own = [p for p in PROJECTS_DIR.rglob(f"{session}.jsonl") if not p.samefile(redirected)]
+    if not own:
+        return ""
+    lines = []
+    for path in (*own, redirected):
+        info = path.stat()
+        written = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+        lines.append(f"\n  {path}  ({info.st_size:,} bytes, last written {written})")
+    return f"{session[:8]} is a job's id and names a transcript too. Say which, with --session <path>:{''.join(lines)}"
+
+
 def _from_session_argument(session: str) -> tuple[Path, str] | None:
     if Path(session).expanduser().is_file():
         return Path(session).expanduser(), "path given"
     redirected = _from_job(session, must_match=session)
     if redirected:
+        if which := _both(session, redirected[0]):
+            raise HarvestError(which)
         return redirected[0], f"{session[:8]} is a job id, not a transcript id — {redirected[1]}"
     matches = _search_projects(session)
     return (matches[0], "session id, matched under ~/.claude/projects") if matches else None

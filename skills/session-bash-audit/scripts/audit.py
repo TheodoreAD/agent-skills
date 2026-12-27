@@ -36,7 +36,7 @@ import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -868,6 +868,10 @@ def _job_transcript(session: str) -> Path | None:
     commands in the file. A wrong id that names nothing errors out; one that names the wrong file
     cannot be told from a right one by reading the output, which is why this resolves it here rather
     than leaving it to the caller to remember.
+
+    It is wrong the other way round for a job that was resumed later: the record then leads to the
+    resumption, and the file named by the id is the job's own run (2026-09-26, 721 calls against 1).
+    `load_session` asks where both exist.
     """
     state = Path.home() / ".claude" / "jobs" / session[:8] / "state.json"
     if not state.is_file():
@@ -881,6 +885,19 @@ def _job_transcript(session: str) -> Path | None:
     scan = record.get("linkScanPath")
     path = Path(scan).expanduser() if scan else None
     return path if path is not None and path.is_file() else None
+
+
+def _both(session: str, redirected: Path) -> str:
+    """The question when a job's id also names a transcript of its own; nothing in the files tells which."""
+    own = [p for p in PROJECTS_DIR.rglob(f"{session}.jsonl") if not p.samefile(redirected)]
+    if not own:
+        return ""
+    lines = []
+    for path in (*own, redirected):
+        info = path.stat()
+        written = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+        lines.append(f"\n  {path}  ({info.st_size:,} bytes, last written {written})")
+    return f"{session[:8]} is a job's id and names a transcript too. Say which, with --session <path>:{''.join(lines)}"
 
 
 def load_session(session: str) -> tuple[list[Call], Path | None]:
@@ -905,6 +922,8 @@ def load_session(session: str) -> tuple[list[Call], Path | None]:
     if not path.is_file():
         redirected = _job_transcript(session)
         if redirected is not None:
+            if which := _both(session, redirected):
+                raise SystemExit(which)
             print(f"# {session[:8]} is a background job's id, not a transcript id — reading {redirected.name}")
             path = redirected
         else:

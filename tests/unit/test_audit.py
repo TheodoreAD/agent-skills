@@ -1130,3 +1130,25 @@ def test_the_halves_of_a_compacted_session_print_beside_the_whole(monkeypatch, t
     assert "== compacted 1x, at 2026-09-16T12:00:00+03:00 ==" in out
     assert "== before the first continuation turn, 2 calls ==" in out
     assert "== after continuation turn 1, 1 calls ==" in out
+
+
+def test_a_job_id_that_also_names_a_transcript_is_asked_about(tmp_path, monkeypatch, capsys):
+    """A resumed job's record leads to the resumption; the file named by the id is its first run."""
+    job_id = "21c18768-649d-4753-9dca-e23e5b9555d3"
+    projects = tmp_path / ".claude" / "projects"
+    later, own = projects / "repo" / "296b7b18.jsonl", projects / "repo" / f"{job_id}.jsonl"
+    later.parent.mkdir(parents=True)
+    later.write_text("", encoding="utf-8")
+    state = tmp_path / ".claude" / "jobs" / job_id[:8] / "state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"sessionId": job_id, "linkScanPath": str(later)}), encoding="utf-8")
+    monkeypatch.setattr(audit.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(audit, "PROJECTS_DIR", projects)
+    assert audit.load_session(job_id)[1] == later
+
+    own.write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit, match="Say which") as refused:
+        audit.load_session(job_id)
+    assert str(own) in str(refused.value)
+    assert str(later) in str(refused.value)
+    assert audit.load_session(str(own))[1] == own

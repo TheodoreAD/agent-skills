@@ -522,6 +522,33 @@ def test_a_job_id_resolves_to_the_transcript_its_state_names(tmp_path, monkeypat
     assert harvest._from_job(None, must_match="somebody-else") is None
 
 
+def resumed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Path, Path]:
+    """A job whose record leads to its later resumption; its id, its own first run and the resumption."""
+    job_id = "21c18768-649d-4753-9dca-e23e5b9555d3"
+    projects = tmp_path / "projects" / "-home-u-repo"
+    projects.mkdir(parents=True)
+    later = write_transcript(projects / "296b7b18-0000.jsonl", [user_entry("resumed")])
+    job = tmp_path / "jobs" / job_id[:8]
+    job.mkdir(parents=True)
+    (job / "state.json").write_text(json.dumps({"sessionId": job_id, "linkScanPath": str(later)}))
+    monkeypatch.setattr(harvest, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(harvest, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.delenv("CLAUDE_JOB_DIR", raising=False)
+    return job_id, projects / f"{job_id}.jsonl", later
+
+
+def test_a_job_id_that_also_names_a_transcript_is_asked_about(tmp_path, monkeypatch):
+    job_id, own, later = resumed_job(tmp_path, monkeypatch)
+    assert harvest.resolve_transcript(job_id, None, None, tmp_path).path == later
+
+    write_transcript(own, [user_entry("the job itself")])
+    with pytest.raises(harvest.HarvestError, match="Say which") as refused:
+        harvest.resolve_transcript(job_id, None, None, tmp_path)
+    assert str(own) in str(refused.value)
+    assert str(later) in str(refused.value)
+    assert harvest.resolve_transcript(str(own), None, None, tmp_path).path == own
+
+
 def test_no_transcript_is_an_error_rather_than_a_guess(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_JOB_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)

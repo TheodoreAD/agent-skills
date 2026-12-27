@@ -40,6 +40,9 @@ import plans
 SCHEMA = "decisions/1"
 REPO_DIR = Path("docs") / "decisions"
 STORE_AREA = "_decisions"
+OFFICE_AREA = "decisions"  # in the store's unscoped area: what belongs to no repo, or to several
+# A question on another project's page, as evidence: `/bakery-1a2b3c/#q12`.
+ELSEWHERE_RE = re.compile(r"/[\w.-]+/#q\d+[a-z]?")
 ID_RE = re.compile(r"^\d+[a-z]?$")
 WHO = ("user", "agent", "council")
 SURE = ("sure", "leaning", "taste")  # taste: it depends on what the person likes, so nothing is marked
@@ -421,6 +424,8 @@ class Ledger:
         for key in ("carried-out", "evidence", "blocks"):
             for link in record.links(key):
                 if not self.root or link.ref.startswith("~") or not looks_like_path(link.ref):
+                    continue
+                if ELSEWHERE_RE.fullmatch(link.ref):
                     continue
                 if not (self.root / link.ref).exists():
                     yield f"{key} {link.ref}, which is not there"
@@ -979,11 +984,22 @@ class Place(NamedTuple):
     namespace: str  # keeps the claims of several repos apart in one store
 
 
+def store_at(path: Path) -> plans.Store | None:
+    """The plans store when `path` is in it. It belongs to no project, so no rule routes it."""
+    config = plans.Workspace(path).config
+    root = plans.repo_root_of(path) if config.exists else None
+    own = config.store.path.expanduser()
+    return replace(config.store, path=root) if root and root.resolve() == own.resolve() else None
+
+
 def place(args: argparse.Namespace) -> Place:
     if args.dir:
         folder = Path(args.dir).expanduser().resolve()
         root = plans.repo_root_of(folder if folder.is_dir() else folder.parent)
         return Place(folder, root, root / "plans" if root else None, "")
+    if store := store_at(args.path):
+        area = store.path / plans.UNSCOPED_DIR
+        return Place(area / OFFICE_AREA, store.path, area, plans.UNSCOPED_DIR)
     routing = plans.Workspace(args.path).require_routable()
     root = routing.repo_root
     if routing.rule and routing.rule.write == "store":

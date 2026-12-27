@@ -12,6 +12,8 @@ from pathlib import PurePath
 from typing import Any
 from urllib.parse import quote
 
+from decisions import ELSEWHERE_RE
+
 ADVICE = {"sure": "Advice, sure", "leaning": "Advice, not sure"}
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
 # What is wrong with all the options, as a person sees it and as the agent reads it.
@@ -297,7 +299,7 @@ def _details(drawn: Json, question: Json) -> str:
     for table in (table for table in question["tables"] if table["title"] not in needed):
         out += f"<h3>{inline(table['title'])}</h3>{_table(table['head'], table['rows'])}{paragraphs(table['note'])}"
     if question["evidence"]:
-        links = "".join(f"<li>{esc(e['label'])}: <code>{esc(e['ref'])}</code></li>" for e in question["evidence"])
+        links = "".join(f"<li>{_source(e['label'], e['ref'])}</li>" for e in question["evidence"])
         out += f"<p><b>Behind it:</b></p><ul>{links}</ul>"
     if question["related"]:
         links = "".join(f"<li>{_related(drawn, other)}</li>" for other in question["related"])
@@ -305,6 +307,13 @@ def _details(drawn: Json, question: Json) -> str:
     if question["asked_by"]:
         out += f"<p>Asked by {esc(question['asked_by'])}.</p>"
     return out
+
+
+def _source(label: str, ref: str) -> str:
+    """What stands behind a question; one on another project's page is a way there."""
+    if ELSEWHERE_RE.fullmatch(ref):
+        return f'<a href="{esc(ref)}">{esc(label)}</a>'
+    return f"{esc(label)}: <code>{esc(ref)}</code>"
 
 
 def _related(drawn: Json, other: Json) -> str:
@@ -486,10 +495,10 @@ def start_page(desks: Sequence[tuple[str, Json]]) -> str:
     return _document("Crowley", body, script=False)
 
 
-def _urgency(desk: tuple[str, Json]) -> tuple[bool, bool, str]:
+def _urgency(desk: tuple[str, Json]) -> tuple[bool, bool, bool, str]:
     subjects = desk[1]["subjects"]
     held, asked = (any(subject[name] for subject in subjects) for name in ("blocking", "questions"))
-    return not held, not asked, str(desk[1]["title"]).casefold()
+    return not desk[1].get("first"), not held, not asked, str(desk[1]["title"]).casefold()
 
 
 def _waits(waiting: Json) -> str:

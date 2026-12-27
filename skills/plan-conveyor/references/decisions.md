@@ -6,7 +6,8 @@ decision may bind.
 A plan is temporary and a decision is not. The ledger is one small Markdown file for each question
 and its answers, `<number>.md`, with a permanent number that a person can say in chat. It sits
 beside the plans: `docs/decisions/` in a repo that keeps its own plans, `_decisions/<repo>/` in the
-store for one that does not. `scripts/decisions.py` reads and writes it.
+store for one that does not. `scripts/decisions.py` reads and writes it. What belongs to no repo, or
+to several, has the [head office](#the-head-office) in the store.
 
 ## Contents
 
@@ -15,6 +16,7 @@ store for one that does not. `scripts/decisions.py` reads and writes it.
 - [Recording one](#recording-one)
 - [A question, and its answer](#a-question-and-its-answer)
 - [On the page](#on-the-page)
+- [The head office](#the-head-office)
 - [One decision replaces another](#one-decision-replaces-another)
 - [Numbers](#numbers)
 - [What is checked](#what-is-checked)
@@ -172,6 +174,23 @@ leaves the page; `take` and `say` are only for answers that came from there.
 
 **In a repo that is published the person's words stay out of the record**: `take` leaves them out,
 and your `--understood` is what everybody reads.
+
+## The head office
+
+The plans store has a desk of its own, "Head office", first in the list of all projects: for what
+belongs to no repo or to several, and for reminders of what only the person can do. Every command
+above works from inside the store or with `--path <store>`. The records are in
+`_unscoped/decisions/`, with numbers of their own.
+
+- **The store may have a remote, so a card holds no amounts, account or contract numbers, addresses
+  or names of other people.** It says where the note with those is.
+- **What a repo already asks is linked, not copied**: `--evidence "/<project>/#q12 (<what it is>)"`,
+  with the project's name from the address of its page.
+- **A reminder is a question with the choices "Done" and "Drop it"**, and "Not now" is always there.
+  When they name a day with it, `crowley.py take <number> --until 2027-03-01` asks again on that
+  day.
+- **Commit a record with `plans.py commit <file> -m "<why>"`**, never with git: that scans for
+  private names before anything is pushed.
 
 ## One decision replaces another
 

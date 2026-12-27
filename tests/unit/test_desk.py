@@ -6,6 +6,7 @@
 import http.client
 import importlib.util
 import json
+import os
 import socket
 import struct
 import subprocess
@@ -349,6 +350,7 @@ def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         encoding="utf-8",
     )
     monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    monkeypatch.setenv("PLANS_HOME", str(tmp_path / "plans"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return _new_repo(projects / "mine" / "bakery")
@@ -396,6 +398,98 @@ def test_a_long_title_is_cut_at_a_word():
     assert desk._shorter("Ovens") == "Ovens"
     assert desk._shorter("Which ovens the new bakery gets") == "Which ovens the new…"
     assert len(desk._shorter("x" * 60)) == 24
+
+
+@pytest.fixture
+def office(bakery: Path) -> Path:
+    """The plans store of the bakery's computer, with one card in it."""
+    store = bakery.parents[2] / "plans"
+    (store / "_unscoped").mkdir(parents=True)
+    git(store, "init", "-q", "-b", "main")
+    options = ("--choice", "A: Done | It is done. | Done", "--choice", "B: Drop it | Nobody needs it. | Drop it")
+    why = ("--recommend", "A: The sign has to hang.", "--sure", "leaning", "--otherwise", "It hangs crooked.")
+    asked = ("--ask", "Has the shop sign been hung?", "--short", "Is the sign up?", "--topic", "only-you")
+    linked = ("--evidence", "/bakery-1a2b3c/#q1 (Which oven bakes the bread?)", "--undo", "easy: It can hang again.")
+    then = ("--will", "It leaves the list.", "--path", str(store))
+    assert decisions.main(["new", "The shop sign", *asked, *options, *why, *linked, *then]) == 0
+    return store
+
+
+def test_the_plans_store_has_a_desk_of_its_own(bakery: Path, office: Path, capsys: pytest.CaptureFixture[str]):
+    path = office / "_unscoped/decisions/1.md"
+    assert path.is_file()
+    capsys.readouterr()
+    assert desk.main(["check", "--path", str(office)]) == 0
+    assert "1 can be shown, 0 cannot" in capsys.readouterr().out
+    assert [fault.what for fault in decisions.load(path.parent, office).faults] == []
+
+    assert give(office, "1", capsys, kind="option", option="A")[0] == 0
+    assert take(office / "_unscoped") == 0
+    assert "plans.py commit" in capsys.readouterr().out
+    assert desk.main(["say", "1", "--state", "done", "--path", str(office)]) == 0
+    record = decisions.load(path.parent, office).by_id["1"]
+    assert record.answers[-1].option == "A"
+    assert on_desk(bakery)[1].taken("1") is None
+
+
+def test_an_answer_is_kept_on_a_desk_that_an_older_version_wrote(bakery: Path):
+    drawn, store = on_desk(bakery)
+    del drawn["first"]
+    desk.keep_answer(store.home, state.Given("1", "option", "A", to=drawn["questions"]["1"]["to"]), drawn)
+    assert store.untaken()["1"].option == "A"
+    assert files_of(bakery)[1]["first"] is False
+
+
+def test_the_head_office_stands_first(bakery: Path, office: Path, capsys: pytest.CaptureFixture[str]):
+    import desk_page  # noqa: PLC0415 - as the scripts do
+
+    blocked = about("ovens", blocks="work (No bread is baked until then.)")
+    (bakery / "docs/decisions/1.md").write_text(blocked, encoding="utf-8")
+    listed = [desk.refresh(repo) for repo in (bakery, office)]
+    assert [desk_of["private"] for desk_of in listed] == [False, False]
+    capsys.readouterr()
+    assert desk.main(["subjects", "--all"]) == 0
+    said = capsys.readouterr().out
+    assert said.index("Head office:") < said.index("bakery:")
+    page = desk_page.start_page([(str(desk_of["title"]), desk_of) for desk_of in listed])
+    assert page.index("<b>Head office</b>") < page.index("<b>bakery</b>")
+
+
+def test_a_question_of_another_project_is_a_way_to_its_page(office: Path):
+    import desk_page  # noqa: PLC0415 - as the scripts do
+
+    page = desk_page.project_page(on_desk(office)[0])
+    assert '<a href="/bakery-1a2b3c/#q1">Which oven bakes the bread?</a>' in page
+
+
+def test_not_now_can_hold_until_a_day(
+    office: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    give(office, "1", capsys, kind="later", words="after the holidays")
+    assert take(office, "--until", "soon") == 1
+    assert take(office, "--until", "2199-01-02") == 0
+    on_desk(office)
+    assert subjects_of(office)[0]["questions"] == 0
+    monkeypatch.setattr(desk.plans, "today", lambda: "2199-01-02")
+    on_desk(office)
+    assert subjects_of(office)[0]["questions"] == 1
+
+
+def test_a_card_is_committed_and_scanned_by_the_stores_own_way(
+    office: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    _new_repo(office.parent / "projects/client/secret-shop")
+    card = office / "_unscoped/decisions/1.md"
+    monkeypatch.chdir(office)
+    config = Path(os.environ["PLAN_CONVEYOR_CONFIG"])
+    config.write_text('onboarded = "2026-01-01"\n' + config.read_text(encoding="utf-8"), encoding="utf-8")
+    for name, value in (("user.name", "t"), ("user.email", "t@example.invalid")):
+        git(office, "config", name, value)
+    assert desk.plans.main(["scan", "--path", str(office)]) == 0
+    card.write_text(card.read_text(encoding="utf-8").replace("shop sign", "sign of secret-shop"), encoding="utf-8")
+    assert desk.plans.main(["commit", str(card), "-m", "A card"]) == 0
+    assert "file:      _unscoped/decisions/1.md" in capsys.readouterr().out
+    assert desk.plans.main(["scan", "--mode", "history", "--path", str(office)]) == 1
 
 
 def test_a_clients_project_is_marked(bakery: Path):

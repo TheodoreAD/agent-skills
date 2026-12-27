@@ -62,13 +62,14 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `where`, bare `link`, `links`, `links fix` without `--yes`, and `fix` and `refs` without `--apply`
   write nothing.
 - **`scripts/decisions.py`** reads the records in `docs/decisions/` (or `_decisions/<repo>/` in a
-  store), the `[DECISION:]` tags of this repo's plans and, for `show` and `check --citations`, the
-  messages of its commits and the text of its tracked files. `new`, `answer`, `set`, `renumber`,
-  `reply --apply` and `import --apply` write records there and nowhere else; `renumber` without
-  `--file` removes the record it has just written under its new number. Taking a number runs
-  `git hash-object -w` and `git update-ref refs/decisions/…` in that repository. No plain push
-  carries those refs. It commits nothing, deletes nothing else and uses no network. `find`, `show`,
-  `list` and `check`, and `reply` and `import` without `--apply`, write nothing.
+  store, and `_unscoped/decisions/` when called in the store itself), the `[DECISION:]` tags of this
+  repo's plans and, for `show` and `check --citations`, the messages of its commits and the text of
+  its tracked files. `new`, `answer`, `set`, `renumber`, `reply --apply` and `import --apply` write
+  records there and nowhere else; `renumber` without `--file` removes the record it has just written
+  under its new number. Taking a number runs `git hash-object -w` and
+  `git update-ref refs/decisions/…` in that repository. No plain push carries those refs. It commits
+  nothing, deletes nothing else and uses no network. `find`, `show`, `list` and `check`, and `reply`
+  and `import` without `--apply`, write nothing.
 - **`scripts/crowley.py check`** reads the same records, the JSON file named with `--extras`, and
   whether the pictures both name exist inside the repo. It writes nothing and uses no network.
 - **`scripts/crowley.py subjects`** reads the same, in every worktree of the repo, and with `--all`

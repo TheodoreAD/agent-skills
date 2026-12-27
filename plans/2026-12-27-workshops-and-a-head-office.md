@@ -195,11 +195,21 @@ it to auto improve".
 - No one step hands sessions to a new counter: `handover --take`, then `seat`, then the counter's
   words sent by hand.
 
+## Left open, 2026-12-27
+
+- Nothing of this is in use yet: the installer refuses `parallel-agents-taudelta` over an old
+  analysis (known, not gone round).
+- Not tried live: the head office as the store's counter, `review` run by it, a worker handing a
+  branch to a counter.
+- `scan` now finds six hits of private repository names in tracked files of this repo, so a push
+  that adds such a line is stopped. For the user: redact, or except the name in `[private] ignore`.
+
 ## Progress, 2026-12-27
 
 - [x] The head office as the store's counter, `list --folder`, the one-merger wording.
 - [x] The job data (section below): `jobs.py`, one line per close, `review`, `close --technical`.
-- [ ] Its full gate, merge into main, CI, report to the head office.
+- [x] Its full gate, merge into main (19be53c), CI green on Linux and Windows.
+- [x] Scan knows the owner's private repository names (d7cb7d1), its own job from the head office.
 - [x] `start --kind`, `--again`; `usage` by kind (commit "the kind of work picks model and effort").
       `--model`/`--effort` without `--user-choice` still work, so that a running driver goes on.
 - [x] `start --counter`, `seat`, exempt from `tidy`, `finish`, `wait`; shown by `room` and `list`.
@@ -211,7 +221,8 @@ it to auto improve".
       (model and effort read back, same tab), `close`. A scratch repo nested under a trusted folder
       got Claude Code's trust question, which `need_trust` does not foresee.
 - [x] SKILL.md and rationale.md.
-- [ ] Gate (`inv quality.precommit`), scan, merge into main, CI.
+- [x] Gate, scan, merge into main (f888175), CI green.
+- [ ] The trial week, then `sessions.py review`: whether counters and kinds stay.
 
 **Found, and it changes step 3 of "Clearing":** a Herdr tab goes when its terminal ends, title and
 place with it. So `fresh` starts the new terminal beside the old one in the same tab, reads model

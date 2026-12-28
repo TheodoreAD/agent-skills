@@ -234,6 +234,21 @@ def test_the_list_says_a_subject_once_and_the_field_is_one_line_until_it_is_used
     assert field.bounding_box()["height"] > 2 * low
 
 
+def test_the_first_list_is_right_while_the_listener_has_said_nothing_yet(person: Person, bakery: Bakery):
+    page = person.page
+    page.goto(bakery.address)
+    person.sees("#rows .row")
+    person.click("section.question:not([hidden]) .choose[data-kind=option]")
+    person.sees("#top .place[data-place=outbox] b:has-text('1')")
+    listed = "a => a.map(x => x.getAttribute('href'))"
+    after = page.eval_on_selector_all("#rows .row", listed)
+    page.route("**/status", lambda route: None)  # asked for, and never answered
+    page.goto(bakery.address)
+    person.sees("#rows .row")
+    assert page.eval_on_selector_all("#rows .row", listed) == after
+    person.sees("#top .place[data-place=outbox] b:has-text('1')")
+
+
 def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
     for name, shade in (("now", 40), ("new", 60)):

@@ -326,7 +326,7 @@ class Listener(http.server.ThreadingHTTPServer):
         asked = desk_news.requests(self._store())
         for question in (q for one in ready for q in cast("dict[str, Any]", one["questions"]).values()):
             question["request"] = desk_news.request_of(asked, question["asked_by"])
-        return desk_page.page(ready, here)
+        return desk_page.page(ready, here, self.all_of_them())
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

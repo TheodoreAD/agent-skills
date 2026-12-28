@@ -112,7 +112,7 @@ function run(drafts) {
   // Pressed, and not arrived yet: for a moment, or for as long as the listener is away.
   const unsent = remembered(KEY, {});
   const before = remembered("crowley:pressed", 0);
-  let status = null;
+  let status = fromPage("status"); // how it stood when the page was made; asked for anew all the time
   let online = true;
   let place = "inbox";
   let axis = remembered("crowley:axis", "repo");
@@ -505,7 +505,7 @@ function run(drafts) {
 
   // Crowley starts anew after an update, and a page of the old one would not know the new one's ways. What is
   // typed comes back with the page, but nobody is interrupted in the middle of a sentence or of a source.
-  let made = "";
+  let made = status?.who ?? "";
   function renewed() {
     made ||= status.who;
     const busy = $("dialog[open]") || (document.activeElement?.matches("textarea") && document.activeElement.value);

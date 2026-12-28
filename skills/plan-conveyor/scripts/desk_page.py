@@ -568,9 +568,10 @@ def _data(name: str, data: object) -> str:
     return f"<script type=application/json id={name}>{text}</script>"
 
 
-def page(desks: Sequence[Json], here: str = "") -> str:
+def page(desks: Sequence[Json], here: str = "", status: Json | None = None) -> str:
     """The whole page over these desks. `here` is the desk whose address was opened: an old address names a
-    question by its number alone."""
+    question by its number alone. `status` is what the listener would say now: with it the first list is right,
+    where one drawn before the first answer came showed what had long been answered."""
     screens, listed, unready = "", [], []
     for drawn in sorted(desks, key=lambda one: (not one.get("first"), str(one["title"]).casefold())):
         listed += items(drawn)
@@ -581,7 +582,8 @@ def page(desks: Sequence[Json], here: str = "") -> str:
         if drawn["not_shown"]:
             unready.append(f"{drawn['title']}: {drawn['not_shown']} not ready to be asked yet")
     data = _data("words", for_script()) + _data("voice", desk_voice.lines()) + _data("items", listed)
-    data += _data("here", here) + _data("repos", {drawn.get("desk", ""): _repo(drawn) for drawn in desks})
+    data += _data("here", here) + _data("status", status)
+    data += _data("repos", {drawn.get("desk", ""): _repo(drawn) for drawn in desks})
     foot = f"<p class=other>{esc('; '.join(unready))}</p>" if unready else ""
     greets = "<p class=voice id=greets hidden></p>"
     return _document(

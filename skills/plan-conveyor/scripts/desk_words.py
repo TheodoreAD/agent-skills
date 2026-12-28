@@ -87,7 +87,7 @@ LABELS = {
     "trouble": Label("trouble", "Trouble", "It stands still, and not because of you"),
     "waits": Label("question", "You", "It waits for an answer of yours"),
     "seen": Label("done", "Seen", "I have read this: put it into the Archive"),
-    "idle": Label("idle", "Waiting", "Nobody is on it yet"),
+    "idle": Label("idle", "Waiting", "Its turn has not come yet"),
     "open": Label("read", "Look", "Open what came of it"),
     "back": Label("back", "List", "Back to the list"),
     "new": Label("new", "New", "Questions that are new or have changed: show them"),

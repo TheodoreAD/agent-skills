@@ -42,6 +42,7 @@ class Request:
     short: str = ""  # a title of a few words, for a page that is read at a glance
     doing: str = ""  # what is being done for it
     trouble: str = ""  # why it stands still
+    waits: str = ""  # what comes before it, when only its turn has not come
 
 
 def requests(store: Path | None) -> list[Request]:
@@ -70,10 +71,13 @@ def requests(store: Path | None) -> list[Request]:
 
 
 def _told_of(asked: Request, data: dict[str, Any]) -> Request:
-    """With what a line says beside its sessions. Trouble holds until the next line that says how it goes."""
+    """With what a line says beside its sessions. Trouble and waiting hold until the next line that says how it
+    goes."""
     short, doing = str(data.get("short") or asked.short), str(data.get("doing") or asked.doing)
-    trouble = str(data.get("trouble") or ("" if data.get("doing") or data.get("done") else asked.trouble))
-    return replace(asked, short=short, doing=doing, trouble=trouble)
+    trouble, waits = str(data.get("trouble") or ""), str(data.get("waits") or "")
+    if not any(data.get(key) for key in ("trouble", "waits", "doing", "done")):
+        trouble, waits = asked.trouble, asked.waits
+    return replace(asked, short=short, doing=doing, trouble=trouble, waits=waits)
 
 
 def request_of(asked: Sequence[Request], session: str) -> str:
@@ -113,6 +117,8 @@ def _of_a_request(asked: Request, known: dict[str, Job], since: float) -> dict[s
         return done if asked.done >= since else None
     if asked.trouble:
         return {**line, "sign": "trouble", "said": asked.trouble}
+    if asked.waits:
+        return {**line, "sign": "idle", "said": asked.waits}
     # The name of a session tells the person nothing. A subagent has no record, so nobody can say how it stands.
     if working or (asked.jobs and not own):
         return {**line, "sign": "state-doing", "said": asked.doing}

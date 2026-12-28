@@ -119,6 +119,17 @@ def test_a_line_gives_a_short_title_what_is_being_done_and_what_is_in_the_way(st
     assert (line["sign"], line["said"]) == ("state-doing", "The rails are laid.")
 
 
+def test_what_waits_its_turn_is_not_in_trouble(store: Path):
+    works(store, "rails")
+    first = {"id": "1", "at": stamp(LEFT), "asked": "a tram", "jobs": ["rails"], "trouble": "No steel."}
+    asks(store, first, {"id": "1", "waits": "After the bridge."}, {"id": "1", "short": "A tram"})
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["sign"], line["said"]) == ("idle", "After the bridge.")
+    asks(store, first, {"id": "1", "waits": "After the bridge."}, {"id": "1", "doing": "The rails are laid."})
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["sign"], line["said"]) == ("state-doing", "The rails are laid.")
+
+
 def test_it_goes_back_a_day_and_marks_what_is_new(store: Path):
     done = {"early": LEFT - 2 * HOUR, "late": LEFT + HOUR, "last week": LEFT - 100 * HOUR}
     asks(

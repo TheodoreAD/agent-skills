@@ -2918,6 +2918,23 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     return 0
 
 
+def answers_not_finished(session: str) -> list[str]:
+    """The user's answers on Crowley, `plan-conveyor`'s page, that this session has and never called done.
+    Empty where that page is not in use, and for one taken before the page kept who has it."""
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    found: list[str] = []
+    for path in sorted(Path(base, "plan-conveyor", "desk").glob("*/receipts/*.json")):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+            repo = json.loads((path.parent.parent / "desk.json").read_text(encoding="utf-8"))["repo"]
+            mine = said.get("by") == session and said.get("state") != "done"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if mine:
+            found.append(f"{path.stem} in {repo}: {said.get('doing') or said.get('understood') or 'it said nothing'}")
+    return found
+
+
 def end(
     runner: Runner,
     record: Record,
@@ -2947,6 +2964,9 @@ def end(
     stays = "; ".join(["worktree kept", *rest]) if keep_worktree or rest else ""
     left = stays or remove_worktree(runner, record, sleep)
     save({**record, "state": "closed", "closed": now(), "left": left, **ending})
+    for answer in answers_not_finished(record["session"]):
+        print(f"  {record['name']} had an answer of the user's and never called it done: {answer}")
+        print("    look at the work, then `crowley.py say <number> --state done`, or --doing what is still to come")
     return left
 
 

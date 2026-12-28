@@ -103,7 +103,8 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   skills, the small records of this project's subagents, and those of every running session with the
   last line of each transcript, and what this machine's status line wrote to
   `~/.cache/claude-status/` about usage and contexts, where it does. For a question that points to a
-  decision record, that record. Its limits and the folders a started session may write to come from
+  decision record, that record. When a session closes, the receipts of `plan-conveyor`'s page
+  Crowley, where it is in use. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. `scripts/measure.py` reads every transcript of the days it is asked
   about, except those from a client's root, and the file of requests it is given. Otherwise only
@@ -263,6 +264,8 @@ opened themselves stays, and no command here touches it. A session that was star
    - **It refuses, and says why and what to do, while anything speaks against it.** Settle that.
      Don't go around it with `hc kill`, `claude rm` or `git worktree remove --force`. "stays" in its
      output is something a person has to judge: report it.
+   - **"had an answer of the user's"** in its output: that answer is yours now. Look at the work and
+     say on Crowley how it went.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start.
    - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
      there**, a background command's too.

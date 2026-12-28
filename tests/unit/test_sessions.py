@@ -3292,6 +3292,32 @@ def test_a_session_that_never_began_is_closed_without_a_reply_or_a_review(machin
     assert sessions.records()[0]["state"] == "closed"
 
 
+def test_closing_names_the_answers_that_the_session_never_called_done(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    ended_before_it_began(machine, tab=False)
+    own = sessions.records()[0]["session"]
+    closing_says(check="this session is not known here")
+    desk = tmp_path / "state/plan-conveyor/desk/bakery-1"
+    (desk / "receipts").mkdir(parents=True)
+    (desk / "desk.json").write_text(json.dumps({"repo": "bakery"}), encoding="utf-8")
+    said = {
+        "1": {"by": own, "state": "doing", "doing": "The stones are cut."},
+        "2": {"by": own, "state": "done"},
+        "3": {"by": "another", "state": "doing"},
+        "4": {"state": "read"},
+    }
+    for number, receipt in said.items():
+        (desk / f"receipts/{number}.json").write_text(json.dumps(receipt), encoding="utf-8")
+    (desk / "receipts/5.json").write_text("half a fi", encoding="utf-8")
+
+    assert act(machine, "close", "job", "--verdict", "enough", "--nothing-left") == 0
+
+    named = [line for line in capsys.readouterr().out.splitlines() if "an answer of the user's" in line]
+    assert len(named) == 1
+    assert named[0].endswith("1 in bakery: The stones are cut.")
+
+
 def test_one_that_never_began_and_still_waits_in_its_tab_stays(machine: Machine):
     ended_before_it_began(machine, tab=True)
     machine.terminals["t1"]["state"] = "live"

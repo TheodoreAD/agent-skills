@@ -1,0 +1,217 @@
+"""What a person does on the page, each with the most presses it may take. A change that adds one fails here."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+from PIL import Image
+
+from .at_the_page import EACH, SUBJECTS, Bakery, Person
+
+
+def one_answer(person: Person, bakery: Bakery) -> None:
+    """The first question is open by itself."""
+    person.answers("1")
+    person.until(lambda: "1" in bakery.sent)
+    assert bakery.sent["1"]["option"] == "A"
+
+
+def ten_in_a_row(person: Person, bakery: Bakery) -> None:
+    total = EACH * len(SUBJECTS)
+    for _ in range(total):
+        person.answers("2")
+    person.until(lambda: len(bakery.sent) == total)
+    assert {answer["option"] for answer in bakery.sent.values()} == {"B"}
+    person.until(lambda: person.page.is_visible("#empty"))
+
+
+def own_words(person: Person, bakery: Bakery) -> None:
+    person.click(".own textarea")
+    person.types("Neither, we stay at home.")
+    person.click(".own button")
+    person.until(lambda: "1" in bakery.sent)
+    assert (bakery.sent["1"]["kind"], bakery.sent["1"]["words"]) == ("words", "Neither, we stay at home.")
+
+
+def an_option_is_missing(person: Person, bakery: Bakery) -> None:
+    person.click("[data-kind=none]")
+    person.until(lambda: "1" in bakery.sent)
+    assert bakery.sent["1"]["why"] == "an option is missing"
+
+
+def later(person: Person, bakery: Bakery) -> None:
+    person.answers("n")
+    person.until(lambda: "1" in bakery.sent)
+    assert bakery.sent["1"]["kind"] == "later"
+    person.presses -= 1  # only to look
+    person.click("[data-place=later]")
+    person.reads("1")
+
+
+def another_answer_before_it_is_read(person: Person, bakery: Bakery) -> None:
+    one_answer(person, bakery)
+    person.presses = 0
+    person.click("#went .undo")
+    person.reads("1")
+    assert bakery.sent == {}
+    person.answers("2")
+    person.until(lambda: "1" in bakery.sent)
+    assert bakery.sent["1"]["option"] == "B"
+
+
+def one_that_is_not_the_next(person: Person, bakery: Bakery) -> None:
+    person.click("#rows a[href$='/7']")
+    person.reads("7")
+    person.answers("1")
+    person.until(lambda: "7" in bakery.sent)
+
+
+def what_became_of_it(person: Person, bakery: Bakery) -> None:
+    one_answer(person, bakery)
+    bakery.crowley("take", "1")
+    bakery.crowley("say", "1", "--doing", "The first stones are laid.")
+    person.presses = 0
+    person.click("[data-place=outbox]")
+    person.sees("text=The first stones are laid.")
+
+
+def a_session_asks_back(person: Person, bakery: Bakery) -> None:
+    one_answer(person, bakery)
+    bakery.crowley("take", "1")
+    bakery.crowley("say", "1", "--ask", "Uphill first?", "--choice", "Yes", "--choice", "No")
+    person.presses = 0
+    person.click("#rows .row:has-text('number 1?')")
+    person.click(".choices button")
+    person.until(lambda: "1" in bakery.sent)
+    assert (bakery.sent["1"]["kind"], bakery.sent["1"]["words"]) == ("reply", "Yes")
+
+
+def a_page_behind_the_question(person: Person, _bakery: Bakery) -> None:
+    person.click(".own textarea")
+    person.types("half a thought")
+    person.presses = 0
+    person.click("a.source")
+    person.sees("#behind >> text=The second one has a bench.")
+    person.key("Escape")
+    assert person.page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
+    person.reads("1")
+
+
+class Flow(NamedTuple):
+    does: Callable[[Person, Bakery], None]
+    most: int
+
+
+FLOWS = (
+    Flow(one_answer, 1),
+    Flow(ten_in_a_row, 10),
+    Flow(own_words, 2),
+    Flow(an_option_is_missing, 1),
+    Flow(later, 1),
+    Flow(another_answer_before_it_is_read, 2),
+    Flow(one_that_is_not_the_next, 2),
+    Flow(what_became_of_it, 1),
+    Flow(a_session_asks_back, 2),
+    Flow(a_page_behind_the_question, 2),
+)
+
+
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda flow: flow.does.__name__)
+def test_a_flow_takes_no_more_presses_than_this(person: Person, bakery: Bakery, flow: Flow):
+    flow.does(person, bakery)
+    assert person.presses <= flow.most
+
+
+def test_what_can_hardly_be_undone_is_asked_twice(person: Person, bakery: Bakery):
+    record = bakery.repo / "docs/decisions/1.md"
+    text = record.read_text(encoding="utf-8")
+    record.write_text(
+        text.replace(
+            "undo: 'easy: Both ways stay open.'",
+            "undo: 'hard: The bridge is burnt.'\nblocks: 'work (Nobody walks until then.)'",
+        ),
+        encoding="utf-8",
+    )
+    bakery.crowley("subjects")
+    person.page.reload()
+    person.reads("1")
+    person.key("1")
+    person.sees(".sure")
+    person.page.wait_for_timeout(300)
+    assert bakery.sent == {}
+    person.key("1")
+    person.until(lambda: "1" in bakery.sent)
+
+
+def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, bakery: Bakery):
+    one_answer(person, bakery)
+    bakery.crowley("take", "1")
+    bakery.crowley("say", "1", "--doing", "The bridge stands.", "--state", "done")
+    # As if they had left a day ago.
+    news = Path(bakery.env["XDG_STATE_HOME"]) / "plan-conveyor/desk/news.json"
+    news.write_text(json.dumps({"from": time.time() - 24 * 3600, "to": 0, "seen": False}), encoding="utf-8")
+    bakery.crowley("open", "--stop")
+    bakery.crowley("open", "--no-browser")
+    person.page.goto(bakery.address)
+    person.sees("#news >> text=The bridge stands.")
+    person.presses = 0
+    person.click("#news .seen")
+    person.reads("2")
+    assert person.presses == 1
+    person.click("[data-place=archive]")
+    person.sees("#rows .row:has-text('Since you left')")
+
+
+def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
+    """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
+    for name, shade in (("now", 40), ("new", 60)):
+        Image.new("RGB", (110, 40), (shade, shade, shade)).save(bakery.repo / f"{name}.png")
+    asked = {
+        "schema": "desk/1",
+        "pictures": {name: {"file": f"{name}.png", "alt": name} for name in ("now", "new")},
+        "questions": {"1": {"compare": [{"name": f"Row {i}", "now": "now", "new": "new"} for i in range(4)]}},
+    }
+    extras = bakery.repo / "extras.json"
+    extras.write_text(json.dumps(asked), encoding="utf-8")
+    bakery.crowley("subjects", "--extras", str(extras))
+    person.page.goto(bakery.address)
+    person.sees(".compare .large img")
+    person.page.wait_for_timeout(300)
+    widths = person.page.eval_on_selector_all(".compare img", "a => a.map(i => i.getBoundingClientRect().width)")
+    tops = person.page.eval_on_selector_all(
+        ".compare > div", "a => a.map(d => Math.round(d.getBoundingClientRect().top))"
+    )
+    assert len(widths) == 8
+    assert len(set(widths)) == 1
+    assert widths[0] % 110 == 0
+    assert widths[0] >= 4 * 110
+    assert len(set(tops)) == 4
+
+
+def test_an_answer_given_while_nobody_listens_is_sent_later(person: Person, bakery: Bakery):
+    bakery.crowley("open", "--stop")
+    person.answers("1")
+    person.sees("text=Crowley is not running")
+    assert bakery.sent == {}
+    bakery.crowley("open", "--no-browser")
+    person.until(lambda: "1" in bakery.sent)
+    assert bakery.sent["1"]["option"] == "A"
+
+
+def test_what_the_old_page_had_gathered_is_not_lost(person: Person, bakery: Bakery):
+    """Until 2026-12-28 answers stayed in the browser until Finish was pressed."""
+    desk = bakery.address.rstrip("/").rsplit("/", 1)[1]
+    person.page.evaluate(
+        """desk => localStorage.setItem(`desk:/${desk}/`, JSON.stringify({ at: 1, answers: { 3: {
+            kind: "option", option: "B", said: "Second", why: "", words: "", to: document
+              .querySelector(`[data-id="${desk}/3"]`).dataset.to } } }))""",
+        desk,
+    )
+    person.page.reload()
+    person.until(lambda: "3" in bakery.sent)
+    assert bakery.sent["3"]["option"] == "B"

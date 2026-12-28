@@ -35,8 +35,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import decisions
 import desk
+import desk_news
 import desk_page
-from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, StateError, Store, read_json, write_json
+import desk_screens
+from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, Receipt, StateError, Store, desks_home, read_json
 
 import plans
 
@@ -47,9 +49,9 @@ MOST = 1_000_000  # bytes in one request; real ones are a few thousand
 IDLE = 4 * 3600.0  # seconds without a page or a waiting session, after which it ends
 FRESH = 30.0  # seconds between two looks at the records while a page is open
 DAY = 24 * 3600.0
+ARCHIVE = 30 * DAY  # how long what is done can be looked up on the page
 # Of `subprocess`, which has them on Windows alone.
 NEW_GROUP, NO_WINDOW, OUT_OF_JOB = 0x00000200, 0x08000000, 0x01000000
-KEPT = "page.json"  # what was clicked and not sent
 POLICY = (
     "default-src 'none'; img-src 'self'; media-src 'self'; script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
@@ -64,7 +66,9 @@ PICTURES = {
     ".svg": "image/svg+xml",
 }
 NO_MORE: Mapping[str, str] = {}
-OWN_FILES = {"/desk.js": "text/javascript", "/desk.css": "text/css"}
+NO_JOBS: Mapping[str, desk_news.Job] = {}
+LOOSE = "loose"  # taken by a session that has ended without a word of how it went
+OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript", "/desk.css": "text/css"}
 
 
 def port_for(only: str) -> int:
@@ -80,32 +84,51 @@ def who(only: str) -> str:
     for name in (
         "desk_listen.py",
         "desk_page.py",
+        "desk_news.py",
         "desk_words.py",
         "desk_voice.py",
         "desk_state.py",
         "desk_ground.py",
+        "desk_questions.py",
+        "desk_screens.py",
         "desk.py",
         "decisions.py",
         "desk.js",
+        "desk_logic.js",
         "desk.css",
     ):
         code.update((HERE / name).read_bytes())
-    code.update(f"{only}|{desk.desks_home()}".encode())
+    code.update(f"{only}|{desks_home()}".encode())
     return code.hexdigest()[:12]
 
 
 def _stop_file(at: int) -> Path:
-    return desk.desks_home() / f"stop-{at}"
+    return desks_home() / f"stop-{at}"
 
 
 # ---------------------------------------------------------------- what became of the answers
 
 
-def after(store: Store, now: float) -> list[dict[str, object]]:
-    """One entry for each question answered: still on its way, or done in the last day."""
+def _standing(state: str, receipt: Receipt, record: dict[str, Any], jobs: Mapping[str, desk_news.Job]) -> str:
+    """What is said of an answer that a session took, against what the records know. A session that has ended
+    says nothing any more; what it leaves is loose, and never called done by a guess. Whoever spoke of the answer
+    last has it, and the one that asked where nobody can say who that was."""
+    if state not in ("read", "doing"):
+        return state
+    if record.get("carried"):
+        return DONE_WITH
+    has_it = jobs.get(receipt.by or str(record.get("asked_by")))
+    return LOOSE if has_it and has_it.closed > desk_news.moment(receipt.at) else state
+
+
+def after(
+    store: Store, now: float, records: Mapping[str, Any] = NO_MORE, jobs: Mapping[str, desk_news.Job] = NO_JOBS
+) -> list[dict[str, object]]:
+    """One entry for each question answered: still on its way, or done not too long ago. `records` is what
+    `screens.json` says of the answered ones, `jobs` how the sessions stand."""
     untaken = store.untaken()
     said: dict[str, list[Given]] = {}
-    for given in store.since(now - 7 * DAY):
+    for given in store.since(now - ARCHIVE):
         said.setdefault(given.id, []).append(given)
     out: list[dict[str, object]] = []
     for number, answers in said.items():
@@ -114,10 +137,8 @@ def after(store: Store, now: float) -> list[dict[str, object]]:
             continue
         heard = receipt is not None and receipt.of == last.key and number not in untaken
         state = receipt.state if receipt and heard else "sent"
-        if state == DONE_WITH and int(last.key.split("-")[0]) / 1e9 < now - DAY:
-            continue
-        if receipt and heard and receipt.ask:
-            state = "question"
+        if receipt and heard:
+            state = "question" if receipt.ask else _standing(state, receipt, records.get(number, {}), jobs)
         words = [given.words for given in answers if given.words]
         out.append(
             {
@@ -131,6 +152,11 @@ def after(store: Store, now: float) -> list[dict[str, object]]:
             }
         )
     return out
+
+
+def _drafts(home: Path) -> dict[str, dict[str, Any]]:
+    found = {path.stem: read_json(path) for path in (home / "drafts").glob("*.json")}
+    return {number: draft for number, draft in found.items() if draft}
 
 
 class Listener(http.server.ThreadingHTTPServer):
@@ -147,6 +173,9 @@ class Listener(http.server.ThreadingHTTPServer):
         self.waited: dict[str, float] = {}  # when a session last waited, by desk
         self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
+        self.reading = threading.Lock()
+        self.known_jobs: tuple[float, dict[str, desk_news.Job]] = (0.0, {})
+        self.news: tuple[float, dict[str, Any]] = (0.0, {})  # when it was read, and what there is to tell
         super().__init__(("127.0.0.1", at), Handler)
 
     @property
@@ -155,7 +184,7 @@ class Listener(http.server.ThreadingHTTPServer):
 
     def desks(self) -> dict[str, Path]:
         """The desks this one serves, by folder. A project of a client's is served alone or not at all."""
-        found = {file.parent.name: file.parent for file in desk.desks_home().glob("*/desk.json")}
+        found = {file.parent.name: file.parent for file in desks_home().glob("*/desk.json")}
         if self.only:
             return {self.only: found[self.only]} if self.only in found else {}
         return {name: home for name, home in found.items() if read_json(home / "desk.json").get("private") is False}
@@ -169,9 +198,13 @@ class Listener(http.server.ThreadingHTTPServer):
         repo = Path(str(read_json(home / "desk.json").get("repo")))
 
         def look() -> None:
-            # A record half written by somebody is no reason to end: the next look finds it whole.
-            with contextlib.suppress(plans.PlanError, StateError, OSError, ValueError):
-                desk.refresh(repo)
+            # In a process of its own, and one desk after the other: reading some hundred records in here
+            # made every answer wait for seconds. One that fails is read again at the next look.
+            command = [sys.executable, str(HERE / "crowley.py"), "subjects", "--path", str(repo)]
+            quiet: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
+            quiet |= {"stderr": subprocess.DEVNULL, "creationflags": NO_WINDOW if sys.platform == "win32" else 0}
+            with self.reading, contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(command, cwd=HERE, timeout=120, check=False, **quiet)
 
         thread = threading.Thread(target=look, daemon=True)
         thread.start()
@@ -197,6 +230,14 @@ class Listener(http.server.ThreadingHTTPServer):
         for thread in self.looking:  # each writes the desk's files, and is not cut off in the middle
             thread.join(30)
 
+    def jobs(self) -> dict[str, desk_news.Job]:
+        """How the sessions stand, read anew now and then only: there are many records of them."""
+        read, known = self.known_jobs
+        if time.time() - read >= FRESH:
+            known = desk_news.jobs()
+            self.known_jobs = time.time(), known
+        return known
+
     def status(self, name: str, home: Path) -> dict[str, object]:
         drawn, store = read_json(home / "screens.json"), Store(home)
         waiters = [str(waiter.get("who") or "a session") for waiter in store.waiters()]
@@ -209,13 +250,59 @@ class Listener(http.server.ThreadingHTTPServer):
             "who": self.who,
             "questions": {number: q["to"] for number, q in drawn.get("questions", {}).items()},
             "later": [n for subject in drawn.get("subjects", ()) for n in subject["later"]],
-            "given": {n: {"said": given.said, "words": given.words} for n, given in untaken.items()},
+            "given": {
+                n: {"kind": given.kind, "said": given.you_said, "words": given.words} for n, given in untaken.items()
+            },
             "sights": [sight.id for sight in store.sights() if sight.id not in untaken],
             "waiting": waiters,
             "away": round(now - self.waited[name]),
-            "after": after(store, time.time()),
+            "after": after(store, now, drawn.get("answered", {}), self.jobs()),
             "next": store.next_note(),
         }
+
+    def all_of_them(self) -> dict[str, object]:
+        """The status of every desk in one, with each item called as the page calls it."""
+        out: dict[str, Any] = {"who": self.who, "questions": {}, "given": {}, "later": [], "sights": [], "after": []}
+        out |= {"waiting": {}, "away": {}, "next": []}
+        for name, home in self.desks().items():
+            one = cast("dict[str, Any]", self.status(name, home))
+            for key in ("questions", "given"):
+                out[key] |= {f"{name}/{number}": found for number, found in one[key].items()}
+            for key in ("later", "sights"):
+                out[key] += [f"{name}/{number}" for number in one[key]]
+            out["after"] += [{**entry, "id": f"{name}/{entry['id']}"} for entry in one["after"]]
+            out["waiting"][name], out["away"][name] = one["waiting"], one["away"]
+            out["next"] += [one["next"]] if one["next"] else []
+        out["news"] = self.since_they_left(cast("list[dict[str, Any]]", out["after"]))
+        return out
+
+    def _store(self) -> Path | None:
+        """The plans store, where it has a desk: what was asked for is written down there."""
+        drawn = (read_json(home / "waiting.json") for home in self.desks().values())
+        return next((Path(str(one["repo"])) for one in drawn if one.get("first")), None)
+
+    def since_they_left(self, after: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Read anew now and then only: it goes through the records of every session."""
+        read, news = self.news
+        now = time.time()
+        if now - read >= FRESH:
+            stores = [Store(home) for home in self.desks().values()]
+            last_word = max((given.key for store in stores for given in store.since(now - ARCHIVE)), default="0-")
+            news = desk_news.tell(int(last_word.split("-")[0]) / 1e9, self._store(), after, now)
+            self.news = now, news
+        return news or None
+
+    def seen(self) -> None:
+        desk_news.seen()
+        self.news = 0.0, {}
+
+    def page(self, here: str) -> str:
+        drawn = {name: read_json(home / "screens.json") for name, home in self.desks().items()}
+        ready = [{**one, "desk": n} for n, one in drawn.items() if one.get("schema") == desk_screens.SCREENS_SCHEMA]
+        asked = desk_news.requests(self._store())
+        for question in (q for one in ready for q in cast("dict[str, Any]", one["questions"]).values()):
+            question["request"] = desk_news.request_of(asked, question["asked_by"])
+        return desk_page.page(ready, here)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -270,10 +357,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.NO_CONTENT)
         elif path in OWN_FILES:
             self._send(HTTPStatus.OK, (HERE / path[1:]).read_bytes(), OWN_FILES[path])
-        elif path == "/" and not self.ours.only:
-            desks = [(name, read_json(home / "waiting.json")) for name, home in self.ours.desks().items()]
-            page = desk_page.start_page([(name, waiting) for name, waiting in desks if waiting])
-            self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html")
+        elif path == "/":
+            self._send(HTTPStatus.OK, self.ours.page("").encode("utf-8"), "text/html")
+        elif path == "/status":
+            self._json(self.ours.all_of_them())
+        elif path == "/drafts":
+            homes = self.ours.desks().items()
+            self._json({f"{name}/{n}": draft for name, home in homes for n, draft in _drafts(home).items()})
         else:
             self._desk()
 
@@ -284,22 +374,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if what == "status":
             self._json(self.ours.status(name, home))
-        elif what == "kept":
-            self._json(read_json(home / KEPT))
         elif what == "drafts":
-            found = {path.stem: read_json(path) for path in (home / "drafts").glob("*.json")}
-            self._json({number: draft for number, draft in found.items() if draft})
+            self._json(_drafts(home))
+        elif what == "source":
+            self._source(home, asked)
         elif what in ("picture", "sight", "result"):
             self._picture(home, what, asked)
         elif not what and self.path.split("?")[0].endswith("/"):
             drawn = read_json(home / "screens.json")
-            if drawn.get("schema") != desk.SCREENS_SCHEMA:
+            if drawn.get("schema") != desk_screens.SCREENS_SCHEMA:
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"not drawn yet: crowley.py subjects", "text/plain")
                 return
-            self._send(HTTPStatus.OK, desk_page.project_page(drawn).encode("utf-8"), "text/html")
+            self._send(HTTPStatus.OK, self.ours.page(name).encode("utf-8"), "text/html")
             self.ours.look_again(name, home)
         else:
             self._send(HTTPStatus.NOT_FOUND)
+
+    def _source(self, home: Path, asked: dict[str, str]) -> None:
+        """A page that a question names as what stands behind it, looked up by its place in the list."""
+        found = read_json(home / "screens.json").get("questions", {}).get(asked.get("id", ""), {}).get("evidence", [])
+        which = int(asked["n"]) if asked.get("n", "").isdigit() else len(found)
+        path = Path(found[which].get("file", "")) if which < len(found) else Path()
+        if not path.is_file():
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        page = desk_page.document(path.read_text(encoding="utf-8", errors="replace"))
+        self._send(HTTPStatus.OK, desk_page.alone(path.name, page).encode("utf-8"), "text/html")
 
     def _picture(self, home: Path, what: str, asked: dict[str, str]) -> None:
         """A file that the desk itself names. What was asked for is only ever looked up."""
@@ -347,6 +447,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.FORBIDDEN)
             return
         self.ours.asked = time.time()
+        if self.path == "/seen":
+            self.ours.seen()
+            self._send(HTTPStatus.NO_CONTENT)
+            return
         _, home, what, _ = self._where()
         try:
             sent = json.loads(body)
@@ -361,11 +465,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
     def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
-        if what == "kept":
-            with self.ours.writing:
-                write_json(home / KEPT, sent)
-            self._send(HTTPStatus.NO_CONTENT)
-            return
         if what not in ("give", "draft", "withdraw"):
             self._send(HTTPStatus.NOT_FOUND)
             return
@@ -377,7 +476,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with self.ours.writing:
                 if not Store(home).withdraw(number):
                     raise decisions.DecisionError(f"{number} has been read already: say there what you meant")
-                desk.publish(home, drawn)
+                desk_screens.publish(home, drawn)
             self._send(HTTPStatus.NO_CONTENT)
             return
         if what == "draft":

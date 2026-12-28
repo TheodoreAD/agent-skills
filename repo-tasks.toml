@@ -98,7 +98,7 @@ tests = [
   "tests/unit/test_plan_*.py",
   "tests/unit/test_checkpoint.py",
   "tests/unit/test_decisions.py",
-  "tests/unit/test_desk.py",
+  "tests/unit/test_desk*.py",
 ]
 why = "loads plans.py, or a script that imports or calls it"
 
@@ -119,7 +119,7 @@ why = "its TRANSCRIPT_TASK_RE has to match the first messages sessions.py writes
 
 [[test.couplings]]
 changed = "skills/parallel-agents-taudelta/scripts/**"
-tests = ["tests/unit/test_leftovers.py", "tests/unit/test_sessions.py"]
+tests = ["tests/unit/test_leftovers.py", "tests/unit/test_measure.py", "tests/unit/test_sessions.py"]
 why = "loads sessions.py, whose list of rebuildable folders leftovers.py shares"
 
 [[test.couplings]]

@@ -61,6 +61,31 @@ an SSH session gets:
 ssh <windows-host> "echo %PATH%"
 ```
 
+## Tools installed by Scoop fail over SSH (error 448)
+
+Seen 2026-11-27 with `ssh <windows-host> <command>` (OpenSSH_for_Windows_9.5). The same commands
+work in a desktop terminal there, and the messages don't all say why:
+
+- `The path cannot be traversed because it contains an untrusted mount point.` (error 448,
+  `ERROR_UNTRUSTED_MOUNT_POINT`), from a path through `scoop\apps\<app>\current`.
+- `Shim: Could not create process with command ...`, from a Scoop shim.
+- `uv trampoline failed to spawn Python child process ... entity not found (os error 2)`, from a
+  Python shim.
+
+Windows refuses, in the SSH session, to follow a junction made by a less trusted user, and Scoop's
+layout is junctions throughout. **Call the real version folder** instead:
+`scoop\apps\<app>\<version>\...`, or for a uv-managed Python the folder with the full version
+number. Or run it with `hc run --on <windows-host> <command>`, which starts it from the Herdr core
+in the desktop session rather than under sshd (not tried for this error). `hc` itself is not under
+Scoop, so Herdr is unaffected; a `--via` command that goes through a Scoop tool would fail. Don't
+turn the protection off to get round it.
+
+## `git fetch` hangs over SSH
+
+Seen the same day: the Windows account's GitHub key is not unlocked in an SSH session, and its
+passphrase prompt has no terminal. Ending the SSH client does not end it: on Windows,
+`taskkill /pid <git pid> /t /f`.
+
 ## Version mismatch warnings
 
 Run `hc machine update <windows-host>` and `hc machine update <windows-host>--wsl` from Linux. This

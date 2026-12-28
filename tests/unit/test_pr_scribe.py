@@ -195,6 +195,9 @@ def resolve_all(text: str, repo: Path) -> str:
         ("mod.json", ("config", "shipped")),
         (".editorconfig", ("config", "dev")),
         ("dist/bundle.js", ("generated", "dev")),
+        ("ruff.toml", ("config", "dev")),
+        ("repo-tasks.toml", ("config", "dev")),
+        ("src/pkg/base/ruff.toml", ("config", "shipped")),
     ],
 )
 def test_a_changed_file_is_classified_by_kind_and_reach(path: str, expected: tuple[str, str]):
@@ -350,6 +353,76 @@ def test_a_filled_and_sealed_description_passes(toy: Path, monkeypatch: pytest.M
     errors, warnings = findings(toy, monkeypatch, text)
     assert errors == []
     assert any("Verified" in w for w in warnings)
+
+
+PYPROJECT = (
+    '[project]\nname = "toy"\nversion = "{version}"\ndependencies = [{deps}]\n\n[dependency-groups]\ndev = [{dev}]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "floor"),
+    [
+        ({"version": "0.2.0.dev0", "dev": '"ruff==2"', "extra": "[tool.ruff]\nline-length = 100\n"}, "none"),
+        ({"version": "0.2.0"}, "patch"),
+        ({"deps": '"httpx"'}, "patch"),
+        ({"extra": "[tool.hatch.build]\nskip = true\n"}, "minor"),
+    ],
+)
+def test_a_manifest_and_tool_configs_that_reach_no_user_ask_no_release(
+    toy: Path, monkeypatch: pytest.MonkeyPatch, after: dict[str, str], floor: str
+):
+    monkeypatch.chdir(toy)
+    start = {"version": "0.1.0", "deps": "", "dev": '"ruff==1"'}
+    git(toy, "checkout", "-q", "main")
+    write(toy / "pyproject.toml", PYPROJECT.format(**start))
+    write(toy / "ruff.toml", "line-length = 90\n")
+    base = commit(toy, "manifest")
+    write(toy / "pyproject.toml", PYPROJECT.format(**{**start, **after}) + after.get("extra", ""))
+    write(toy / "ruff.toml", "line-length = 100\nfix = true\n")
+    write(toy / "repo-tasks.toml", "[test]\nworkers = 8\n")
+    head = commit(toy, "tools")
+    facts = scribe.gather_facts(base, head, toy)
+    assert scribe.impact_floor(facts["changes"]["rows"], set(), facts["additions"]) == floor
+    changed = [c["name"] for c in facts["candidates"]]
+    assert changed == (["dependencies"] if "deps" in after else []), "a key of the tools' own is no candidate"
+
+
+def test_a_check_said_once_is_not_listed_again_beside_its_longer_forms(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    base = git(toy, "rev-parse", "HEAD").strip()
+    for n, said in enumerate(("gate on the swept tree", "gate; doctor", "gate", "pytest", "pytest tests/e2e")):
+        write(toy / f"f{n}.md", "x\n")
+        commit(toy, f"Step {n}\n\nBody.\n\nVerified: {said}\n{MODEL}")
+    said = scribe.said_of_checks(base, "HEAD", toy)["- <TODO: command — result>"]
+    assert said.splitlines() == ["- gate on the swept tree", "- gate; doctor", "- pytest", "- pytest tests/e2e"]
+
+
+@pytest.mark.parametrize("held", ["## What changed", "## What changed\n", ""])
+def test_seal_fills_a_change_table_written_by_hand(toy: Path, monkeypatch: pytest.MonkeyPatch, held: str):
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("**minor**", "**major**")
+    empty = f"<!-- prs:section changes -->\n{held}\n<!-- /prs:section changes -->"
+    text = re.sub(r"(?s)<!-- prs:section changes -->.*?<!-- /prs:section changes -->", lambda _: empty, text)
+    text = sealed(toy, monkeypatch, text)
+    assert "## What changed" in text
+    assert findings(toy, monkeypatch, text)[0] == []
+
+
+def test_describe_makes_the_folder_it_writes_to(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(toy)
+    out = toy / ".cache" / "job" / "pr.md"
+    args = scribe.build_parser().parse_args(["describe", "--base", "main", "--out", str(out)])
+    assert scribe.cmd_describe(args) == 0
+    assert out.is_file()
+
+
+@pytest.mark.parametrize("after_the_id", [" nothing imports it", ": nothing imports it", ":nothing imports it"])
+def test_a_dismissed_candidate_may_have_a_colon_after_its_id(after_the_id: str):
+    section = f"Semver impact: **patch**\n\nNone.\n\nDismissed candidates:\n\n- `abc123`{after_the_id}"
+    parsed = scribe.parse_breaking(section)
+    assert parsed["errors"] == []
+    assert parsed["dismissed"] == [{"candidate": "abc123", "reason": "nothing imports it"}]
 
 
 def test_a_leftover_placeholder_fails_the_check(toy: Path, monkeypatch: pytest.MonkeyPatch):

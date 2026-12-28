@@ -67,6 +67,7 @@ process table. Stdlib only. Exit codes: 0 done, 1 refused or something is open, 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import fnmatch
 import io
@@ -74,6 +75,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -123,6 +125,11 @@ WHERE = re.compile(r"\{temp\}/(\w[\w.-]{3,}[\w.*?-]*)")
 ONE_START = re.compile(r"HeadlessEdge\d{8,}")  # what Edge calls a profile it makes for itself, tried 2026-12-25
 HOUR = 3600
 CLONE, PROFILE, AGAIN = "clones", "browser profiles", "environments and caches"
+# Edge without a profile of its own signs into the user's account and copies their data in, 2026-12-27.
+COPIED = (
+    ("saved logins", "Login Data", "SELECT count(*) FROM logins"),
+    ("visits synced from another browser", "History", "SELECT count(*) FROM visit_source WHERE source = 0"),
+)
 
 
 class Refused(Exception):
@@ -548,6 +555,8 @@ def old(args: argparse.Namespace) -> int:
         dates = sorted(row.newest for row in rows)
         print(f"== declared: {said.what}\n{size}  {len(rows)} at {temp_folder() / said.pattern}")
         print(f"    last written {day(dates[0])} to {day(dates[-1])}. {said.review}")
+        if copies := [row.path for row in rows if users_data(Path(row.path))]:
+            print(f"    !! {len(copies)} of them hold saved logins or synced visits, likely the user's own")
     empty = Counter(folder.status for folder in ours if not (folder.files or folder.size))
     print(
         f"{len(full)} folders with files, {leftovers.readable_size(sum(folder.size for folder in full))};"
@@ -578,6 +587,7 @@ class Entry:
     held_at: str = ""
     until: str = ""
     said: str = ""  # what its declaration says of it
+    holds: str = ""  # what a browser's profile has that is likely the user's own
 
 
 @dataclass
@@ -780,6 +790,25 @@ def nothing_only_here(clone: Path) -> bool:
     return not (changed or alone.strip() or stashed.strip())
 
 
+def users_data(path: Path) -> str:
+    """How many saved logins and synced visits a browser's profile holds; "" for none. Only counted: no
+    address, name or password is read."""
+    found: list[str] = []
+    for words, name, query in COPIED:
+        database = path / "Default" / name
+        try:
+            if not database.is_file() or leftovers.is_link((path / "Default").lstat()):
+                continue
+            # `immutable` takes no lock and writes no journal, so a browser still running is left alone.
+            with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro&immutable=1", uri=True)) as opened:
+                count = opened.execute(query).fetchone()[0]
+        except (OSError, sqlite3.Error):
+            continue
+        if count:
+            found.append(f"{count} {words}")
+    return " and ".join(found)
+
+
 def prove(name: str, path: Path, looked: Folder, project_has: Callable[[Path, int], bool]) -> tuple[str, bool]:
     """Why nobody has to answer for an entry, and whether it can be made again."""
     if leftovers.is_link(path.lstat()):
@@ -830,14 +859,16 @@ def entries_now(scope: Scope) -> list[Entry]:
     for name, looked in rows:
         proof, again = prove(name, Path(looked.path), looked, has)
         size = (looked.files, looked.size, looked.newest)
-        found.append(Entry(name, looked.path, *size, in_words(looked.kinds, 3), proof, again))
+        holds = users_data(Path(looked.path))
+        found.append(Entry(name, looked.path, *size, in_words(looked.kinds, 3), proof, again, holds=holds))
     for path, said in declared_for(scope)[0]:
         name, looked = f"{TEMP}{path.name}", one_entry(path)
         proof, again = prove(name, path, looked, has)
         size = (looked.files, looked.size, looked.newest)
         words = f"{said.what}. {said.review}"
         proof = "" if scope.declared else proof
-        found.append(Entry(name, str(path), *size, in_words(looked.kinds, 3), proof, again, said=words))
+        kinds, holds = in_words(looked.kinds, 3), users_data(path)
+        found.append(Entry(name, str(path), *size, kinds, proof, again, said=words, holds=holds))
     return found
 
 
@@ -927,12 +958,17 @@ def full_place(place: str) -> str:
     return str(Path(place).expanduser().resolve()) if place else ""
 
 
+def warned(entry: Entry) -> str:
+    return f"  !! holds {entry.holds}, likely the user's own" if entry.holds else ""
+
+
 def still_open(record: Record) -> list[str]:
     """What keeps a record from being settled, a line each."""
     waiting = [entry for entry in record.entries if not entry.state]
     found = [
         f"no answer: {entry.name}  {leftovers.readable_size(entry.size)}  {day(entry.newest)}  {entry.kinds}"
         + (f"  ({entry.said})" if entry.said else "")
+        + warned(entry)
         for entry in waiting
         if not (entry.answer or entry.proof)
     ]
@@ -987,12 +1023,12 @@ def show_list(args: argparse.Namespace) -> int:
     record = with_answers(scope)
     waiting = [entry for entry in record.entries if not entry.state]
     # What is open comes first, folders before loose files, since a folder says less by its name.
-    waiting.sort(key=lambda e: (bool(e.answer or e.proof), Path(e.path).is_file(), -e.size))
+    waiting.sort(key=lambda e: (not e.holds, bool(e.answer or e.proof), Path(e.path).is_file(), -e.size))
     for entry in waiting[:LISTED]:
         said = f"{entry.answer}: {entry.why}" if entry.answer else entry.proof or "no answer yet"
         said += f"; {entry.said}" if entry.said else ""
         size = leftovers.readable_size(entry.size)
-        print(f"{size}  {day(entry.newest)}  {entry.name}  {entry.kinds}  [{said}]")
+        print(f"{size}  {day(entry.newest)}  {entry.name}  {entry.kinds}  [{said}]{warned(entry)}")
         for line in one_level_deeper(entry):
             print(line)
     by_kind: dict[str, list[Entry]] = {}
@@ -1154,11 +1190,11 @@ def apply(args: argparse.Namespace) -> int:
         problem = (busy(entry, others or ()) if declared else "") or put_away(entry, record)
         save(record)
         if declared and problem and not entry.state:  # another session's, most likely, and no fault of this one
-            print(f"stays: {entry.path} ({problem})")
+            print(f"stays: {entry.path} ({problem})" + warned(entry))
             continue
         failed += bool(problem)
         said = f"held until {entry.until}" if entry.state == HELD else entry.state or "stays"
-        print(f"{said}: {entry.path}" + (f": {problem}" if problem else ""))
+        print(f"{said}: {entry.path}" + (f": {problem}" if problem else "") + warned(entry))
     if not mine:
         for folder in (at for top in scope.folders for at in (top / "scratchpad", top)):
             if folder.is_dir() and not any(folder.iterdir()):

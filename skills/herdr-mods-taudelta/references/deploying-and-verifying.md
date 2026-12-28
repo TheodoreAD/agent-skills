@@ -19,6 +19,13 @@
   moment between the first and the last write; look at `herdr-app status` again after ten seconds
   before believing it.
 
+## The gate before it
+
+**In PowerShell a command line ends with the exit code of its last command**, so `gate; git status`
+reports success for a failed gate. Keep the gate's code and end with it
+(`<gate>; $code = $LASTEXITCODE; git status; exit $code`). It happened once, and a pull request said
+"passed" for some minutes (2026-12-26).
+
 ## The order to look in
 
 1. **`herdr-app status`**: the layout is the one you meant, `errors` is empty, `overlays` is empty.

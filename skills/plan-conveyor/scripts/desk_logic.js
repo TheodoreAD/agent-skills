@@ -1,0 +1,90 @@
+// What the page works out, and nothing that touches it: no document, no network, no clock. Whatever draws
+// Crowley's questions can load this file as it is; desk.js is the browser's.
+"use strict";
+
+// The rule of desk_ground.py, for every picture that it could not look into: from which brightness a point
+// is light, and from which share of such points the whole picture is. A clear point shows the dark page.
+const LIGHT = 200;
+const MOST_LIGHT = 0.25;
+const PAGE = 16;
+
+function groundOf(points) {
+  let light = 0;
+  for (let i = 0; i < points.length; i += 4) {
+    const solid = points[i + 3] / 255;
+    const bright = 0.299 * points[i] + 0.587 * points[i + 1] + 0.114 * points[i + 2];
+    if (bright * solid + PAGE * (1 - solid) >= LIGHT) light += 1;
+  }
+  return light / (points.length / 4) < MOST_LIGHT ? "dark" : "light";
+}
+
+// One of his lines, never the one before. `chance` is between 0 and 1.
+function lineOf(lines, before, chance) {
+  const fresh = (lines ?? []).filter((line) => line !== before);
+  return fresh[Math.floor(chance * fresh.length)] ?? "";
+}
+
+// Where everything stands: the ids of the four places, each in the order of `items`. An answer that is
+// known by its receipt stands there as an entry, "a" before its id, because its question may be gone.
+// `unsent` was pressed here and has not arrived yet; `status` is what the listener said last, or null.
+function places(items, unsent, status) {
+  const inbox = [];
+  const outbox = [];
+  const later = [];
+  const archive = [];
+  if (status?.news) (status.news.seen ? archive : inbox).push("news");
+  for (const entry of status?.after ?? []) {
+    const place = entry.state === "question" ? inbox : entry.state === "done" ? archive : outbox;
+    place.push(`a${entry.id}`);
+  }
+  for (const { id, sight } of items) {
+    if (unsent[id]) (unsent[id].kind === "later" ? later : outbox).push(`q${id}`);
+    else if (!status) inbox.push(`q${id}`);
+    else if (sight) {
+      if (status.sights.includes(id)) inbox.push(`q${id}`);
+    } else if (status.given[id]) {
+      if (status.given[id].kind === "later") later.push(`q${id}`);
+    } else if (status.later.includes(id)) later.push(`q${id}`);
+    else if (id in status.questions) inbox.push(`q${id}`);
+  }
+  return { inbox, outbox, later, archive };
+}
+
+// The rows of one place under their headings: what needs the person first, then by one label. A row without
+// that label stands last. `rows` is [{key, first, blocks, labels}].
+function grouped(rows, axis) {
+  const heads = [
+    { title: "", rows: rows.filter((row) => row.first) },
+    { title: "blocks", rows: rows.filter((row) => !row.first && row.blocks) },
+  ];
+  const named = new Map();
+  for (const row of rows) {
+    if (row.first || row.blocks || row.loose) continue;
+    const title = row.labels[axis] || "";
+    if (!named.has(title)) named.set(title, []);
+    named.get(title).push(row);
+  }
+  const bare = named.get("");
+  named.delete("");
+  const groups = [...named].map(([title, own]) => ({ title, rows: own, label: true }));
+  if (bare) groups.push({ title: "none", rows: bare });
+  groups.push({ title: "state-loose", rows: rows.filter((row) => row.loose) });
+  return [...heads, ...groups].filter((group) => group.rows.length);
+}
+
+// What opens after `from`: the next one in the list as it stands, round to its start; "" when it was the last.
+function following(order, from) {
+  const at = order.indexOf(from);
+  const rest = at < 0 ? order : [...order.slice(at + 1), ...order.slice(0, at)];
+  return rest[0] ?? "";
+}
+
+// How many times its own size a small picture is drawn: whole numbers alone keep its points sharp. 1 for one
+// that fills the room by itself.
+function timesOf(own, room) {
+  return Math.max(1, Math.floor(Math.min(room.width / own.width, room.height / own.height)));
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { groundOf, lineOf, places, grouped, following, timesOf };
+}

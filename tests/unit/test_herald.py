@@ -637,6 +637,11 @@ def declared(impact: str, shipped: tuple[str, ...] = ("python",), **over: Any) -
             "documentation",
         ),
         ("Rework the loop", {}, "other"),
+        ("docs.link-check takes any URI scheme as external", {"declared": declared("patch", ("code",))}, "other"),
+        ("docs.link-check takes any URI scheme as external", {}, "other"),
+        ("Document the flags", {"declared": declared("patch", ("code",))}, "other"),
+        ("Rework the loop", {"trailers": {"impact": "none"}, "signals": {"breaking": ["text"]}}, "other"),
+        ("Rework the loop", {"trailers": {"impact": "none"}, "signals": {"breaking": ["label"]}}, "breaking"),
     ],
 )
 def test_the_type_of_a_change_comes_from_what_was_said_then_from_its_title(title, over, expected):
@@ -804,6 +809,25 @@ def test_publish_runs_the_check_first(tmp_path, capsys):
     assert code == 1
     assert fake.release_args is None
     assert "refusing to publish" in capsys.readouterr().err
+
+
+def test_publish_shortens_a_notes_file_the_host_would_refuse(tmp_path, capsys, monkeypatch):
+    fake = gitflow_world()
+    gh = make_gh(fake)
+    collected = herald.collect(gh, repo(), "v1.1.0", None, None)
+    notes = tmp_path / "notes.md"
+    notes.write_text(herald.seal_notes("What users get.\n", collected), encoding="utf-8", newline="\n")
+    full = notes.read_text(encoding="utf-8")
+    monkeypatch.setattr(herald, "RELEASE_LIMIT", len(full) - 40)
+    assert [f.level for f in herald.check_notes(full, collected) if "takes 125,000" in f.message] == ["warning"]
+    code = herald.main(["publish", "--tag", "v1.1.0", "--notes-file", str(notes), "--no-check"], gh=gh)
+    assert code == 0
+    assert "changes left out of the list" in capsys.readouterr().out
+    assert fake.release_args is not None
+    sent = Path(fake.release_args[fake.release_args.index("--notes-file") + 1])
+    assert len(sent.read_text(encoding="utf-8")) <= herald.RELEASE_LIMIT
+    assert herald.notes_data(sent.read_text(encoding="utf-8"))["omitted"] >= 1
+    assert notes.read_text(encoding="utf-8") == full, "the given file is not rewritten"
 
 
 # --------------------------------------------------------------------------------------------

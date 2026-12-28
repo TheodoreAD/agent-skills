@@ -91,6 +91,8 @@ model above the cheapest, and any agent with a worktree of its own, because it e
 are the [limits] table of ~/.config/parallel-agents-taudelta/config.toml ($XDG_CONFIG_HOME honoured):
 expensive-per-driver (4), expensive-on-machine (8) and cheap-models (["haiku"]). It exits 1 when no more may
 start. It holds no place: two sessions that ask in the same second may both go ahead.
+With by-pace = true there, the weekly usage window decides: no place while it is spent faster than it lasts, and
+double the places while it is spent slower. `room` says the pace either way, and `wait` says when it turns.
 
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
 session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
@@ -773,6 +775,7 @@ class Limits(NamedTuple):
     per_driver: int = 4
     on_machine: int = 8
     cheap: tuple[str, ...] = ("haiku",)
+    by_pace: bool = False  # the pace of the week moves the two numbers
 
 
 class Agent(NamedTuple):
@@ -809,12 +812,18 @@ def limits() -> Limits:
             chosen[field] = value
         elif value is not None:
             print(f"using the default for {key}: {value!r} in {path} is not a number above 0", file=sys.stderr)
-    cheap = said.get("cheap-models")
+    chosen["by_pace"] = said.get("by-pace") is True
+    if type(said.get("by-pace", False)) is not bool:
+        print(f"using the default for by-pace: {said['by-pace']!r} in {path} is not true or false", file=sys.stderr)
+    return Limits(**chosen)._replace(cheap=cheap_models(said.get("cheap-models"), path))
+
+
+def cheap_models(cheap: object, path: Path) -> tuple[str, ...]:
     if isinstance(cheap, list) and all(isinstance(name, str) and name for name in cheap):
-        chosen["cheap"] = tuple(cheap)
-    elif cheap is not None:
+        return tuple(cheap)
+    if cheap is not None:
         print(f"using the default for cheap-models: {cheap!r} in {path} is not a list of names", file=sys.stderr)
-    return Limits(**chosen)
+    return Limits().cheap
 
 
 ASKED_SECONDS, UNNOTICED_SECONDS, STUCK_SECONDS = 60, 10 * 60, 2 * 60 * 60
@@ -1054,6 +1063,13 @@ def need_room(running: dict[str, dict[str, Any]], model: str, own_tree: bool, ha
     if family(model) in most.cheap and not own_tree:
         return
     agents = working(running, most.cheap, time.time())
+    known = pace(time.time())
+    if most.by_pace and known and known.word == "fast":
+        raise Refused(
+            f"no room for an expensive agent: {known.said}",
+            "wait until `room` finds the week slower, or add --over-limit if the user wants more",
+        )
+    most = paced(most, known)
     if handed_over:
         most = most._replace(per_driver=len(agents) + most.on_machine)
     left, count = places(agents, most)
@@ -1095,7 +1111,8 @@ def say_counters(running: dict[str, dict[str, Any]]) -> None:
 def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], float] = time.time) -> int:
     """What runs now, whose it is, and whether one more expensive agent may start."""
     del args
-    running, most = claude_sessions(runner), limits()
+    running, known = claude_sessions(runner), pace(clock())
+    most = paced(limits(), known)
     agents = working(running, most.cheap, clock())
     left, count = places(agents, most)
     print(f"expensive agents: {count}")
@@ -1109,6 +1126,8 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
     say_counters(running)
     say_usage(running, clock())
+    if known:
+        print(f"pace: {known.said}")
     say_models(clock())
     look_for_merges(runner)
     for line in unsettled_here(running, clock()):
@@ -1176,6 +1195,62 @@ def latest(windows: Iterable[Window | None]) -> Window | None:
     return max((window for window in windows if window), default=None)
 
 
+def week_now(seen: dict[str, Status]) -> Window | None:
+    """The week can be set back before its end: one went from 96% to 1% between 2026-12-23 and 25 with the same
+    end, and old files still say 96. So only sessions that had an answer in the newest 5-hour window count."""
+    five = latest(status.five_hour for status in seen.values())
+    return latest(s.week for s in seen.values() if five and s.five_hour and s.five_hour.resets == five.resets)
+
+
+class Pace(NamedTuple):
+    """How fast the week is spent beside how fast it may be."""
+
+    word: str  # fast, slow or even
+    said: str
+
+
+PACE_SECONDS, PACE_LEAST, PACE_EVERY = 2 * 3600, 30 * 60, 5 * 60  # looked back over, needed for a word, between notes
+
+
+def pace(at: float) -> Pace | None:
+    """The per cent of the week spent in an hour against what is left of it for each hour until it resets.
+
+    Claude Code says how much is spent and not since when, so whoever asks leaves a note, at most one in five
+    minutes, and the notes of the last two hours are the measure. It speaks in whole per cent, so a step of one is
+    no news. On 2026-12-27 twenty agents spent 3% in half an hour where 1% was left for it, and the sessions stopped
+    for that then stood still while the week was spent at half the rate it had room for.
+    """
+    week = week_now(statuses())
+    if not week or week.resets <= at:
+        return None
+    path = state_folder("pace") / "week.json"
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        notes = [(float(when), float(used)) for when, used in kept["notes"] if kept["resets"] == week.resets]
+    except (OSError, ValueError, KeyError, TypeError):
+        notes = []
+    notes = [(when, used) for when, used in notes if at - PACE_SECONDS <= when <= at]
+    if not notes or (at - notes[-1][0] >= PACE_EVERY and week.used >= notes[-1][1]):
+        notes.append((at, week.used))
+        write(path, {"resets": week.resets, "notes": notes})
+    hours, allowed = (at - notes[0][0]) / 3600, (100 - week.used) / ((week.resets - at) / 3600)
+    left = f"{allowed:.1f}% of the week an hour is left until it resets"
+    if at - notes[0][0] < PACE_LEAST:
+        return Pace("even", f"{left}; the rate is known half an hour after the first look")
+    spent = week.used - notes[0][1]
+    word = "fast" if spent > allowed * hours + 1 else "slow" if spent < allowed * hours - 1 else "even"
+    ends = {"fast": ", too fast: start nothing", "slow": ", so there is room for more", "even": ""}[word]
+    return Pace(word, f"{spent / hours:.1f}% of the week an hour is spent, {left}{ends}")
+
+
+def paced(most: Limits, known: Pace | None) -> Limits:
+    """The limits as the pace moves them, where the config asks for that: none while too fast, double while slow."""
+    if not most.by_pace or not known or known.word == "even":
+        return most
+    by = 0 if known.word == "fast" else 2
+    return most._replace(per_driver=most.per_driver * by, on_machine=most.on_machine * by)
+
+
 def of_this_job() -> dict[str, str]:
     """This session and those it started and has not closed: id to name."""
     mine = this_session()
@@ -1190,10 +1265,7 @@ def clock_time(at: float, form: str = "%H:%M") -> str:
 def say_usage(running: Iterable[str], at: float) -> None:
     seen = statuses()
     five = latest(status.five_hour for status in seen.values())
-    # The week can be set back before its end: one went from 96% to 1% between 2026-12-23 and 25 with the same end,
-    # and old files still say 96. So only sessions that had an answer in the newest 5-hour window count.
-    now_known = [s for s in seen.values() if five and s.five_hour and s.five_hour.resets == five.resets]
-    week = latest(status.week for status in now_known)
+    week = week_now(seen)
     said: list[str] = []
     if five and five.resets > at:
         said.append(f"{five.used:.0f}% of the 5-hour window, which resets at {clock_time(five.resets)}")
@@ -1255,6 +1327,15 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
     return lines
 
 
+def pace_news(before: dict[str, Any], after: dict[str, Any], at: float) -> list[str]:
+    """That the week's pace turned, where it decides how many may run."""
+    known = pace(at) if limits().by_pace else None
+    if known is None or known.word == before.get("pace", "even"):
+        return []
+    after["pace"] = known.word
+    return [f"PACE: {known.said}"] if known.word != "even" else []
+
+
 def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status], runner: Runner | None, at: float):
     """What this session has to act on and was not told yet. The sessions are looked at only with a runner."""
     try:
@@ -1267,6 +1348,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
         if resets != window.resets or mark < args.window:
             lines.append(f"WINDOW: {window.used:.0f}% used, resets at {clock_time(window.resets)}")
             after["window"] = [window.resets, args.window]
+
     # looked up again: sessions start and close meanwhile
     job = {this_session() or "": "this session"} if args.own else of_this_job()
     marks = context_marks([c for c in args.context if "=" not in c], job.values())
@@ -1285,7 +1367,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
             lines.append(f"CONTEXT: near compaction: {name} {share:.0f}%{save}")
             after[key] = share
     if runner:
-        lines += session_news(runner, before, after, at)
+        lines += pace_news(before, after, at) + session_news(runner, before, after, at)
     if after != before:
         write(told_file(), after)
     return lines
@@ -2836,6 +2918,23 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     return 0
 
 
+def answers_not_finished(session: str) -> list[str]:
+    """The user's answers on Crowley, `plan-conveyor`'s page, that this session has and never called done.
+    Empty where that page is not in use, and for one taken before the page kept who has it."""
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    found: list[str] = []
+    for path in sorted(Path(base, "plan-conveyor", "desk").glob("*/receipts/*.json")):
+        try:
+            said = json.loads(path.read_text(encoding="utf-8"))
+            repo = json.loads((path.parent.parent / "desk.json").read_text(encoding="utf-8"))["repo"]
+            mine = said.get("by") == session and said.get("state") != "done"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if mine:
+            found.append(f"{path.stem} in {repo}: {said.get('doing') or said.get('understood') or 'it said nothing'}")
+    return found
+
+
 def end(
     runner: Runner,
     record: Record,
@@ -2865,6 +2964,9 @@ def end(
     stays = "; ".join(["worktree kept", *rest]) if keep_worktree or rest else ""
     left = stays or remove_worktree(runner, record, sleep)
     save({**record, "state": "closed", "closed": now(), "left": left, **ending})
+    for answer in answers_not_finished(record["session"]):
+        print(f"  {record['name']} had an answer of the user's and never called it done: {answer}")
+        print("    look at the work, then `crowley.py say <number> --state done`, or --doing what is still to come")
     return left
 
 

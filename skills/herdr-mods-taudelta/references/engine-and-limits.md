@@ -127,6 +127,17 @@ portable regex count for the engines that do not (the test engines), and tests b
 `TextEncoder` in Node. Keep a portable fallback and test it, or the QuickJS golden runner stops
 covering the path.
 
+## What moving things cost
+
+Measured 2026-12-25 (app 0.1.21, Windows), share of one core for the whole window.
+
+- **Letters of a font swapped with `.frames` on one common beat are cheap**: lights that stand still
+  and pass their glow along cost up to 2% of a core, 48 of them 2.6%.
+- **`.loop` on `left` costs most**, because the window is drawn again all the time: about 8.6% of a
+  core in all, against about 6% for the passing light, in one comparison.
+- So let light pass between things that stand still. An animated picture is no way out: it is not
+  drawn (`api-facts.md`).
+
 ## Probing a global before relying on it
 
 Do not trust a type file or a doc for a global. Write one probe that reports `typeof` for each name

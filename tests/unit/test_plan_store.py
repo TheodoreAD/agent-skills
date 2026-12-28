@@ -6123,6 +6123,54 @@ def git_out(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def test_commit_refuses_what_the_stores_push_would_refuse(ws, capsys, monkeypatch):
+    """One commit with a home path kept every session's plans off the remote for an hour on 2026-12-27."""
+    monkeypatch.setattr(plans.getpass, "getuser", lambda: "my-user")
+    remote = ws.home / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    store = store_with_remote(ws, remote)
+    plan = store / "_unscoped" / "2026-01-01-first.md"
+    clean, tip = plan.read_text(encoding="utf-8"), git_out(store, "rev-parse", "HEAD")
+    commit = ["commit", str(plan), "--path", str(ws.personal), "-m"]
+    capsys.readouterr()
+
+    plan.write_text(clean + "\nsource_repo: /home/my-user/plans\n", encoding="utf-8")
+    assert plans.main([*commit, "a clean message"]) != 0
+    assert "2026-01-01-first.md:7: [my-user]" in "".join(capsys.readouterr())
+    plan.write_text(clean + "\nsource_repo: ~/plans\n", encoding="utf-8")
+    assert plans.main([*commit, "seen in /home/my-user/plans"]) != 0
+    assert git_out(store, "rev-parse", "HEAD") == tip
+
+    assert plans.main([*commit, "a clean message"]) == 0
+    assert git_out(store, "rev-parse", "HEAD") != tip
+
+
+def test_an_old_line_never_stops_an_edit_beside_it(ws, monkeypatch):
+    """It is in the history already, so refusing the edit protects nothing."""
+    remote = ws.home / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    store = store_with_remote(ws, remote)
+    plan = store / "_unscoped" / "2026-01-01-first.md"
+    plan.write_text(plan.read_text(encoding="utf-8") + "\nsee /home/my-user/x\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-q", "-am", "old"], cwd=store, check=True)
+    monkeypatch.setattr(plans.getpass, "getuser", lambda: "my-user")
+    plan.write_text(plan.read_text(encoding="utf-8") + "\nmore\n", encoding="utf-8")
+    assert plans.main(["commit", str(plan), "--path", str(ws.personal), "-m", "more"]) == 0
+
+
+def test_a_plan_filed_from_outside_the_projects_root_carries_no_home_path(ws, tmp_path, monkeypatch):
+    """The head office files from the store itself, which lies beside the projects and not among them."""
+    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    monkeypatch.setattr(plans.Path, "home", lambda: tmp_path)
+    outside = tmp_path / "beside" / "notes"
+    outside.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outside)], check=True)
+    assert plans.main(["new", "from-beside", "--for", "github.com-personal/agent-skills", "--path", str(outside)]) == 0
+    filed = next((ws.store / "github.com-personal" / "agent-skills").glob("*-from-beside.md"))
+    assert "source_repo: ~/beside/notes\n" in filed.read_text(encoding="utf-8")
+    assert plans.named_from_home(tmp_path.parent / "elsewhere") == "elsewhere"
+
+
 def test_push_names_each_outgoing_commit_and_sets_the_upstream_on_a_first_push(ws, capsys):
     """A count alone left the global "name another session's commits before pushing" rule with
     nothing to read on the one documented path for a store push. Observed 2026-09-28: a push

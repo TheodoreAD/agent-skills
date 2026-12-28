@@ -5367,7 +5367,7 @@ def file_for_repo(args: argparse.Namespace, ws: Workspace) -> int:
         routing.identity or routing.rel,
         cfg,
         store=store.path,
-        source_repo=source.rel or (str(source.repo_root) if source.repo_root else None),
+        source_repo=source.rel or (named_from_home(source.repo_root) if source.repo_root else None),
         body=args.body,
     )
     print(f"filed for: {routing.rel or routing.repo_root}")
@@ -5388,6 +5388,18 @@ def file_for_repo(args: argparse.Namespace, ws: Workspace) -> int:
     print("           which commits that file alone, through a private index, so a parallel")
     print("           session's staged work can neither ride along nor be disturbed.")
     return code
+
+
+def named_from_home(folder: Path) -> str:
+    """A folder outside the projects root as a plan may carry it: from `~`, else by its name alone.
+
+    Its full path holds the account's name, which the store's push scan refuses, and one refused commit
+    keeps every session's plans off the remote: for an hour on 2026-12-27, filing from the store itself.
+    """
+    try:
+        return f"~/{folder.resolve().relative_to(Path.home().resolve()).as_posix()}"
+    except ValueError:
+        return folder.name
 
 
 def write_plan(
@@ -7912,6 +7924,7 @@ def cmd_commit(args: argparse.Namespace, ws: Workspace) -> int:
     if not args.message and not args.body and not in_transit:
         raise PlanError(_body_expected(message, changes))
 
+    refuse_what_no_push_takes(ws, repo, targets, message)
     commit = commit_paths(repo, targets, message)
     subject, _, body = message.partition("\n\n")
     print(f"committed: {commit[:12]} in {repo}")
@@ -7940,6 +7953,32 @@ def cmd_commit(args: argparse.Namespace, ws: Workspace) -> int:
     _report_after_commit(cfg, repo, named)
     auto_sync_after_commit(ws, repo, args)
     return 0
+
+
+def refuse_what_no_push_takes(ws: Workspace, repo: Path, targets: list[Path], message: str) -> None:
+    """In a store with a remote, the push's own scan, before there is a commit to rewrite.
+
+    The store is shared: once such a commit is in it, no session's plans reach the remote until somebody
+    rewrites it. Only lines that HEAD does not have count, so an old one never stops an unrelated edit.
+    """
+    if not is_store(ws.config, repo) or not git(["remote"], repo):
+        return
+    found = [f"the message: [{hit.term}] {hit.text[:150]}" for hit in scan_text(message, ws.private_terms)]
+    for path in targets:
+        text = scannable_text(path) if path.is_file() else None
+        if text is None:
+            continue
+        rel = path.relative_to(repo).as_posix()
+        before = {line.strip() for line in (git_show(repo, f"HEAD:{rel}") or "").splitlines()}
+        hits = [
+            hit for hit in scan_text(text, ws.private_terms) if text.splitlines()[hit.line - 1].strip() not in before
+        ]
+        found += [f"{rel}:{hit.line}: [{hit.term}] {hit.text[:150]}" for hit in hits]
+    if found:
+        raise PlanError(
+            "not committed: the store's push would refuse this, and with it every session's plans. "
+            "Reword it (a home path is written `~/...`), then commit again:\n  " + "\n  ".join(found[:20])
+        )
 
 
 def one_repository(targets: list[Path]) -> Path:

@@ -90,6 +90,11 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   office runs it at the first job of a week. A proposal marked _agreed rule_ (a kind moves one
   choice) is made, noted with its numbers, and undone if the next review shows it was worse. One
   that changes a rule is one question to the user.
+- **`scripts/measure.py --since <day>`** looks at the sessions themselves: what woke them and at
+  what cost, the time spent queued for tests, and with `--requests <file>` what each of the user's
+  requests waited for. Run it after a big batch, and change what causes the costliest fault, not
+  what is easiest to see. It prints names of sessions, so nothing of it goes into a public repo
+  unread.
 
 ## What this skill reads, runs and writes
 
@@ -98,9 +103,12 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   skills, the small records of this project's subagents, and those of every running session with the
   last line of each transcript, and what this machine's status line wrote to
   `~/.cache/claude-status/` about usage and contexts, where it does. For a question that points to a
-  decision record, that record. Its limits and the folders a started session may write to come from
+  decision record, that record. When a session closes, the receipts of `plan-conveyor`'s page
+  Crowley, where it is in use. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
-  config, where those exist. Otherwise only what the work needs.
+  config, where those exist. `scripts/measure.py` reads every transcript of the days it is asked
+  about, except those from a client's root, and the file of requests it is given. Otherwise only
+  what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
   worktree it makes (`uv run inv dev-env.setup` or `uv sync`), the clean-up script of
   `session-harvest` where that skill is installed beside this one, and `git` where the steps below
@@ -108,19 +116,19 @@ verdict. Nobody has to remember it, and it outlives the transcript.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
   starts (who started it, on which model, how that did and what it left undone), one line per job in
   `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
-  with, what `wait` has said, and one record per question for the user (its choices, what it holds
-  up, the answer). `start` and `handover` make a worktree and a branch in the repo they are given.
-  `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the Herdr window, and `head-office`
-  and `seat` rename one. `fresh` ends a counter's old conversation once the new one has answered.
-  `close` ends a session it started and removes its tab. Its worktree and branch go too, only where
-  nothing in them is the only copy: no uncommitted change, no unpushed commit, and no ignored file
-  that neither the main checkout nor a command gives back, unless the caller passes
-  `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git. `tidy`, which
-  `start`, `handover`, `close` and `finish` run too, does the same, by the same checks, to sessions
-  that another one started with this script and nobody closes any more. `close` and `finish` also
-  run `session-harvest`'s clean-up, which removes other agents' worktrees in that repo that are
-  merged, clean, unlocked, used by nobody and a day old, and logs each. Sessions and agents write in
-  their own repos and worktrees.
+  with, what `wait` has said, how much of the week was spent when, and one record per question for
+  the user (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a
+  branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
+  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a counter's old
+  conversation once the new one has answered. `close` ends a session it started and removes its tab.
+  Its worktree and branch go too, only where nothing in them is the only copy: no uncommitted
+  change, no unpushed commit, and no ignored file that neither the main checkout nor a command gives
+  back, unless the caller passes `--drop-ignored`. Otherwise it refuses, and it never passes
+  `--force` to git. `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same,
+  by the same checks, to sessions that another one started with this script and nobody closes any
+  more. `close` and `finish` also run `session-harvest`'s clean-up, which removes other agents'
+  worktrees in that repo that are merged, clean, unlocked, used by nobody and a day old, and logs
+  each. Sessions and agents write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -202,6 +210,10 @@ long job, and correct the brief or the question that chose wrong.
   session on the machine, says whose it is and how many more may start, and exits 1 when none may.
   Then wait for one to end or do the work yourself; don't move work to a cheap model to get past the
   limit. The user's word changes the limits, and the config file keeps them.
+- **The week has a pace**: `room` says how much of it an hour spends and how much is left for one.
+  Look before each start, since what several new agents spend shows half an hour later. With
+  `by-pace = true` under `[limits]` it decides: nothing starts while too fast, twice as many may run
+  while slow, and `wait` says when it turned. Too fast? Start nothing, and let running work finish.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
   next step in its plan, stop) **and wake them after the reset. Sessions save their plan at 75% of
   context**, you too, and let the compaction come: **a full driver does not hand over**. `room`
@@ -252,6 +264,8 @@ opened themselves stays, and no command here touches it. A session that was star
    - **It refuses, and says why and what to do, while anything speaks against it.** Settle that.
      Don't go around it with `hc kill`, `claude rm` or `git worktree remove --force`. "stays" in its
      output is something a person has to judge: report it.
+   - **"had an answer of the user's"** in its output: that answer is yours now. Look at the work and
+     say on Crowley how it went.
    - Does it work in a clone of its own? Name that folder with `--clone` at the start.
    - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
      there**, a background command's too.

@@ -1101,9 +1101,9 @@ def _not_to_be_shown(ledger: Ledger, record: Record) -> list[str]:
     """What a page would refuse of an open question, in the desk's words: its limits stand there alone."""
     if ledger.state(record) != OPEN:
         return []
-    import desk  # noqa: PLC0415 - it imports this module, so not at the top
+    import desk_questions  # noqa: PLC0415 - it imports this module, so not at the top
 
-    return desk.word_faults(record)
+    return desk_questions.word_faults(record)
 
 
 def cmd_new(args: argparse.Namespace, at: Place) -> int:

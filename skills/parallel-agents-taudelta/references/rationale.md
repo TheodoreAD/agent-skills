@@ -554,6 +554,24 @@ it to auto improve". The commands write the line, since an agent asked to record
 it. Five judged jobs of a sort before anything is proposed: a judgement, not a measurement. An
 answer not judged at `close` is kept as unjudged and never counted as a decision.
 
+## Measuring the orchestration
+
+The user, 2026-12-28: "make sure you keep working on the latest things we do in the tooling,
+measure, self analyse, self improve". `measure.py` came of it. Its first run, over 25 hours, 91
+sessions and $695 at list price on one Windows PC:
+
+- **The week's pace was the costliest fault in time.** Twenty expensive agents spent 3% of the week
+  in half an hour where 1% was left for it. The sessions told to stop then stood still, and for the
+  next five hours the week was spent at half the rate it had room for. The rule to compare the two
+  was written down that evening, in one session's notes, and nothing worked it out. Hence `pace`. It
+  is opt-in as a limit, since a count of agents is what others set theirs by.
+- **Whole per cents are coarse**, so a pace needs half an hour and more than one per cent of
+  difference before it says anything.
+- **What was suspected and is small**: wakes that changed nothing were 90 of 901, and under 2% of
+  the cost. Reading contexts again beyond 400,000 tokens was 4%, beyond 300,000 some 11%.
+- **What was wrong at first sight**: 35 of 162 full gates looked repeated with nothing changed. Read
+  one by one, most were commit messages and process lists that only named the gate.
+
 ## Questions for the user
 
 The user, 2026-12-22: "the most important next question, to me, is how questions are surfaced", and

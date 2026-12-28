@@ -11,6 +11,8 @@ Run the same script on either machine; it detects the OS:
     herdr-remote.py status          quick live view (connections, machines, versions)
     herdr-remote.py key-line KEY.pub --from 192.168.1.10
                                     print the restricted authorized_keys line for Windows
+    herdr-remote.py join-script KEY.pub --from 100.64.0.10
+                                    print the script a second Windows PC runs to join
 
 Read-only: it never changes configuration. On Windows, `doctor` starts the WSL distro to
 look inside it (skip with --no-wsl). Some Windows checks need an elevated shell; without
@@ -1103,14 +1105,43 @@ What I want from you:
 # ----------------------------------------------------------------------------- key-line
 
 
-def key_line(args) -> int:
-    path = Path(args.pubkey).expanduser()
+def read_public_key(pubkey: str) -> str | None:
+    """The one public key in a .pub file, or None after saying why it can't be used."""
+    path = Path(pubkey).expanduser()
     text = path.read_text(encoding="utf-8").strip()
     if "PRIVATE KEY" in text:
         print(f"{path} is a private key. Pass the .pub file; never copy the private key anywhere.", file=sys.stderr)
-        return 2
+        return None
     if not text.startswith(KEY_TYPES) or "\n" in text:
         print(f"{path} doesn't look like a single OpenSSH public key", file=sys.stderr)
+        return None
+    return text
+
+
+def join_script(args) -> int:
+    """Print the script that a second Windows PC runs to let this controller in."""
+    text = read_public_key(args.pubkey)
+    if text is None:
+        return 2
+    try:
+        address = str(ipaddress.ip_address(args.from_ip))
+    except ValueError:
+        print(f"not one IP address: {args.from_ip}", file=sys.stderr)
+        return 2
+    template = Path(__file__).with_name("join-windows.ps1").read_text(encoding="utf-8")
+    # The key goes last: nothing may be substituted inside what the user's file supplied.
+    script = (
+        template.replace("__CONTROLLER_IP__", address)
+        .replace("__INSTALL_HERDR__", "$true" if args.install_herdr else "$false")
+        .replace("__PUBLIC_KEY__", text.replace("'", "''"))
+    )
+    print(script, end="")
+    return 0
+
+
+def key_line(args) -> int:
+    text = read_public_key(args.pubkey)
+    if text is None:
         return 2
     ips = []
     for ip in args.from_ips:
@@ -1174,8 +1205,16 @@ def main() -> int:
         action="store_true",
         help="print a complete admin PowerShell block that installs the line on Windows",
     )
+    jp = sub.add_parser("join-script", help="print the script a second Windows PC runs to let this controller in")
+    jp.add_argument("pubkey", help="this controller's .pub file for that PC")
+    jp.add_argument("--from", dest="from_ip", required=True, metavar="IP", help="this controller's (Tailscale) address")
+    jp.add_argument(
+        "--install-herdr", action="store_true", help="let the script download and run Herdr's installer there"
+    )
     args = p.parse_args()
 
+    if args.cmd == "join-script":
+        return join_script(args)
     if args.cmd == "key-line":
         return key_line(args)
     if args.cmd == "handoff":

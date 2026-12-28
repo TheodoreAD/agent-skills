@@ -90,7 +90,7 @@ A third part of `--choice` is a short label, for an option whose name is long:
 `"A: Round up every time | one rule | Round up"`. **`new` says at once what is not yet fit to be
 shown** ("NOT YET FIT TO BE SHOWN"): too many words, a reason of two sentences, an option that does
 not say what sets it apart, an unsure advice on something hard to undo. Mend it in the file; `check`
-notes what is left. The limits stand in `desk.py` alone.
+notes what is left. The limits stand in `desk_questions.py` alone.
 
 **What has to be understood first** stands above the choice: in `--context`, each `### A line`
 begins one thing to know, in one or two sentences and with at least one picture (`crowley.py keep`
@@ -115,7 +115,9 @@ prints the line for it). At most two of them.
 ## On the page
 
 **Crowley** (`scripts/crowley.py`, named after the demon of the crossroads) puts the open questions
-on a page, by subject, for this computer only. Asking needs nothing but the record: once
+of every project on one page, for this computer only: an Inbox, an Outbox, what was put off and an
+Archive. Each press sends, and the person can take an answer back until a session has read it, so
+`take` it when you are ready to act on it. Asking needs nothing but the record: once
 `crowley.py subjects` or `open` has run in a project, every new question is on its page by itself.
 
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
@@ -133,14 +135,16 @@ two places to answer are worse than either.
    hours.
 2. **`crowley.py wait <number>… --who <your session>`, in the background, and go on with something
    else.** It ends with the answer. Without a number it waits for whatever no other session waits
-   for. Never go on by your own advice because nobody has answered.
+   for. It refuses at once, with the reason, a question that cannot be shown on the page. Never go
+   on by your own advice because nobody has answered.
 3. **Read the words before you act.** They can take the chosen option back, and often hold more than
    one wish.
 4. **`crowley.py take <number>`** writes the answer into the record, in your checkout. With words it
    wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
    one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
-   nothing: the question then leaves the page until its words, options, table or advice have
-   changed. `--ask-again` with it asks at once. Commit the record with your work.
+   nothing, as More never does, nor Missing or Wrong without a word (`take` refuses without it): the
+   question then leaves the page until its words, options, table or advice have changed.
+   `--ask-again` with it asks at once. Commit the record with your work.
 5. **`crowley.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person
    reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
@@ -148,6 +152,12 @@ two places to answer are worse than either.
 
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.
+
+**After three hours without a word from them the Inbox begins with "Since you left"**: what they had
+asked for and what came of it. It is as good as the records. Whoever takes a request from them adds
+a line to `_unscoped/requests.jsonl` in the plans store:
+`{"id": "…", "at": "<time>", "asked": "<their words>", "jobs": ["<session>"]}`, and a line with the
+same id for each session that joins later. Nothing from a client's root goes in.
 
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only
@@ -164,8 +174,8 @@ each" by themselves.
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
 asked. `crowley.py next "<a few words>"` says for a day what is being prepared; the person sees it
 when nothing waits. `crowley.py open` opens the page. Its listener ends by itself some hours after
-the last page and session. Under a client's root the page has a listener of its own and is on no
-list.
+the last page and session. Under a client's root a project has a page and a listener of its own, and
+is on no other page.
 
 **A project's own drawing step** hands its pictures over in a JSON file, `open --extras <file>`: a
 file or one for each view, `moving` beside the still, which gets a Play button since nothing moves

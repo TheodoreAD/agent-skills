@@ -49,8 +49,8 @@ somehow. [...] push back on antyhing that would make the system worse."
 - The steps above passed `inv quality.related`.
 - `decision-ledger` mended the red Linux run (6c6ffb6). The second job is pushed (ff9468c), CI
   watched.
-- The keeper rename is written and being gated. Then: push, install, rename the running keepers'
-  tabs.
+- The keeper rename is pushed (5261b24) and the tabs of the running keepers (win-configs,
+  power-user-linux-setup, herdr-tsukimori) are renamed. Left: CI, and installing the user-wide copy.
 
 ## Next job, after this one
 

@@ -111,7 +111,8 @@ def refresh_if_any(path: Path) -> None:
     try:
         if (project_of(path).home / "desk.json").is_file():
             refresh(path)
-    except (plans.PlanError, StateError, OSError) as exc:
+    # A git that fails for a moment reads as "no repo here", which is a NeedsDecision and no PlanError.
+    except (plans.PlanError, plans.NeedsDecision, StateError, OSError) as exc:
         print(f"the desk's list was not brought up to date: {exc}", file=sys.stderr)
 
 

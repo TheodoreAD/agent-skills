@@ -135,7 +135,8 @@ two places to answer are worse than either.
    hours.
 2. **`crowley.py wait <number>… --who <your session>`, in the background, and go on with something
    else.** It ends with the answer. Without a number it waits for whatever no other session waits
-   for. Never go on by your own advice because nobody has answered.
+   for. It refuses at once, with the reason, a question that cannot be shown on the page. Never go
+   on by your own advice because nobody has answered.
 3. **Read the words before you act.** They can take the chosen option back, and often hold more than
    one wish.
 4. **`crowley.py take <number>`** writes the answer into the record, in your checkout. With words it

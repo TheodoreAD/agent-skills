@@ -92,6 +92,7 @@ from desk_state import (
     Store,
     desks_home,
     read_json,
+    write_json,
 )
 
 import plans
@@ -109,11 +110,27 @@ MOST_CHOICES = 4
 def refresh_if_any(path: Path) -> None:
     """For `decisions.py`, after it changed a record: only where there is a desk, and never a reason to fail."""
     try:
-        if (project_of(path).home / "desk.json").is_file():
+        home = project_of(path).home
+        if (home / "desk.json").is_file():
             refresh(path)
+            _tell_what_is_not_shown(home)
     # A git that fails for a moment reads as "no repo here", which is a NeedsDecision and no PlanError.
     except (plans.PlanError, plans.NeedsDecision, StateError, OSError) as exc:
         print(f"the desk's list was not brought up to date: {exc}", file=sys.stderr)
+
+
+def _tell_what_is_not_shown(home: Path) -> None:
+    """An open question that breaks a rule is missing from the page without a sound, so whoever works on the
+    records next hears of it, once. What was there before this was kept is known already."""
+    refused = {number: "; ".join(why) for number, why in read_json(home / "screens.json").get("refused", {}).items()}
+    kept = home / "refused.json"
+    told = read_json(kept)
+    if refused == told and kept.is_file():
+        return
+    for number, why in refused.items() if kept.is_file() else ():
+        if told.get(number) != why:
+            print(f"{number} is not on the page: {why}", file=sys.stderr)
+    write_json(kept, refused)
 
 
 def cmd_subjects(args: argparse.Namespace) -> int:

@@ -546,6 +546,24 @@ def test_an_answer_that_is_written_is_no_failure_when_git_is_gone_for_a_moment(
     assert len(answers_in(bakery)) == 1
 
 
+def test_a_question_that_drops_off_the_page_says_so_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    desk_screens.refresh(bakery)
+    folder = bakery / "docs/decisions"
+    (folder / "2.md").write_text(about("flour").replace("undo: 'easy: Both ovens stay.'\n", ""), encoding="utf-8")
+
+    def after_a_change(topic: str) -> str:
+        capsys.readouterr()
+        assert decisions.main(["set", "1", "--topic", topic, "--path", str(bakery)]) == 0
+        return capsys.readouterr().err
+
+    assert after_a_change("bread") == ""  # it was like this before anybody kept count
+    (folder / "3.md").write_text(about("salt").replace("undo: 'easy: Both ovens stay.'\n", ""), encoding="utf-8")
+    said = after_a_change("ovens")
+    assert said.startswith("3 is not on the page: ")
+    assert "how hard it is to undo" in said
+    assert after_a_change("bread") == ""
+
+
 def test_a_question_asked_in_a_worktree_waits_before_it_is_merged(bakery: Path, tmp_path: Path):
     other = bakery.parent / "other"
     git(bakery, "worktree", "add", "-q", "-b", "other", str(other))

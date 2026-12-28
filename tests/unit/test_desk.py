@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -1438,6 +1439,57 @@ def test_the_listener_ends_when_nobody_is_there_and_stays_for_a_session(bakery: 
         assert server.over(server.asked + 3601)
         with store.waiting(["1"], "ovens-job"):
             assert not server.over(server.asked + 3601)
+
+
+def test_the_listener_gives_way_to_newer_code_that_starts(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    on_desk(bakery)
+    server = desk_listen.Listener("", 0)
+    now, starts = server.self_looked, [False]
+    found = iter(["half", "half of it", "new", "new", "new", server.who, server.who])
+
+    def there(_only: str) -> str:
+        return next(found)
+
+    monkeypatch.setattr(desk_listen, "who", there)
+    monkeypatch.setattr(desk_listen, "_starts", lambda: starts[0])
+    with server:
+        assert not server.replaced(now + 1)  # too soon to look
+        looks = [server.replaced(now + 10 * i) for i in (1, 2, 3)]
+        assert looks == [False] * 3  # it is still being written
+        assert not server.replaced(now + 40)  # it would not start
+        starts[0] = True
+        assert server.replaced(now + 50)
+        assert [server.replaced(now + 10 * i) for i in (6, 7)] == [False] * 2  # put back as it was
+
+
+@pytest.mark.parametrize("private", [False, True], ids=["the shared page", "a private project's own"])
+def test_after_an_update_the_page_is_served_by_the_new_code(bakery: Path, tmp_path: Path, *, private: bool):
+    repo = _new_repo(tmp_path / "projects/client/mill") if private else bakery
+    scripts = tmp_path / "scripts"
+    shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    environment = os.environ | {"PLAN_CONVEYOR_DESK_PORT": str(port), "PYTHONUTF8": "1"}
+
+    def crowley(*args: str) -> None:
+        command = [sys.executable, str(scripts / "crowley.py"), *args, "--path", str(repo)]
+        subprocess.run(command, env=environment, check=True, capture_output=True)
+
+    crowley("open", "--no-browser")
+    try:
+        assert desk_screens.project_of(repo).private is private
+        first = desk_listen.ask_who(port)
+        with (scripts / "desk.css").open("a", encoding="utf-8") as style:
+            style.write("/* newer */\n")
+        until = time.monotonic() + 60
+        while (now := desk_listen.ask_who(port)) in (first, None) and time.monotonic() < until:
+            time.sleep(0.2)
+        assert first
+        assert now
+        assert now != first
+    finally:
+        crowley("open", "--stop")
 
 
 def test_open_starts_one_listener_and_stop_ends_it(

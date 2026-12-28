@@ -101,7 +101,8 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `_unscoped/requests.jsonl` in the plans store and, where the skill `parallel-agents-taudelta` is
   in use, its session records in `~/.local/state/parallel-agents-taudelta/sessions/`, and writes
   `news.json` beside the desks. It goes on when the command has ended, and ends itself after four
-  hours with no page and no waiting session, or with `open --stop`.
+  hours with no page and no waiting session, or with `open --stop`. When its own files have been
+  updated it starts the new code in its place.
 - **`scripts/crowley.py keep` and `clean`**: `keep` copies the picture you name into
   `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
   `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and

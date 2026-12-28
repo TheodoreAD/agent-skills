@@ -67,6 +67,7 @@ PICTURES = {
 }
 NO_MORE: Mapping[str, str] = {}
 NO_JOBS: Mapping[str, desk_news.Job] = {}
+LOOK_AT_SELF = 3.0  # seconds between two looks at its own files
 LOOSE = "loose"  # taken by a session that has ended without a word of how it went
 OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript", "/desk.css": "text/css"}
 
@@ -93,6 +94,7 @@ def who(only: str) -> str:
         "desk_screens.py",
         "desk.py",
         "decisions.py",
+        "plans.py",
         "desk.js",
         "desk_logic.js",
         "desk.css",
@@ -167,7 +169,9 @@ class Listener(http.server.ThreadingHTTPServer):
 
     def __init__(self, only: str = "", at: int = PORT, idle: float = IDLE) -> None:
         self.only, self.idle = only, idle
-        self.who = who(only)
+        self.who = self.on_disk = who(only)
+        self.self_looked = time.time()
+        self.outdated = False  # it ended for newer code, which `main` starts in its place
         self.asked = time.time()
         self.looked: dict[str, float] = {}
         self.waited: dict[str, float] = {}  # when a session last waited, by desk
@@ -214,12 +218,26 @@ class Listener(http.server.ThreadingHTTPServer):
         waits = any(Store(home).waiters() for home in self.desks().values())
         return now - self.asked > self.idle and not waits
 
+    def replaced(self, now: float) -> bool:
+        """Whether its own files are newer than what runs here. An update writes them one by one, so two looks
+        have to find the same, and what they find has to start, or the page would be gone."""
+        if now - self.self_looked < LOOK_AT_SELF:
+            return False
+        self.self_looked = now
+        try:
+            there = who(self.only)
+        except OSError:  # in the middle of an update
+            return False
+        settled, self.on_disk = there == self.on_disk, there
+        self.outdated = settled and there != self.who and _starts()
+        return self.outdated
+
     def run(self, every: float = 0.5) -> None:
         stop = _stop_file(self.server_address[1])
         stop.unlink(missing_ok=True)
 
         def watch() -> None:
-            while not (stop.exists() or self.over(time.time())):
+            while not (stop.exists() or self.over(time.time()) or self.replaced(time.time())):
                 time.sleep(every)
             stop.unlink(missing_ok=True)
             self.shutdown()
@@ -542,6 +560,17 @@ def ensure(only: str, at: int) -> None:
     _until(lambda: ask_who(at) == wanted, f"no listener came up on port {at}")
 
 
+def _starts() -> bool:
+    """Whether the code on the disk can be loaded at all."""
+    command = [sys.executable, str(HERE / "desk_listen.py"), "--help"]
+    flags = NO_WINDOW if sys.platform == "win32" else 0
+    try:
+        tried = subprocess.run(command, cwd=HERE, capture_output=True, timeout=60, check=False, creationflags=flags)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return tried.returncode == 0
+
+
 def _start(only: str, at: int) -> None:
     """So that it outlives the command that started it."""
     command = [sys.executable, str(HERE / "desk_listen.py"), "--port", str(at), *(["--only", only] if only else [])]
@@ -567,7 +596,11 @@ def main() -> int:
     parser.add_argument("--only", default="", metavar="DESK", help="serve this desk alone (its folder's name)")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    Listener(args.only, args.port or port_for(args.only)).run()
+    at = args.port or port_for(args.only)
+    listener = Listener(args.only, at)
+    listener.run()
+    if listener.outdated:
+        _start(args.only, at)
     return 0
 
 

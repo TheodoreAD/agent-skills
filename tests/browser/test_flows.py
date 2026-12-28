@@ -178,6 +178,26 @@ def test_every_question_shows_its_number_in_the_list_and_when_open(person: Perso
     assert opened == rows[0][0]
 
 
+def test_an_open_page_renews_itself_after_an_update_but_not_under_the_pen(person: Person, bakery: Bakery):
+    page = person.page
+    newer: dict[str, str] = {}  # what the status says from the update on
+    page.route("**/status", lambda route: route.fulfill(json=route.fetch().json() | newer))
+    page.goto(bakery.address)
+    person.sees("section.question:not([hidden])")
+    page.wait_for_timeout(2500)
+    page.evaluate("window.old = true")
+    person.click(".own textarea")
+    person.types("half a thought")
+    newer["who"] = "newer"
+    page.wait_for_timeout(5000)
+    assert page.evaluate("window.old") is True
+    with page.expect_event("load", timeout=10000):
+        page.evaluate("document.activeElement.blur()")
+    person.sees("section.question:not([hidden])")
+    page.wait_for_timeout(500)
+    assert page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
+
+
 def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
     for name, shade in (("now", 40), ("new", 60)):

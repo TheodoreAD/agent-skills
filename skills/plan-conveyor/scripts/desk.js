@@ -472,6 +472,17 @@ function run(drafts) {
     $("#went .undo").hidden = Boolean(trouble) || !(unsent[last] || given(last));
   }
 
+  // Crowley starts anew after an update, and a page of the old one would not know the new one's ways. What is
+  // typed comes back with the page, but nobody is interrupted in the middle of a sentence or of a source.
+  let made = "";
+  function renewed() {
+    made ||= status.who;
+    const busy = $("dialog[open]") || (document.activeElement?.matches("textarea") && document.activeElement.value);
+    if (made === status.who || busy) return false;
+    location.reload();
+    return true;
+  }
+
   let timer = 0;
   async function poll() {
     clearTimeout(timer);
@@ -482,6 +493,7 @@ function run(drafts) {
       const said = await got.json();
       if (known === changes) status = said;
       online = true;
+      if (renewed()) return;
       if (Object.keys(unsent).length) flush();
     } catch {
       online = false;

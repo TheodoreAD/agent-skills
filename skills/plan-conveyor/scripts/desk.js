@@ -410,13 +410,17 @@ function run(drafts) {
     return inbox.find((key) => key !== "news" && line.jobs?.includes(itemOf.get(key.slice(1))?.labels.session)) ?? "";
   }
 
+  const clock = (at) => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
   function lineNode(line) {
     const li = element("li");
     const [sign, word] = WORDS[line.sign];
     const mark = element("span", "sign", sign);
     mark.append(element("span", "sr", word));
     const text = element("div");
-    text.append(element("b", "", line.title), element("p", "", line.said));
+    const said = element("p", "", line.said);
+    if (line.at) said.prepend(element("small", "", clock(line.at)), " ");
+    text.append(element("b", "", line.title), said);
     li.append(mark, text);
     const way = wayFrom(line);
     if (way) {
@@ -432,8 +436,7 @@ function run(drafts) {
     const box = $("#news");
     if (!news || box.dataset.drawn === JSON.stringify(news.lines)) return;
     box.dataset.drawn = JSON.stringify(news.lines);
-    const time = (at) => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    $(".when", box).textContent = `${time(news.from)} to ${time(news.to)}. What you asked for, and what came of it.`;
+    $(".when", box).textContent = `${clock(news.from)} to ${clock(news.to)}. What you asked for, and what came of it.`;
     const [first, others] = $$(".lines", box);
     first.replaceChildren(...news.lines.slice(0, news.shown).map(lineNode));
     others.replaceChildren(...news.lines.slice(news.shown).map(lineNode));

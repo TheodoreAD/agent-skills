@@ -158,7 +158,9 @@ are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the con
 asked for and what came of it. It is as good as the records. Whoever takes a request from them adds
 a line to `_unscoped/requests.jsonl` in the plans store:
 `{"id": "…", "at": "<time>", "asked": "<their words>", "jobs": ["<session>"]}`, and a line with the
-same id for each session that joins later. Nothing from a client's root goes in.
+same id for each session that joins later. When it is done, a line says so, since a session may go
+on with other work: `{"id": "…", "done": "<time>", "said": "<what came of it, a few words>"}`.
+Nothing from a client's root goes in.
 
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only

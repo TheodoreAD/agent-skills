@@ -51,7 +51,8 @@ def asks(store: Path, *lines: Mapping[str, object]) -> None:
 def works(store: Path, name: str, closed: float = 0.0, left: int = 0) -> None:
     folder = store.parent / "state/parallel-agents-taudelta/sessions"
     folder.mkdir(parents=True, exist_ok=True)
-    record = {"name": name, "started": stamp(LEFT), "state": "closed" if closed else "open", "left": ["x"] * left}
+    record = {"name": name, "started": stamp(LEFT), "state": "closed" if closed else "open", "left": "worktree removed"}
+    record |= {"open_items": ["x"] * left}
     (folder / f"{name}.json").write_text(
         json.dumps({**record, "closed": stamp(closed) if closed else None}), encoding="utf-8"
     )
@@ -69,7 +70,49 @@ def test_what_was_asked_for_is_told_by_how_its_sessions_stand(store: Path):
     works(store, "mill", closed=LEFT - HOUR)
     told = news.tell(LEFT, store, [], BACK)
     assert signs(told) == [("an icon", "state-done"), ("a tram", "state-doing"), ("a well", "idle")]
+    assert [line["at"] for line in told["lines"]] == [LEFT + HOUR, LEFT, LEFT]
     assert "2 things left open" in told["lines"][0]["said"]
+
+
+def test_a_request_that_is_said_to_be_done_is_done_though_its_session_works_on(store: Path):
+    works(store, "office")
+    asks(
+        store,
+        {"id": "1", "at": stamp(LEFT - HOUR), "asked": "a tram", "jobs": ["office"]},
+        {"id": "2", "at": stamp(LEFT - HOUR), "asked": "a well", "jobs": ["office"]},
+        {"id": "3", "at": stamp(LEFT - HOUR), "asked": "a mill", "jobs": ["office"]},
+        {"id": "4", "at": stamp(LEFT - HOUR), "asked": "a gate", "jobs": ["office"]},
+        {"id": "1", "done": stamp(LEFT + HOUR)},
+        {"id": "2", "done": stamp(LEFT + 2 * HOUR), "said": "It holds water."},
+        {"id": "3", "done": stamp(LEFT - HOUR / 2)},
+        {"id": "4", "done": stamp(LEFT + HOUR)},
+        {"id": "4", "jobs": ["smith"]},
+    )
+    told = news.tell(LEFT, store, [], BACK)
+    assert [(line["title"], line["said"]) for line in told["lines"]] == [
+        ("a well", "It holds water."),
+        ("a tram", "Done."),
+        ("a gate", "At work: office."),
+    ]
+
+
+def test_a_job_without_a_record_is_not_called_nobody(store: Path):
+    asks(store, {"id": "1", "at": stamp(LEFT), "asked": "a tram", "jobs": ["subagent"]})
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["sign"], line["said"]) == ("state-doing", "Given to subagent.")
+
+
+def test_answers_and_requests_stand_in_one_order_the_newest_first(store: Path):
+    asks(
+        store,
+        *({"id": f"{i}", "at": stamp(LEFT), "asked": f"tram {i}", "done": stamp(LEFT)} for i in (1, 2)),
+        {"id": "1", "done": stamp(LEFT + HOUR)},
+        {"id": "2", "done": stamp(LEFT + 3 * HOUR)},
+    )
+    reply = {"at": stamp(LEFT + 2 * HOUR), "doing": "The oven stands.", "understood": ""}
+    after = [{"id": "b/1", "short": "Which oven?", "state": "done", "reply": reply}]
+    told = news.tell(LEFT, store, after, BACK)
+    assert [line["title"] for line in told["lines"]] == ["tram 2", "Which oven?", "tram 1"]
 
 
 def test_a_later_line_adds_sessions_and_a_broken_one_is_passed_over(store: Path):

@@ -12,6 +12,7 @@ git is real, in repositories under tmp_path.
 import importlib.util
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -2578,7 +2579,7 @@ def test_a_reply_the_person_has_not_read_goes_onto_crowley_and_the_session_close
     assert "> and the mods?\n> all of them" in text
     assert text.rstrip().endswith(DONE)
     assert machine.terminals == {}
-    assert "crowley.py wait s-1a2b3c" in capsys.readouterr().out
+    assert sessions.crowley_words("wait", "s-1a2b3c", {"folder": str(machine.repo)}) in capsys.readouterr().out
 
 
 def test_the_real_page_takes_what_a_closed_session_leaves(
@@ -2603,6 +2604,12 @@ def test_the_real_page_takes_what_a_closed_session_leaves(
     kept = json.loads(sight.read_text(encoding="utf-8"))
     assert (kept["id"], kept["title"], kept["by"]) == (number, "Job: closed, its last reply", "the driver")
     assert DONE in kept["text"]
+    # Its driver sits in another folder, and runs there what `close` prints.
+    wait = shlex.split(sessions.crowley_words("wait", number, record).replace("$HOME", Path.home().as_posix()))
+    waited = subprocess.run(
+        [sys.executable, *wait[1:], "--seconds", "1"], cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    assert waited.returncode == 4, waited.stderr
 
 
 @pytest.mark.usefixtures("crowley")

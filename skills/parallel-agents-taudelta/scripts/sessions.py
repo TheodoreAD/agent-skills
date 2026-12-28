@@ -2903,6 +2903,12 @@ def bring_to_crowley(runner: Runner, record: Record, running: dict[str, dict[str
         raise Refused(f"{reason}, and Crowley did not take it: {error}") from error
 
 
+def crowley_words(what: str, number: str, record: Record) -> str:
+    """A command for an item on Crowley that works from any folder: each project has a page of its own."""
+    script, folder = (said_path(Path(path).as_posix(), "$HOME") for path in (CROWLEY, record["folder"]))
+    return f'python3 "{script}" {what} {number} --path "{folder}"'
+
+
 def never_began(record: Record, terminal: dict[str, Any] | None, running: dict[str, dict[str, Any]]) -> bool:
     """It ended without a transcript, so it never got its task and there is nothing to read or to review."""
     ended = record["session"] not in running and (terminal is None or terminal.get("state") != "live")
@@ -3148,7 +3154,10 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
     if shown:
-        print(f"  its last reply is on Crowley for the user: `crowley.py wait {shown}` tells you what they say to it")
+        print(
+            f"  its last reply is on Crowley for the user. In the background: `{crowley_words('wait', shown, record)}`"
+        )
+        print("  tells you what they say to it; every crowley.py command for it takes that --path")
     for item in items if args.left_as_said else ():
         print(f"  left by {record['name']}: {item}")
     tidy_up(runner, sleep, record["folder"])

@@ -20,8 +20,12 @@ First run over 27 and 28 December, on one Windows PC. Numbers and shapes only: t
 - [x] The numbers of 27 to 28 December, below
 - [x] The faults, checked against the numbers
 - [x] Three acted on: the pace, the home path, and the slow test slots (filed for repo-tasks)
-- [ ] The gate green, merged with main, pushed
-- [ ] The second run, after a day with the pace in use and the test priority settled: compare
+- [x] The gate green on top of main, pushed
+- [ ] The second run, after a day with the pace in use and the test priority settled: compare. Run
+      `measure.py --since 2026-12-28T06:00 --requests <the requests file>`, and beside it the two
+      probes the script does not cover, attached to the store's plan on what this setup uses and
+      costs: `cost-beyond-context-size.py` and `test-minutes-by-repo.py`. The pace is in use only
+      once `by-pace = true` stands in the machine's config, which is the user's to allow.
 - [ ] Close-out: retire this plan into `references/rationale.md` once that is done
 
 ## The numbers, 2026-12-27 00:00 to 2026-12-28 01:30

@@ -163,7 +163,7 @@ function run(drafts) {
     if (key[0] === "q") return { key, id, short: item.short, sign: item.sign, blocks: item.blocks && place === "inbox", labels };
     const entry = status.after.find((one) => one.id === id);
     // What was asked then: the question may read differently by now.
-    return { key, id, short: entry.short || shortOf(id), sign: `state-${entry.state}`, blocks: entry.state === "question", labels };
+    return { key, id, short: entry.short || shortOf(id), sign: `state-${entry.state}`, blocks: entry.state === "question", loose: entry.state === "loose", labels };
   }
 
   function listed() {
@@ -176,7 +176,8 @@ function run(drafts) {
   function drawList() {
     const { all, groups } = listed();
     for (const tab of $$("#top .place")) {
-      const count = all[tab.dataset.place].length;
+      // What nobody is working on is listed, and not counted as if somebody were.
+      const count = all[tab.dataset.place].filter((key) => key[0] !== "a" || !rowOf(key).loose).length;
       $("b", tab).textContent = tab.dataset.place === "archive" || !count ? "" : String(count);
       tab.setAttribute("aria-pressed", String(tab.dataset.place === place));
     }
@@ -190,7 +191,7 @@ function run(drafts) {
           const list = element("ul");
           list.append(...rows.map(rowNode));
           if (!title) return [list];
-          const text = label ? title : title === "blocks" ? plain("blocks") : "Without this label";
+          const text = label ? title : title === "none" ? "Without this label" : plain(title);
           const head = element("h2", title === "blocks" && !label ? "holds" : "", text);
           head.append(element("small", "", String(rows.length)));
           return [head, list];

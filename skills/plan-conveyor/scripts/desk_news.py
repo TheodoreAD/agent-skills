@@ -24,7 +24,7 @@ SHOWN = 6  # lines; the others are folded
 REQUESTS = Path("_unscoped") / "requests.jsonl"
 
 
-def _moment(at: object) -> float:
+def moment(at: object) -> float:
     try:
         return datetime.fromisoformat(str(at)).timestamp()
     except ValueError:
@@ -55,7 +55,7 @@ def requests(store: Path | None) -> list[Request]:
         if old := found.get(number):
             found[number] = replace(old, jobs=tuple(dict.fromkeys((*old.jobs, *jobs))))
         elif data.get("asked"):
-            found[number] = Request(number, _moment(data.get("at")), str(data["asked"]), jobs)
+            found[number] = Request(number, moment(data.get("at")), str(data["asked"]), jobs)
     return list(found.values())
 
 
@@ -75,8 +75,8 @@ def jobs() -> dict[str, Job]:
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "parallel-agents-taudelta"
     records = [read_json(file) for file in (base / "sessions").glob("*.json")]
     out: dict[str, Job] = {}
-    for record in sorted(records, key=lambda one: _moment(one.get("started"))):
-        closed = _moment(record.get("closed")) if record.get("state") == "closed" else 0.0
+    for record in sorted(records, key=lambda one: moment(one.get("started"))):
+        closed = moment(record.get("closed")) if record.get("state") == "closed" else 0.0
         left = record.get("left")
         out[str(record.get("name"))] = Job(closed, len(left) if isinstance(left, list) else 0)
     return out
@@ -112,7 +112,7 @@ def told(
     lines = sorted(found, key=lambda line: order.index(str(line["sign"])))
     for entry in after:
         reply = entry["reply"]
-        if entry["state"] == DONE_WITH and reply and _moment(reply["at"]) >= since:
+        if entry["state"] == DONE_WITH and reply and moment(reply["at"]) >= since:
             said = reply["doing"] or reply["understood"] or "Done."
             lines.append({"sign": "state-done", "title": entry["short"], "said": said, "go": f"a{entry['id']}"})
     return lines

@@ -17,6 +17,7 @@ this file still answers to its old name.
     crowley.py wait 427 428                   # a session waits for its own questions; ends with the answer
     crowley.py take 427                       # the answer goes into the record, in this checkout
     crowley.py say 427 --doing "..."          # what the person reads about their answer
+    crowley.py loose                          # what a session took and left without a word of how it went
     crowley.py next "Three colours for the oven"        # what is being prepared, where nothing waits
     crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
@@ -49,6 +50,7 @@ from typing import Any, cast
 
 import decisions
 import desk_ground
+import desk_news
 from desk_questions import (
     BLOCKS,
     EYE,
@@ -455,6 +457,36 @@ def cmd_say(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_loose(args: argparse.Namespace) -> int:
+    """For whoever drives the work: what a session took and left without a word of how it went."""
+    import desk_listen  # noqa: PLC0415 - it imports this module, so not at the top
+
+    homes = [file.parent for file in sorted(desks_home().glob("*/desk.json"))] if args.all else [_own_home(args.path)]
+    known, found = desk_news.jobs(), []
+    for home in homes:
+        drawn = read_json(home / "screens.json")
+        records = drawn.get("answered", {})
+        for entry in desk_listen.after(Store(home), time.time(), records, known):
+            if entry["state"] == desk_listen.LOOSE:
+                asker = records[entry["id"]]["asked_by"]
+                found.append({"repo": drawn["repo"], "id": entry["id"], "short": entry["short"], "asked_by": asker})
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=1))
+        return 0
+    for one in found:
+        print(f"{one['id']:<5} {one['short']}  ({one['asked_by']}, {one['repo']})")
+    if found:
+        print("Look at the work, then: crowley.py say <number> --state done, or --doing what is still to come.")
+    else:
+        print("nothing is loose")
+    return 0
+
+
+def _own_home(path: Path) -> Path:
+    refresh(path)
+    return project_of(path).home
+
+
 def cmd_next(args: argparse.Namespace) -> int:
     """What is being prepared, for the moment when nothing is left to decide."""
     text = decisions.one_line(args.text)
@@ -648,6 +680,10 @@ def _add_session_commands(commands: Any) -> None:
     say.add_argument("--went-to", metavar="REF", help="in this plan or commit")
     say.add_argument("--no", metavar="WHY", help="it is not done, and why")
     say.set_defaults(dir=None)
+
+    loose = add("loose", "answers whose session has ended without saying how it went", cmd_loose)
+    loose.add_argument("--all", action="store_true", help="of every project that has a desk on this computer")
+    loose.add_argument("--json", action="store_true")
 
     coming = add("next", "what the person will be asked next, shown for a day where nothing waits", cmd_next)
     coming.add_argument("text", help='in a few words; "" takes it away')

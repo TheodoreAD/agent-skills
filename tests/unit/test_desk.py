@@ -44,11 +44,11 @@ state = _load("desk_state")
 desk_ground = _load("desk_ground")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
+desk_news = _load("desk_news")
 desk = _load("desk")
 desk_words = _load("desk_words")
 desk_voice = _load("desk_voice")
 desk_page = _load("desk_page")
-_load("desk_news")
 desk_listen = _load("desk_listen")
 
 GOOD = """\
@@ -1480,6 +1480,50 @@ def test_a_light_picture_of_the_repo_keeps_its_question_from_being_shown(bakery:
     assert on_desk(bakery)[0]["not_shown"] == 1  # what was measured is remembered
     picture.write_bytes(plain(30) + b"redrawn")
     assert on_desk(bakery)[0]["not_shown"] == 0
+
+
+@pytest.mark.parametrize(
+    ("closed", "carried", "state"),
+    [
+        pytest.param(None, False, "doing", id="nobody knows that session"),
+        pytest.param(0.0, False, "doing", id="it is at work"),
+        pytest.param(3600.0, False, "loose", id="it has ended"),
+        pytest.param(-3600.0, False, "doing", id="another one spoke after it had ended"),
+        pytest.param(3600.0, True, "done", id="its record names what carried it out"),
+    ],
+)
+def test_an_answer_says_no_more_than_is_known(
+    bakery: Path, capsys: pytest.CaptureFixture[str], *, closed: float | None, carried: bool, state: str
+):
+    record = bakery / "docs/decisions/1.md"
+    record.write_text(about("ovens", asked_by="ovens-job"), encoding="utf-8")
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery, "--understood", "Stone.") == 0
+    assert desk.main(["say", "1", "--path", str(bakery), "--doing", "The stones are cut."]) == 0
+    if carried:
+        (bakery / "docs/oven.md").write_text("# The oven\n", encoding="utf-8")
+        assert decisions.main(["set", "1", "--carried-out", "docs/oven.md", "--path", str(bakery)]) == 0
+    ended = 0.0 if not closed else time.time() + closed
+    jobs = {} if closed is None else {"ovens-job": desk_news.Job(ended, 0)}
+    drawn, store = on_desk(bakery)
+    [entry] = desk_listen.after(store, time.time(), drawn["answered"], jobs)
+    assert entry["state"] == state
+
+
+def test_what_is_loose_is_listed_for_a_session(
+    bakery: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    (bakery / "docs/decisions/1.md").write_text(about("ovens", asked_by="ovens-job"), encoding="utf-8")
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery, "--understood", "Stone.") == 0
+    monkeypatch.setattr(desk_news, "jobs", lambda: {"ovens-job": desk_news.Job(time.time() + 60, 0)})
+    capsys.readouterr()
+    assert desk.main(["loose", "--path", str(bakery), "--json"]) == 0
+    [found] = json.loads(capsys.readouterr().out)
+    assert (found["id"], found["asked_by"]) == ("1", "ovens-job")
+    assert desk.main(["say", "1", "--path", str(bakery), "--state", "done"]) == 0
+    assert desk.main(["loose", "--path", str(bakery)]) == 0
+    assert "nothing is loose" in capsys.readouterr().out
 
 
 def test_the_page_has_a_dark_theme_and_no_other():

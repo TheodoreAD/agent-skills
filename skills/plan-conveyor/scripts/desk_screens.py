@@ -284,6 +284,12 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
         "questions": {question.id: _screen(question, ledger) for question in drawn},
         "pictures": {name: _picture_json(known[name]) for name in named if name in known},
         "not_shown": len(desk.refused),
+        # Of what is decided: who had asked, and whether the record names what carried it out.
+        "answered": {
+            record.id: {"asked_by": record.front.get("asked-by", ""), "carried": bool(record.links("carried-out"))}
+            for record in ledger.records
+            if record.answers
+        },
     }
 
 

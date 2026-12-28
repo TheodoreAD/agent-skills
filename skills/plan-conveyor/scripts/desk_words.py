@@ -40,6 +40,7 @@ SIGNS = {
     "read": "\U0001f440",
     "understood": "\U0001f9e0",
     "doing": "\U0001f528",
+    "loose": "\U0001f9f5",
     "done": "\u2705",
     "advice": "\u2b50",
     "unsure": "\U0001f914",
@@ -116,6 +117,7 @@ LABELS = {
     "state-sent": Label("send", "Sent", "Sent, and no session has read it yet"),
     "state-read": Label("read", "Read", "A session has read it"),
     "state-doing": Label("doing", "Doing", "It is being worked on"),
+    "state-loose": Label("loose", "Loose", "The session that asked has ended, and nobody has said how it went"),
     "state-done": Label("done", "Done", "It is done"),
 }
 

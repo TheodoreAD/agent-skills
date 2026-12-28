@@ -38,7 +38,7 @@ import desk
 import desk_news
 import desk_page
 import desk_screens
-from desk_state import AFTER, ID_RE, LATER, Given, StateError, Store, desks_home, read_json
+from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, Receipt, StateError, Store, desks_home, read_json
 
 import plans
 
@@ -66,6 +66,8 @@ PICTURES = {
     ".svg": "image/svg+xml",
 }
 NO_MORE: Mapping[str, str] = {}
+NO_JOBS: Mapping[str, desk_news.Job] = {}
+LOOSE = "loose"  # taken by a session that has ended without a word of how it went
 OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript", "/desk.css": "text/css"}
 
 
@@ -107,8 +109,22 @@ def _stop_file(at: int) -> Path:
 # ---------------------------------------------------------------- what became of the answers
 
 
-def after(store: Store, now: float) -> list[dict[str, object]]:
-    """One entry for each question answered: still on its way, or done not too long ago."""
+def _standing(state: str, receipt: Receipt, record: dict[str, Any], jobs: Mapping[str, desk_news.Job]) -> str:
+    """What is said of an answer that a session took, against what the records know. A session that has ended
+    says nothing any more; what it leaves is loose, and never called done by a guess."""
+    if state not in ("read", "doing"):
+        return state
+    if record.get("carried"):
+        return DONE_WITH
+    asker = jobs.get(str(record.get("asked_by")))
+    return LOOSE if asker and asker.closed > desk_news.moment(receipt.at) else state
+
+
+def after(
+    store: Store, now: float, records: Mapping[str, Any] = NO_MORE, jobs: Mapping[str, desk_news.Job] = NO_JOBS
+) -> list[dict[str, object]]:
+    """One entry for each question answered: still on its way, or done not too long ago. `records` is what
+    `screens.json` says of the answered ones, `jobs` how the sessions stand."""
     untaken = store.untaken()
     said: dict[str, list[Given]] = {}
     for given in store.since(now - ARCHIVE):
@@ -120,8 +136,8 @@ def after(store: Store, now: float) -> list[dict[str, object]]:
             continue
         heard = receipt is not None and receipt.of == last.key and number not in untaken
         state = receipt.state if receipt and heard else "sent"
-        if receipt and heard and receipt.ask:
-            state = "question"
+        if receipt and heard:
+            state = "question" if receipt.ask else _standing(state, receipt, records.get(number, {}), jobs)
         words = [given.words for given in answers if given.words]
         out.append(
             {
@@ -157,6 +173,7 @@ class Listener(http.server.ThreadingHTTPServer):
         self.looking: list[threading.Thread] = []
         self.writing = threading.Lock()
         self.reading = threading.Lock()
+        self.known_jobs: tuple[float, dict[str, desk_news.Job]] = (0.0, {})
         self.news: tuple[float, dict[str, Any]] = (0.0, {})  # when it was read, and what there is to tell
         super().__init__(("127.0.0.1", at), Handler)
 
@@ -212,6 +229,14 @@ class Listener(http.server.ThreadingHTTPServer):
         for thread in self.looking:  # each writes the desk's files, and is not cut off in the middle
             thread.join(30)
 
+    def jobs(self) -> dict[str, desk_news.Job]:
+        """How the sessions stand, read anew now and then only: there are many records of them."""
+        read, known = self.known_jobs
+        if time.time() - read >= FRESH:
+            known = desk_news.jobs()
+            self.known_jobs = time.time(), known
+        return known
+
     def status(self, name: str, home: Path) -> dict[str, object]:
         drawn, store = read_json(home / "screens.json"), Store(home)
         waiters = [str(waiter.get("who") or "a session") for waiter in store.waiters()]
@@ -230,7 +255,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "sights": [sight.id for sight in store.sights() if sight.id not in untaken],
             "waiting": waiters,
             "away": round(now - self.waited[name]),
-            "after": after(store, time.time()),
+            "after": after(store, now, drawn.get("answered", {}), self.jobs()),
             "next": store.next_note(),
         }
 

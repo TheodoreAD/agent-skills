@@ -53,7 +53,14 @@ def test_a_press_moves_it_at_once_before_it_has_arrived():
 @needs_node
 @pytest.mark.parametrize(
     ("state", "place"),
-    [("sent", "outbox"), ("read", "outbox"), ("doing", "outbox"), ("done", "archive"), ("question", "inbox")],
+    [
+        ("sent", "outbox"),
+        ("read", "outbox"),
+        ("doing", "outbox"),
+        ("loose", "outbox"),
+        ("done", "archive"),
+        ("question", "inbox"),
+    ],
 )
 def test_where_an_answer_goes_from_state_to_state(state: str, place: str):
     found = where({}, {**STATUS, "after": [{"id": "b/2", "state": state}]})
@@ -75,9 +82,10 @@ def test_what_holds_work_up_stands_before_every_label():
         {"key": "4", "labels": {"repo": "Mill"}},
         {"key": "5", "labels": {"repo": "Bakery"}},
         {"key": "6", "labels": {}, "first": True},
+        {"key": "7", "labels": {"repo": "Mill"}, "loose": True},
     ]
     found = ask(f"l.grouped({json.dumps(rows)}, 'repo').map((g) => [g.title, g.rows.map((r) => r.key).join('')])")
-    assert found == [["", "6"], ["blocks", "3"], ["Bakery", "15"], ["Mill", "4"], ["none", "2"]]
+    assert found == [["", "6"], ["blocks", "3"], ["Bakery", "15"], ["Mill", "4"], ["none", "2"], ["state-loose", "7"]]
 
 
 @needs_node

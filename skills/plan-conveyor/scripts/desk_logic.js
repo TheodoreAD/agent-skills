@@ -59,7 +59,7 @@ function grouped(rows, axis) {
   ];
   const named = new Map();
   for (const row of rows) {
-    if (row.first || row.blocks) continue;
+    if (row.first || row.blocks || row.loose) continue;
     const title = row.labels[axis] || "";
     if (!named.has(title)) named.set(title, []);
     named.get(title).push(row);
@@ -68,6 +68,7 @@ function grouped(rows, axis) {
   named.delete("");
   const groups = [...named].map(([title, own]) => ({ title, rows: own, label: true }));
   if (bare) groups.push({ title: "none", rows: bare });
+  groups.push({ title: "state-loose", rows: rows.filter((row) => row.loose) });
   return [...heads, ...groups].filter((group) => group.rows.length);
 }
 

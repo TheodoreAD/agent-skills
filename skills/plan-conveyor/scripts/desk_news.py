@@ -78,7 +78,7 @@ def _told_of(asked: Request, data: dict[str, Any]) -> Request:
 
 def request_of(asked: Sequence[Request], session: str) -> str:
     """The newest request on which that session works."""
-    return next((one.asked for one in reversed(asked) if session and session in one.jobs), "")
+    return next((one.short or one.asked for one in reversed(asked) if session and session in one.jobs), "")
 
 
 @dataclass(frozen=True)

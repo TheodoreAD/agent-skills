@@ -221,6 +221,19 @@ def test_a_film_plays_by_itself_unless_the_system_asks_for_rest(person: Person, 
     assert ("kind=moving" in person.page.locator(f"{shown} img").get_attribute("src")) is (word == "Play")
 
 
+def test_the_list_says_a_subject_once_and_the_field_is_one_line_until_it_is_used(person: Person, bakery: Bakery):
+    page = person.page
+    page.goto(bakery.address)
+    person.sees("#rows .row")
+    said = page.eval_on_selector_all("#rows .subject", "a => a.map(x => x.textContent)")
+    assert len(said) == len(set(said)) == len(SUBJECTS)
+    assert page.locator("#rows .row small").count() == 0
+    field = page.locator("section.question:not([hidden]) .own textarea")
+    low = field.bounding_box()["height"]
+    person.click(".own textarea")
+    assert field.bounding_box()["height"] > 2 * low
+
+
 def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
     for name, shade in (("now", 40), ("new", 60)):

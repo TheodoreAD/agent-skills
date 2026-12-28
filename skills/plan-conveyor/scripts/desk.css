@@ -136,6 +136,11 @@ body {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+#list .subject {
+  color: var(--quiet);
+  font-size: 0.86rem;
+  padding: 0.5rem 0.75rem 0.1rem;
+}
 .row small {
   display: block;
   margin-top: 0.1rem;
@@ -614,6 +619,17 @@ summary {
   gap: 0.4rem;
   flex: 1 1 100%;
   min-width: 0;
+}
+/* one line until it is used, so that what stands below comes up */
+.own textarea {
+  min-height: calc(1lh + 1.5rem);
+}
+.own textarea:focus,
+.own textarea:not(:placeholder-shown) {
+  min-height: calc(5lh + 1.5rem);
+}
+.brief {
+  max-width: 60em;
 }
 .full {
   border-top: 2px solid var(--line);

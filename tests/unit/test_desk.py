@@ -2036,12 +2036,37 @@ bake <all>
     assert others == [404] * 5
 
 
+@pytest.mark.parametrize(
+    ("words", "above"), [(20, True), (200, False)], ids=["short, before the choice", "long, below it"]
+)
+def test_details_are_read_before_the_choice_where_they_are_short(bakery: Path, *, words: int, above: bool):
+    text = about("ovens").replace("from now on?", "from now on?\n\n" + "It draws well. " * (words // 3))
+    (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+    page = desk_page.project_page(on_desk(bakery)[0])
+    screen = page[page.index('id="q1"') :]
+    assert (screen.index("It draws well.") < screen.index("<div class=answers>")) is above
+
+
+def _facts_of(drawn: dict[str, object]) -> str:
+    return desk_page.project_page(drawn).split("<aside class=facts>")[1].split("</aside>")[0]
+
+
+def test_a_whole_sentence_is_no_label(bakery: Path):
+    drawn = on_desk(bakery)[0]
+    drawn["questions"]["1"]["request"] = "i would like an oven that bakes bread and cake, and no smoke in the shop"
+    assert "no smoke in the shop" not in _facts_of(drawn)
+    drawn["questions"]["1"]["request"] = "An oven for both"
+    assert "An oven for both" in _facts_of(drawn)
+
+
 def test_details_stand_open_and_only_where_there_are_any(bakery: Path):
     bare = drawn_question(bakery, about("ovens"))
     assert "class=full" not in bare
+    assert "class=brief" not in bare
     told = "from now on?\n\nThe old one broke in March."
     full = drawn_question(bakery, about("ovens", asked_by="ovens-job").replace("from now on?", told))
-    details, facts = full[full.index("<div class=full>") :].split("<aside class=facts>")
+    body, facts = full.split("<aside class=facts>")
+    details = body[body.index("<div class=brief>") :]
     assert "The old one broke in March." in details
     assert "ovens-job" not in details
     assert "ovens-job" in facts
@@ -2056,7 +2081,9 @@ def test_details_do_not_repeat_what_stands_above(bakery: Path, capsys: pytest.Ca
     assert take(bakery, "--understood", "It costs as much.", "--still-open", "--ask-again") == 0
     page = drawn_question(bakery, (bakery / "docs/decisions/1.md").read_text(encoding="utf-8"))
     assert page.count("What does stone cost?") == 1
-    details = page[page.index("<div class=full>") :]
+    details = page[page.index("<div class=brief>") :]
+    details = details[: details.index("</div>")]
+    assert "The old one broke in March." in details
     assert "The bread oven" not in details  # its title
     assert "The stone oven" not in details  # an option's name, which its label and text already say
 

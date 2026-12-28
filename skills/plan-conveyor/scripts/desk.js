@@ -189,7 +189,12 @@ function run(drafts) {
       box.replaceChildren(
         ...groups.flatMap(({ title, rows, label }) => {
           const list = element("ul");
-          list.append(...rows.map(rowNode));
+          // A subject of several rows is said once, over them.
+          rows.forEach((row, i) => {
+            const same = (other) => other && under(other) && under(other) === under(row);
+            if (same(rows[i + 1]) && !same(rows[i - 1])) list.append(element("li", "subject", under(row)));
+            list.append(rowNode(row, same(rows[i - 1]) || same(rows[i + 1])));
+          });
           if (!title) return [list];
           const text = label ? title : title === "none" ? "Without this label" : plain(title);
           const head = element("h2", title === "blocks" && !label ? "holds" : "", text);
@@ -207,7 +212,9 @@ function run(drafts) {
     return groups;
   }
 
-  function rowNode(row) {
+  const under = (row) => (axis === "repo" ? row.labels.feature : row.labels.repo);
+
+  function rowNode(row, said = false) {
     const li = element("li");
     const link = element("a", "row");
     link.href = row.key === "news" ? "#news" : `#${row.key}`;
@@ -215,12 +222,13 @@ function run(drafts) {
     const [sign, word, full] = WORDS[row.sign];
     const mark = element("span", "sign", sign);
     mark.title = full;
+    link.title = full;
     mark.append(element("span", "sr", word));
     const text = element("span", "what", row.short);
     // By its number the person and the agents speak of it. A thing to look at has none.
     if (/^\d/.test(numberOf(row.id ?? ""))) text.prepend(element("b", "number", numberOf(row.id)), " ");
-    const other = axis === "repo" ? row.labels.feature : row.labels.repo;
-    if (other) text.append(element("small", "", other));
+    const other = under(row);
+    if (other && !said) text.append(element("small", "", other));
     link.append(mark, text);
     li.append(link);
     return li;

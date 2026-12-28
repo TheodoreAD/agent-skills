@@ -156,6 +156,8 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     said = f"<div class=before><p>{label('before')}</p>{before}{_result(drawn, question)}</div>" if before else ""
     none = f"<div class=why role=group aria-label='None of these'>{_reasons()}</div>"
     details, more = paragraphs(subject["intro"]) + _details(drawn, question), label("details")
+    # What is short is read before the choice, where it helps; what is long would push the choice out of sight.
+    first, details = (f"<div class=brief>{details}</div>", "") if _is_brief(details) else ("", details)
     hard = " data-hard" if question["undo"]["how"] == "hard" else ""
     pictures = sum(bool(option["picture"]) for option in options) + len(question["show"])
     pictures += 2 * len(question["compare"]) + sum(len(r["cells"]) for r in question["rows"] if r["kind"] == "pictures")
@@ -163,7 +165,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     return (
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"{hard} hidden>'
         f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
-        f"{holds}{paragraphs(question['about'], ' class=about')}{_explains(drawn, question)}"
+        f"{holds}{paragraphs(question['about'], ' class=about')}{first}{_explains(drawn, question)}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
@@ -171,7 +173,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         f"<div class=answers>{none if 'none' in kinds else ''}"
         f"{button('more', 'choose', _ATTRIBUTES['more'])}{button('later', 'choose', _ATTRIBUTES['later'], key='N')}"
         f"<form class=own><label for='w{qid}'>{label('words')}</label>"
-        f"<textarea class=draft id='w{qid}' rows=5></textarea>"
+        f"<textarea class=draft id='w{qid}' rows=1 placeholder=' '></textarea>"
         f"{button('answer', 'usewords').replace('type=button', 'type=submit')}</form>"
         "</div>"
         f"{details and f'<div class=full><h2>{more}</h2>{details}</div>'}</div>"
@@ -179,9 +181,20 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     )
 
 
+BRIEF = 80  # words
+
+
+def _is_brief(details: str) -> bool:
+    text = re.sub(r"<[^>]+>", " ", details)
+    return bool(details) and not re.search(r"<(table|img|audio|pre)\b", details) and len(text.split()) <= BRIEF
+
+
 def _mark(text: str) -> str:
     """A label is held to one line by the style, and says the rest when pointed at."""
     return f'<span title="{esc(text)}">{inline(text)}</span>'
+
+
+MOST_OF_A_LABEL = 40  # letters
 
 
 def _facts(drawn: Json, subject: Json, question: Json) -> str:
@@ -190,10 +203,13 @@ def _facts(drawn: Json, subject: Json, question: Json) -> str:
     if question["asked_by"]:
         out += f"<h2>{label('asker')}</h2><p class=asker data-who='{esc(question['asked_by'])}'>"
         out += f"{esc(question['asked_by'])} <span class=hears></span></p>"
-    marks = dict.fromkeys(text for text in (drawn["title"], subject["title"], question.get("request", "")) if text)
+    named = (drawn["title"], subject["title"], question.get("request", ""))
+    # A whole sentence is no label: cut to one line it says nothing.
+    marks = dict.fromkeys(text for text in named if text and len(text) <= MOST_OF_A_LABEL)
     out += f"<h2>{label('labels')}</h2><p class=marks>{''.join(_mark(text) for text in marks)}</p>"
-    if last := subject["last"]:
-        said = f"\u201c{esc(last['said'])}\u201d" if last["own"] else inline(last["said"])
+    # Only their own words recall something; the letter or the name of an option does not.
+    if (last := subject["last"]) and last["own"]:
+        said = f"\u201c{esc(last['said'])}\u201d"
         out += f"<h2>{label('before')}</h2><p>{said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"
     for name, entries in (
         ("related", [_related(drawn, other) for other in question["related"]]),

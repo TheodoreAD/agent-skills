@@ -132,14 +132,26 @@ a second turn merged it (`db67ed6`). What it could not do:
   sandbox: a pipe between two processes is denied.
 - It reworded the skill's `description` without measuring it, against this repo's rule.
 
-### Copilot: running
+### Copilot: not possible on Windows with its sandbox on
 
-`--sandbox --assisted-approval`, adding to `skill-authoring-taudelta` how Copilot reloads a skill.
+`copilot --sandbox --assisted-approval`. It opened `plan-conveyor` and `pr-scribe` and edited
+`skill-authoring-taudelta` as asked (the line is in this branch, `/skills` checked against
+`copilot help skills`). Then nothing ran: **`git`, `gh` and `uv` do not start in its sandbox**. They
+are scoop's, under the home folder; `git` says `BUG (fork bomb)` and the others' shims "could not
+create process", also with git's real folder first on `PATH`. So no branch, gate, commit or pull
+request. Its approval judge also refused `plans.py absorb`.
 
-### Antigravity: after Copilot
+A way on needs a choice of the user's: give the sandbox the programs' folder (a change to Copilot's
+permission settings, or `--add-dir` for one run, which may also let it write there), install these
+tools outside the home folder, or try Copilot on Linux (WSL, where it would need a login).
+[UNVERIFIED: that any of these is enough.]
+
+### Antigravity: not tried
 
 Without a window it ends its turn at the first command it was not allowed, so it needs per-run allow
-rules (`--settings`). Whether that counts as changing its permission settings was not decided.
+rules (`--settings`), and the trial of 2026-12-26 found that its `--sandbox` does not apply them and
+that the Windows sandbox mode that runs commands unasked let one write outside the folder. Allow
+rules without the sandbox, or the user at its window, is the user's choice.
 
 ## The order, by what is missed first
 

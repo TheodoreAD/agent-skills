@@ -2047,6 +2047,13 @@ def test_details_are_read_before_the_choice_where_they_are_short(bakery: Path, *
     assert (screen.index("It draws well.") < screen.index("<div class=answers>")) is above
 
 
+@pytest.mark.parametrize(
+    ("name", "fills"), [("Keep open", True), ("Keep", True), ("Keep open for the cakes", False), ("Open", False)]
+)
+def test_one_word_more_than_the_label_says_nothing_new(name: str, *, fills: bool):
+    assert desk_page._only_fills(name, "Keep") is fills
+
+
 def _facts_of(drawn: dict[str, object]) -> str:
     return desk_page.project_page(drawn).split("<aside class=facts>")[1].split("</aside>")[0]
 

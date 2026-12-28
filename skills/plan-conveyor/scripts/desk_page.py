@@ -371,7 +371,11 @@ def _details(drawn: Json, question: Json) -> str:
         out += f"<div class=wide><table><tr><td></td>{head}</tr>{body}</table></div>"
     else:
         above = f"{question['short']} {question['about']}"
-        fuller = [o for o in question["options"] if not _repeats(o["name"], f"{above} {o['label']} {o['differs']}")]
+        fuller = [
+            o
+            for o in question["options"]
+            if not (_only_fills(o["name"], o["label"]) or _repeats(o["name"], f"{above} {o['label']} {o['differs']}"))
+        ]
         items = "".join(f"<li><b>{inline(o['label'])}:</b> {inline(o['name'])}</li>" for o in fuller)
         out += f"<ul>{items}</ul>" if items else ""
     figures = (picture(drawn, name, question["switch"], caption=True) for name in question["figures"])
@@ -379,6 +383,12 @@ def _details(drawn: Json, question: Json) -> str:
     for table in (table for table in question["tables"] if table["title"] not in needed):
         out += f"<h3>{inline(table['title'])}</h3>{_table(table['head'], table['rows'])}{paragraphs(table['note'])}"
     return out
+
+
+def _only_fills(name: str, label: str) -> bool:
+    """ "Keep open" for "Keep": one word more, and nothing said with it."""
+    said, known = (re.findall(r"[^\W_]+", part.lower()) for part in (name, label))
+    return said[: len(known)] == known and len(said) <= len(known) + 1
 
 
 def _repeats(text: str, above: str) -> bool:

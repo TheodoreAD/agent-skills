@@ -46,6 +46,11 @@ Sonnet 5.6 and Opus 5.6 at limits of 100k to 400k, while a fresh session with on
 none of 16. Real sessions are messier, as the eight above show, so what a summary drops is still
 asked for by name.
 
+"Test again what you believe is impossible" comes from the same runs. One refused command became
+"the shell is denied here". Single commands worked twice afterwards and the summaries said so, but
+the belief went through twelve compactions and cost the session a part of every later answer and all
+its commits.
+
 ## The review of 2026-12-26
 
 342 runs on two machines were counted and 48 read whole.

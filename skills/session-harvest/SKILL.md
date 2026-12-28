@@ -39,7 +39,11 @@ python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the comm
    is next and in which order, what is running and where, and what waits for the user. **Then what a
    compaction loses most**: findings that cost effort, a trap with the command that works instead,
    each rejected option with its reason, and the known limits of what was shipped.
-4. **Write down what the way of working cost**: a tool that misled, a check that came too late, a
+4. **Test again what you believe is impossible**, before the plan says so: a tool that "does not
+   work here", a way that failed once. Try its simplest form. A denied permission stands and is not
+   tried around, but write down exactly what was denied: one refused command is not a whole tool. A
+   wrong "can't" outlives every summary and every plan, because nobody tries again.
+5. **Write down what the way of working cost**: a tool that misled, a check that came too late, a
    step done by hand twice. It goes where that method is improved (the repo's own list, or a plan
    filed for the repo that owns the tool), while the evidence is still at hand.
 

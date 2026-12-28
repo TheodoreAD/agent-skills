@@ -104,6 +104,17 @@ def test_after_the_last_one_nothing_opens():
 
 
 @needs_node
+@pytest.mark.parametrize(
+    ("own", "times"),
+    [((110, 60), 6), ((110, 200), 3), ((700, 400), 1), ((2000, 900), 1)],
+    ids=["as wide as there is room", "as high as there is room", "less than twice", "larger than the room"],
+)
+def test_a_small_picture_is_drawn_at_a_whole_multiple(own: tuple[int, int], times: int):
+    size = {"width": own[0], "height": own[1]}
+    assert ask(f"l.timesOf({json.dumps(size)}, {{width: 700, height: 660}})") == times
+
+
+@needs_node
 def test_a_line_is_never_said_twice_in_a_row():
     assert ask('[0, 0.5, 0.99].map((chance) => l.lineOf(["a", "b"], "a", chance))') == ["b", "b", "b"]
 

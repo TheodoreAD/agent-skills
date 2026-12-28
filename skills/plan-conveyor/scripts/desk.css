@@ -469,6 +469,14 @@ summary {
 .compare .pic img {
   max-height: 30vh;
 }
+.compare > .large {
+  grid-column: 1 / -1;
+}
+.large .pic img {
+  max-width: none;
+  max-height: none;
+  image-rendering: pixelated;
+}
 @media (max-width: 60rem) {
   .compare {
     grid-template-columns: minmax(0, 1fr);

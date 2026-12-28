@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from PIL import Image
 
 from .at_the_page import EACH, SUBJECTS, Bakery, Person
 
@@ -164,6 +165,32 @@ def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, ba
     assert person.presses == 1
     person.click("[data-place=archive]")
     person.sees("#rows .row:has-text('Since you left')")
+
+
+def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
+    """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
+    for name, shade in (("now", 40), ("new", 60)):
+        Image.new("RGB", (110, 40), (shade, shade, shade)).save(bakery.repo / f"{name}.png")
+    asked = {
+        "schema": "desk/1",
+        "pictures": {name: {"file": f"{name}.png", "alt": name} for name in ("now", "new")},
+        "questions": {"1": {"compare": [{"name": f"Row {i}", "now": "now", "new": "new"} for i in range(4)]}},
+    }
+    extras = bakery.repo / "extras.json"
+    extras.write_text(json.dumps(asked), encoding="utf-8")
+    bakery.crowley("subjects", "--extras", str(extras))
+    person.page.goto(bakery.address)
+    person.sees(".compare .large img")
+    person.page.wait_for_timeout(300)
+    widths = person.page.eval_on_selector_all(".compare img", "a => a.map(i => i.getBoundingClientRect().width)")
+    tops = person.page.eval_on_selector_all(
+        ".compare > div", "a => a.map(d => Math.round(d.getBoundingClientRect().top))"
+    )
+    assert len(widths) == 8
+    assert len(set(widths)) == 1
+    assert widths[0] % 110 == 0
+    assert widths[0] >= 4 * 110
+    assert len(set(tops)) == 4
 
 
 def test_an_answer_given_while_nobody_listens_is_sent_later(person: Person, bakery: Bakery):

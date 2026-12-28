@@ -79,6 +79,12 @@ function following(order, from) {
   return rest[0] ?? "";
 }
 
+// How many times its own size a small picture is drawn: whole numbers alone keep its points sharp. 1 for one
+// that fills the room by itself.
+function timesOf(own, room) {
+  return Math.max(1, Math.floor(Math.min(room.width / own.width, room.height / own.height)));
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, lineOf, places, grouped, following };
+  module.exports = { groundOf, lineOf, places, grouped, following, timesOf };
 }

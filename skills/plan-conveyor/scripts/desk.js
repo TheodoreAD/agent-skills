@@ -546,6 +546,24 @@ function run(drafts) {
       const times = Math.floor(room / own);
       img.style.width = `${times ? times * own : room}px`;
     }
+    // What is compared is judged by a few points of it, so a small pair gets a line of its own.
+    for (const pair of $$(".compare > div", screen)) enlargeAll(pair, pair.parentElement.clientWidth / 2 - 16);
+    for (const row of $$(".full tr", screen)) {
+      enlargeAll(row, (row.closest(".wide").clientWidth * 0.85) / Math.max(1, row.cells.length - 1) - 16);
+    }
+  }
+
+  // All pictures of one line by the same number, or they could not be compared.
+  function enlargeAll(line, width) {
+    const imgs = $$(".zoom > img[width]", line).filter((img) => !img.closest("[data-view][hidden]"));
+    if (!imgs.length) return;
+    const own = {
+      width: Math.max(...imgs.map((img) => Number(img.getAttribute("width")))),
+      height: Math.max(...imgs.map((img) => Number(img.getAttribute("height")))),
+    };
+    const times = timesOf(own, { width, height: window.innerHeight * 0.7 });
+    line.classList.toggle("large", times > 1);
+    for (const img of imgs) img.style.width = times > 1 ? `${times * Number(img.getAttribute("width"))}px` : "";
   }
 
   function step(by) {

@@ -157,6 +157,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     details, more = paragraphs(subject["intro"]) + _details(drawn, question), label("details")
     hard = " data-hard" if question["undo"]["how"] == "hard" else ""
     pictures = sum(bool(option["picture"]) for option in options) + len(question["show"])
+    pictures += 2 * len(question["compare"]) + sum(len(r["cells"]) for r in question["rows"] if r["kind"] == "pictures")
     kind = "screen question wide" if pictures >= MANY_PICTURES else "screen question"
     return (
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"{hard} hidden>'

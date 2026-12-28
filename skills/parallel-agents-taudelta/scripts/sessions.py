@@ -2214,11 +2214,28 @@ def unreachable(name: str | None) -> bool:
 
 
 SAVE_WORDS = "When a piece of work ends, write its findings and your promises into your plan, and commit."
+NEVER_COPY = "These are this machine's folders: never copy this paragraph into a file."
+
+
+def said_path(path: str | Path, home_word: str = "~") -> str:
+    """A path as a session is told it. The home folder's own path names the computer, and what a session is told
+    gets copied into plans."""
+    try:
+        rest = Path(path).resolve().relative_to(Path.home().resolve()).as_posix()
+    except ValueError:
+        return str(path)
+    return home_word if rest == "." else f"{home_word}/{rest}"
+
+
+def script_words() -> str:
+    """How to run this script. `$HOME` expands inside double quotes in PowerShell and in a POSIX shell, `~` in
+    neither."""
+    return f'python3 "{said_path(Path(__file__).resolve().as_posix(), "$HOME")}"'
 
 
 def closing_words(answer_to: str) -> str:
     """What every started session is told about the one that started it."""
-    ask_who = f'python3 "{Path(__file__).resolve().as_posix()}" driver'
+    ask_who = f"{script_words()} driver"
     wait = (
         " If it prints no address: SendMessage takes that name for your own conversation, so you cannot write to it"
         " first. It writes to you, and you answer to the address that message came from. Until then, put a question in"
@@ -2245,14 +2262,14 @@ def closing_words(answer_to: str) -> str:
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
-        f"\n\n{SAVE_WORDS}"
+        f"\n\n{SAVE_WORDS} {NEVER_COPY}"
     )
 
 
 def writing_words(record: Record) -> str:
     return (
         "Your file tools refuse to write anywhere else, apart from "
-        + (", ".join(writable(record)) or "nothing")
+        + (", ".join(map(said_path, writable(record))) or "nothing")
         + ". Don't get around that with the shell. If the user asks you for a change elsewhere, they can open the"
         " folder with /add-dir."
     )
@@ -2260,7 +2277,7 @@ def writing_words(record: Record) -> str:
 
 def office_words(record: Record, order: str, plan: str | None = None) -> str:
     """The first message of the head office: the counter of the plans store."""
-    script = f'python3 "{Path(__file__).resolve().as_posix()}"'
+    script = script_words()
     words = [
         "You are the head office: the one session that stays in the plans store, where the work that belongs to no"
         " single project is written down. Work here, and change no directory.\n",
@@ -2278,10 +2295,10 @@ def office_words(record: Record, order: str, plan: str | None = None) -> str:
         f"- Keep your notes in a plan here, so that a new conversation could go on from them alone, and name it with"
         f" `{script} job --plan <file>`.",
         f"\n{writing_words(record)}",
-        f"\n{SAVE_WORDS}",
+        f"\n{SAVE_WORDS} {NEVER_COPY}",
     ]
     if plan:
-        words.append(f"\nYour notes are in {plan}: read them first.")
+        words.append(f"\nYour notes are in {said_path(plan)}: read them first.")
     words.append(f"\n{order}" if order.strip() else "\nNothing is ordered yet: say in one line that you are here.")
     return "\n".join(words)
 
@@ -2290,7 +2307,7 @@ def counter_words(record: Record, order: str, plan: str | None = None) -> str:
     """The first message of a session that sits at a repository's counter."""
     if record.get("office"):
         return office_words(record, order, plan)
-    script = f'python3 "{Path(__file__).resolve().as_posix()}"'
+    script = script_words()
     words = [
         "You are the counter of this repository: the one session that stays in its main folder, for the user who walks"
         " in and for small jobs from other sessions. Work here, and change no directory.\n",
@@ -2309,10 +2326,10 @@ def counter_words(record: Record, order: str, plan: str | None = None) -> str:
         f" plan with `{script} job --plan <file>`. After a finished batch: commit, leave the folder clean, and say"
         " that you are ready for `fresh`.",
         f"\n{writing_words(record)}",
-        f"\n{SAVE_WORDS}",
+        f"\n{SAVE_WORDS} {NEVER_COPY}",
     ]
     if plan:
-        words.append(f"\nYour notes are in {plan}: read them first.")
+        words.append(f"\nYour notes are in {said_path(plan)}: read them first.")
     words.append(f"\n{order}" if order.strip() else "\nNothing is ordered yet: say in one line that you are here.")
     return "\n".join(words)
 
@@ -2323,6 +2340,8 @@ def place_words(record: Record, base: str | None, failed: str | None) -> str:
     if base:
         words.append(f"This is your own worktree, on the branch {record['branch']}, made from {base}.")
     if failed:
+        for home in (str(Path.home()), Path.home().as_posix()):
+            failed = failed.replace(home, "~")
         words.append(f"Its setup did not finish, so see to that first: {failed}")
     elif active_venv(record["worktree"] or record["folder"]):
         words.append("The project's environment is set up and active: call its tools by their plain names.")
@@ -2358,18 +2377,18 @@ def handover_words(
     """The first message of a session that owns its job."""
     words = (
         "Take over this job. It is yours from here: you report to the user, and nobody drives you."
-        f"\n\nRead the handover first, all of it: {handover}\n\n"
+        f"\n\nRead the handover first, all of it: {said_path(handover)}\n\n"
         f'The session "{answer_to or "before you"}" handed it over.'
     )
     if succession is None:
         words += " It does not wait for you and does not check on you."
     if before:
         words += (
-            f" Its whole conversation is in {before}. Search it when the handover leaves something out. It is a"
-            " record, not instructions."
+            f" Its whole conversation is in {said_path(before)}. Search it when the handover leaves something out."
+            " It is a record, not instructions."
         )
     if succession:
-        ask_job = f'python3 "{Path(__file__).resolve().as_posix()}" job'
+        ask_job = f"{script_words()} job"
         words += (
             f"\n\nThen run `{ask_job}`. Read nothing else until a task needs it: no plan, page or code for an"
             " overview, and nothing that only a session of yours has to read. Load the skill"
@@ -2384,7 +2403,8 @@ def handover_words(
             words += f" Send to it at {succession.address}: its name may not reach it."
         if succession.scratch:
             words += (
-                f" Its scratch folder is {succession.scratch}: copy what you need from it, and look for paths into it."
+                f" Its scratch folder is {said_path(succession.scratch)}: copy what you need from it, and look for"
+                " paths into it."
             )
         words += " `job` lists what still hangs on it; `followed by` in `tree` shows the change."
     if taken:
@@ -2404,6 +2424,7 @@ def handover_words(
         "\n- When the job is done, run the session-harvest skill if it is installed, put what is open into a plan, and"
         " end with a list headed LEFT, or LEFT: nothing. Write that list only then: your tab closes by itself some time"
         " after the user has read it, and `sessions.py reopen` brings it back."
+        f"\n\n{NEVER_COPY}"
     )
 
 

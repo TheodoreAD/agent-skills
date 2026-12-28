@@ -570,7 +570,7 @@ def test_fresh_puts_a_new_conversation_beside_the_old_and_then_ends_the_old(
     assert option(second, "--name") != "app"  # the terminal's, while the old one lives
     assert on(second[second.index("claude") :]) == ("sonnet", "medium")
     assert option(second[second.index("claude") :], "--name") == "app"
-    assert f"Your notes are in {plan.resolve()}" in second[-1]
+    assert f"Your notes are in {sessions.said_path(plan.resolve())}" in second[-1]
     assert list(machine.terminals) == ["t2"]
     assert sessions.pick("app", "open")["session"] != old
     assert sessions.pick(old, "closed")["left"] == "a new conversation took its seat"
@@ -1850,8 +1850,8 @@ def test_a_session_that_was_handed_the_job_is_told_so_and_nobody_drives_it(machi
     assert hand_over(machine, plan) == 0
 
     message = machine.started[0][-1]
-    assert str(plan) in message
-    assert str(machine.transcripts / "driver.jsonl") in message
+    assert sessions.said_path(plan) in message
+    assert sessions.said_path(machine.transcripts / "driver.jsonl") in message
     assert "nobody drives you" in message
     assert "do not use AskUserQuestion" not in message
     [record] = sessions.records()
@@ -2003,6 +2003,30 @@ def other_script(name: str, path: str) -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("starting", [begin, hand_over], ids=["driven", "handed over"])
+def test_the_first_message_names_no_folder_of_this_machine(
+    machine: Machine, plan: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starting: Callable[..., object]
+):
+    # A session copies what it was told into a plan, and the home folder's path names the computer.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    script = tmp_path / ".agents" / "skills" / "parallel-agents-taudelta" / "scripts" / "sessions.py"
+    monkeypatch.setattr(sessions, "__file__", str(script))
+    (tmp_path / "plans").mkdir()
+
+    starting(machine, plan) if starting is hand_over else starting(machine)
+    message = machine.started[-1][-1]
+
+    assert str(tmp_path) not in message
+    assert tmp_path.as_posix() not in message
+    assert "never copy this paragraph into a file" in message
+    assert "apart from ~/plans" in message
+    if starting is hand_over:
+        assert "Read the handover first, all of it: ~/app/plans/job.md" in message
+    else:
+        assert 'python3 "$HOME/.agents/skills/parallel-agents-taudelta/scripts/sessions.py" driver' in message
 
 
 @pytest.mark.parametrize("starting", [begin, hand_over], ids=["driven", "handed over"])

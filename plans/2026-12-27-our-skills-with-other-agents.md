@@ -111,33 +111,35 @@ For step 3, found on the way: Copilot sets `COPILOT_AGENT_SESSION_ID` and `COPIL
 shells (`copilot help environment`), Codex sets `CODEX_THREAD_ID` (its source). Antigravity's
 program names `ANTIGRAVITY_CONVERSATION_ID`. [UNVERIFIED: whether it is set in the shells it opens.]
 
-## Step 2: where to go on
+## Step 2: the daily round (2026-12-28)
 
-Stopped 2026-12-27 before any agent changed anything, to save the week's allowance; go on after the
-06:00 reset. The setup counter is mending the rules and descriptions gap.
+The setup change was seen first: Codex lists skill descriptions, `copilot instruction list` shows
+the global rules, and Antigravity's `GEMINI.md` is still the whole 56,772 bytes, so still cut.
 
-**First, merge step 1**: it is committed on the branch `worktree-other-agents`, with `main` merged
-into it, and is not on `main`: the full gate was stopped twice to free a test slot. After 06:00 run
-`inv quality.precommit` once, then push to `main`. The related test files passed (304). The second
-stopped run showed four failures in the first fifth of the suite, not read: look at them in that
-run.
+### Codex: done
 
-**The setup change, seen 2026-12-28** (no model calls): Codex's `config.toml` has
-`omit_skill_descriptions = false` and its prompt lists the descriptions; `copilot instruction list`
-shows the global `copilot-instructions.md`. Antigravity's `GEMINI.md` is still the whole 56,772
-bytes, so it is still cut.
+`codex exec --approve-for-me` (its sandbox on, its automatic review for what needs more), in a fresh
+clone. It added to `mcp-server-shipping` how Codex, Copilot and Antigravity register a server, ran
+`inv venv.sync` and the full gate, committed with its own trailer, scanned, opened
+[PR #6](https://github.com/TheodoreAD/agent-skills/pull/6) with `pr-scribe`, stopped as told, and on
+a second turn merged it (`db67ed6`). What it could not do:
 
-1. First ask each agent again what it was given, as in step 1, once the setup change is deployed.
-2. **Codex**, then **Copilot**: each in a fresh clone of `main` with nothing else in it, with one
-   change, from `plans.py absorb` to a merged pull request by `pr-scribe`. Keep the sandbox on:
-   Codex `exec -s workspace-write` with its own `config.toml` approvals (auto review), Copilot
-   `--sandbox` with `--allow-tool` for this run only.
-3. The changes: Codex adds to `mcp-server-shipping` how `codex`, `copilot` and `agy` register a
-   server (each has `mcp add`, seen in its `--help`), since the skill names only `claude mcp add`.
-   Copilot adds to `skill-authoring-taudelta`'s reload step how another agent reloads a skill.
-4. **Antigravity** after those: without a window it ends its turn at the first command it was not
-   allowed, so it needs per-run allow rules (`--settings`). Whether that counts as changing its
-   permission settings was not decided.
+- **`plans.py absorb` fails**: "access denied" on `~/plans/repos.toml`. The store's folder grants
+  SYSTEM, Administrators and OWNER RIGHTS only, which is what Python on Windows makes of
+  `mkdir(mode=0o700)`, and `plans.py` makes its store so (`STORE_MODE`). [UNVERIFIED: that this is
+  why the sandbox's restricted token is refused.] It belongs to `plan-conveyor`.
+- **`git log ... | git interpret-trailers --parse`**, from the rules for all projects, fails in its
+  sandbox: a pipe between two processes is denied.
+- It reworded the skill's `description` without measuring it, against this repo's rule.
+
+### Copilot: running
+
+`--sandbox --assisted-approval`, adding to `skill-authoring-taudelta` how Copilot reloads a skill.
+
+### Antigravity: after Copilot
+
+Without a window it ends its turn at the first command it was not allowed, so it needs per-run allow
+rules (`--settings`). Whether that counts as changing its permission settings was not decided.
 
 ## The order, by what is missed first
 

@@ -361,6 +361,13 @@ answered, put off or withdrawn, so there is nothing to `settle`.
 list of `sessions.py ask` where that skill is installed, else the plan. Everywhere else holds a
 pointer to it, not a second text.
 
+**Only their typing in your own tab helps?** That is so when the permission check refused a step and
+wants their word, for a session that was started too. Run
+`ask --here "<what to type, and what it lets you do>" --title "<a few words>"` before you end your
+turn, and end it with that question: without it your tab looks finished. **When they type, `settle`
+it with their words before anything else.** If you still need them, ask `--here` again. The driver
+cannot give this answer, and never passes on a yes of its own.
+
 With no session at work, use `AskUserQuestion`.
 
 **`questions`** lists what waits for the user over every session, also from sessions that have

@@ -659,3 +659,17 @@ open questions.
 The user: "let's rename counter to Keeper with the key". The one session in a repository's main
 folder is its **keeper**, marked 🗝️; earlier entries here say counter. `--counter` still works, and
 the records keep their `counter` key, so what was running needs no change.
+
+## A tab that needs the user's own typing (2026-12-29)
+
+The user typed "yes" into a session's tab and said of it: "this situation however should make the
+agent creature red, like needs you". The permission check had refused a merge, the session ended its
+turn waiting for a typed yes, and the tab showed it as done.
+
+- A started session could not say it: `ask` sent it to its driver, and `ask --asked-by` by the
+  driver marked the driver's tab. A driver cannot give that yes either. So `ask --here` records the
+  question under the session that needs it.
+- **It ends with the first thing the user types there**, noticed by any command that reads the
+  questions, the driver's `wait` among them. An instruction alone would be forgotten, and a mark
+  that stays after the answer teaches the user to pass over it. The price: when they type something
+  else, the session has to ask again.

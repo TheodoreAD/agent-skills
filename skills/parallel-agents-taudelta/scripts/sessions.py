@@ -22,6 +22,7 @@
     sessions.py tree --since 2026-12-01   # the ledger: finished jobs too (--why, --left for more)
     sessions.py reopen docs-fix           # the same conversation in a new tab
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
+    sessions.py ask --here "Type yes: may I merge?" --title "Merge"   # its own tab shows that it needs the user
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
     sessions.py settle 3f9c --answer "8080, 80 is taken"     # or --filed <plan>, or --moot <why>
     sessions.py show                      # tabs for sessions started with `claude --bg`, which have none
@@ -115,6 +116,11 @@ if its last reply ends with a question that it sent to nobody. One that waits fo
 an answer to a message is given two hours. `rest --for` says that it waits for something, until it delivers again
 or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
 once the remote's develop or default branch holds that branch, squashed or not.
+
+`ask --here` is for a session that only the user's own typing in its tab can let go on, such as after the
+permission check refused a step. It works for a started session too, and the question is its own, not its
+driver's. It is settled by the first thing the user types there, once any command here looks: `settle` does it at
+once. While it is open, `wait` does not name that session and `close` refuses.
 
 `tree` is the ledger: who started whom, on what, how it did, its subagents, and its share of what the sessions
 shown cost, by the same status files, with the totals by model first.
@@ -896,6 +902,13 @@ def last_question(reply: str) -> str:
 
 
 def stands(record: Record, running: dict[str, dict[str, Any]], at: float) -> Stand:
+    live = running.get(record["session"]) or {}
+    if live and live.get("status") != "busy" and waits_in_its_tab(record["session"]):
+        return Stand("asks")  # its tab says so to the user, and nobody else can answer
+    return stands_by_its_words(record, running, at)
+
+
+def stands_by_its_words(record: Record, running: dict[str, dict[str, Any]], at: float) -> Stand:
     live, path = running.get(record["session"]), transcript(record["session"])
     rest = record.get("resting")
     if (live or {}).get("status") == "busy":
@@ -2287,7 +2300,10 @@ def closing_words(answer_to: str) -> str:
         " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Each time, run"
         f" `{ask_who}` first and send to the address it prints: it names whoever drives you at that moment, and another"
         f" session can take over.{wait} Send it every"
-        " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Do not ask"
+        " question, and do not use AskUserQuestion: it answers what it can and asks the user the rest. Only when"
+        " the user's own typing in your tab is what you need, such as a yes after the permission check refused a step,"
+        f' run `{script_words()} ask --here "<what to type, and what it lets you do>" --title "<a few words>"` before'
+        " you end your turn, or your tab looks finished; when they type, run the `settle` it prints first. Do not ask"
         " about a choice that is cheap to undo and has a clear best answer: take it, and list it under DECIDED in"
         " your last message with how to undo it. Ask about"
         " files that another session left from that session, if it is still open. Start no sessions of your own:"
@@ -2489,7 +2505,7 @@ def pass_on(before: str, after: str) -> None:
     """What goes with a driver's place beside its sessions: its open questions, and what `wait` has said, so that
     the one that follows is not told the old news as new."""
     for question in open_questions():
-        if question["session"] == before:
+        if question["session"] == before and not question.get("here"):
             write(state_folder("questions") / f"{question['id']}.json", {**question, "session": after})
     try:
         said = json.loads((state_folder("told") / f"{before}.json").read_text(encoding="utf-8"))
@@ -2927,6 +2943,11 @@ def reasons_to_keep(
             reasons.append("it runs in a terminal this script did not start; close that tab by hand")
     else:
         reasons += terminal_reasons(runner, terminal, bool(running.get(record["session"], {}).get("own_wait")))
+    if not user_asked and (question := waits_in_its_tab(record["session"])):
+        reasons.append(
+            f"it waits for the user to type in its tab: {question['question']} (no longer needed:"
+            f" `settle {question['id']} --moot '<why>'`)"
+        )
     path = transcript(record["session"])
     mark, _, prompts, _ = reading(path)
     reasons += reply_reasons(path, mark, read)
@@ -3181,6 +3202,8 @@ def end(
     stays = "; ".join(["worktree kept", *rest]) if keep_worktree or rest else ""
     left = stays or remove_worktree(runner, record, sleep)
     save({**record, "state": "closed", "closed": now(), "left": left, **ending})
+    if question := waits_in_its_tab(record["session"]):
+        end_question(question, "moot", "its session was closed")
     for answer in answers_not_finished(record["session"]):
         print(f"  {record['name']} had an answer of the user's and never called it done: {answer}")
         print("    look at the work, then `crowley.py say <number> --state done`, or --doing what is still to come")
@@ -3895,36 +3918,72 @@ def ended_on_record(question: Record) -> str | None:
     return None
 
 
+def end_question(question: Record, how: str, said: str, **more: object) -> None:
+    ended = {**question, "state": how, "said": said, "settled": now(), **more}
+    write(state_folder("questions") / f"{question['id']}.json", ended)
+
+
+def typed_since(question: Record) -> str:
+    """What the user typed into the session that asked with --here, since it asked."""
+    if not question.get("here"):
+        return ""
+    return "\n\n".join(typed_words(transcript(question["session"]), question["prompts"]))
+
+
+def waits_in_its_tab(session: str) -> Record | None:
+    """The question for which a session needs the user to type in its own tab."""
+    return next((q for q in open_questions() if q.get("here") and q["session"] == session), None)
+
+
 def open_questions() -> list[Record]:
     """What waits for the user: a question that holds up work first, then the oldest. One that points to a
-    decision record is closed here once that record is answered, put off or withdrawn."""
+    decision record is closed here once that record is answered, put off or withdrawn, and one asked with --here
+    once the user typed into that tab: a session that forgets to settle it would ask for ever."""
     waiting: list[Record] = []
     for question in [q for q in records("questions") if q["state"] == "open"]:
         if ended := ended_on_record(question):
-            closed = {**question, "state": ended, "said": question["file"], "settled": now()}
-            write(state_folder("questions") / f"{question['id']}.json", closed)
+            end_question(question, ended, question["file"])
+        elif words := typed_since(question):
+            end_question(question, "answer", words, by_itself=True)
         else:
             waiting.append(question)
     return sorted(waiting, key=lambda q: (not q["blocks"], q["started"]))
 
 
-def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
-    """Writes a question down where the user's list finds it. It outlives this session."""
-    session, running = this_session(), claude_sessions(runner)
+def check_who_asks(args: argparse.Namespace, session: str | None, running: dict[str, dict[str, Any]]) -> None:
     mine = next((r for r in records() if r["session"] == session and r["state"] == "open"), None)
-    if mine and mine["driver"] in running and not mine.get("counter"):
-        raise Refused(f'"{running[mine["driver"]].get("name")}" started you: send it the question with SendMessage')
+    if args.here and (args.decision or args.asked_by):
+        raise Refused("--here is for what this session itself needs typed in its own tab")
+    if args.here and not session:
+        raise Refused("this is no Claude Code session, so there is no tab to type in")
+    if mine and mine["driver"] in running and not mine.get("counter") and not args.here:
+        raise Refused(
+            f'"{running[mine["driver"]].get("name")}" started you: send it the question with SendMessage. If only the'
+            " user's own typing in your tab can help, as after a refused permission: `ask --here`"
+        )
+
+
+def check_question(args: argparse.Namespace) -> None:
     given = [flag for flag in ("choice", "recommend", "otherwise") if getattr(args, flag)]
     if args.decision and (args.question or given):
         raise Refused(
             "with --decision the question, its choices and what happens without an answer stand on the record"
         )
-    if not args.decision and not (args.question and args.otherwise):
+    if args.here and not args.question:
+        raise Refused("say in the question what the user has to type here, and what it lets happen")
+    if not (args.decision or args.here) and not (args.question and args.otherwise):
         raise Refused("give the question and --otherwise, or --decision with the record that holds both")
     if args.recommend and not 1 <= args.recommend <= len(args.choice):
         raise Refused(f"--recommend is the number of a choice, 1 to {len(args.choice)}")
     if len(args.choice) == 1:
         raise Refused("one choice is not a question: do it and say so, or name the other")
+
+
+def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
+    """Writes a question down where the user's list finds it. It outlives this session."""
+    session, running = this_session(), claude_sessions(runner)
+    check_who_asks(args, session, running)
+    check_question(args)
     title = " ".join(args.title.split())
     if not 0 < len(title) <= TITLE_LENGTH:
         raise Refused(f"--title is a few words, at most {TITLE_LENGTH} characters; this one has {len(title)}")
@@ -3936,7 +3995,7 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
         "choices": args.choice,
         "recommended": args.recommend,
         "blocks": args.blocks,
-        "otherwise": args.otherwise,
+        "otherwise": args.otherwise or ("it waits in its own tab" if args.here else None),
         "asked_by": args.asked_by,
         "file": args.file,
         "session": session,
@@ -3946,7 +4005,15 @@ def ask_user(args: argparse.Namespace, runner: Runner = run) -> int:
     }
     if args.decision:
         question |= pointer_to(runner, args.decision)
+    if args.here and session:
+        if before := waits_in_its_tab(session):
+            end_question(before, "moot", f"asked again as {question['id']}")
+        question |= {"here": True, "prompts": reading(transcript(session)).prompts}
     write(state_folder("questions") / f"{question['id']}.json", question)
+    if args.here:
+        print(f"question {question['id']}: your tab shows that it needs the user. End your turn with the same question")
+        print(f"when they type, first: `settle {question['id']} --answer '<their words>'`; still needed: ask again")
+        return 0
     print(f"question {question['id']} is on the user's list")
     return 0
 
@@ -3991,7 +4058,9 @@ def list_questions(args: argparse.Namespace, runner: Runner = run) -> int:
 
 def settle(args: argparse.Namespace, runner: Runner = run) -> int:
     del runner
-    question = next((q for q in open_questions() if q["id"] == args.id), None)
+    # One asked with --here ends by itself as soon as they type, which is when its session comes to settle it.
+    here = (q for q in records("questions") if q.get("here") and (q["state"] == "open" or q.get("by_itself")))
+    question = next((q for q in (*here, *open_questions()) if q["id"] == args.id), None)
     if question is None:
         raise Refused(f"no open question {args.id}")
     if any(Path(place).is_file() for place in question.get("records") or ()):
@@ -4000,8 +4069,7 @@ def settle(args: argparse.Namespace, runner: Runner = run) -> int:
             " `decisions.py answer`, or `set` with --put-off or --withdrawn"
         )
     how = next(kind for kind in ("answer", "filed", "moot") if getattr(args, kind))
-    ending = {"state": how, "said": getattr(args, how), "settled": now()}
-    write(state_folder("questions") / f"{question['id']}.json", {**question, **ending})
+    end_question(question, how, getattr(args, how), by_itself=False)
     print(f"settled {question['id']}; {len(open_questions())} still open")
     return 0
 
@@ -4382,6 +4450,9 @@ def build_parser() -> argparse.ArgumentParser:
     question.add_argument("--otherwise", metavar="WHAT", help="what happens without an answer")
     question.add_argument("--asked-by", metavar="NAME", help="the session you pass it on for")
     question.add_argument("--file", help="the plan or file with the details")
+    question.add_argument(
+        "--here", action="store_true", help="only their typing in this session's own tab helps, as after a refusal"
+    )
     question.set_defaults(act=ask_user)
 
     waiting = commands.add_parser("questions", help="what waits for the user, over every session")

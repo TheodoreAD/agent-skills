@@ -216,6 +216,7 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert command[-1].startswith("do it\n")
     assert '"the driver" started you' in command[-1]
     assert "do not use AskUserQuestion" in command[-1]
+    assert "ask --here" in command[-1]
     assert "LEFT: nothing" in command[-1]
     assert "Send that last message to it with SendMessage as well" in command[-1]
     assert sessions.SAVE_WORDS in command[-1]
@@ -1425,6 +1426,86 @@ def test_a_started_session_asks_its_starter_while_that_one_runs(machine: Machine
 
     machine.running.pop("driver")
     ask(machine, "Which port?")
+
+
+def asks_here(machine: Machine, monkeypatch: pytest.MonkeyPatch, text: str = "Type yes: may I merge?") -> str:
+    """The started session needs the user's own word. Its driver is at the keyboard again afterwards."""
+    job = str(machine.terminals["t1"]["session"])
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", job)
+    assert act(machine, "ask", "--here", text, "--title", "Merge") == 0
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "driver")
+    return next(q["id"] for q in sessions.open_questions() if q["session"] == job)
+
+
+def user_types(machine: Machine, words: str) -> None:
+    machine.say(str(machine.terminals["t1"]["session"]), "user", "cccccccc", words, origin={"kind": "human"})
+
+
+def test_a_started_session_says_itself_that_it_needs_the_user_in_its_tab(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+    first = asks_here(machine, monkeypatch)
+    again = asks_here(machine, monkeypatch, "Type yes: may I merge both?")
+
+    [question] = sessions.open_questions()
+    assert (question["id"], question["terminal"], question["asked_by"]) == (again, "t1", None)
+    assert first != again
+    assert f"settle {again} --answer" in capsys.readouterr().out
+    [record] = sessions.records()
+    assert sessions.stands(record, machine.running, sessions.time.time() + HOUR) == ("asks", "")
+    with pytest.raises(sessions.Refused, match="waits for the user to type in its tab: Type yes: may I merge both"):
+        act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+
+def test_what_the_user_types_there_ends_the_question_though_nobody_settles_it(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    question = asks_here(machine, monkeypatch)
+    user_types(machine, "<hc>a note of the app</hc>")
+    assert len(sessions.open_questions()) == 1
+
+    user_types(machine, "yes, merge it")
+
+    assert sessions.open_questions() == []
+    assert sessions.records("questions")[0]["said"] == "yes, merge it"
+    assert act(machine, "settle", question, "--answer", "yes") == 0
+    with pytest.raises(sessions.Refused, match="no open question"):
+        act(machine, "settle", question, "--answer", "yes")
+
+
+def test_a_question_in_a_tab_ends_with_the_session_the_user_wants_closed(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    asks_here(machine, monkeypatch)
+
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left", "--user-asked")
+
+    assert sessions.records("questions")[0]["state"] == "moot"
+
+
+def test_a_question_in_a_tab_does_not_go_to_the_next_driver(machine: Machine):
+    act(machine, "ask", "--here", "Type yes", "--title", "Merge")
+
+    sessions.pass_on("driver", "the next one")
+
+    assert sessions.open_questions()[0]["session"] == "driver"
+
+
+@pytest.mark.parametrize(
+    ("words", "reason"),
+    [
+        (("Type yes", "--asked-by", "job"), "its own tab"),
+        (("--decision", "417.md"), "its own tab"),
+        ((), "what the user has to type"),
+    ],
+)
+def test_here_is_only_for_what_this_session_needs_itself(machine: Machine, words: tuple[str, ...], reason: str):
+    with pytest.raises(sessions.Refused, match=reason):
+        act(machine, "ask", "--here", "--title", "Merge", *words)
 
 
 @pytest.mark.parametrize("how", ["--answer", "--filed", "--moot"])

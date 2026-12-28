@@ -28,9 +28,9 @@ their names. Substitute your own everywhere.
   uv replaces the old install.
 - No PyPI. For a personal tool the GitHub repo is the artifact store, so there is no version bump,
   publish step or API token to manage.
-- A scope decision for Claude Code: `--scope user` for a tool you want in every project, and
-  `--scope project`, which writes the repo's `.mcp.json`, only for a repo that should offer the
-  server to anyone who clones it.
+- Registration examples for Claude Code, Codex, GitHub Copilot CLI and Antigravity, using the same
+  installed command name. Claude Code also has a scope choice: `--scope user` for every project, or
+  `--scope project` to write the repo's `.mcp.json`.
 - A rule for automation that holds whatever task runner you use. The runner is a per-project
   dependency, so CI and scripts call it through the project's environment
   (`uv run <runner>
@@ -57,14 +57,20 @@ Either way, registration is the same line, run once:
 claude mcp add --scope user bookshop-mcp bookshop-mcp
 ```
 
-## Which parts are Claude Code specific
+For Codex, GitHub Copilot CLI and Antigravity, register the local stdio command with:
+
+```shell
+codex mcp add bookshop-mcp -- bookshop-mcp
+copilot mcp add bookshop-mcp -- bookshop-mcp
+agy mcp add bookshop-mcp bookshop-mcp
+```
+
+## Which parts are client specific
 
 The entry point, `uv tool install` and skipping PyPI work for any MCP client: what they produce is a
 command on your `PATH`, and any client that launches a stdio server by command name can use it. The
-registration step is Claude Code's. `claude mcp add`, its `local`, `project` and `user` scopes, the
-`.mcp.json` file, and the one-time approval a new session asks for before launching a project or
-user server are all Claude Code behaviour. On another client, register the same binary name the way
-that client registers servers.
+registration commands and config locations are client-specific. Claude Code's `--scope` options,
+`.mcp.json` file, and one-time approval for project or user servers are Claude Code behaviour.
 
 ## Why not the obvious alternatives
 
@@ -86,16 +92,16 @@ Then ask your agent to "make this MCP server installable everywhere" or "switch 
 my local checkout". For the Python inside the server rather than its packaging, see
 [mcp-python-conventions-taudelta](../mcp-python-conventions-taudelta/).
 
-Needs uv, and the `claude` CLI for the registration step.
+Needs uv and one of the Claude Code, Codex, GitHub Copilot CLI or Antigravity CLIs for registration.
 
 ## What it touches
 
 The skill ships no scripts and runs nothing itself. The commands it tells your agent to run do
 write: `uv tool install` creates a tool environment and a shim on your `PATH` (`~/.local/bin` by
-default), and `claude mcp add` writes the registration into Claude Code's user config, or into the
-repo's `.mcp.json` for project scope. Both are undone with the same tools' uninstall and remove. The
-git install clones the repo you name. The complete list is in
-[`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
+default), and each client's `mcp add` writes its registration into that client's config. Claude
+Code's user scope writes to user config and project scope writes to the repo's `.mcp.json`.
+Registrations are removed with the corresponding client's remove command. The git install clones the
+repo you name. The complete list is in [`SKILL.md`](SKILL.md#what-this-skill-reads-runs-and-writes).
 
 ## Read more
 

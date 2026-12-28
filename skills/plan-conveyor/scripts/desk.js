@@ -508,11 +508,22 @@ function run(drafts) {
 
   // ---- what is open ------------------------------------------------------------------------------
 
+  function film(img, control) {
+    const moves = control.dataset.moves === "yes";
+    if (!img.dataset.still) img.dataset.still = img.getAttribute("src");
+    img.src = moves ? img.dataset.still : img.dataset.moving;
+    control.dataset.moves = moves ? "" : "yes";
+    worded(control, moves ? "play" : "stop");
+  }
+  // A film behind a button was taken for a picture, so it plays by itself, unless the system asks for rest.
+  const rest = window.matchMedia("(prefers-reduced-motion: reduce)");
+
   function loadPictures(screen) {
     for (const img of $$("img[data-src], audio[data-src]", screen)) {
       if (img.closest("[data-view][hidden]")) continue;
       img.src = img.dataset.src;
       img.removeAttribute("data-src");
+      if (img.dataset.moving && !rest.matches) film(img, $(".play", img.closest("figure")));
     }
   }
 
@@ -677,14 +688,7 @@ function run(drafts) {
       fit(screen);
     },
     zoom: (one) => enlarge(one),
-    play: (one) => {
-      const img = $("img", one.parentElement);
-      const moves = one.dataset.moves === "yes";
-      if (!img.dataset.still) img.dataset.still = img.getAttribute("src");
-      img.src = moves ? img.dataset.still : img.dataset.moving;
-      one.dataset.moves = moves ? "" : "yes";
-      worded(one, moves ? "play" : "stop");
-    },
+    play: (one) => film($("img", one.parentElement), one),
     close: (one) => one.closest("dialog").close(),
     fine: (_one, screen) => sendSight(screen, "fine"),
     bad: (one, screen) => {

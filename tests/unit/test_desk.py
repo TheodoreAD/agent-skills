@@ -900,8 +900,63 @@ def test_an_answer_from_before_this_was_kept_rests_while_its_file_is_older(
     assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
     (desk_screens.project_of(bakery).home / "rests/1.json").unlink()
     assert in_the_inbox(bakery) == 0
-    os.utime(here, (time.time() + 60, time.time() + 60))
+    os.utime(here, (time.time() + 60, time.time() + 60))  # another branch and back gives it a new time
+    assert in_the_inbox(bakery) == 0
+    here.write_text(here.read_text(encoding="utf-8").replace("short: ", "short: Hot, ", 1), encoding="utf-8")
     assert in_the_inbox(bakery) == 1
+
+
+def test_a_branch_with_an_older_record_does_not_ask_an_answered_question_again(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    here = bakery / "docs/decisions/1.md"
+    git(bakery, "branch", "older")
+    here.write_text(here.read_text(encoding="utf-8").replace("short: ", "short: Really, ", 1), encoding="utf-8")
+    git(bakery, "commit", "-aqm", "mended")
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    time.sleep(1.1)  # git tells the time in whole seconds
+    give(bakery, "1", capsys, kind="words", words="more")
+    assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
+    assert in_the_inbox(bakery) == 0
+    git(bakery, "checkout", "-q", "older")
+    assert in_the_inbox(bakery) == 0
+
+
+def test_a_question_of_a_worktree_brings_the_pictures_it_has_there(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    asked = ["--ask", "Which flour?", "--topic", "flour", "--anyway", "--path", str(tree)]
+    assert decisions.main(["new", "The flour", *asked]) == 0
+    (tree / "docs/decisions/2.md").write_text(about("flour"), encoding="utf-8")
+    here = {"schema": "desk/1", "pictures": {"loaf": {"file": "loaf.png", "alt": "here"}}, "questions": {}}
+    (bakery / "loaf.png").write_bytes(b"here")
+    extras = bakery / "extras.json"
+    extras.write_text(json.dumps(here), encoding="utf-8")
+    desk_screens.refresh(bakery, str(extras))
+    drawn, _ = on_desk(bakery)
+    assert "2" not in drawn["questions"]
+    assert "asked in a worktree" in drawn["refused"]["2"][0]
+
+    there = {**here, "pictures": {"loaf": {"file": "loaf.png", "alt": "there"}}, "questions": {"2": {"show": ["loaf"]}}}
+    (tree / "loaf.png").write_bytes(b"there")
+    (tree / "extras.json").write_text(json.dumps(there), encoding="utf-8")
+    drawn, _ = on_desk(bakery)
+    [name] = drawn["questions"]["2"]["show"]
+    assert Path(drawn["pictures"][name]["views"][""]["file"]).read_bytes() == b"there"
+
+
+def test_what_was_shown_for_an_answer_stands_on_the_question_that_comes_back(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    (bakery / "result.png").write_bytes(plain(30))
+    give(bakery, "1", capsys, kind="words", words="show me the heat")
+    assert take(bakery, "--understood", "Shown.", "--still-open", "--ask-again") == 0
+    shown = ["--show", str(bakery / "result.png"), "--state", "done"]
+    assert desk.main(["say", "1", "--path", str(bakery), *shown]) == 0
+    page = desk_page.project_page(on_desk(bakery)[0])
+    before = page.split("<div class=before>")[1].split("<div class=answers>")[0]
+    assert "result?id=1&amp;at=" in before
 
 
 def test_a_question_that_comes_back_shows_all_that_was_said_on_it(bakery: Path, capsys: pytest.CaptureFixture[str]):
@@ -1808,7 +1863,7 @@ def test_details_lead_to_the_questions_that_belong_with_this_one(bakery: Path):
     assert "99." not in page
 
 
-def test_a_moving_picture_stands_still_until_it_is_played(bakery: Path):
+def test_a_moving_picture_has_a_still_and_a_control(bakery: Path):
     for name, content in (("still.png", b"still"), ("moving.gif", b"moving"), ("small.png", b"small")):
         (bakery / name).write_bytes(content)
     loaf = {"file": "still.png", "moving": "moving.gif", "small": "small.png", "alt": "A loaf that rises"}

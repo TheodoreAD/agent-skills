@@ -33,6 +33,7 @@ from desk_questions import (
     page_mark,
     read_extras,
     refusals,
+    with_theirs,
     words,
 )
 from desk_state import (
@@ -390,16 +391,32 @@ def _rests(store: Store) -> Callable[[decisions.Record], bool]:
     """Whether the answer to a question was taken, somewhere, and its record on this page is still the one that
     was answered. Without this the old question came back while the mended one waited in a worktree."""
 
+    changed: dict[Path, str] = {}  # what git says of a folder, asked once and not for each record
+
     def rests(record: decisions.Record) -> bool:
         given = store.taken(record.id)
         if given is None or record.path is None:
             return False
-        if kept := store.rests(given):
-            return kept["mark"] == page_mark(record) and not (kept["until"] and kept["until"] <= plans.today())
-        # Taken before that was kept: a file that is older than the answer cannot have changed since.
-        return given.kind != LATER and record.path.stat().st_mtime < desk_news.moment(given.at)
+        kept = store.rests(given)
+        if kept.get("until") and kept["until"] <= plans.today():
+            return False
+        if kept and kept["mark"] in ("", page_mark(record)):
+            return bool(kept["mark"])
+        # Another branch may hold an older record than the one that was answered, and that is no news either.
+        folder = record.path.parent
+        if folder not in changed:
+            changed[folder] = plans.git(["status", "--porcelain", "--", "."], folder) or ""
+        then, dirty = desk_news.moment(given.at), f"/{record.path.name}" in changed[folder]
+        return given.kind != LATER and _as_old_as_that(record.path, then, dirty=dirty)
 
     return rests
+
+
+def _as_old_as_that(file: Path, then: float, *, dirty: bool) -> bool:
+    """Whether a record was last written before that moment. By its commit, since a checkout of another branch
+    gives every file that differs a new time; by the file's own time where it is changed and not committed."""
+    written = "" if dirty else plans.git(["log", "-1", "--format=%at", "--", file.name], file.parent)
+    return (float(written) if written else file.stat().st_mtime) < then
 
 
 def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
@@ -413,6 +430,7 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     given = replace(given, kept=pictures_of(project.repo))
     title = given.title or project.title
     ledger = gather(at, _rests(Store(project.home)))
+    given = with_theirs(ledger, given, Path(file)) if file else given
     desk = lay_out(ledger, given, plans.today())
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
     run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]

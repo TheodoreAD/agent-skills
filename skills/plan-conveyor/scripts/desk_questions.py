@@ -9,7 +9,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -135,6 +135,7 @@ class Extras:
     kept: Path | None = None  # where the pictures lie that records name with `pic:`
     subjects: dict[str, tuple[str, str]] = field(default_factory=dict)  # title and intro, by topic
     order: dict[str, int] = field(default_factory=dict)  # which subject comes first, by topic
+    missing: dict[str, str] = field(default_factory=dict)  # why nobody knows what a question has beside it
 
 
 def read_extras(path: Path, root: Path) -> Extras:
@@ -157,6 +158,58 @@ def read_extras(path: Path, root: Path) -> Extras:
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise decisions.DecisionError(f"{path} is not in the form {EXTRAS_SCHEMA}: {exc!r}") from exc
+
+
+def checkout_of(record: decisions.Record) -> Path | None:
+    """The checkout that holds a record: a question may be asked in a worktree that is not merged yet."""
+    if record.path is None:
+        return None
+    return next((folder for folder in record.path.resolve().parents if (folder / ".git").exists()), None)
+
+
+def with_theirs(ledger: decisions.Ledger, extras: Extras, file: Path) -> Extras:
+    """The project's file, and for a question that only a worktree has, what the same file says there. Its
+    pictures get names of their own, since two checkouts may call different pictures the same."""
+    main = ledger.root.resolve() if ledger.root else None
+    if main is None or not file.resolve().is_relative_to(main):
+        return extras
+    known: dict[Path, Extras | None] = {}
+    questions, pictures, missing = dict(extras.questions), dict(extras.pictures), dict(extras.missing)
+    for record in ledger.records:
+        home = checkout_of(record)
+        if home is None or home == main or record.id in questions or ledger.state(record) != decisions.OPEN:
+            continue
+        there = home / file.resolve().relative_to(main)
+        if there not in known:
+            known[there] = _theirs(there, home)
+        if (theirs := known[there]) is None:
+            missing[record.id] = f"it is asked in a worktree, and what it shows cannot be read there: {there}"
+        elif extra := theirs.questions.get(record.id):
+            own = {name: f"{record.id}~{name}" for name in theirs.pictures}
+            questions[record.id] = _renamed(extra, own)
+            pictures |= {own[name]: picture for name, picture in theirs.pictures.items()}
+    return replace(extras, questions=questions, pictures=pictures, missing=missing)
+
+
+def _theirs(file: Path, home: Path) -> Extras | None:
+    """None where it is missing or broken: that is no reason for the whole page to fail."""
+    try:
+        return read_extras(file, home)
+    except decisions.DecisionError:
+        return None
+
+
+def _renamed(extra: Extra, names: Mapping[str, str]) -> Extra:
+    def new(name: str) -> str:
+        return names.get(name, name)
+
+    return replace(
+        extra,
+        options={key: beside._replace(picture=new(beside.picture)) for key, beside in extra.options.items()},
+        show=tuple(map(new, extra.show)),
+        compare=tuple(pair._replace(now=new(pair.now), new=new(pair.new)) for pair in extra.compare),
+        explains=tuple(part._replace(pictures=tuple(map(new, part.pictures))) for part in extra.explains),
+    )
 
 
 def _extra(data: dict[str, Any]) -> Extra:
@@ -657,6 +710,7 @@ def own_pictures(record: decisions.Record, root: Path | None, kept: Path | None)
     }
     if root is None:
         return stored
+    root = checkout_of(record) or root
     files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells if not m[2].startswith(KEPT)}
     return stored | {
         name: Picture(alt, views={"": file})
@@ -676,6 +730,8 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
         question = Question(record, extras.questions.get(record.id, NO_EXTRA))
         if state == decisions.WAITING or decisions.is_put_off(ledger, record, today):
             later.append(question)
+        elif record.id in extras.missing:
+            refused.append(Refused(question, [extras.missing[record.id]]))
         elif why := refusals(question, own_pictures(record, ledger.root, extras.kept) | extras.pictures):
             refused.append(Refused(question, why))
         else:

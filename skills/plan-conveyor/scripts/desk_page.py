@@ -153,7 +153,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     elif options:
         advised = f"<p class=advice>{label('taste')} {sentence(advice['why'])}</p>"
     before = "".join(f"<p><small>{esc(_day(one['at']))}</small></p>{_spoken(one)}" for one in question["said_before"])
-    said = f"<div class=before><p>{label('before')}</p>{before}</div>" if before else ""
+    said = f"<div class=before><p>{label('before')}</p>{before}{_result(drawn, question)}</div>" if before else ""
     none = f"<div class=why role=group aria-label='None of these'>{_reasons()}</div>"
     details, more = paragraphs(subject["intro"]) + _details(drawn, question), label("details")
     hard = " data-hard" if question["undo"]["how"] == "hard" else ""
@@ -208,6 +208,19 @@ _ATTRIBUTES = {"more": "data-kind=more data-said='show me more'", "later": "data
 
 def _advised(advice: Json) -> str:
     return label("unsure" if advice["sure"] == "leaning" else "advised")
+
+
+def _result(drawn: Json, question: Json) -> str:
+    """What a session showed for the answer before: it belongs to the question that comes back."""
+    receipt = question.get("receipt") or {}
+    if not receipt.get("show"):
+        return ""
+    at = f"/{quote(drawn['desk'])}/" if drawn.get("desk") else ""
+    where = f"{at}result?id={esc(question['id'])}&amp;at={esc(quote(receipt['at']))}"
+    if PurePath(receipt["show"]).suffix.lower() in (".png", ".gif", ".jpg", ".webp"):
+        image = f'<img data-src="{where}" alt="The result for {esc(question["id"])}">'
+        return f'<div class=pic><button type=button class=zoom aria-label="Enlarge the result">{image}</button></div>'
+    return f'<p><a class=q target=_blank href="{where}">{label("result")}</a></p>'
 
 
 def _day(at: str) -> str:

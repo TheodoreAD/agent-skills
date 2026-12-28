@@ -198,6 +198,29 @@ def test_an_open_page_renews_itself_after_an_update_but_not_under_the_pen(person
     assert page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
 
 
+@pytest.mark.parametrize(("motion", "word"), [("no-preference", "Stop"), ("reduce", "Play")])
+def test_a_film_plays_by_itself_unless_the_system_asks_for_rest(person: Person, bakery: Bakery, motion: str, word: str):
+    frames = [Image.new("RGB", (60, 40), (shade, shade, shade)) for shade in (30, 60)]
+    frames[0].save(bakery.repo / "still.png")
+    frames[0].save(bakery.repo / "film.gif", save_all=True, append_images=frames[1:], duration=200, loop=0)
+    asked = {
+        "schema": "desk/1",
+        "pictures": {"walk": {"file": "still.png", "moving": "film.gif", "alt": "A walk"}},
+        "questions": {"1": {"show": ["walk"]}},
+    }
+    extras = bakery.repo / "extras.json"
+    extras.write_text(json.dumps(asked), encoding="utf-8")
+    bakery.crowley("subjects", "--extras", str(extras))
+    person.page.emulate_media(reduced_motion=motion)
+    person.page.goto(bakery.address)
+    shown = "section.question:not([hidden]) .pic"
+    person.sees(f"{shown} .play:has-text('{word}')")
+    source = person.page.locator(f"{shown} img").get_attribute("src")
+    assert ("kind=moving" in source) is (word == "Stop")
+    person.click(f"{shown} .play")
+    assert ("kind=moving" in person.page.locator(f"{shown} img").get_attribute("src")) is (word == "Play")
+
+
 def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
     for name, shade in (("now", 40), ("new", 60)):

@@ -885,6 +885,9 @@ article pre {
   margin: 0;
   color: var(--quiet);
 }
+.lines details {
+  margin: 0;
+}
 .lines .kind-state-done {
   border-color: #4c9a5b;
 }

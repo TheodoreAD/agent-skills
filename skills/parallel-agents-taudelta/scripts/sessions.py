@@ -213,6 +213,8 @@ OWN_WAIT = re.compile(r"""^[^;&|\n]*(?:& )?[^;&|\n]*sessions\.py["']?\s+(?:wait|
 # How long a session has rested before it is closed: after an answer to the person, when nobody is left to close
 # it, and when the one that started it still runs but may have forgotten it.
 ANSWERED_SECONDS, ABANDONED_SECONDS, FORGOTTEN_SECONDS = 30 * 60, 60 * 60, 24 * 60 * 60
+AGAIN_SECONDS = 4 * 60 * 60  # after which what nobody settled is said once more: said once, it was forgotten
+UNSEEN_ONLY = "the person typed into it and has not seen the answer yet"
 LEFT = re.compile(r"^[ \t#*_]*LEFT\b[*_ \t]*:?[*_ \t]*(.*)$", re.MULTILINE)
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
 REGENERATED = {
@@ -938,8 +940,114 @@ def here() -> list[Record]:
     return [r for r in records() if this_session() and r["state"] == "open" and r["driver"] == this_session()]
 
 
+def held_too_long(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
+    """One that delivered and was then told to wait for something: nothing else would ever name it again."""
+    rest = record.get("resting") or {}
+    if not rest or rest.get("branch") or record.get("counter") or record.get("handed_by") or record.get("finished"):
+        return ""
+    if at - rest["since"] < AGAIN_SECONDS or stands(record, running, at).word == "works":
+        return ""
+    if left_items(reading(transcript(record["session"]))[1]) is None:
+        return ""
+    return f"delivered, and rests {span(at - rest['since'])} for {rest['for']}: put it to the user, or `close` it"
+
+
+def to_settle(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
+    return unsettled(record, running, at) or held_too_long(record, running, at)
+
+
 def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
-    return [f"{record['name']}: {why}" for record in here() if (why := unsettled(record, running, at))]
+    return [f"{record['name']}: {why}" for record in here() if (why := to_settle(record, running, at))]
+
+
+# --- what only the head office can see -----------------------------------------------------------------
+
+
+def is_office() -> bool:
+    mine = this_session()
+    if not mine:
+        return False
+    seated = any(r["session"] == mine and r.get("office") and r["state"] == "open" for r in records())
+    return seated or office_file(mine).is_file()
+
+
+def driverless(record: Record, running: dict[str, dict[str, Any]]) -> str | None:
+    """Why nobody drives a session, though it may still have a starter on its record. None when somebody does."""
+    if record.get("counter") or record.get("handed_by") or record.get("kept_for"):
+        return None
+    if record.get("finished"):
+        return "the job that started it is over"
+    driver = record["driver"]
+    if driver not in running:
+        return "the session that started it is gone"
+    starter = next((r for r in records() if r["session"] == driver), None)
+    if starter and starter.get("handed_by") and left_items(reading(transcript(driver))[1]) is not None:
+        return f"{starter['name']} has delivered its own job"
+    return None
+
+
+def loose_end(runner: Runner, record: Record, running: dict[str, dict[str, Any]], at: float) -> list[str]:
+    """What the user has to hear of one session: nothing while it works or is in good hands."""
+    if record["state"] != "open" or record.get("counter") or record.get("kept_for"):
+        return []
+    if record["session"] == this_session() or stands(record, running, at).word == "works":
+        return []
+    path = transcript(record["session"])
+    reply, last = reading(path)[1], reading(path)[3]
+    quiet = at - (last or datetime.fromisoformat(record["started"]).timestamp())
+    items, nobody = left_items(reply), driverless(record, running)
+    mine = record["driver"] == this_session()
+    rest = record.get("resting") or {}
+    if not nobody and (items is None or (rest.get("branch") and not rest.get("merged"))):
+        return []  # still at its job, or waits for a merge, which its driver's `wait` says
+    if quiet < (UNNOTICED_SECONDS if nobody or mine else AGAIN_SECONDS):
+        return []
+    driver = running.get(record["driver"] or "", {}).get("name") or record.get("driver_name") or "another session"
+    if nobody:
+        whose, todo = f"nobody drives it: {nobody}", "`adopt` it, then `close` it"
+    elif record.get("handed_by"):
+        whose, todo = "handed its job, so it is the user's", "`close --user-asked` it"
+    elif mine:
+        whose, todo = "yours", "`close` it"
+    else:
+        whose, todo = f"started by {driver}", f"tell {driver} to `close` it"
+    facts = [whose, f"quiet {span(quiet)}"]
+    if rest:
+        facts.append(f"rests for {rest['for']}")
+    terminal = terminal_of(runner, record)
+    if terminal and not was_seen(terminal):
+        facts.append("the user has not seen its end")
+    left = ["it has no list headed LEFT: ask it, or `read` it"] if items is None else items or ["nothing"]
+    head = f"{record['name']} ({'; '.join(facts)}): {todo} on the user's answer"
+    return [head, *(f"    left: {item_shown(item)}" for item in left)]
+
+
+def say_loose_ends(runner: Runner, running: dict[str, dict[str, Any]], at: float) -> None:
+    """For the head office: what is finished and not closed, and what nobody drives, whoever started it."""
+    if not is_office():
+        return
+    if ends := [line for r in records() for line in loose_end(runner, r, running, at)]:
+        print("put to the user, and close on their answer:")
+        print("\n".join(f"  {line}" for line in ends))
+
+
+def loose_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], at: float) -> list[str]:
+    """The same for `wait`, each one once in some hours. What this session drives itself `session_news` says."""
+    try:
+        running = claude_sessions(runner)
+    except Unavailable:
+        return []
+    lines: list[str] = []
+    for record in records():
+        key = f"loose {record['session']}"
+        if record["driver"] == this_session() and not record.get("finished"):
+            continue
+        if at - before.get(key, 0) < AGAIN_SECONDS:
+            continue
+        if said := loose_end(runner, record, running, at):
+            lines += [f"LOOSE: {said[0]}", *said[1:]]
+            after[key] = at
+    return lines
 
 
 def is_merged(runner: Runner, folder: str, branch: str) -> bool:
@@ -1133,6 +1241,7 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
     look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
+    say_loose_ends(runner, running, clock())
     print(f"room for {left} more expensive" if left else "no room for an expensive agent: wait until one ends")
     return 0 if left else 1
 
@@ -1314,7 +1423,8 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
     look_for_merges(runner)
     lines: list[str] = []
     for record in here():
-        why = unsettled(record, running, at)
+        why = to_settle(record, running, at)
+        said_at = f"at {record['session']}"
         state = f"{stands(record, running, at).word} {reading(transcript(record['session']))[0]}"
         state += " merged" if (record.get("resting") or {}).get("merged") else ""
         words, key = typed_words(transcript(record["session"]), record["prompts"]), f"typed {record['session']}"
@@ -1322,9 +1432,10 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         if (new := words[before.get(key) or 0 :]) and not record.get("counter"):
             lines += [f"USER, into {record['name']}: {text}" for text in new[-3:]]  # `read` has them all
             after[key] = len(words)
-        if why and before.get(record["session"]) != state:
+        if why and (before.get(record["session"]) != state or at - before.get(said_at, 0) >= AGAIN_SECONDS):
             lines.append(f"SESSION: {record['name']}: {why}")
             after[record["session"]] = state
+            after[said_at] = at
     return lines
 
 
@@ -1372,6 +1483,7 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
             after[key] = share
     if runner:
         lines += pace_news(before, after, at) + session_news(runner, before, after, at)
+        lines += loose_news(runner, before, after, at) if is_office() else []
     if after != before:
         write(told_file(), after)
     return lines
@@ -2154,6 +2266,8 @@ def office_words(record: Record, order: str, plan: str | None = None) -> str:
         " single project is written down. Work here, and change no directory.\n",
         "- You start jobs and follow them; you do no repository's work yourself. Every busy repository has a counter,"
         " the one session that owns its main folder, merges and releases.",
+        f"- `{script} job`, `room` and `wait` also list what is finished and not closed, and what nobody drives,"
+        " whoever started it, with what each left. Put that to the user, ask which to close, and close on the answer.",
         f"- Before you start a job in a repository, run `{script} list --folder <repo>` and look for work on the same"
         " files. A small job goes to its counter; a larger one to a session of its own "
         "(skill parallel-agents-taudelta).",
@@ -2675,7 +2789,7 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
             " --answered '<what they asked, and how it ended>'"
         ]
     if not was_seen(terminal, turns_since_the_answer(record, terminal)):
-        return ["the person typed into it and has not seen the answer yet"]
+        return [UNSEEN_ONLY]
     if rested(record, terminal, time.time()) < ANSWERED_SECONDS:
         return ["the person typed into it, and its last reply is less than half an hour old"]
     return []
@@ -3009,7 +3123,7 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
         if not was_seen(terminal):
             reasons.append("the person has not seen its last reply yet")
     elif prompts > record["prompts"] and not was_seen(terminal, turns_since_the_answer(record, terminal)):
-        reasons.append("the person typed into it and has not seen the answer yet")
+        reasons.append(UNSEEN_ONLY)
     if any(q["session"] == record["session"] for q in open_questions()):
         reasons.append("a question it asked the person is open")
     # Scratch that nobody reviewed is no reason: the files stay, and a session nobody asks again would never close.
@@ -3022,10 +3136,10 @@ def take_over(record: Record, running: dict[str, dict[str, Any]], drives_in: str
     mine = this_session()
     if not mine or not drives_in or parts(record["folder"]) != parts(drives_in):
         return False
-    if record["driver"] in running or record.get("finished"):
+    if record["driver"] == mine or (record["driver"] in running and not driverless(record, running)):
         return False
     name = running.get(mine, {}).get("name")
-    save({**drive(record, mine, name, "adopt"), "taken_from": record["driver"]})
+    save({**drive(record, mine, name, "adopt"), "taken_from": record["driver"], "finished": None})
     return True
 
 
@@ -3046,7 +3160,9 @@ def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep, drives_
             lines += 1
             if reasons := still_needed(runner, record, running):
                 said = f"{record['name']} ({why}): {'; '.join(reasons)}"
-                if not record.get("handed_by") and take_over(record, running, drives_in):
+                # One whose job is over and that only waits to be read is nobody's work to take on.
+                unread = record.get("finished") and reasons == [UNSEEN_ONLY]
+                if not record.get("handed_by") and not unread and take_over(record, running, drives_in):
                     print(f"yours now: {said}. Settle that with it, then `close` it")
                 else:
                     print(f"still open: {said}")
@@ -3171,7 +3287,7 @@ def adopt(args: argparse.Namespace, runner: Runner = run) -> int:
         raise Refused(f"{record['name']} was handed its job, so nobody drives it")
     if record["driver"] == mine:
         raise Refused(f"{record['name']} is this session's already")
-    if record["driver"] in running:
+    if record["driver"] in running and not driverless(record, running):
         raise Refused(f"the session that started {record['name']} still runs; it can give it away: `handover --take`")
     if record["session"] == mine or not mine:
         raise Refused("a session does not drive itself")
@@ -3274,6 +3390,7 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
         print("\n".join(f"  {line}" for line in hanging) or "  tell the user its tab can be closed")
     if not rows:
         print("this session has no unfinished job")
+    say_loose_ends(runner, running, time.time())
     say_usage(running, time.time())
     if own and own.get("succeeds") and (said := statuses().get(mine or "")) and said.tokens:
         aim = TAKEOVER_AIM / 1000

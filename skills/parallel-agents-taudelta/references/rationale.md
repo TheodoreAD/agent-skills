@@ -614,3 +614,21 @@ to the proposal below: "yes, build it".
   treats a decision as "simply a task waiting on the captain" that outlives the session that found
   it. Agent Orchestrator takes the easy-to-undo step itself and comes to the user for a decision or
   a blocker.
+
+## What nobody says again (2026-12-28)
+
+The user: "some sessions might be done but not be reporting to this one". The switch to a head
+office was not the cause. Three things were, read from the records that day:
+
+- **Four finished sessions sat for a day.** Their driver had set each to
+  `rest --for "the user to
+  have read its end"`, which silenced it for good, and `wait` had said it
+  once. The user drives by prompts and does not open each tab.
+- **One had no driver and nobody could take it.** Its starter's job was over, so it was marked
+  finished, while the starter still ran: `adopt` refused it and `tidy` only printed "still open" to
+  whoever happened to run a command.
+- **A driver kept its own finished session for 10 hours**, resting for an answer of the user's.
+
+So `wait` repeats after four hours, the head office sees every driver's loose ends with their LEFT,
+and a session nobody drives can be adopted. Four hours is a guess: often enough to be seen the same
+day, seldom enough not to fill a driver's context.

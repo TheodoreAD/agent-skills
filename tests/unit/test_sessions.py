@@ -2733,8 +2733,11 @@ def job_session() -> str:
     return record["session"]
 
 
-def watched(machine: Machine, *words: str, then: Callable[[float], None] = lambda _passed: None) -> tuple[int, float]:
-    """Runs `watch` on a clock that only its own waiting moves. Returns its exit code and the seconds it took."""
+def watched(
+    machine: Machine, *words: str, then: Callable[[float], None] = lambda _passed: None, later: float = 0
+) -> tuple[int, float]:
+    """Runs `watch` on a clock that only its own waiting moves, `later` seconds after NOW. Returns its exit code and
+    the seconds it took."""
     passed = [0.0]
 
     def sleep(seconds: float) -> None:
@@ -2742,7 +2745,7 @@ def watched(machine: Machine, *words: str, then: Callable[[float], None] = lambd
         then(passed[0])
 
     args = sessions.build_parser().parse_args(["watch", *words])
-    return sessions.watch(args, machine, clock=lambda: NOW + passed[0], sleep=sleep), passed[0]
+    return sessions.watch(args, machine, clock=lambda: NOW + later + passed[0], sleep=sleep), passed[0]
 
 
 def test_room_says_the_highest_number_of_the_newest_window_and_each_context(
@@ -3581,3 +3584,173 @@ def test_the_list_spends_one_line_on_a_session_at_work(machine: Machine, capsys:
     capsys.readouterr()
     act(machine, "list")
     assert capsys.readouterr().out == "job  sonnet/medium  app  busy, works\n"
+
+
+# --- what nobody says again, and who nobody drives ---------------------------------------------------
+
+
+def delivered(machine: Machine, hours: float) -> None:
+    ends_with(machine, DONE)
+    last_word(machine, hours * 60)
+
+
+def parked(machine: Machine, monkeypatch: pytest.MonkeyPatch, hours: float, what: str) -> None:
+    with monkeypatch.context() as at:
+        at.setattr(sessions.time, "time", lambda: NOW - hours * HOUR)
+        assert act(machine, "rest", "job", "--for", what) == 0
+
+
+def test_wait_says_an_unsettled_one_again_after_some_hours(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    delivered(machine, 1)
+    short = ("--hours", "0.1")
+    assert watched(machine, *short)[0] == 0
+    assert watched(machine, *short, later=HOUR)[0] == 1
+    capsys.readouterr()
+
+    assert watched(machine, *short, later=5 * HOUR)[0] == 0
+
+    assert "SESSION: job: delivered" in capsys.readouterr().out
+
+
+def test_wait_says_a_finished_one_that_was_parked_hours_ago(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    delivered(machine, 11)
+    parked(machine, monkeypatch, 10, "the user's answer to 650")
+
+    assert watched(machine, "--hours", "0.1")[0] == 0
+
+    assert "SESSION: job: delivered, and rests 10 h for the user's answer to 650" in capsys.readouterr().out
+
+
+@pytest.fixture
+def office(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """From here on the head office runs the script, and the one that started things goes on running."""
+
+    def switch() -> None:
+        machine.running["office"] = {"sessionId": "office", "pid": 4, "name": "plans"}
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "office")
+        mark = sessions.office_file("office")
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("{}", encoding="utf-8")
+
+    return switch
+
+
+def job_is_over(machine: Machine) -> None:
+    [record] = sessions.records()
+    sessions.save({**record, "finished": sessions.now()})
+
+
+def starter_delivered_its_own(machine: Machine) -> None:
+    [record] = sessions.records()
+    starter = {**record, "name": "starter", "session": "driver", "driver": None, "handed_by": "someone"}
+    sessions.save({**starter, "terminal": "t8", "worktree": None})
+    machine.say("driver", "assistant", "cccccccc", text="Done.\n\nLEFT: nothing")
+    sessions.os.utime(machine.transcripts / "driver.jsonl", (NOW - HOUR,) * 2)
+
+
+def starter_is_gone(machine: Machine) -> None:
+    del machine.running["driver"]
+
+
+@pytest.mark.parametrize(
+    ("change", "hours", "said"),
+    [
+        pytest.param(None, 10, "started by the driver", id="parked-for-a-day"),
+        pytest.param(None, 0.3, None, id="just-delivered-to-a-driver-that-runs"),
+        pytest.param(job_is_over, 0.3, "nobody drives it: the job that started it is over", id="job-over"),
+        pytest.param(starter_delivered_its_own, 0.3, "nobody drives it: starter has delivered", id="starter-done"),
+        pytest.param(starter_is_gone, 0.3, "nobody drives it: the session that started it is gone", id="gone"),
+    ],
+)
+def test_the_head_office_sees_what_is_finished_and_what_nobody_drives_with_what_it_left(
+    machine: Machine,
+    office: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[Machine], None] | None,
+    hours: float,
+    said: str | None,
+):
+    begin(machine)
+    delivered(machine, hours)
+    if change:
+        change(machine)
+    office()
+
+    pages = [room(machine, capsys)[1]]
+    with monkeypatch.context() as at:
+        at.setattr(sessions.time, "time", lambda: NOW)
+        act(machine, "job")
+    pages.append(capsys.readouterr().out)
+
+    for page in pages:
+        if said is None:
+            assert "put to the user" not in page
+        else:
+            assert "put to the user" in page
+            assert said in page
+            assert "    left: macOS is untested: plans/ci.md" in page
+
+
+def test_only_the_head_office_is_told_of_other_drivers_sessions(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    delivered(machine, 10)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "stranger")
+
+    assert "put to the user" not in room(machine, capsys)[1]
+
+
+def test_the_head_offices_wait_names_them_and_again_hours_later(
+    machine: Machine, office: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    delivered(machine, 10)
+    office()
+    status("office", 5, 90 * HOUR, context=10)
+    short = ("--hours", "0.1")
+
+    assert watched(machine, *short)[0] == 0
+    said = capsys.readouterr().out
+    assert "LOOSE: job (started by the driver" in said
+    assert "left: a name to pick" in said
+    assert watched(machine, *short, later=HOUR)[0] == 1
+    assert watched(machine, *short, later=5 * HOUR)[0] == 0
+
+
+@pytest.mark.parametrize("change", [job_is_over, starter_delivered_its_own])
+def test_one_that_nobody_drives_can_be_adopted_while_its_starter_still_runs(
+    machine: Machine, office: Callable[[], None], change: Callable[[Machine], None]
+):
+    begin(machine)
+    delivered(machine, 1)
+    change(machine)
+    office()
+
+    assert act(machine, "adopt", "job") == 0
+
+    record = next(r for r in sessions.records() if r["name"] == "job")
+    assert (record["driver"], record["finished"]) == ("office", None)
+
+
+def test_a_session_in_the_same_repository_is_given_one_whose_job_is_over(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    tree = begin(machine)
+    ends_with(machine, DONE)
+    uncommitted(machine, tree)
+    rests(machine, 2 * HOUR, seen=True)
+    job_is_over(machine)
+    machine.running["other"] = {"sessionId": "other", "pid": 3, "name": "another session"}
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "other")
+
+    sessions.tidy_up(machine, drives_in=str(machine.repo))
+
+    assert "yours now: job (that job is over)" in capsys.readouterr().out
+    [record] = sessions.records()
+    assert (record["driver"], record["finished"]) == ("other", None)

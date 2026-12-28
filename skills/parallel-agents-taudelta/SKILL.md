@@ -73,6 +73,10 @@ does no repo's work, and its file tools reach the plans alone.
 - **No messenger between**: who orders a job talks to the session that does it. Before a job starts,
   whoever starts it runs `list --folder <repo>`, for work on the same files. A small job goes to the
   counter itself.
+- **The head office puts what nobody closes to the user.** Its `job`, `room` and `wait` list, from
+  every driver, what is finished and not closed and what nobody drives, each with its LEFT. Pass the
+  list on with what was left, ask which to close, and close on the answer, the way the line says.
+  Saying it once is not enough: put it again when `wait` does.
 - **It is Sonnet on medium and stays so.** A hard job goes out as _judge_.
 - **The seat stays, the conversation does not**: after a finished batch, before an order on another
   subject, or at 75% of its context, `fresh <counter>` starts a new conversation in the same tab. It
@@ -226,8 +230,9 @@ long job, and correct the brief or the question that chose wrong.
   one writes while you do, each agent that writes gets its own worktree.
 - **Don't ask for progress.** You are told when a subagent finishes. For sessions, keep one
   `sessions.py wait` in the background: it ends when one finished, asks, stopped, is gone or was
-  typed into by the user, when the branch one rests for is merged, or when a limit is near, and says
-  nothing twice. Start it again (`--reset`: only at the window's reset).
+  typed into by the user, when the branch one rests for is merged, or when a limit is near. It says
+  a thing once, and again after four hours while nobody settled it, a finished session that rests
+  `--for` something too. Start it again (`--reset`: only at the window's reset).
 - **A longer job keeps its state in a plan file**, not in chat: `## Progress` updated as it works,
   `## Handoff` for what it needs or leaves. One writer per plan file. The test is whether a fresh
   session could carry on from the file alone.
@@ -273,7 +278,8 @@ opened themselves stays, and no command here touches it. A session that was star
    - **The user typed into it? It is still yours to close.** Leave it open only when they say so.
    - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now. Does
      it wait for a merge? `rest <name> --until-merged <its branch>`. For the user or another repo?
-     `--for "<what>"`.
+     `--for "<what>"`. **Waiting for the user to read its end is no reason to rest it**: put what it
+     left to them, and close it on their answer.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
@@ -287,7 +293,8 @@ opened themselves stays, and no command here touches it. A session that was star
    - **"tidied" lines go into your report**, with what was left: nobody else has told the user.
    - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
      are its starter from here. Settle the reason with it and `close` it, before `finish`. Never
-     pass it to the user. `adopt <name>` takes one over by hand.
+     pass it to the user. `adopt <name>` takes one over by hand, also from a starter that still runs
+     once nobody drives it: that job is over, or the starter was handed a job and has delivered it.
 7. **`job`** is your whole job on one page: run it after a compaction. Name your own plan once
    (`job --plan <file>`) and it says where the plan is and its next open step. **`tree`** is the
    ledger: who worked for whom, finished jobs too (`--all`, `--since`), and at what cost.

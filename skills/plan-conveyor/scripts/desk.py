@@ -568,9 +568,17 @@ def cmd_show(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"the title has {words(args.title)} words, at most {MOST['short']}")
     if words(args.note or "") > MOST_SAID["explain"]:
         raise decisions.DecisionError(f"the note has {words(args.note)} words, at most {MOST_SAID['explain']}")
+    if not (args.file or args.text):
+        raise decisions.DecisionError("nothing to look at: --file for a picture, --text for a Markdown file")
+    try:
+        text = args.text.read_text(encoding="utf-8").strip() if args.text else ""
+    except (OSError, UnicodeDecodeError) as error:
+        raise decisions.DecisionError(f"{args.text} cannot be read: {error}") from error
+    if args.text and not text:
+        raise decisions.DecisionError(f"{args.text} is empty")
     store = Store(project_of(args.path).home)
     files = [_file(name) for name in args.file]
-    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "")
+    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "", text)
     refresh(args.path)
     print(f"{sight.id}: on the page; crowley.py wait {sight.id} tells you what they say")
     return 0
@@ -735,7 +743,8 @@ def _add_session_commands(commands: Any) -> None:
 
     show = add("show", "put a finished thing on the desk to look at; nothing is asked", cmd_show)
     show.add_argument("title")
-    show.add_argument("--file", action="append", required=True, help="a picture; several times")
+    show.add_argument("--file", action="append", default=[], help="a picture; several times")
+    show.add_argument("--text", type=Path, metavar="FILE", help="a Markdown file to read there, beside or without one")
     show.add_argument("--note", help="what to know about it")
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")

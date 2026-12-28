@@ -142,6 +142,7 @@ class Sight:
     by: str = ""
     files: tuple[str, ...] = ()
     at: str = ""
+    text: str = ""  # Markdown, such as the last reply of a session that was closed
 
 
 def _now() -> str:
@@ -302,10 +303,12 @@ class Store:
         target.write_bytes(file.read_bytes())
         return str(target)
 
-    def add_sight(self, title: str, files: Iterable[Path], note: str = "", topic: str = "", by: str = "") -> Sight:
+    def add_sight(
+        self, title: str, files: Iterable[Path], note: str = "", topic: str = "", by: str = "", text: str = ""
+    ) -> Sight:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
-        sight = Sight(number, title, note, topic, by, kept, _now())
+        sight = Sight(number, title, note, topic, by, kept, _now(), text)
         write_json(self.home / "sights" / f"{number}.json", asdict(sight))
         return sight
 

@@ -1098,6 +1098,24 @@ def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path,
     assert store.receipt(sight["id"]).understood == "The shelf is straightened."
 
 
+def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    reply = bakery / "reply.md"
+    show = ["show", "What the baker left", "--path", str(bakery)]
+    assert desk.main(show) == 1
+    assert desk.main([*show, "--text", str(reply)]) == 1
+    reply.write_text("", encoding="utf-8")
+    assert desk.main([*show, "--text", str(reply)]) == 1
+    assert "reply.md is empty" in capsys.readouterr().err
+    reply.write_text("## Done\n\n- the **rye** loaf\n\n<script>alert(1)</script>\n", encoding="utf-8")
+    assert desk.main([*show, "--text", str(reply)]) == 0
+    reply.unlink()
+    page = desk_page.project_page(on_desk(bakery)[0])
+    sight = page[page.index("class='screen sight'") :].split("</section>")[0]
+    assert "<b>rye</b>" in sight
+    assert "<script>" not in sight
+    assert "class=pic" not in sight
+
+
 def test_a_receipt_is_held_short(bakery: Path, capsys: pytest.CaptureFixture[str]):
     give(bakery, "1", capsys, kind="option", option="A")
     path = str(bakery)

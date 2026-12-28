@@ -23,8 +23,8 @@ conversation history is specific to Claude Code; the rest works anywhere.
 A plan that was right on Monday is wrong by Wednesday, and nobody notices until an agent builds on
 it. After each batch of work the agent runs a checkpoint: a two-second script lists the open plans
 that later commits contradict, and the agent corrects them and brings the active plan to where a
-fresh session could carry on from it alone. When the context is compacted without warning, nothing
-is lost.
+fresh session could carry on from it alone. When a session ends without warning, the next one starts
+from there.
 
 The same script clears away what agents leave in the repo: worktrees whose work is merged and that
 nobody uses. It removes one only when every proof holds, down to the last ignored file, and names

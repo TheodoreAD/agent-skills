@@ -6,10 +6,10 @@ compatibility: Python 3.11+ (stdlib only) and git 2.36+. Reads Claude Code's tra
 
 # Session harvest
 
-Two jobs. **The checkpoint** is small and frequent: the plans say what is true now, so a compaction
-or a dead session costs nothing. **The close-out** runs once, at the end: nothing worth keeping is
-only in the conversation, and nothing is left dangling. Checkpoints kept up leave the close-out
-little to capture.
+Two jobs. **The checkpoint** is small and frequent: the plans say what is true now, so the next
+session can go on when this one ends or dies. **The close-out** runs once, at the end: nothing worth
+keeping is only in the conversation, and nothing is left dangling. Checkpoints kept up leave the
+close-out little to capture.
 
 It installs no hooks and runs on no schedule: the agent runs a checkpoint itself, as part of the
 work. This file is all a run needs. [`references/judging.md`](references/judging.md) says what a
@@ -18,8 +18,9 @@ why the skill is as it is.
 
 ## The checkpoint
 
-After each finished batch of work, before a long wait, and before asking the user anything. In
-unattended work nobody warns you of a compaction, so this is what survives it.
+After each finished batch of work, before a long wait, and before asking the user anything. **It is
+for the session that comes after**, which has only the files. A compaction's summary keeps much of
+this by itself; an ended session keeps none of it.
 
 ```shell
 python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py --since <the commit the batch began at>

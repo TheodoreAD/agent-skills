@@ -40,6 +40,12 @@ What the checkpoint asks for by name comes from eight automatic compactions read
 summaries kept every statement of the user, but 71% of the promises, 64% of the failed attempts, 61%
 of the decisions and 55% of the findings.
 
+**The checkpoint is for the next session (2026-12-28).** In a controlled task with planted wishes,
+facts and promises, four sessions that wrote no notes lost none of 480 across 20 compactions, on
+Sonnet 5.6 and Opus 5.6 at limits of 100k to 400k, while a fresh session with only the files knew
+none of 16. Real sessions are messier, as the eight above show, so what a summary drops is still
+asked for by name.
+
 ## The review of 2026-12-26
 
 342 runs on two machines were counted and 48 read whole.

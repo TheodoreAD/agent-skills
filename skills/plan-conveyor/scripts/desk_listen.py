@@ -375,6 +375,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(self.ours.status(name, home))
         elif what == "drafts":
             self._json(_drafts(home))
+        elif what == "source":
+            self._source(home, asked)
         elif what in ("picture", "sight", "result"):
             self._picture(home, what, asked)
         elif not what and self.path.split("?")[0].endswith("/"):
@@ -386,6 +388,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.ours.look_again(name, home)
         else:
             self._send(HTTPStatus.NOT_FOUND)
+
+    def _source(self, home: Path, asked: dict[str, str]) -> None:
+        """A page that a question names as what stands behind it, looked up by its place in the list."""
+        found = read_json(home / "screens.json").get("questions", {}).get(asked.get("id", ""), {}).get("evidence", [])
+        which = int(asked["n"]) if asked.get("n", "").isdigit() else len(found)
+        path = Path(found[which].get("file", "")) if which < len(found) else Path()
+        if not path.is_file():
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        page = desk_page.document(path.read_text(encoding="utf-8", errors="replace"))
+        self._send(HTTPStatus.OK, desk_page.alone(path.name, page).encode("utf-8"), "text/html")
 
     def _picture(self, home: Path, what: str, asked: dict[str, str]) -> None:
         """A file that the desk itself names. What was asked for is only ever looked up."""

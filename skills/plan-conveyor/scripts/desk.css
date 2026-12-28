@@ -779,6 +779,23 @@ dialog .close {
   font-size: 0.9rem;
 }
 
+/* a page behind a question */
+#behind {
+  width: min(64rem, 94vw);
+  padding: 1rem 1.6rem;
+}
+#behind article,
+.alone article {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0 0 2rem;
+}
+article pre {
+  overflow-x: auto;
+  background: var(--paper);
+  padding: 0.6rem;
+  border-radius: 6px;
+}
 /* since you left */
 .lines {
   list-style: none;

@@ -32,6 +32,7 @@ topic: {topic}
 short: Which way for number {number}?
 undo: 'easy: Both ways stay open.'
 will: Number {number} goes the first way.
+evidence: docs/ways.md (both ways)
 ---
 
 # Number {number}
@@ -59,6 +60,7 @@ def bakery(tmp_path: Path) -> Generator[Bakery, None, None]:
     for i in range(len(SUBJECTS) * EACH):
         text = RECORD.format(number=i + 1, topic=SUBJECTS[i // EACH])
         (folder / f"{i + 1}.md").write_text(text, encoding="utf-8")
+    (repo / "docs/ways.md").write_text("# Both ways\n\nThe second one has a bench.\n", encoding="utf-8")
     config = tmp_path / "config.toml"
     config.write_text(
         f'projects_root = "{(tmp_path / "projects").as_posix()}"\nstore = "{(tmp_path / "plans").as_posix()}"\n'

@@ -50,6 +50,8 @@ import plans
 PICTURE_DAYS = 14  # after the answer, for those of what was not chosen
 MOST_OF_THE_LAST, FEW_WORDS = 12, 3  # words of the person's last answer; too few to say anything
 WAITING_SCHEMA = "desk-waiting/1"
+READABLE = (".md", ".txt")  # what a source can be to be opened on the page
+MOST_OF_A_PAGE = 500_000  # bytes
 SCREENS_SCHEMA = "desk-screens/1"
 TITLE_LETTERS = 24  # of a subject, for a list beside other things
 
@@ -177,6 +179,24 @@ def _size(file: Path) -> dict[str, int]:
     return {"width": width, "height": height}
 
 
+def _page_behind(record: decisions.Record, ref: str) -> str:
+    """The file that a source names, where the person can read it: a page in the checkout that holds the record,
+    "" for anything else. Nothing hidden, and nothing outside, however it is written."""
+    if record.path is None:
+        return ""
+    root = next((folder for folder in record.path.resolve().parents if (folder / ".git").exists()), None)
+    name = ref.split("#", maxsplit=1)[0].strip()
+    if root is None or not name or "://" in name:
+        return ""
+    try:
+        file = (root / name).resolve()
+        inside = file.relative_to(root).parts
+        fits = file.is_file() and file.suffix.lower() in READABLE and file.stat().st_size <= MOST_OF_A_PAGE
+    except (OSError, ValueError):
+        return ""
+    return str(file) if fits and not any(part.startswith(".") for part in inside) else ""
+
+
 def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
     """All that a page draws of one question. What it may answer stands in `may`."""
     record, extra = question.record, question.extra
@@ -217,8 +237,11 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
         "tables": [table._asdict() for table in extra.tables],
         "switch": list(extra.switch),
         "evidence": [
-            *({"label": link.note or link.ref, "ref": link.ref} for link in record.links("evidence")),
-            *({"label": label, "ref": ref} for label, ref in extra.evidence),
+            *(
+                {"label": link.note or link.ref, "ref": link.ref, "file": _page_behind(record, link.ref)}
+                for link in record.links("evidence")
+            ),
+            *({"label": label, "ref": ref, "file": _page_behind(record, ref)} for label, ref in extra.evidence),
         ],
         "related": [
             {"id": link.ref, "title": ledger.by_id[link.ref].title, "why": link.note}

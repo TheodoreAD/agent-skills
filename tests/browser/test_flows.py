@@ -90,6 +90,17 @@ def a_session_asks_back(person: Person, bakery: Bakery) -> None:
     assert (bakery.sent["1"]["kind"], bakery.sent["1"]["words"]) == ("reply", "Yes")
 
 
+def a_page_behind_the_question(person: Person, _bakery: Bakery) -> None:
+    person.click(".own textarea")
+    person.types("half a thought")
+    person.presses = 0
+    person.click("a.source")
+    person.sees("#behind >> text=The second one has a bench.")
+    person.key("Escape")
+    assert person.page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
+    person.reads("1")
+
+
 class Flow(NamedTuple):
     does: Callable[[Person, Bakery], None]
     most: int
@@ -105,6 +116,7 @@ FLOWS = (
     Flow(one_that_is_not_the_next, 2),
     Flow(what_became_of_it, 1),
     Flow(a_session_asks_back, 2),
+    Flow(a_page_behind_the_question, 2),
 )
 
 

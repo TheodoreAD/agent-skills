@@ -1755,6 +1755,47 @@ def drawn_question(repo: Path, text: str) -> str:
     return page[page.index('id="q1"') : page.index("id=entry")]
 
 
+def test_a_page_under_sources_opens_and_nothing_else_does(bakery: Path):
+    page_of_ovens = """\
+---
+status: x
+---
+
+# Ovens
+
+Two <b>kinds</b>.
+
+| Kind | Heat |
+| --- | --- |
+| Stone | 300 |
+
+```sh
+bake <all>
+```
+"""
+    (bakery / "docs/ovens.md").write_text(page_of_ovens, encoding="utf-8")
+    (bakery / ".secret.md").write_text("key", encoding="utf-8")
+    (bakery.parent / "outside.md").write_text("away", encoding="utf-8")
+    named = "docs/ovens.md (the kinds), .secret.md, ../outside.md, docs/gone.md"
+    (bakery / "docs/decisions/1.md").write_text(about("ovens", evidence=named), encoding="utf-8")
+    drawn, _ = on_desk(bakery)
+    assert [bool(link["file"]) for link in drawn["questions"]["1"]["evidence"]] == [True, False, False, False]
+    name = desk_screens.project_of(bakery).home.name
+    with listening() as server:
+        page = ask(server, f"/{name}/")[1].decode("utf-8")
+        assert page.count("<a class=source") == 1
+        code, got, _ = ask(server, f"/{name}/source?id=1&n=0")
+        others = [ask(server, f"/{name}/source?id=1&n={n}")[0] for n in (1, 2, 3, 9, "../0")]
+    said = got.decode("utf-8")
+    assert code == 200
+    assert "status: x" not in said
+    assert "<h2>Ovens</h2>" in said
+    assert "Two &lt;b&gt;kinds&lt;/b&gt;." in said
+    assert "<td>Stone</td><td>300</td>" in said
+    assert "<pre>bake &lt;all&gt;" in said
+    assert others == [404] * 5
+
+
 def test_details_stand_open_and_only_where_there_are_any(bakery: Path):
     bare = drawn_question(bakery, about("ovens"))
     assert "class=full" not in bare

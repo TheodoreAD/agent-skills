@@ -190,7 +190,7 @@ def _facts(drawn: Json, subject: Json, question: Json) -> str:
         out += f"<h2>{label('before')}</h2><p>{said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"
     for name, entries in (
         ("related", [_related(drawn, other) for other in question["related"]]),
-        ("sources", [_source(link["label"], link["ref"]) for link in question["evidence"]]),
+        ("sources", [_source(drawn, question, i) for i in range(len(question["evidence"]))]),
     ):
         out += f"<h2>{label(name)}</h2><ul>{''.join(f'<li>{one}</li>' for one in entries)}</ul>" if entries else ""
     return out
@@ -352,8 +352,15 @@ def _new_context(question: Json) -> str:
     return "\n\n".join(part for part in parts if not words or words not in re.sub(r"\s+", " ", part))
 
 
-def _source(text: str, ref: str) -> str:
-    """What stands behind a question; one on another project's page is a way there."""
+def _source(drawn: Json, question: Json, index: int) -> str:
+    """What stands behind a question: a page opens over it, and one on another project's page is a way there."""
+    text, ref = question["evidence"][index]["label"], question["evidence"][index]["ref"]
+    if question["evidence"][index].get("file"):
+        at = f"/{quote(drawn['desk'])}/" if drawn.get("desk") else ""
+        return (
+            f'<a class=source target=_blank href="{at}source?id={esc(question["id"])}&amp;n={index}" '
+            f'title="{esc(ref)}">{esc(PurePath(ref).name if text == ref else text)}</a>'
+        )
     if ELSEWHERE_RE.fullmatch(ref):
         return f'<a href="{esc(ref)}">{esc(text)}</a>'
     return f"<code>{esc(ref)}</code>" if text == ref else f"{esc(text)}: <code>{esc(ref)}</code>"
@@ -371,6 +378,34 @@ def _cell(drawn: Json, row: Json, cell: str, switch: Sequence[str]) -> str:
     if row["kind"] == "pictures" and cell and not cell.startswith("="):
         return picture(drawn, cell, switch, caption=True)
     return inline(cell.removeprefix("=") if row["kind"] == "pictures" else cell)
+
+
+# ---------------------------------------------------------------- a page behind a question
+
+
+def document(text: str) -> str:
+    """A Markdown page to read: headings, lists, tables and code. All of it is text, never a part of our page."""
+    text = re.sub(r"\A---\n.*?\n---\n", "", text.replace("\r\n", "\n"), flags=re.DOTALL)
+    out = ""
+    for i, part in enumerate(re.split(r"^```[^\n]*\n(.*?)^```[^\S\n]*$", text, flags=re.DOTALL | re.MULTILINE)):
+        if i % 2:
+            out += f"<pre>{esc(part)}</pre>"
+            continue
+        for block in re.split(r"\n\s*\n|(?=^#{1,6} )|(?<=^)(?<=\n)(?=#{1,6} )", part, flags=re.MULTILINE):
+            out += _block(block.strip("\n"))
+    return out
+
+
+def _block(block: str) -> str:
+    head, _, rest = block.partition("\n")
+    if found := re.match(r"(#{1,6}) +(.*)", head):
+        level = min(len(found[1]) + 1, 4)
+        return f"<h{level}>{inline(found[2])}</h{level}>{_block(rest) if rest.strip() else ''}"
+    lines = block.split("\n")
+    if len(lines) > 1 and lines[0].lstrip().startswith("|") and re.fullmatch(r"[\s|:-]+", lines[1]):
+        rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in (lines[0], *lines[2:])]
+        return _table(rows[0], rows[1:])
+    return paragraphs(block)
 
 
 # ---------------------------------------------------------------- the whole page
@@ -478,6 +513,15 @@ def _document(title: str, body: str) -> str:
     )
 
 
+def alone(title: str, body: str) -> str:
+    """A page behind a question by itself, for a tab of its own; the script takes its article out."""
+    return (
+        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=color-scheme content=dark>"
+        f"<title>{esc(title)}</title><link rel=stylesheet href=/desk.css></head><body class=alone>"
+        f"<article>{body}</article></body></html>"
+    )
+
+
 def _data(name: str, data: object) -> str:
     """Something for the script to read, and nothing that runs."""
     text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
@@ -504,7 +548,8 @@ def page(desks: Sequence[Json], here: str = "") -> str:
         "Crowley",
         f"{_top()}<div class=cols><nav id=list aria-label=Items>{greets}{button('new', 'fresh', 'hidden')}"
         f"<div id=rows></div>{foot}</nav><main>{MAIN}{screens}{OTHERS}</main></div>"
-        f"<dialog id=big>{button('close', 'close')}<img alt=''></dialog>{data}",
+        f"<dialog id=big>{button('close', 'close')}<img alt=''></dialog>"
+        f"<dialog id=behind>{button('close', 'close')}<article></article></dialog>{data}",
     )
 
 

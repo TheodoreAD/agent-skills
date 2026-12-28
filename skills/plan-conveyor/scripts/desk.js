@@ -650,7 +650,7 @@ function run(drafts) {
       one.dataset.moves = moves ? "" : "yes";
       worded(one, moves ? "play" : "stop");
     },
-    close: () => $("#big").close(),
+    close: (one) => one.closest("dialog").close(),
     fine: (_one, screen) => sendSight(screen, "fine"),
     bad: (one, screen) => {
       const form = $("form", screen);
@@ -663,6 +663,23 @@ function run(drafts) {
     const one = event.target.closest("button");
     const name = [...(one?.classList ?? [])].find((known) => Object.hasOwn(presses, known));
     if (name) presses[name](one, one.closest("section[data-id]"));
+  });
+  // A page behind the question opens over it, so that what is typed stays; with Ctrl it gets a tab.
+  document.addEventListener("click", async (event) => {
+    const link = event.target.closest("a.source");
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const box = $("#behind");
+    try {
+      const got = await fetch(link.href);
+      if (!got.ok) throw new Error(String(got.status));
+      const page = new DOMParser().parseFromString(await got.text(), "text/html");
+      $("article", box).replaceChildren(...$("article", page).childNodes);
+    } catch {
+      $("article", box).textContent = "This page is not there any more.";
+    }
+    box.showModal();
+    box.scrollTop = 0;
   });
   $("#big img").addEventListener("click", () => $("#big").close());
   $("#axis").value = axis;
@@ -710,7 +727,7 @@ function run(drafts) {
       event.target.form?.requestSubmit();
       return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey || $("#big").open) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || $("dialog[open]")) return;
     const screen = open[0] === "q" ? screenOf(open.slice(1)) : null;
     const asked = screen?.classList.contains("question");
     if (event.target.matches("textarea, select")) {

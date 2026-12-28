@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-25
+status: in-progress
+updated: 2026-12-28
 source_repo: personal/power-user-linux-setup
 source_session: 8bac6bda-943f-4d94-a72b-0844c5844359.jsonl
 source_moment: 2026-12-25T13:35:00Z

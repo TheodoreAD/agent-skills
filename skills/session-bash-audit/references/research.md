@@ -979,10 +979,11 @@ Every row in this instrument counts a **shape** — how often a session composed
 lose data. None of them has ever counted the loss. `head/tail`'s own description asserted that it
 "forces re-runs and hides failures", and only the first half had a number behind it.
 
-It became measurable for one reason: layer 1 of `2026-09-05-a-piped-gate-that-cannot-lie.md`. With
-`pipefail` set in the agent shell a pipeline reports the rightmost non-zero status instead of the
-filter's zero, so a writer killed by SIGPIPE reaches the transcript as `Exit code 141`. Before that
-the same event returned 0 and could not be distinguished from a clean run at any sampling rate.
+It became measurable for one reason: layer 1 of the retired
+`2026-09-05-a-piped-gate-that-cannot-lie.md`. With `pipefail` set in the agent shell a pipeline
+reports the rightmost non-zero status instead of the filter's zero, so a writer killed by SIGPIPE
+reaches the transcript as `Exit code 141`. Before that the same event returned 0 and could not be
+distinguished from a clean run at any sampling rate.
 
 Over the 30 days to 2026-09-08, 35,517 Bash calls:
 

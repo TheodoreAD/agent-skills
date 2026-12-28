@@ -5,9 +5,9 @@ updated: 2026-09-29
 
 # `migrate` should keep depth, carry the conversation, and check what is still current
 
-Extends `plans/2026-09-22-deterministic-plan-commits-and-migration.md` §3, which designed `migrate`.
-That plan's design is not wrong, but it answers a narrower problem than the one the user keeps
-hitting, and this plan is about the gap.
+Extends `plans/2026-09-22-deterministic-plan-commits-and-migration.md` (retired) §3, which designed
+`migrate`. That plan's design is not wrong, but it answers a narrower problem than the one the user
+keeps hitting, and this plan is about the gap.
 
 ## Context
 

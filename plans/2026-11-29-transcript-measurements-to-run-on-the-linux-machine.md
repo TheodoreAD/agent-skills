@@ -44,14 +44,15 @@ result in its plan, in the shape that day used:
 7. **`2026-09-04-session-rule-adherence-evidence.md`:** pull the one unexplained
    `git-mutating-in-chain` hit's full command with `audit.py --json`, if that transcript still
    exists.
-8. **`2026-09-07-research-md-table-prints-the-rates-it-corrects.md`:** where sample 8's row came
-   from. Re-run `audit.py` over that transcript's window, if it still exists.
+8. **`2026-09-07-research-md-table-prints-the-rates-it-corrects.md` (retired):** where sample 8's
+   row came from. Re-run `audit.py` over that transcript's window, if it still exists.
 9. Dropped on 2026-12-27: its plan, `2026-09-01-conventional-commits-and-emoji.md`, is retired.
 10. Dropped on 2026-12-27: its plan, `2026-08-29-scan-cannot-tell-citation-from-disclosure.md`, is
     retired.
 11. **The heredoc rows added 2026-11-29**, in
-    `2026-11-08-bash-audit-heredoc-row-counts-sanctioned-rewrites.md`: run `audit.py --days 30` and
-    read the `heredoc-write`, `heredoc-rewrite` and `heredoc-rewrite-unread` samples.
+    `2026-11-08-bash-audit-heredoc-row-counts-sanctioned-rewrites.md` (retired): run
+    `audit.py --days 30` and read the `heredoc-write`, `heredoc-rewrite` and
+    `heredoc-rewrite-unread` samples.
 
 Beyond these, the costly measurements (`claude -p` trigger runs, installing other harnesses) are
 listed in their own plans and were not attempted.
@@ -106,8 +107,8 @@ disk … the performance will be terrible otheriwse".
   `claude auth status` there says `loggedIn: false`.
 - **Not reproducible in WSL:** harvest's store-mirror and CI rows (the now retired
   `2026-11-27-harvest-open-plans-check-misses-store-mirror.md`,
-  `2026-11-25-harvest-ci-check-misses-pull-request-runs.md`). Both need the real gitflow repo, its
-  transcripts and an authenticated `gh`, so they stay with the Linux machine.
+  `2026-11-25-harvest-ci-check-misses-pull-request-runs.md (retired)`). Both need the real gitflow
+  repo, its transcripts and an authenticated `gh`, so they stay with the Linux machine.
 
 What a fresh WSL install **cannot** stand in for is the corpus: the measurements above read the
 Linux machine's long Bash transcript history, and a new WSL environment has none. Those still run on

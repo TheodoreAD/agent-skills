@@ -75,6 +75,8 @@ class Machine:
         self.opened: list[list[str]] = []
         self.answers_as: str | None = None  # the model a new conversation runs on, when not the one asked for
         self.silent = False  # a new session that never answers
+        self.shown: list[tuple[str, str]] = []  # on Crowley: title and text
+        self.page_refuses = False
 
     def __call__(self, command: Sequence[str]) -> str:  # noqa: C901 - one case per program asked
         match list(command):
@@ -103,6 +105,11 @@ class Machine:
             case ["hc", "rm", address, *_]:
                 del self.terminals[address]
                 return "{}"
+            case [_, page, "show", title, "--text", text, *_] if page == str(sessions.CROWLEY):
+                if self.page_refuses:
+                    raise sessions.Unavailable("the page took nothing")
+                self.shown.append((title, Path(text).read_text(encoding="utf-8")))
+                return "s-1a2b3c: on the page; and more\n"
             case other:
                 raise AssertionError(f"unexpected command {other}")
 
@@ -182,6 +189,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> 
     stand_in.write_text("import sys\nprint('cleaned:', *sys.argv[1:])\n", encoding="utf-8")
     monkeypatch.setattr(sessions, "LEFTOVERS", stand_in)
     monkeypatch.setattr(sessions, "CLOSING", tmp_path / "closing.py")  # not installed, unless a test writes one
+    monkeypatch.setattr(sessions, "CROWLEY", tmp_path / "crowley.py")  # the same
     return Machine(repo, tmp_path / "claude" / "projects" / "app")
 
 
@@ -2460,6 +2468,102 @@ def is_pinned(machine: Machine) -> None:
 def typed_and_unseen(machine: Machine) -> None:
     person_typed(machine, machine.repo)
     ends_with(machine, DONE)
+
+
+@pytest.fixture
+def crowley(machine: Machine) -> None:
+    del machine  # which names the file
+    sessions.CROWLEY.touch()
+
+
+ANSWERED = ("close", "job", "--read", "eeeeeeee", "--verdict", "enough", "--nothing-left", "--answered", "it is done")
+
+
+@pytest.mark.usefixtures("crowley")
+@pytest.mark.parametrize(("seen", "seconds"), [(False, HOUR), (True, 60)], ids=["unseen", "just-answered"])
+def test_a_reply_the_person_has_not_read_goes_onto_crowley_and_the_session_closes(
+    machine: Machine, capsys: pytest.CaptureFixture[str], *, seen: bool, seconds: float
+):
+    begin(machine)
+    queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "and the mods?\nall of them"}
+    machine.say(str(machine.terminals["t1"]["session"]), "attachment", "dddddddd", attachment=queued)
+    ends_with(machine, DONE)
+    rests(machine, seconds, seen=seen)
+
+    assert act(machine, *ANSWERED) == 0
+
+    [(title, text)] = machine.shown
+    assert title == "Job: closed, its last reply"
+    assert "> and the mods?\n> all of them" in text
+    assert text.rstrip().endswith(DONE)
+    assert machine.terminals == {}
+    assert "crowley.py wait s-1a2b3c" in capsys.readouterr().out
+
+
+def test_the_real_page_takes_what_a_closed_session_leaves(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    page = Path(__file__).resolve().parents[2] / "skills/plan-conveyor/scripts/crowley.py"
+    monkeypatch.setattr(sessions, "CROWLEY", page)
+    config = tmp_path / "config" / "plan-conveyor" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        f'projects_root = "{tmp_path.parent.as_posix()}"\nstore = "{(tmp_path / "plans").as_posix()}"\n'
+        f'activities = ["public"]\n\n[activity]\n{tmp_path.name} = "public"\n\n[roots]\n{tmp_path.name} = "repo"\n',
+        encoding="utf-8",
+    )
+    begin(machine)
+    typed_and_unseen(machine)
+
+    [record] = sessions.records()
+    number = sessions.bring_to_crowley(sessions.run, record, machine.running, sessions.UNSEEN_ONLY)
+
+    [sight] = (tmp_path / "state" / "plan-conveyor" / "desk").glob("*/sights/*.json")
+    kept = json.loads(sight.read_text(encoding="utf-8"))
+    assert (kept["id"], kept["title"], kept["by"]) == (number, "Job: closed, its last reply", "the driver")
+    assert DONE in kept["text"]
+
+
+@pytest.mark.usefixtures("crowley")
+def test_a_reply_crowley_does_not_take_keeps_the_session_open(machine: Machine):
+    begin(machine)
+    typed_and_unseen(machine)
+    rests(machine, HOUR, seen=False)
+    machine.page_refuses = True
+
+    with pytest.raises(sessions.Refused, match="the page took nothing"):
+        act(machine, *ANSWERED)
+
+    assert "t1" in machine.terminals
+
+
+@pytest.mark.usefixtures("crowley")
+def test_nothing_goes_onto_crowley_while_something_else_speaks_against_closing(machine: Machine):
+    begin(machine)
+    typed_and_unseen(machine)
+    rests(machine, HOUR, seen=False)
+    is_pinned(machine)
+
+    with pytest.raises(sessions.Refused, match="pinned"):
+        act(machine, *ANSWERED)
+
+    assert machine.shown == []
+
+
+@pytest.mark.usefixtures("crowley")
+def test_tidy_brings_an_unread_reply_to_crowley_too(
+    machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    typed_and_unseen(machine)
+    rests(machine, 2 * HOUR, seen=False)
+    another()
+
+    assert act(machine, "tidy") == 0
+
+    assert len(machine.shown) == 1
+    assert machine.terminals == {}
+    assert "its last reply is on Crowley for the user: s-1a2b3c" in capsys.readouterr().out
 
 
 def drives_another(machine: Machine) -> None:

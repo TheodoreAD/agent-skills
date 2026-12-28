@@ -115,24 +115,25 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
   worktree it makes (`uv run inv dev-env.setup` or `uv sync`), the clean-up script of
-  `session-harvest` where that skill is installed beside this one, and `git` where the steps below
-  say so.
+  `session-harvest` and `crowley.py show` of `plan-conveyor` where those skills are installed beside
+  this one, and `git` where the steps below say so.
 - **Writes**: under `~/.local/state/parallel-agents-taudelta/`, one small record per session it
   starts (who started it, on which model, how that did and what it left undone), one line per job in
   `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
-  with, what `wait` has said, how much of the week was spent when, and one record per question for
-  the user (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a
-  branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
-  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old
-  conversation once the new one has answered. `close` ends a session it started and removes its tab.
-  Its worktree and branch go too, only where nothing in them is the only copy: no uncommitted
-  change, no unpushed commit, and no ignored file that neither the main checkout nor a command gives
-  back, unless the caller passes `--drop-ignored`. Otherwise it refuses, and it never passes
-  `--force` to git. `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same,
-  by the same checks, to sessions that another one started with this script and nobody closes any
-  more. `close` and `finish` also run `session-harvest`'s clean-up, which removes other agents'
-  worktrees in that repo that are merged, clean, unlocked, used by nobody and a day old, and logs
-  each. Sessions and agents write in their own repos and worktrees.
+  with, what `wait` has said, the last replies it brought to Crowley (and through `crowley.py`, that
+  page's own files), how much of the week was spent when, and one record per question for the user
+  (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a branch
+  in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the
+  Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old conversation
+  once the new one has answered. `close` ends a session it started and removes its tab. Its worktree
+  and branch go too, only where nothing in them is the only copy: no uncommitted change, no unpushed
+  commit, and no ignored file that neither the main checkout nor a command gives back, unless the
+  caller passes `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git.
+  `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same, by the same
+  checks, to sessions that another one started with this script and nobody closes any more. `close`
+  and `finish` also run `session-harvest`'s clean-up, which removes other agents' worktrees in that
+  repo that are merged, clean, unlocked, used by nobody and a day old, and logs each. Sessions and
+  agents write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -275,7 +276,10 @@ opened themselves stays, and no command here touches it. A session that was star
    - Read its worktree by path or with `git -C`. **A shell of yours that stands in it holds it
      there**, a background command's too.
    - Never name in `.worktree-rebuildable` a folder that can hold notes, settings or a key.
-   - **The user typed into it? It is still yours to close.** Leave it open only when they say so.
+   - **The user typed into it? It is still yours to close**, without waiting until they open its
+     tab: see that what they asked is done, then `--answered "<what, and how it ended>"`. A reply
+     they have not read goes onto Crowley. Run the `crowley.py wait` it prints: what they write
+     there is yours. Leave it open only when they say so.
    - **Finished, or waiting only for the user: close it at once.** Its question goes to `ask`, what
      it leaves into a plan, and `reopen` brings the conversation back. An open session costs you
      context and hides from the user how much work really runs. `room` and `job` lead with the
@@ -288,13 +292,13 @@ opened themselves stays, and no command here touches it. A session that was star
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
-   they typed into it and have yet to see the answer. It prints everything the job leaves: put that
-   in the report, what the user must decide first. Then run `session-harvest` on yourself if the job
-   was long, and say whether your own tab can be closed.
+   they typed into it, have yet to see the answer and Crowley cannot show it. It prints everything
+   the job leaves: put that in the report, what the user must decide first. Then run
+   `session-harvest` on yourself if the job was long, and say whether your own tab can be closed.
 6. **What nobody closes closes itself.** `start`, `handover`, `close` and `finish` also look at what
    other sessions started, and `tidy` does only that. They close one that ended with the LEFT list
-   and whose starter is gone or forgot it for a day, by the checks of `close`, once the user has
-   seen what is there for them.
+   and whose starter is gone or forgot it for a day, by the checks of `close`. A reply that the user
+   has not read goes onto Crowley first.
    - **"tidied" lines go into your report**, with what was left: nobody else has told the user.
    - **"yours now"**: its starter is gone, and you start or close sessions in the same repo, so you
      are its starter from here. Settle the reason with it and `close` it, before `finish`. Never

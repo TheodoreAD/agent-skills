@@ -647,6 +647,12 @@ open questions.
   count busy sessions only, so closing an idle one frees no slot: the gain is the user's overview
   and the driver's context. `room` now counts the states apart.
 - Herdr reports no unsent typed text, so no guard looks for a draft.
+- **A reply nobody has read no longer holds a session open.** The user drives by prompts and does
+  not open each tab, so a session they had typed into waited for hours. `close` and `tidy` put their
+  words and the last reply onto Crowley, and what they write there reaches whoever closed it. The
+  half hour after a reply went with it. Kept: a session they look at or pinned, and one that was
+  handed its job, which talks to them alone. Where Crowley is missing or refuses, the old rule
+  holds, so no reply is lost.
 
 ## The keeper (2026-12-28)
 

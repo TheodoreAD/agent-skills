@@ -64,5 +64,6 @@ somehow. [...] push back on antyhing that would make the system worse."
 ## Open questions
 
 - A session the user typed into stays open until the user has seen its last reply (`typed_reasons`).
-  Kept: closing earlier can lose an answer they never read. The user decides whether Crowley should
-  carry it instead.
+  [DECISION: Crowley carries it, by the user's words above: "it's better to close the sessions and
+  leave the work to crowley to surface". `close` and `tidy` put it there; where Crowley cannot take
+  it, the session stays open.]

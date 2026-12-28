@@ -60,15 +60,18 @@ on disk. It asks what the session leaves undone (--left, once for each, with the
 Where the session-harvest skill is installed beside this one, `close` also wants the session to have said of
 each thing it made outside its project whether it is worth keeping (`closing.py` there). What it answered for
 goes with it. --unreviewed goes past that and leaves the files.
-Typing into a session does not make it the person's to clean up. Once what they asked there is done, they have
-seen the answer (Herdr's `herdr.seen` label) and half an hour has passed, --answered closes it.
+Typing into a session does not make it the person's to clean up. Once what they asked there is done, --answered
+closes it. If they have not seen the answer (Herdr's `herdr.seen` label), or it is less than half an hour old,
+their words and the last reply go onto Crowley first, plan-conveyor's page; where that is not installed beside
+this skill or does not take them, the session stays open until they have seen it.
 
 `tidy` closes what an agent started and nobody else will: the session that started it has ended, or finished its
 job with --later, or has not come back to it for a day; and a session that was handed its job and is done with it.
 What it may not close, it names. Where the starter is gone, the next session that starts or closes one in that
 repository becomes its starter, and has to settle it before `finish`.
 The same checks hold as for `close`, and it must have ended its last reply with a list headed LEFT, which goes
-into its record. What the person may still want to read there waits until they have seen it. `start`, `handover`,
+into its record. What the person may still want to read there goes onto Crowley too. A session that was handed
+its job waits until they have seen it. `start`, `handover`,
 `close` and `finish` do this too, so nothing has to run on a timer. A session the person opened is never touched:
 only those recorded here are.
 
@@ -198,6 +201,7 @@ HOSTS = {
 }
 START_SECONDS = 40
 FRESH_SECONDS = 180  # until a new conversation has answered once
+CROWLEY = Path(__file__).resolve().parents[2] / "plan-conveyor" / "scripts" / "crowley.py"
 LEFTOVERS = Path(__file__).resolve().parents[2] / "session-harvest" / "scripts" / "leftovers.py"
 CLOSING = LEFTOVERS.with_name("closing.py")
 LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and delete
@@ -215,6 +219,7 @@ OWN_WAIT = re.compile(r"""^[^;&|\n]*(?:& )?[^;&|\n]*sessions\.py["']?\s+(?:wait|
 ANSWERED_SECONDS, ABANDONED_SECONDS, FORGOTTEN_SECONDS = 30 * 60, 60 * 60, 24 * 60 * 60
 AGAIN_SECONDS = 4 * 60 * 60  # after which what nobody settled is said once more: said once, it was forgotten
 UNSEEN_ONLY = "the person typed into it and has not seen the answer yet"
+JUST_ANSWERED = "the person typed into it, and its last reply is less than half an hour old"
 LEFT = re.compile(r"^[ \t#*_]*LEFT\b[*_ \t]*:?[*_ \t]*(.*)$", re.MULTILINE)
 # Ignored folders that a setup command or a test run makes again. Anything else ignored may be the only copy.
 REGENERATED = {
@@ -2852,8 +2857,34 @@ def typed_reasons(record: Record, terminal: dict[str, Any] | None, answered: boo
     if not was_seen(terminal, turns_since_the_answer(record, terminal)):
         return [UNSEEN_ONLY]
     if rested(record, terminal, time.time()) < ANSWERED_SECONDS:
-        return ["the person typed into it, and its last reply is less than half an hour old"]
+        return [JUST_ANSWERED]
     return []
+
+
+def bring_to_crowley(runner: Runner, record: Record, running: dict[str, dict[str, Any]], reason: str) -> str:
+    """Puts what the person typed into a session and its last reply on Crowley, `plan-conveyor`'s page, so that
+    neither waits in a tab. The id of the item there. Where that cannot be done it refuses for the `reason` it was
+    called for: a reply is never lost."""
+    path = transcript(record["session"])
+    reply = reading(path).reply.strip()
+    if not CROWLEY.is_file() or not reply:
+        why = "it has no last reply" if CROWLEY.is_file() else "plan-conveyor is not installed beside this skill"
+        raise Refused(f"{reason}, and Crowley cannot show it: {why}")
+    asked = "\n\n".join(re.sub("^", "> ", words, flags=re.MULTILINE) for words in typed_words(path, record["prompts"]))
+    text = state_folder("replies") / f"{record['session']}.md"
+    text.parent.mkdir(parents=True, exist_ok=True)
+    words = f"## You wrote\n\n{asked}\n\n## Its last reply\n\n{reply}\n" if asked else f"{reply}\n"
+    text.write_text(words, encoding="utf-8", newline="\n")
+    called = str(record.get("title") or in_words(record["name"]))
+    title = f"{called[:1].upper()}{called[1:]}: closed, its last reply"
+    command = [sys.executable, str(CROWLEY), "show", title, "--text", str(text), "--topic", "Closed sessions"]
+    command += ["--path", record["folder"]]
+    if name := running.get(this_session() or "", {}).get("name"):
+        command += ["--who", name]
+    try:
+        return runner(command).split(":")[0].strip()
+    except Unavailable as error:
+        raise Refused(f"{reason}, and Crowley did not take it: {error}") from error
 
 
 def never_began(record: Record, terminal: dict[str, Any] | None, running: dict[str, dict[str, Any]]) -> bool:
@@ -3057,6 +3088,13 @@ def take_title(runner: Runner, running: dict[str, dict[str, Any]]) -> None:
         retitle(runner, own.get("tab"), title)
 
 
+def what_is_left(record: Record) -> list[str]:
+    said = left_items(reading(transcript(record["session"])).reply)
+    if said is None:
+        raise Refused("its last reply has no list headed LEFT: ask it for one, or name what is left with --left")
+    return said
+
+
 def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     record = pick(args.name, "open")
     if record["worktree"] and not args.keep_worktree and Path.cwd().is_relative_to(record["worktree"]):
@@ -3065,12 +3103,9 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         record["clone"] = full(args.clone)
     running = claude_sessions(runner)
     reasons = reasons_to_keep(runner, record, args.read, running, args.user_asked, bool(args.answered))
-    items = args.left or []
-    if args.left_as_said:
-        said = left_items(reading(transcript(record["session"]))[1])
-        if said is None:
-            raise Refused("its last reply has no list headed LEFT: ask it for one, or name what is left with --left")
-        items = said
+    unread = [reason for reason in reasons if reason in (UNSEEN_ONLY, JUST_ANSWERED)]
+    reasons = [reason for reason in reasons if reason not in unread]
+    items = what_is_left(record) if args.left_as_said else args.left or []
     reasons += left_nowhere(runner, record, items)
     checked = {**record, "worktree": None} if args.keep_worktree else record
     unasked = args.unreviewed or never_began(record, terminal_of(runner, record), running)
@@ -3083,6 +3118,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     if args.dry_run:
         print(f"would close {record['name']}: nothing speaks against it")
         return 0
+    shown = bring_to_crowley(runner, record, running, unread[0]) if unread else ""
     ending = {"verdict": args.verdict, "note": args.note, "open_items": items, "technical": args.technical}
     if args.answered:
         ending["answered"] = args.answered
@@ -3090,6 +3126,8 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         ending["unreviewed"] = args.unreviewed
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
+    if shown:
+        print(f"  its last reply is on Crowley for the user: `crowley.py wait {shown}` tells you what they say to it")
     for item in items if args.left_as_said else ():
         print(f"  left by {record['name']}: {item}")
     tidy_up(runner, sleep, record["folder"])
@@ -3191,6 +3229,19 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
     return reasons + unsaved_work(runner, record, drop_ignored=CLOSING.is_file() and not unreviewed(record))
 
 
+def still_needed_or_shown(runner: Runner, record: Record, running: dict[str, dict[str, Any]]) -> tuple[list[str], str]:
+    """What speaks against closing it. Where that is only a reply nobody has read, Crowley shows it: then nothing
+    does, and the id of the item there is the second part."""
+    reasons = still_needed(runner, record, running)
+    if reasons != [UNSEEN_ONLY]:
+        return reasons, ""
+    try:
+        return [], bring_to_crowley(runner, record, running, UNSEEN_ONLY)
+    except Refused as refusal:
+        print(f"  {record['name']}: {refusal}", file=sys.stderr)
+        return reasons, ""
+
+
 def take_over(record: Record, running: dict[str, dict[str, Any]], drives_in: str | None) -> bool:
     """Makes this session the starter of one whose own is gone, when it drives in the same repository. What a
     person has to read or was handed is nobody's to take."""
@@ -3219,7 +3270,8 @@ def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep, drives_
             if record.get("handed_by") and items is None:
                 continue  # still at its job, which is its own affair
             lines += 1
-            if reasons := still_needed(runner, record, running):
+            reasons, shown = still_needed_or_shown(runner, record, running)
+            if reasons:
                 said = f"{record['name']} ({why}): {'; '.join(reasons)}"
                 # One whose job is over and that only waits to be read is nobody's work to take on.
                 unread = record.get("finished") and reasons == [UNSEEN_ONLY]
@@ -3235,8 +3287,9 @@ def tidy_up(runner: Runner, sleep: Callable[[float], None] = time.sleep, drives_
                 ending["unreviewed"] = "closed by tidy"
             left = end(runner, record, {**ending, "finished": None if items else now()}, sleep, reviewed=reviewed)
             print(f"tidied: {record['name']} ({why}): {left}; `reopen {record['name']}` brings it back")
-            for item in items or []:
-                print(f"  left by {record['name']}: {item}")
+            on_crowley = [f"its last reply is on Crowley for the user: {shown}"] if shown else []
+            for line in (*on_crowley, *(f"left by {record['name']}: {item}" for item in items or [])):
+                print(f"  {line}")
     except (Unavailable, Refused, OSError) as error:
         print(f"could not look for sessions nobody closes: {error}", file=sys.stderr)
     return lines

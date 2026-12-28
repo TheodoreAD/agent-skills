@@ -162,7 +162,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     kind = "screen question wide" if pictures >= MANY_PICTURES else "screen question"
     return (
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"{hard} hidden>'
-        f"<div class=body><h1 tabindex=-1><small>{number}</small> {inline(question['short'])}</h1>"
+        f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
         f"{holds}{paragraphs(question['about'], ' class=about')}{_explains(drawn, question)}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"

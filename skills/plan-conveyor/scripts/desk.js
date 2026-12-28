@@ -217,6 +217,8 @@ function run(drafts) {
     mark.title = full;
     mark.append(element("span", "sr", word));
     const text = element("span", "what", row.short);
+    // By its number the person and the agents speak of it. A thing to look at has none.
+    if (/^\d/.test(numberOf(row.id ?? ""))) text.prepend(element("b", "number", numberOf(row.id)), " ");
     const other = axis === "repo" ? row.labels.feature : row.labels.repo;
     if (other) text.append(element("small", "", other));
     link.append(mark, text);
@@ -788,7 +790,7 @@ function entry(first, add) {
   const li = element("li", "after");
   const link = element("a", "q");
   link.href = `#q${id}`;
-  link.append(element("small", "", number), document.createTextNode(first.short));
+  link.append(element("b", "number", number), " ", document.createTextNode(first.short));
   const line = element("p", "state");
   const understood = element("p", "understood");
   const doing = element("p", "doing");

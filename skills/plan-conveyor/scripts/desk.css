@@ -131,6 +131,11 @@ body {
   background: var(--card);
   border-color: var(--accent);
 }
+.number {
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .row small {
   display: block;
   margin-top: 0.1rem;

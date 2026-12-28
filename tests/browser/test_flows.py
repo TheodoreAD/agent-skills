@@ -167,6 +167,17 @@ def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, ba
     person.sees("#rows .row:has-text('Since you left')")
 
 
+def test_every_question_shows_its_number_in_the_list_and_when_open(person: Person, bakery: Bakery):
+    person.page.goto(bakery.address)
+    person.sees("#rows .row .number")
+    pair = "r => [r.getAttribute('href').split('/').pop(), r.querySelector('.number').textContent]"
+    rows = person.page.eval_on_selector_all("#rows .row", f"a => a.map({pair})")
+    assert rows
+    assert all(number == shown for number, shown in rows)
+    opened = person.page.locator("section.question:not([hidden]) h1 .number").inner_text()
+    assert opened == rows[0][0]
+
+
 def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     """Four pairs of 110 by 40 points: one to a line, at a whole multiple, without a press."""
     for name, shade in (("now", 40), ("new", 60)):

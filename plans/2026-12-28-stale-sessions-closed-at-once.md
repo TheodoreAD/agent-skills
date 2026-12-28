@@ -50,7 +50,9 @@ somehow. [...] push back on antyhing that would make the system worse."
 - `decision-ledger` mended the red Linux run (6c6ffb6). The second job is pushed (ff9468c), CI
   watched.
 - The keeper rename is pushed (5261b24) and the tabs of the running keepers (win-configs,
-  power-user-linux-setup, herdr-tsukimori) are renamed. Left: CI, and installing the user-wide copy.
+  power-user-linux-setup, herdr-tsukimori) are renamed. CI is green on Linux and Windows.
+- Left: installing the user-wide copy (`inv ai.update-skills`, another repo's task, asked of
+  "plans"). Until then the installed script writes the old words and the old tab sign.
 
 ## Next job, after this one
 

@@ -380,29 +380,29 @@ def test_start_help_asks_the_questions_in_their_order(capsys: pytest.CaptureFixt
     assert "never a first pick" in out
 
 
-def counter(machine: Machine, *more: str) -> str:
-    """Opens the counter of the repository and returns its session id."""
-    assert act(machine, "start", "app", "--counter", "--folder", str(machine.repo), *more) == 0
+def keeper(machine: Machine, *more: str) -> str:
+    """Opens the keeper of the repository and returns its session id."""
+    assert act(machine, "start", "app", "--keeper", "--folder", str(machine.repo), *more) == 0
     return str(machine.terminals[f"t{len(machine.started)}"]["session"])
 
 
-def test_a_counter_sits_in_the_main_folder_on_sonnet_and_is_told_what_it_is(machine: Machine):
-    counter(machine)
+def test_a_keeper_sits_in_the_main_folder_on_sonnet_and_is_told_what_it_is(machine: Machine):
+    keeper(machine)
 
     [command] = machine.started
     assert on(command) == ("sonnet", "medium")
     assert Path(option(command, "--cwd")) == machine.repo
-    assert command[-1].startswith("You are the counter of this repository")
+    assert command[-1].startswith("You are the keeper of this repository")
     assert "Nothing is ordered yet" in command[-1]
     assert "started you" not in command[-1]
     record = sessions.pick("app", "open")
     assert (record["counter"], record["worktree"], record["kind"], record["title"]) == (True, None, "build", "app")
 
 
-def test_asked_for_from_a_worktree_the_counter_still_sits_in_the_main_folder(machine: Machine):
+def test_asked_for_from_a_worktree_the_keeper_still_sits_in_the_main_folder(machine: Machine):
     tree = begin(machine)
 
-    act(machine, "start", "app", "--counter", "--folder", str(tree), "--task", "release it")
+    act(machine, "start", "app", "--keeper", "--folder", str(tree), "--task", "release it")
 
     assert Path(option(machine.started[-1], "--cwd")) == machine.repo
     assert "release it" in machine.started[-1][-1]
@@ -416,29 +416,37 @@ def test_asked_for_from_a_worktree_the_counter_still_sits_in_the_main_folder(mac
         pytest.param(("--model", "opus", "--effort", "medium", "--why", "x"), "stays so", id="model"),
     ],
 )
-def test_a_counter_is_refused_in_a_worktree_or_on_another_model(machine: Machine, words: tuple[str, ...], why: str):
+def test_a_keeper_is_refused_in_a_worktree_or_on_another_model(machine: Machine, words: tuple[str, ...], why: str):
     with pytest.raises(sessions.Refused, match=why):
-        counter(machine, *words)
+        keeper(machine, *words)
 
     assert machine.started == []
 
 
-def test_a_repository_has_one_counter(machine: Machine):
-    counter(machine)
+def test_the_old_word_still_starts_a_keeper_and_its_tab_has_the_key(machine: Machine):
+    where = ("--folder", str(machine.repo))
+    assert act(machine, "start", "app", "--counter", *where) == 0
 
-    with pytest.raises(sessions.Refused, match="app sits at this counter already"):
-        act(machine, "start", "app-2", "--counter", "--folder", str(machine.repo))
+    assert sessions.pick("app", "open")["counter"] is True
+    assert sessions.KEEPER_SIGN == "\U0001f5dd\ufe0f"
 
 
-def test_nothing_that_closes_what_is_done_closes_a_counter(
+def test_a_repository_has_one_keeper(machine: Machine):
+    keeper(machine)
+
+    with pytest.raises(sessions.Refused, match="app is this repository's keeper already"):
+        act(machine, "start", "app-2", "--keeper", "--folder", str(machine.repo))
+
+
+def test_nothing_that_closes_what_is_done_closes_a_keeper(
     machine: Machine, another: Callable[[], None], capsys: pytest.CaptureFixture[str]
 ):
-    counter(machine)
+    keeper(machine)
     ends_with(machine, "delivered\n\nLEFT: nothing")
     rests(machine, 3 * 24 * 3600, seen=True)
 
     assert act(machine, "finish") == 0
-    assert "stays: app, a counter" in capsys.readouterr().out
+    assert "stays: app, a keeper" in capsys.readouterr().out
     another()
     act(machine, "tidy")
 
@@ -446,10 +454,10 @@ def test_nothing_that_closes_what_is_done_closes_a_counter(
     assert "t1" in machine.terminals
 
 
-def test_wait_names_a_counter_for_a_question_and_not_for_a_delivery(
+def test_wait_names_a_keeper_for_a_question_and_not_for_a_delivery(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):
-    session = counter(machine)
+    session = keeper(machine)
     ends_with(machine, "delivered\n\nLEFT: nothing")
     last_word(machine, 30)
     queued = {"type": "queued_command", "origin": {"kind": "human"}, "prompt": "a walk-in"}
@@ -465,10 +473,10 @@ def test_wait_names_a_counter_for_a_question_and_not_for_a_delivery(
     assert "SESSION: app: asks" in capsys.readouterr().out
 
 
-def test_room_and_list_show_a_counter_which_takes_a_place_only_at_work(
+def test_room_and_list_show_a_keeper_which_takes_a_place_only_at_work(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):
-    session = counter(machine)
+    session = keeper(machine)
 
     at_rest = room(machine, capsys)[1]
     act(machine, "list")
@@ -476,35 +484,35 @@ def test_room_and_list_show_a_counter_which_takes_a_place_only_at_work(
     machine.running[session] |= {"status": "busy", "name": "app"}
     at_work = room(machine, capsys)[1]
 
-    assert "counters: app (at rest)" in at_rest
+    assert "keepers: app (at rest)" in at_rest
     assert "0 of 4 for this session" in at_rest
-    assert "app  sonnet/medium  app  counter  idle, at rest" in listed
+    assert "app  sonnet/medium  app  keeper  idle, at rest" in listed
     assert "keeps it open" not in listed
-    assert "the counter app" in at_work
+    assert "the keeper app" in at_work
     assert "1 of 4 for this session" in at_work
 
 
-def test_a_counter_closes_with_the_users_word_even_under_another_driver(machine: Machine, another: Callable[[], None]):
-    counter(machine)
+def test_a_keeper_closes_with_the_users_word_even_under_another_driver(machine: Machine, another: Callable[[], None]):
+    keeper(machine)
     another()
     words = ("close", "app", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
 
-    with pytest.raises(sessions.Refused, match="it is the counter, which stays"):
+    with pytest.raises(sessions.Refused, match="it is the keeper, which stays"):
         act(machine, *words)
 
     assert act(machine, *words, "--user-asked") == 0
     assert "t1" not in machine.terminals
 
 
-def test_a_counter_starts_sessions_while_its_starter_runs(machine: Machine, monkeypatch: pytest.MonkeyPatch):
-    session = counter(machine)
+def test_a_keeper_starts_sessions_while_its_starter_runs(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    session = keeper(machine)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
 
     assert of_kind(machine, "second-writer", "--kind", "build", "--worktree") == 0
 
 
-def test_a_counter_whose_process_is_gone_comes_back_with_reopen(machine: Machine):
-    session = counter(machine)
+def test_a_keeper_whose_process_is_gone_comes_back_with_reopen(machine: Machine):
+    session = keeper(machine)
     machine.running.pop(session)
     del machine.terminals["t1"]
 
@@ -514,7 +522,7 @@ def test_a_counter_whose_process_is_gone_comes_back_with_reopen(machine: Machine
     assert sessions.pick("app", "open")["counter"] is True
 
 
-def test_an_open_session_in_the_main_folder_can_be_made_the_counter(machine: Machine):
+def test_an_open_session_in_the_main_folder_can_be_made_the_keeper(machine: Machine):
     of_kind(machine, "app", "--kind", "build")
 
     assert act(machine, "seat", "app") == 0
@@ -526,10 +534,10 @@ def test_an_open_session_in_the_main_folder_can_be_made_the_counter(machine: Mac
         act(machine, "seat", "job")
 
 
-def test_a_counters_tab_wears_a_bell_that_the_title_does_not_pay_for(machine: Machine):
-    counter(machine, "--title", "x" * 24)
+def test_a_keepers_tab_wears_a_bell_that_the_title_does_not_pay_for(machine: Machine):
+    keeper(machine, "--title", "x" * 24)
 
-    assert machine.opened[-1][-1] == f"{sessions.COUNTER_SIGN} {'x' * 24}"
+    assert machine.opened[-1][-1] == f"{sessions.KEEPER_SIGN} {'x' * 24}"
 
 
 def test_the_head_office_wears_its_sign_and_passes_it_to_who_follows(
@@ -559,7 +567,7 @@ def noted(machine: Machine, text: str = "- [ ] next") -> Path:
 def test_fresh_puts_a_new_conversation_beside_the_old_and_then_ends_the_old(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):
-    old = counter(machine)
+    old = keeper(machine)
     plan = noted(machine)
 
     assert act(machine, "fresh", "app", "--plan", str(plan)) == 0
@@ -627,7 +635,7 @@ def was_typed_to(machine: Machine, session: str) -> None:
 def test_fresh_is_refused_while_the_conversation_has_something_at_hand(
     machine: Machine, change: Callable[[Machine, str], None], reason: str
 ):
-    session = counter(machine)
+    session = keeper(machine)
     plan = noted(machine)
     change(machine, session)
     before = len(machine.started)
@@ -640,7 +648,7 @@ def test_fresh_is_refused_while_the_conversation_has_something_at_hand(
 
 
 def test_fresh_wants_notes_that_are_committed_and_name_a_next_step(machine: Machine):
-    counter(machine)
+    keeper(machine)
     with pytest.raises(sessions.Refused, match="no plan of its is known"):
         act(machine, "fresh", "app")
     plan = noted(machine, "all done")
@@ -654,11 +662,11 @@ def test_fresh_wants_notes_that_are_committed_and_name_a_next_step(machine: Mach
     assert act(machine, "fresh", "app", "--plan", str(plan), "--nothing-open") == 0
 
 
-def test_fresh_is_for_a_counter_and_not_for_itself(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+def test_fresh_is_for_a_keeper_and_not_for_itself(machine: Machine, monkeypatch: pytest.MonkeyPatch):
     begin(machine)
-    with pytest.raises(sessions.Refused, match="no counter"):
+    with pytest.raises(sessions.Refused, match="no keeper"):
         act(machine, "fresh", "job")
-    session = counter(machine)
+    session = keeper(machine)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     with pytest.raises(sessions.Refused, match="cannot end itself"):
         act(machine, "fresh", "app")
@@ -674,7 +682,7 @@ def test_fresh_is_for_a_counter_and_not_for_itself(machine: Machine, monkeypatch
 def test_a_new_conversation_that_does_not_come_up_as_asked_leaves_the_old_one_sitting(
     machine: Machine, silent: bool, answers_as: str | None, why: str
 ):
-    session = counter(machine)
+    session = keeper(machine)
     machine.silent, machine.answers_as = silent, answers_as
 
     with pytest.raises(sessions.Refused, match=why) as refusal:
@@ -686,7 +694,7 @@ def test_a_new_conversation_that_does_not_come_up_as_asked_leaves_the_old_one_si
 
 
 def test_fresh_fills_a_seat_whose_conversation_is_gone(machine: Machine):
-    session = counter(machine)
+    session = keeper(machine)
     machine.running.pop(session)
     del machine.terminals["t1"]
 
@@ -695,12 +703,12 @@ def test_fresh_fills_a_seat_whose_conversation_is_gone(machine: Machine):
     assert sessions.pick("app", "open")["session"] != session
 
 
-def test_the_counter_of_the_plans_store_is_the_head_office_and_reaches_only_the_plans(
+def test_the_keeper_of_the_plans_store_is_the_head_office_and_reaches_only_the_plans(
     machine: Machine, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("PLANS_HOME", str(machine.repo))  # any repository can stand for the store
 
-    session = counter(machine)
+    session = keeper(machine)
 
     record = sessions.pick("app", "open")
     assert record["office"]
@@ -718,7 +726,7 @@ def test_the_counter_of_the_plans_store_is_the_head_office_and_reaches_only_the_
 def test_who_works_in_a_repository_is_listed_with_for_whom_and_on_which_plan(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ):
-    counter(machine)
+    keeper(machine)
     plan = noted(machine)
     where = ("--folder", str(machine.repo), "--worktree", "--kind", "build", "--task", "x")
     assert act(machine, "start", "job", *where) == 0
@@ -729,7 +737,7 @@ def test_who_works_in_a_repository_is_listed_with_for_whom_and_on_which_plan(
     assert act(machine, "list", "--folder", str(machine.repo)) == 0
 
     seat, job = capsys.readouterr().out.strip().splitlines()
-    assert seat.startswith("app  counter")
+    assert seat.startswith("app  keeper")
     assert "for whoever walks in" in seat
     assert "on worktree-job" in job
     assert f"plan: {plan}" in job

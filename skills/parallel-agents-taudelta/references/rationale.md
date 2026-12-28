@@ -647,3 +647,9 @@ open questions.
   count busy sessions only, so closing an idle one frees no slot: the gain is the user's overview
   and the driver's context. `room` now counts the states apart.
 - Herdr reports no unsent typed text, so no guard looks for a draft.
+
+## The keeper (2026-12-28)
+
+The user: "let's rename counter to Keeper with the key". The one session in a repository's main
+folder is its **keeper**, marked 🗝️; earlier entries here say counter. `--counter` still works, and
+the records keep their `counter` key, so what was running needs no change.

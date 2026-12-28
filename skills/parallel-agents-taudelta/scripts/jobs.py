@@ -185,11 +185,11 @@ def places(rows: list[dict[str, Any]]) -> list[str]:
     for at in ("counter", "worktree", "main folder"):
         if some := [row for row in rows if row["at"] == at]:
             took, cost = middle(map(ran, some)), middle(row.get("cost") for row in some)
-            said = f"  {at}: {len(some)} jobs"
+            said = f"  {'keeper' if at == 'counter' else at}: {len(some)} jobs"
             said += f", half under {hours(took)}" if took is not None else ""
             said += f", middle cost ${cost:.2f}" if cost is not None else ""
             out.append(f"{said}, {sum(row['approvals'] for row in some)} answers of the user's")
-    return ["Counters against worktrees:", *out]
+    return ["Keepers against worktrees:", *out]
 
 
 def proposals(rows: list[dict[str, Any]], behind: dict[str, int]) -> list[str]:
@@ -209,7 +209,7 @@ def proposals(rows: list[dict[str, Any]], behind: dict[str, int]) -> list[str]:
         )
     for repo, commits in behind.items():
         if commits >= 10:
-            found.append((commits / 100, f"give {repo} a counter: its main folder is {commits} behind (ask the user)"))
+            found.append((commits / 100, f"give {repo} a keeper: its main folder is {commits} behind (ask the user)"))
     out = [f"  {said}" for _, said in sorted(found, key=lambda f: -f[0])[:3]]
     if not out:
         judged = sum(len(some) for some in by_kind(rows).values())

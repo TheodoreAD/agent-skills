@@ -47,7 +47,10 @@ somehow. [...] push back on antyhing that would make the system worse."
 - The path fix is merged (671455c). Main's Linux CI is red from a720456 (`tests/unit/test_desk.py`,
   `test_after_an_update_the_page_is_served_by_the_new_code`); "plans" was asked who mends it.
 - The steps above passed `inv quality.related`.
-- `decision-ledger` mends the red Linux run and says when CI is green.
+- `decision-ledger` mended the red Linux run (6c6ffb6). The second job is pushed (ff9468c), CI
+  watched.
+- The keeper rename is written and being gated. Then: push, install, rename the running keepers'
+  tabs.
 
 ## Next job, after this one
 

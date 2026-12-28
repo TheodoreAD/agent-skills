@@ -59,29 +59,29 @@ whether you may:
 wants the result back from you. If their words fit both, take the first: it can be handed over later
 and the other way round cannot.
 
-## Counters and the head office
+## Keepers and the head office
 
-A repo the user wants to walk into has a **counter**: one lasting session in its main folder, never
-in a worktree. The **head office** is the counter of the plans store: it starts and follows jobs,
+A repo the user wants to walk into has a **keeper**: one lasting session in its main folder, never
+in a worktree. The **head office** is the keeper of the plans store: it starts and follows jobs,
 does no repo's work, and its file tools reach the plans alone.
 
-- **Open one on the first visit or order**: `start <repo> --counter --folder <repo>` (a task is its
+- **Open one on the first visit or order**: `start <repo> --keeper --folder <repo>` (a task is its
   first order); on the store's folder that is the head office. `seat <name>` makes an open session
-  in a main folder the counter.
-- **One owner for what is shared**: the counter alone merges into its repo and releases from it. A
+  in a main folder the keeper.
+- **One owner for what is shared**: the keeper alone merges into its repo and releases from it. A
   worker hands it the finished branch, and its report to whoever ordered the job.
 - **No messenger between**: who orders a job talks to the session that does it. Before a job starts,
   whoever starts it runs `list --folder <repo>`, for work on the same files. A small job goes to the
-  counter itself.
+  keeper itself.
 - **The head office puts what nobody closes to the user.** Its `job`, `room` and `wait` list, from
   every driver, what is finished and not closed and what nobody drives, each with its LEFT. Pass the
   list on with what was left, ask which to close, and close on the answer, the way the line says.
   Saying it once is not enough: put it again when `wait` does.
 - **It is Sonnet on medium and stays so.** A hard job goes out as _judge_.
 - **The seat stays, the conversation does not**: after a finished batch, before an order on another
-  subject, or at 75% of its context, `fresh <counter>` starts a new conversation in the same tab. It
-  refuses while anything is at hand or unsaved. The counter cannot run it on itself.
-- **No clean-up closes a counter.** `close` takes the user's word (`--user-asked`).
+  subject, or at 75% of its context, `fresh <keeper>` starts a new conversation in the same tab. It
+  refuses while anything is at hand or unsaved. The keeper cannot run it on itself.
+- **No clean-up closes a keeper.** `close` takes the user's word (`--user-asked`).
 
 ## What every job leaves
 
@@ -123,7 +123,7 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   with, what `wait` has said, how much of the week was spent when, and one record per question for
   the user (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a
   branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
-  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a counter's old
+  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old
   conversation once the new one has answered. `close` ends a session it started and removes its tab.
   Its worktree and branch go too, only where nothing in them is the only copy: no uncommitted
   change, no unpushed commit, and no ignored file that neither the main checkout nor a command gives

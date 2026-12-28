@@ -356,6 +356,7 @@ def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         encoding="utf-8",
     )
     monkeypatch.setenv("PLAN_CONVEYOR_CONFIG", str(config))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv("PLANS_HOME", str(tmp_path / "plans"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -1557,6 +1558,49 @@ def test_an_answer_says_no_more_than_is_known(
     drawn, store = on_desk(bakery)
     [entry] = desk_listen.after(store, time.time(), drawn["answered"], jobs)
     assert entry["state"] == state
+
+
+@pytest.mark.parametrize(
+    ("asker", "taker", "state"),
+    [
+        pytest.param(3600.0, 0.0, "doing", id="the asker has ended and another one has it"),
+        pytest.param(0.0, 3600.0, "loose", id="the one that has it has ended"),
+        pytest.param(3600.0, None, "doing", id="the one that has it is in no record"),
+    ],
+)
+def test_whoever_took_an_answer_has_it(
+    bakery: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    asker: float,
+    taker: float | None,
+    state: str,
+):
+    (bakery / "docs/decisions/1.md").write_text(about("ovens", asked_by="ovens-job"), encoding="utf-8")
+    give(bakery, "1", capsys, kind="option", option="A")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "id-of-the-mason")
+    assert take(bakery, "--understood", "Stone.") == 0
+    assert desk.main(["say", "1", "--path", str(bakery), "--doing", "The stones are cut."]) == 0
+    jobs = {"ovens-job": desk_news.Job(asker and time.time() + asker, 0, "ovens-job")}
+    if taker is not None:
+        jobs["id-of-the-mason"] = desk_news.Job(taker and time.time() + taker, 0, "mason")
+    drawn, store = on_desk(bakery)
+    [entry] = desk_listen.after(store, time.time(), drawn["answered"], jobs)
+    assert entry["state"] == state
+    monkeypatch.setattr(desk_news, "jobs", lambda: jobs)
+    capsys.readouterr()
+    assert desk.main(["loose", "--path", str(bakery), "--json"]) == 0
+    assert [one["taken_by"] for one in json.loads(capsys.readouterr().out)] == ["mason"] * (state == "loose")
+
+
+def test_a_receipt_of_a_later_version_can_be_read(bakery: Path):
+    _, store = on_desk(bakery)
+    said = {"doing": "The stones are cut.", "not_yet_known": 1}
+    (store.home / "receipts").mkdir(exist_ok=True)
+    (store.home / "receipts/1.json").write_text(json.dumps(said), encoding="utf-8")
+    receipt = store.receipt("1")
+    assert receipt
+    assert receipt.doing == "The stones are cut."
 
 
 def test_what_is_loose_is_listed_for_a_session(

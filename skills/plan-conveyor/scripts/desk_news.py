@@ -68,17 +68,20 @@ def request_of(asked: Sequence[Request], session: str) -> str:
 class Job:
     closed: float  # 0 while it is at work
     left: int  # things it did not finish
+    name: str = ""
 
 
 def jobs() -> dict[str, Job]:
-    """The newest session of each name."""
+    """Every session by its own id, and the newest of each name by that name."""
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "parallel-agents-taudelta"
     records = [read_json(file) for file in (base / "sessions").glob("*.json")]
     out: dict[str, Job] = {}
     for record in sorted(records, key=lambda one: moment(one.get("started"))):
         closed = moment(record.get("closed")) if record.get("state") == "closed" else 0.0
         left = record.get("left")
-        out[str(record.get("name"))] = Job(closed, len(left) if isinstance(left, list) else 0)
+        name = str(record.get("name"))
+        job = Job(closed, len(left) if isinstance(left, list) else 0, name)
+        out |= {key: job for key in (name, str(record.get("session") or "")) if key}
     return out
 
 

@@ -21,7 +21,7 @@ import re
 import time
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -129,6 +129,7 @@ class Receipt:
     show: str = ""  # a file of the desk's own
     of: str = ""  # the answer it is about
     at: str = ""
+    by: str = ""  # the id of the session that said it last; "" where the harness gives none
 
 
 @dataclass(frozen=True)
@@ -252,18 +253,19 @@ class Store:
         if not data:
             return None
         data["choices"] = tuple(data.get("choices", ()))
-        return Receipt(**data)
+        known = {field.name for field in fields(Receipt)}
+        return Receipt(**{name: value for name, value in data.items() if name in known})
 
     def say(self, number: str, of: str, changes: dict[str, Any]) -> Receipt:
         """Adds to what is said about an answer. A new answer begins a new receipt, and a question back
         stands until another one or a new state ends it."""
         old = self.receipt(number)
-        fields: dict[str, Any] = asdict(old) if old and old.of == of else asdict(Receipt(of=of))
+        said: dict[str, Any] = asdict(old) if old and old.of == of else asdict(Receipt(of=of))
         if changes.get("ask") or changes.get("state"):
-            fields |= {"ask": "", "explain": "", "choices": ()}
-        fields |= {name: value for name, value in changes.items() if value}
-        fields |= {"choices": tuple(fields["choices"]), "at": _now()}
-        made = Receipt(**fields)
+            said |= {"ask": "", "explain": "", "choices": ()}
+        said |= {name: value for name, value in changes.items() if value}
+        said |= {"choices": tuple(said["choices"]), "at": _now(), "by": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
+        made = Receipt(**said)
         write_json(self.home / "receipts" / f"{number}.json", asdict(made))
         return made
 

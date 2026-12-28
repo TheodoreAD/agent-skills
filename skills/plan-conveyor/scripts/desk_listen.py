@@ -111,13 +111,14 @@ def _stop_file(at: int) -> Path:
 
 def _standing(state: str, receipt: Receipt, record: dict[str, Any], jobs: Mapping[str, desk_news.Job]) -> str:
     """What is said of an answer that a session took, against what the records know. A session that has ended
-    says nothing any more; what it leaves is loose, and never called done by a guess."""
+    says nothing any more; what it leaves is loose, and never called done by a guess. Whoever spoke of the answer
+    last has it, and the one that asked where nobody can say who that was."""
     if state not in ("read", "doing"):
         return state
     if record.get("carried"):
         return DONE_WITH
-    asker = jobs.get(str(record.get("asked_by")))
-    return LOOSE if asker and asker.closed > desk_news.moment(receipt.at) else state
+    has_it = jobs.get(receipt.by or str(record.get("asked_by")))
+    return LOOSE if has_it and has_it.closed > desk_news.moment(receipt.at) else state
 
 
 def after(

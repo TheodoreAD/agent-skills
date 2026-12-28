@@ -494,13 +494,16 @@ def cmd_loose(args: argparse.Namespace) -> int:
         records = drawn.get("answered", {})
         for entry in desk_listen.after(Store(home), time.time(), records, known):
             if entry["state"] == desk_listen.LOOSE:
-                asker = records[entry["id"]]["asked_by"]
-                found.append({"repo": drawn["repo"], "id": entry["id"], "short": entry["short"], "asked_by": asker})
+                receipt = Store(home).receipt(str(entry["id"]))
+                asker = records.get(entry["id"], {}).get("asked_by", "")
+                had = known.get(receipt.by) if receipt else None
+                one = {"repo": drawn["repo"], "id": entry["id"], "short": entry["short"], "asked_by": asker}
+                found.append({**one, "taken_by": had.name if had else ""})
     if args.json:
         print(json.dumps(found, ensure_ascii=False, indent=1))
         return 0
     for one in found:
-        print(f"{one['id']:<5} {one['short']}  ({one['asked_by']}, {one['repo']})")
+        print(f"{one['id']:<5} {one['short']}  ({one['taken_by'] or one['asked_by']}, {one['repo']})")
     if found:
         print("Look at the work, then: crowley.py say <number> --state done, or --doing what is still to come.")
     else:

@@ -178,6 +178,11 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     )
 
 
+def _mark(text: str) -> str:
+    """A label is held to one line by the style, and says the rest when pointed at."""
+    return f'<span title="{esc(text)}">{inline(text)}</span>'
+
+
 def _facts(drawn: Json, subject: Json, question: Json) -> str:
     """What one may want to know and never needs to answer. The script adds whether the session still listens."""
     out = ""
@@ -185,7 +190,7 @@ def _facts(drawn: Json, subject: Json, question: Json) -> str:
         out += f"<h2>{label('asker')}</h2><p class=asker data-who='{esc(question['asked_by'])}'>"
         out += f"{esc(question['asked_by'])} <span class=hears></span></p>"
     marks = dict.fromkeys(text for text in (drawn["title"], subject["title"], question.get("request", "")) if text)
-    out += f"<h2>{label('labels')}</h2><p class=marks>{''.join(f'<span>{inline(text)}</span>' for text in marks)}</p>"
+    out += f"<h2>{label('labels')}</h2><p class=marks>{''.join(_mark(text) for text in marks)}</p>"
     if last := subject["last"]:
         said = f"\u201c{esc(last['said'])}\u201d" if last["own"] else inline(last["said"])
         out += f"<h2>{label('before')}</h2><p>{said} <small>{esc(last['id'])}, {esc(last['on'])}</small></p>"

@@ -183,6 +183,12 @@ main > p {
 }
 .marks span {
   display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
   border: 1px solid var(--line);
   border-radius: 99px;
   padding: 0 0.6em;

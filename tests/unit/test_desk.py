@@ -894,8 +894,8 @@ def test_an_answer_from_before_this_was_kept_rests_while_its_file_is_older(
     tree = bakery / ".claude/worktrees/oven"
     git(bakery, "worktree", "add", "-q", str(tree))
     here = bakery / "docs/decisions/1.md"
-    long_ago = time.time() - 3600
-    os.utime(here, (long_ago, long_ago))
+    # Written long before the answer: git tells the time in whole seconds.
+    git(bakery, "commit", "-q", "--amend", "--no-edit", "--date", "2026-01-01T00:00:00")
     give(bakery, "1", capsys, kind="words", words="more")
     assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
     (desk_screens.project_of(bakery).home / "rests/1.json").unlink()

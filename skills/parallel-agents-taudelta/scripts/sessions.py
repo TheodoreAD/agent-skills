@@ -97,10 +97,11 @@ double the places while it is spent slower. `room` says the pace either way, and
 `room` also says how much of the 5-hour and the weekly usage window is spent, and how full the context of this
 session and of each it started is, where 100 % is the point of compaction. `wait` runs in the background and ends
 with what is new: a session needs this one (below), the user typed into one, the 5-hour window passes --window
-(95) or has reset, or a context passes --context (85, this session's own 75; `--context <name>=93` for one
-session). It says a thing once, also when it is started again: what it said is in told/<session>.json beside the
-records, and --again passes over that. With --reset it waits for the reset alone. Exit 1: nothing happened in
---hours (6). Both read what Claude Code gives to a status line command, which only a status line can write down:
+(95) or has reset, or the context of a session it started passes --context (85; `--context <name>=93` for one
+session, this one included). `wait --own` looks at this session's context alone, with a mark of 75. It says a
+thing once, also when it is started again: what it said is in told/<session>.json beside the records, and --again
+passes over that. With --reset it waits for the reset alone. Exit 1: nothing happened in --hours (6). Both read
+what Claude Code gives to a status line command, which only a status line can write down:
 the whole JSON from its standard input, as <session id>.json in ~/.cache/claude-status ($XDG_CACHE_HOME
 honoured). Without these files `room` leaves the lines out and `wait` has only the sessions to look at.
 
@@ -1355,8 +1356,11 @@ def news(args: argparse.Namespace, window: Window | None, seen: dict[str, Status
     counters = {r["session"] for r in here() if r.get("counter")}
     for session in counters & job.keys():  # it starts again in its seat, so it is not let run to a compaction
         marks[job[session]] = min(marks[job[session]], OWN_MARK)
-    marks |= {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
-    for session, name in job.items():
+    named = {name: float(mark) for name, _, mark in (c.rpartition("=") for c in args.context) if name}
+    marks |= named
+    # A session saves when its work ends: it hears of its own context only where it asked to.
+    unasked = None if args.own or "this session" in named else this_session()
+    for session, name in ((s, n) for s, n in job.items() if s != unasked):
         share, key = (seen[session].context or 0 if session in seen else 0), f"context {session}"
         last = before.get(key)
         if share < marks[name]:
@@ -2097,6 +2101,9 @@ def unreachable(name: str | None) -> bool:
     return (name or "").casefold() == "main"
 
 
+SAVE_WORDS = "When a piece of work ends, write its findings and your promises into your plan, and commit."
+
+
 def closing_words(answer_to: str) -> str:
     """What every started session is told about the one that started it."""
     ask_who = f'python3 "{Path(__file__).resolve().as_posix()}" driver'
@@ -2107,7 +2114,6 @@ def closing_words(answer_to: str) -> str:
         if unreachable(answer_to)
         else ""
     )
-    own_wait = f'python3 "{Path(__file__).resolve().as_posix()}" wait --own'
     return (
         f'\n\n---\nThe session "{answer_to}" started you and closes you when it has what it needs. Reach it with'
         " SendMessage: for a question, when a piece is merged, and when you are stuck or finished. Each time, run"
@@ -2127,7 +2133,7 @@ def closing_words(answer_to: str) -> str:
         " a list headed LEFT: one line for each, with the file that holds it and whether the user has to decide"
         " it, or LEFT: nothing. The same holds when the user types to you directly: do what they ask, tell the session"
         " that started you, and end with that list again. If that session is gone, your tab closes by itself after it."
-        f"\n\nRun `{own_wait}` in the background now. When it ends, commit, make your plan true, and start it again."
+        f"\n\n{SAVE_WORDS}"
     )
 
 
@@ -2158,8 +2164,7 @@ def office_words(record: Record, order: str, plan: str | None = None) -> str:
         f"- Keep your notes in a plan here, so that a new conversation could go on from them alone, and name it with"
         f" `{script} job --plan <file>`.",
         f"\n{writing_words(record)}",
-        f"\nRun `{script} wait --own` in the background now. When it ends, commit, make your plan true, and start it"
-        " again.",
+        f"\n{SAVE_WORDS}",
     ]
     if plan:
         words.append(f"\nYour notes are in {plan}: read them first.")
@@ -2190,8 +2195,7 @@ def counter_words(record: Record, order: str, plan: str | None = None) -> str:
         f" plan with `{script} job --plan <file>`. After a finished batch: commit, leave the folder clean, and say"
         " that you are ready for `fresh`.",
         f"\n{writing_words(record)}",
-        f"\nRun `{script} wait --own` in the background now. When it ends, commit, make your plan true, and start it"
-        " again.",
+        f"\n{SAVE_WORDS}",
     ]
     if plan:
         words.append(f"\nYour notes are in {plan}: read them first.")

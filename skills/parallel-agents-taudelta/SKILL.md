@@ -215,9 +215,9 @@ long job, and correct the brief or the question that chose wrong.
   `by-pace = true` under `[limits]` it decides: nothing starts while too fast, twice as many may run
   while slow, and `wait` says when it turned. Too fast? Start nothing, and let running work finish.
 - **From 75% of the 5-hour window start nothing large; at 95% have every session save** (commit,
-  next step in its plan, stop) **and wake them after the reset. Sessions save their plan at 75% of
-  context**, you too, and let the compaction come: **a full driver does not hand over**. `room`
-  shows both, and `wait` says when.
+  next step in its plan, stop) **and wake them after the reset. A session writes its findings and
+  promises down when a piece of work ends**, you too, and lets a compaction come: **a full driver
+  does not hand over**. `room` shows the window and the contexts.
 - **Split by files.** No two running agents edit the same file. Work that needs the same file goes
   to one agent, or one after the other.
 - **A list that every branch adds to will conflict every time.** Turn it into a folder with one file

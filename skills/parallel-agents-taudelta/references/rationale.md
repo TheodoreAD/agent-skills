@@ -528,6 +528,16 @@ context and lets the compaction come. Not known: whether quality suffers from mo
 since the replay priced tokens only. `handover --succeed` stays, for a job that changes its machine
 or its kind, or when the user asks.
 
+**Saved at work's end, not at 75%** (2026-12-28). In a controlled task, four sessions that wrote no
+notes lost none of 480 planted facts and promises across 20 compactions. That is the best case, with
+one run for each setting: eight real compactions read by hand kept every word of the user's but 71%
+of the promises, 61% of the decisions and 55% of the findings, and the harm was small (7 cheap
+losses in 162 details). The user chose to stop the watching, which costs interruptions and
+allowance. So no brief starts `wait --own`, and `wait` says nothing of the caller's own context
+unless it is named. A session writes findings and promises down when a piece of work ends, which a
+next session needs in any case. The command stays. A driver still hears of the sessions it started,
+for a counter's `fresh`.
+
 ## Workshops
 
 The user, 2026-12-27: "i do want a persistent session in each repo, because i want to see all the

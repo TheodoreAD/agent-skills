@@ -44,7 +44,8 @@ of the decisions and 55% of the findings.
 facts and promises, four sessions that wrote no notes lost none of 480 across 20 compactions, on
 Sonnet 5.6 and Opus 5.6 at limits of 100k to 400k, while a fresh session with only the files knew
 none of 16. Real sessions are messier, as the eight above show, so what a summary drops is still
-asked for by name.
+asked for by name. The same day the user chose to have sessions save only when a piece of work ends,
+and no longer watch for 75% of their context.
 
 "Test again what you believe is impossible" comes from the same runs. One refused command became
 "the shell is denied here". Single commands worked twice afterwards and the summaries said so, but

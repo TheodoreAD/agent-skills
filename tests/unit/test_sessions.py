@@ -210,7 +210,8 @@ def test_a_session_starts_in_its_repository_space_with_the_model_it_was_given(ma
     assert "do not use AskUserQuestion" in command[-1]
     assert "LEFT: nothing" in command[-1]
     assert "Send that last message to it with SendMessage as well" in command[-1]
-    assert sessions.OWN_WAIT.search(command[-1].split("Run `")[1].split("`")[0])
+    assert sessions.SAVE_WORDS in command[-1]
+    assert "wait --own" not in command[-1]
 
 
 @pytest.mark.parametrize(
@@ -3042,6 +3043,15 @@ def delivers(machine: Machine) -> None:
     ends_with(machine, DONE)
 
 
+def test_wait_says_nothing_of_its_own_context_unless_asked(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    status("driver", 5, 9 * HOUR, context=99)
+    capsys.readouterr()
+
+    watched(machine, "--hours", "0.1")
+    assert "CONTEXT" not in capsys.readouterr().out
+
+
 def works(machine: Machine) -> None:
     ends_with(machine, DONE)
     machine.running[job_session()]["status"] = "busy"
@@ -3106,7 +3116,7 @@ def test_wait_says_a_thing_once_and_again_when_it_is_another(machine: Machine, c
     delivers(machine)
     last_word(machine, 25)
     status("driver", 5, 9 * HOUR, context=91)
-    short = ("--hours", "0.1")
+    short = ("--hours", "0.1", "--context", "this session=85")
     assert watched(machine, *short)[0] == 0
     said = capsys.readouterr().out
     assert "SESSION: job: delivered" in said

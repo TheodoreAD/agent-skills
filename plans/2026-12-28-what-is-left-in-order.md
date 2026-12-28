@@ -51,7 +51,8 @@ game's repo and are not ordered here.
    first what Crowley and `sessions.py` already cover.
 5. Dated, about 2027-01-08: the recounts in `how-one-person-works-with-many-agents`,
    `agents-stay-in-their-repo-and-two-ways-to-orchestrate`, `how-well-plan-conveyor-works-for-us`
-   _(store)_, `leftovers-clean-themselves-up`, `closing-reviews-what-agents-made`.
+   _(store)_, and the two step-7 lines of the retired leftovers and closing-review plans, in
+   `loose-ends-from-retired-plans`.
 6. Owed checks: `a-driver-takes-over-lean` (one measurement), and the Orchestration list in
    `loose-ends-from-retired-plans`.
 7. `source-control-workflow-skills-and-library`, `repo-skill-installs-across-the-family`.
@@ -117,20 +118,18 @@ None of this blocks sections 1 to 4 except where said.
   `crowleys-makeover`, `decisions-set-reads-ask-as-asked-by`,
   `library-cleanup-single-primary-and-dead-files`, `library-roots-project-lenses-and-backups`. Their
   tails are in the plans; carve them at retirement.
-- **Cited by code or docs, so the citation moves first:** `repo-tasks-consumer-sweep`,
-  `one-desk-for-deciding`, `the-desk-is-called-crowley`, `session-harvest-complete-review`, and,
-  still marked in progress over one open item each: `research-library-clone-size`,
-  `package-health-release-files`, `store-mirror-keyed-by-repository`,
-  `plan-conveyor-progressive-disclosure-and-behaviour-evals`.
-- **Attachments or a step still to run:** `deterministic-plan-commits-and-migration`,
-  `a-driver-takes-over-lean`.
+- **Cited by code, so the citation moves first:** `repo-tasks-consumer-sweep` (repo-tasks.toml; its
+  security decision moves in full), `session-harvest-complete-review` (a test),
+  `plan-conveyor-progressive-disclosure-and-behaviour-evals` (plans.py and two tests).
+- **Still needs its measurement scripts:** `a-driver-takes-over-lean`,
+  `one-system-for-plans-harvest-and-orchestration` (also a question for the user).
 
 ## Progress
 
 - [x] statuses checked against code and `git log` (two read-only agents; the big plans were read by
       heading and section, not end to end)
 - [x] statuses applied
-- [x] 18 finished repo-held plans retired, open items in `loose-ends-from-retired-plans`
+- [x] 27 finished repo-held plans retired, open items in `loose-ends-from-retired-plans`
 - [x] order written
 - [ ] after the 2026-12-28 06:00 reset (the head office's word: full gates had jammed the test
       queue, so mine was stopped): `git fetch`, rebase on `origin/main`, `inv quality.precommit`,

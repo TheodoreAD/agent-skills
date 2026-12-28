@@ -9,6 +9,7 @@ import html
 import json
 import re
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import PurePath
 from typing import Any
 from urllib.parse import quote
@@ -151,8 +152,8 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         advised = f"<p class=advice>{_advised(advice)} <b>{inline(chosen['label'])}.</b> {sentence(advice['why'])}</p>"
     elif options:
         advised = f"<p class=advice>{label('taste')} {sentence(advice['why'])}</p>"
-    before = question.get("said_before")
-    said = f"<div class=before><p>{label('before')}</p>{_spoken(before)}</div>" if before else ""
+    before = "".join(f"<p><small>{esc(_day(one['at']))}</small></p>{_spoken(one)}" for one in question["said_before"])
+    said = f"<div class=before><p>{label('before')}</p>{before}</div>" if before else ""
     none = f"<div class=why role=group aria-label='None of these'>{_reasons()}</div>"
     details, more = paragraphs(subject["intro"]) + _details(drawn, question), label("details")
     hard = " data-hard" if question["undo"]["how"] == "hard" else ""
@@ -207,6 +208,11 @@ _ATTRIBUTES = {"more": "data-kind=more data-said='show me more'", "later": "data
 
 def _advised(advice: Json) -> str:
     return label("unsure" if advice["sure"] == "leaning" else "advised")
+
+
+def _day(at: str) -> str:
+    """The day and the hour of an answer, on the person's own clock."""
+    return f"{datetime.fromisoformat(at).astimezone():%Y-%m-%d %H:%M}"
 
 
 def _spoken(given: Json) -> str:
@@ -353,9 +359,9 @@ def _repeats(text: str, above: str) -> bool:
 
 def _new_context(question: Json) -> str:
     """Without the person's words that `take` noted there, where they stand as said before."""
-    words = re.sub(r"\s+", " ", (question.get("said_before") or {}).get("words", "")).strip()
+    said = [re.sub(r"\s+", " ", one["words"]).strip() for one in question["said_before"]]
     parts = re.split(r"\n\s*\n", question["context"])
-    return "\n\n".join(part for part in parts if not words or words not in re.sub(r"\s+", " ", part))
+    return "\n\n".join(p for p in parts if not any(words and words in re.sub(r"\s+", " ", p) for words in said))
 
 
 def _source(drawn: Json, question: Json, index: int) -> str:

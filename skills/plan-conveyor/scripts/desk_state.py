@@ -7,6 +7,7 @@
 - `waits/<process>.json`: which session waits for which questions; old after a few seconds of silence.
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
+- `rests/<number>.json`: how the page's own record looked when its answer was taken.
 - `sights/<id>.json`: a finished thing to look at, with nothing asked.
 
 Each file has one writer at a time and is replaced whole. Nothing here knows the ledger.
@@ -188,6 +189,20 @@ class Store:
 
     def taken(self, number: str) -> Given | None:
         return next(reversed(self._in("done", number)), None)
+
+    def all_taken(self, number: str) -> list[Given]:
+        """Every answer to it that a session has read, the oldest first."""
+        return self._in("done", number)
+
+    def rest(self, given: Given, mark: str, until: str = "") -> None:
+        """What the page's own record looked like when this answer was taken. Until it looks different, or until
+        that day, the question is not asked again, whichever checkout the answer was written in."""
+        write_json(self.home / "rests" / f"{given.id}.json", {"key": given.key, "mark": mark, "until": until})
+
+    def rests(self, given: Given) -> dict[str, str]:
+        """Empty for an answer that was taken before this was kept."""
+        kept = read_json(self.home / "rests" / f"{given.id}.json")
+        return kept if kept.get("key") == given.key else {}
 
     def finish(self, given: Given) -> None:
         """Its record is written: it leaves, with what the person had said before on the same question."""

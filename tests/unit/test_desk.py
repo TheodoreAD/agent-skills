@@ -42,9 +42,9 @@ _load("plans")
 decisions = _load("decisions")
 state = _load("desk_state")
 desk_ground = _load("desk_ground")
+desk_news = _load("desk_news")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
-desk_news = _load("desk_news")
 desk = _load("desk")
 desk_words = _load("desk_words")
 desk_voice = _load("desk_voice")
@@ -854,6 +854,69 @@ def test_what_was_put_off_in_a_worktree_is_not_asked_until_the_question_changes(
     assert subjects_of(bakery)[0]["questions"] == 1
 
 
+def in_the_inbox(repo: Path) -> object:
+    on_desk(repo)
+    return subjects_of(repo)[0]["questions"]
+
+
+@pytest.mark.parametrize("mended", [False, True], ids=["as it was", "mended there"])
+def test_an_answer_taken_in_a_worktree_is_not_asked_for_again_before_the_merge(
+    bakery: Path, capsys: pytest.CaptureFixture[str], *, mended: bool
+):
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    give(bakery, "1", capsys, kind="words", words="i need more about the heat of it")
+    assert take(tree, "--understood", "Tell more about the heat.", "--still-open", "--ask-again") == 0
+    assert "comes back on the page when" in capsys.readouterr().out
+    there, here = tree / "docs/decisions/1.md", bakery / "docs/decisions/1.md"
+    if mended:
+        there.write_text(there.read_text(encoding="utf-8").replace("short: ", "short: Hot, ", 1), encoding="utf-8")
+    assert in_the_inbox(bakery) == 0
+    assert desk.main(["say", "1", "--path", str(tree), "--state", "doing"]) == 0
+    assert in_the_inbox(bakery) == 0
+    here.touch()  # a checkout may write the same file anew
+    assert in_the_inbox(bakery) == 0
+
+    here.write_bytes(there.read_bytes())  # the merge
+    assert in_the_inbox(bakery) == 1
+
+
+def test_asked_again_in_the_checkout_of_the_page_it_is_back_at_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="more")
+    assert take(bakery, "--still-open", "--ask-again", "--understood", "The price.") == 0
+    assert in_the_inbox(bakery) == 1
+
+
+def test_an_answer_from_before_this_was_kept_rests_while_its_file_is_older(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    here = bakery / "docs/decisions/1.md"
+    long_ago = time.time() - 3600
+    os.utime(here, (long_ago, long_ago))
+    give(bakery, "1", capsys, kind="words", words="more")
+    assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
+    (desk_screens.project_of(bakery).home / "rests/1.json").unlink()
+    assert in_the_inbox(bakery) == 0
+    os.utime(here, (time.time() + 60, time.time() + 60))
+    assert in_the_inbox(bakery) == 1
+
+
+def test_a_question_that_comes_back_shows_all_that_was_said_on_it(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    first = "The stone one, but " + "with a wide door and " * 30 + "no smoke."
+    for words in (first, "i think i have answered this"):
+        give(bakery, "1", capsys, kind="words", words=words)
+        assert take(bakery, "--understood", "Not yet.", "--still-open", "--ask-again") == 0
+    drawn, _ = on_desk(bakery)
+    assert [one["words"] for one in drawn["questions"]["1"]["said_before"]] == ["i think i have answered this", first]
+    name = desk_screens.project_of(bakery).home.name
+    with listening() as server:
+        page = ask(server, f"/{name}/")[1].decode("utf-8")
+    before = page.split("<div class=before>")[1].split("</div>")[0]
+    assert before.index("i think i have answered this") < before.index(first)
+
+
 def test_a_question_that_the_main_checkout_lacks_is_taken_in_one_of_several_worktrees(
     bakery: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -876,7 +939,7 @@ def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsy
     give(bakery, "1", capsys, kind="words", words="rye")
     assert take(bakery, "--understood", "Rye.", "--still-open") == 0
     drawn, store = on_desk(bakery)
-    assert drawn["questions"]["1"]["said_before"]["said"] == "in your own words"
+    assert drawn["questions"]["1"]["said_before"][0]["said"] == "in your own words"
     [entry] = desk_listen.after(store, time.time())
     assert entry["chose"] == "in your own words"
 
@@ -1137,7 +1200,7 @@ def test_words_already_sent_come_back_as_said_and_not_as_a_draft(bakery: Path, c
     assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
     assert decisions.main(["set", "1", "--short", "Which oven, at these prices?", "--path", str(bakery)]) == 0
     drawn, store = on_desk(bakery)
-    assert drawn["questions"]["1"]["said_before"]["words"] == "what does stone cost?"
+    assert drawn["questions"]["1"]["said_before"][0]["words"] == "what does stone cost?"
     assert store.read_draft("1") == {}
 
 

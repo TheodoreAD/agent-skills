@@ -10,13 +10,14 @@ import os
 import re
 import struct
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import decisions
+import desk_news
 from desk_questions import (
     BLOCKS,
     KEPT,
@@ -29,6 +30,7 @@ from desk_questions import (
     gather,
     lay_out,
     own_pictures,
+    page_mark,
     read_extras,
     refusals,
     words,
@@ -325,7 +327,8 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
         question["given"] = asdict(given) if given else None
         # What was sent is shown as said, and never stands in the field again to be sent a second time.
         said = store.taken(number)
-        question["said_before"] = {**asdict(said), "said": said.you_said} if said and not given else None
+        before = store.all_taken(number) if said and not given else []
+        question["said_before"] = [{**asdict(one), "said": one.you_said} for one in reversed(before)]
         question["receipt"] = asdict(receipt) if receipt else None
     sights = [sight for sight in store.sights() if sight.id not in untaken]
     drawn["sights"] = [asdict(sight) for sight in sights]
@@ -383,6 +386,22 @@ def publish(home: Path, drawn: dict[str, Any]) -> dict[str, object]:
     return counted
 
 
+def _rests(store: Store) -> Callable[[decisions.Record], bool]:
+    """Whether the answer to a question was taken, somewhere, and its record on this page is still the one that
+    was answered. Without this the old question came back while the mended one waited in a worktree."""
+
+    def rests(record: decisions.Record) -> bool:
+        given = store.taken(record.id)
+        if given is None or record.path is None:
+            return False
+        if kept := store.rests(given):
+            return kept["mark"] == page_mark(record) and not (kept["until"] and kept["until"] <= plans.today())
+        # Taken before that was kept: a file that is older than the answer cannot have changed since.
+        return given.kind != LATER and record.path.stat().st_mtime < desk_news.moment(given.at)
+
+    return rests
+
+
 def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
     """Reads the project at `path` anew and writes its three files."""
     project = project_of(path)
@@ -393,7 +412,7 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     given = read_extras(Path(file), project.repo) if file and Path(file).is_file() else Extras()
     given = replace(given, kept=pictures_of(project.repo))
     title = given.title or project.title
-    ledger = gather(at)
+    ledger = gather(at, _rests(Store(project.home)))
     desk = lay_out(ledger, given, plans.today())
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
     run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]

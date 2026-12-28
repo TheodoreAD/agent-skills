@@ -52,6 +52,7 @@ import decisions
 import desk_ground
 import desk_news
 from desk_questions import (
+    ANSWERED,
     BLOCKS,
     EYE,
     MOST,
@@ -61,6 +62,8 @@ from desk_questions import (
     day_of,
     gather,
     lay_out,
+    on_the_page,
+    page_mark,
     read_extras,
     with_point_ended,
     words,
@@ -264,6 +267,9 @@ def cmd_wait(args: argparse.Namespace) -> int:
             raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
         if number not in on_desk and number not in store.untaken():
             raise decisions.DecisionError(f"{number} is no open question here")
+    for question in desk.later:
+        if question.id in args.ids and question.record.front.get("put-off") == ANSWERED:
+            print(f"{question.id} is not asked now: {ANSWERED} ({question.record.path})", file=sys.stderr)
     until = time.monotonic() + args.seconds if args.seconds else math.inf
     with store.waiting(args.ids, args.who or "") as sign:
         while time.monotonic() < until:
@@ -352,16 +358,11 @@ def cmd_take(args: argparse.Namespace) -> int:
     if args.id not in ledger.by_id:
         raise decisions.DecisionError(f"{args.id} is not in this checkout: take it where it was asked, or merge first")
     record = ledger.by_id[args.id]
+    shown = on_the_page(at, args.id) or record
+    here = shown.path is not None and record.path is not None and shown.path.samefile(record.path)
     if not any(answer.given == given.key for answer in record.answers):
-        changed = _with_answer(ledger, record, given, args, keep_words=not given.words or not published(at.folder))
-        if changed != record:
-            decisions.save(changed)
-            written = decisions.load(at.folder, at.root).by_id[args.id]
-            if written != changed:
-                raise decisions.DecisionError(f"{written.path} does not hold the answer; it still waits to be taken")
-            in_store = decisions.store_at(args.path)
-            how = f"plans.py commit {written.path} -m '<why>'" if in_store else "commit it with your work"
-            print(f"written: {written.path}\n{how}")
+        keep_words = not given.words or not published(at.folder)
+        _write(at, record, _with_answer(ledger, record, given, args, keep_words=keep_words), args.path)
     # Only now: until here the answer waits for whoever comes next.
     rests = args.still_open and not args.ask_again and not record.answers
     store.say(args.id, given.key, {"understood": _first_line(args.understood), "doing": RESTS if rests else ""})
@@ -371,9 +372,24 @@ def cmd_take(args: argparse.Namespace) -> int:
             f" New only outside the record (a picture in the extras)? decisions.py set {args.id}"
             f" --put-off {plans.today()} asks it again"
         )
+    # Asked again at once is only what the page can see: in another checkout it waits for the merge.
+    store.rest(given, "" if args.ask_again and here else page_mark(shown), args.until or "")
+    if args.ask_again and not here:
+        print(f"{args.id} comes back on the page when its changed record is in {shown.path}: merge it")
     store.finish(given)
     refresh_if_any(args.path)
     return 0
+
+
+def _write(at: decisions.Place, record: decisions.Record, changed: decisions.Record, path: Path) -> None:
+    if changed == record:
+        return
+    decisions.save(changed)
+    written = decisions.load(at.folder, at.root).by_id[record.id]
+    if written != changed:
+        raise decisions.DecisionError(f"{written.path} does not hold the answer; it still waits to be taken")
+    how = f"plans.py commit {written.path} -m '<why>'" if decisions.store_at(path) else "commit it with your work"
+    print(f"written: {written.path}\n{how}")
 
 
 # What the person reads about it until the session says more.

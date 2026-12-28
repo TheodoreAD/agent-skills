@@ -9,7 +9,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -734,12 +734,38 @@ def with_point_ended(effect: str, number: int, how: str) -> str:
 # ---------------------------------------------------------------- every checkout of the project
 
 
-def gather(at: decisions.Place) -> decisions.Ledger:
+ANSWERED = "answered, and the record that this page reads has not changed since"  # a `put-off` of the page's own
+
+
+def page_mark(record: decisions.Record) -> str:
+    """All that can change in a record so that its question is worth asking again."""
+    advice = (record.recommended.ref, record.recommended.note, record.sure)
+    said = (decisions.text_mark(record), decisions.looks(record), *advice, record.context, record.front.get("put-off"))
+    said += (record.own_state, len(record.answers))  # one that was reopened
+    return hashlib.sha256("\n".join(map(str, said)).encode("utf-8")).hexdigest()[:16]
+
+
+def on_the_page(at: decisions.Place, number: str) -> decisions.Record | None:
+    """The record that the page reads: the main checkout's, or that of the first worktree that has it."""
+    folders = [at.folder]
+    if at.root is not None and at.folder.is_relative_to(at.root):
+        folders = [checkout / at.folder.relative_to(at.root) for checkout in checkouts(at.root)]
+    paths = (folder / f"{number}.md" for folder in folders)
+    return next((_parsed(path) for path in paths if path.is_file()), None)
+
+
+def _never(_record: decisions.Record) -> bool:
+    return False
+
+
+def gather(at: decisions.Place, rests: Callable[[decisions.Record], bool] = _never) -> decisions.Ledger:
     """The ledger as the person should see it, whichever checkout asks.
 
     The main checkout's records hold. A question that was asked in another worktree and is not merged yet
     is added, and so is an answer taken there, "not now" included. Every number taken is a git ref that all
     worktrees see, so only the numbers the main checkout lacks are looked for.
+
+    `rests` says of a record as it stands here whether its question was answered and has not changed since.
     """
     if at.root is None or not at.folder.is_relative_to(at.root):
         return decisions.load(at.folder, at.root)  # no git, or records in a store, which has one checkout
@@ -747,12 +773,12 @@ def gather(at: decisions.Place) -> decisions.Ledger:
     main, *others = checkouts(at.root)
     ledger = decisions.load(main / rel, main)
     others = [checkout / rel for checkout in others if (checkout / rel).is_dir()]
-    records = [_as_taken_elsewhere(ledger, record, others) for record in ledger.records]
+    records = [_as_taken_elsewhere(ledger, record, others, rests) for record in ledger.records]
     for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
         paths = (folder / f"{number}.md" for folder in others)
         found = [_parsed(path) for path in paths if path.is_file()][:1]
         # Several worktrees may have it, and only one of them the answer.
-        records += [_as_taken_elsewhere(decisions.Ledger((r,), main / rel, main), r, others) for r in found]
+        records += [_as_taken_elsewhere(decisions.Ledger((r,), main / rel, main), r, others, rests) for r in found]
     return decisions.Ledger(tuple(sorted(records, key=decisions.sort_key)), ledger.folder, main)
 
 
@@ -772,7 +798,12 @@ def _parsed(path: Path) -> decisions.Record:
     return decisions.parse(path.read_text(encoding="utf-8"), path.stem, path)
 
 
-def _as_taken_elsewhere(ledger: decisions.Ledger, record: decisions.Record, others: Sequence[Path]) -> decisions.Record:
+def _as_taken_elsewhere(
+    ledger: decisions.Ledger,
+    record: decisions.Record,
+    others: Sequence[Path],
+    rests: Callable[[decisions.Record], bool],
+) -> decisions.Record:
     """An open record as another worktree ended it, or put off as it is there while the question here is still
     the one that was put off. What the main checkout says about putting it off holds. One of the same size
     there is taken as the same."""
@@ -790,4 +821,6 @@ def _as_taken_elsewhere(ledger: decisions.Ledger, record: decisions.Record, othe
             if of_an_answer and "put-off" not in record.front:
                 there = replace(record, front={**record.front, "put-off": until})
                 put_off = there if decisions.is_put_off(ledger, there, plans.today()) else put_off
+    if put_off is record and rests(record):
+        return replace(record, front={**record.front, "put-off": ANSWERED})
     return put_off

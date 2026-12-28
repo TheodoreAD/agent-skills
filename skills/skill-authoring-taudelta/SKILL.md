@@ -168,12 +168,13 @@ finding the source repo.
 8. **Reload, when the change is meant to take effect in the session that made it.** A re-install
    fixes the file on disk; the copy the running session loaded at start is still the old one, so a
    session that edits a skill and then follows it is following what it replaced. In Claude Code,
-   `/reload-skills`, then invoke the skill again to pick the new body up. Confirmed 2026-09-01: a
-   session rewrote a step of `session-harvest`, pushed, re-installed, verified the installed copy
-   matched the checkout, and still held the superseded wording until the user supplied the reload.
-   Say which of push, re-install and reload is outstanding rather than reporting "re-installed" as
-   though the loop were closed. Moved here from `session-harvest` 2026-09-13, which reports install
-   state and no longer carries this sequence.
+   `/reload-skills`, then invoke the skill again to pick the new body up. In GitHub Copilot CLI, use
+   `/skills` to reload it. Confirmed 2026-09-01: a session rewrote a step of `session-harvest`,
+   pushed, re-installed, verified the installed copy matched the checkout, and still held the
+   superseded wording until the user supplied the reload. Say which of push, re-install and reload
+   is outstanding rather than reporting "re-installed" as though the loop were closed. Moved here
+   from `session-harvest` 2026-09-13, which reports install state and no longer carries this
+   sequence.
 
 **An agent other than Claude Code reads `~/.agents/skills/` itself** (seen 2026-12-27 on Windows in
 Codex 0.179.0, Copilot CLI 1.0.129 and Antigravity CLI 1.6.4, each of which opened a skill from it

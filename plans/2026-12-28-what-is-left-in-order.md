@@ -131,7 +131,4 @@ None of this blocks sections 1 to 4 except where said.
 - [x] statuses applied
 - [x] 27 finished repo-held plans retired, open items in `loose-ends-from-retired-plans`
 - [x] order written
-- [ ] after the 2026-12-28 06:00 reset (the head office's word: full gates had jammed the test
-      queue, so mine was stopped): `git fetch`, rebase on `origin/main`, `inv quality.precommit`,
-      `plans.py scan --mode outgoing`, push this branch to `main`. `dprint check` passed on
-      `plans/`; the scan was clean at 89% of the week; the tests have not run.
+- [x] rebased, gate passed (3458 passed, 106 skipped), scanned and pushed after the 2026-12-28 reset

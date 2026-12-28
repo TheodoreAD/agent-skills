@@ -746,6 +746,23 @@ def test_not_now_counts_at_once_and_goes_into_the_record(bakery: Path, capsys: p
     assert record.answers == ()
 
 
+@pytest.mark.parametrize(
+    ("kind", "words", "settles"),
+    [("more", "", False), ("more", "What does stone cost?", False), ("none", "", False), ("none", "Buy it.", True)],
+)
+def test_a_wish_for_more_or_a_bare_no_settles_nothing(
+    bakery: Path, capsys: pytest.CaptureFixture[str], kind: str, words: str, *, settles: bool
+):
+    why = "an option is missing" if kind == "none" else ""
+    give(bakery, "1", capsys, kind=kind, words=words, why=why)
+    assert take(bakery, "--understood", "They buy the bread.") == (0 if settles else 1)
+    assert bool(answers_in(bakery)) is settles
+    if not settles:
+        assert "settles nothing" in capsys.readouterr().err
+        assert take(bakery, "--understood", "They need the price.", "--still-open") == 0
+        assert answers_in(bakery) == ()
+
+
 def test_what_settles_nothing_leaves_the_question_open_with_what_was_said(
     bakery: Path, capsys: pytest.CaptureFixture[str]
 ):

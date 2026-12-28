@@ -389,6 +389,14 @@ def _with_answer(
         raise decisions.DecisionError(
             f"read it, then give --understood, or --still-open when it settles nothing.{moved} Nothing is written yet"
         )
+    # Own words may settle it where no option fits; a request for more, or a bare "wrong", never does.
+    settles = given.kind != MORE and (given.kind != NONE or bool(words))
+    if not settles and not args.still_open and not args.option:
+        wants = "more to go on" if given.kind == MORE else f"none of the options ({given.why})"
+        raise decisions.DecisionError(
+            f"they want {wants}, which settles nothing: give --still-open, mend the question, and it is asked again."
+            " Nothing is written yet"
+        )
     said = f'The user, {day_of(given.at)}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
         noted = " ".join(part for part in (said, args.understood.strip()) if part)

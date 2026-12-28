@@ -141,8 +141,9 @@ two places to answer are worse than either.
 4. **`crowley.py take <number>`** writes the answer into the record, in your checkout. With words it
    wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
    one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
-   nothing: the question then leaves the page until its words, options, table or advice have
-   changed. `--ask-again` with it asks at once. Commit the record with your work.
+   nothing, as More never does, nor Missing or Wrong without a word (`take` refuses without it): the
+   question then leaves the page until its words, options, table or advice have changed.
+   `--ask-again` with it asks at once. Commit the record with your work.
 5. **`crowley.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person
    reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or

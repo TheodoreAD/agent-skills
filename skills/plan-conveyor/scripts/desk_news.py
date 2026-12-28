@@ -20,7 +20,7 @@ from typing import Any, cast
 from desk_state import DONE_WITH, desks_home, read_json, write_json
 
 AWAY = 3 * 3600.0  # seconds without a word, after which there is something to tell
-SHOWN = 6  # lines; the others are folded
+DAY = 24 * 3600.0  # what is told goes back so far at least; what came since they were here is marked
 REQUESTS = Path("_unscoped") / "requests.jsonl"
 
 
@@ -39,6 +39,9 @@ class Request:
     jobs: tuple[str, ...]
     done: float = 0.0  # when somebody wrote that it is; a session may go on with other work
     said: str = ""  # what came of it
+    short: str = ""  # a title of a few words, for a page that is read at a glance
+    doing: str = ""  # what is being done for it
+    trouble: str = ""  # why it stands still
 
 
 def requests(store: Path | None) -> list[Request]:
@@ -59,10 +62,18 @@ def requests(store: Path | None) -> list[Request]:
             done, said = (moment(data["done"]), str(data.get("said") or "")) if data.get("done") else (0.0, "")
             if not done and not jobs:
                 done, said = old.done, old.said
-            found[number] = replace(old, jobs=tuple(dict.fromkeys((*old.jobs, *jobs))), done=done, said=said)
+            all_jobs = tuple(dict.fromkeys((*old.jobs, *jobs)))
+            found[number] = _told_of(replace(old, jobs=all_jobs, done=done, said=said), data)
         elif data.get("asked"):
-            found[number] = Request(number, moment(data.get("at")), str(data["asked"]), jobs)
+            found[number] = _told_of(Request(number, moment(data.get("at")), str(data["asked"]), jobs), data)
     return list(found.values())
+
+
+def _told_of(asked: Request, data: dict[str, Any]) -> Request:
+    """With what a line says beside its sessions. Trouble holds until the next line that says how it goes."""
+    short, doing = str(data.get("short") or asked.short), str(data.get("doing") or asked.doing)
+    trouble = str(data.get("trouble") or ("" if data.get("doing") or data.get("done") else asked.trouble))
+    return replace(asked, short=short, doing=doing, trouble=trouble)
 
 
 def request_of(asked: Sequence[Request], session: str) -> str:
@@ -95,14 +106,16 @@ def _of_a_request(asked: Request, known: dict[str, Job], since: float) -> dict[s
     """None for one that had already come to its end before the person left."""
     own = {name: known[name] for name in asked.jobs if name in known}
     working = [name for name, job in own.items() if not job.closed]
-    line: dict[str, object] = {"title": asked.asked, "jobs": list(asked.jobs), "at": asked.at}
+    line: dict[str, object] = {"title": asked.short or asked.asked, "jobs": list(asked.jobs), "at": asked.at}
+    line |= {"words": asked.asked} if asked.short else {}
     if asked.done:
         done = {**line, "at": asked.done, "sign": "state-done", "said": asked.said or "Done."}
         return done if asked.done >= since else None
-    if working:
-        return {**line, "sign": "state-doing", "said": f"At work: {', '.join(working)}."}
-    if not own and asked.jobs:  # a subagent has no record, so nobody can say how it stands
-        return {**line, "sign": "state-doing", "said": f"Given to {', '.join(asked.jobs)}."}
+    if asked.trouble:
+        return {**line, "sign": "trouble", "said": asked.trouble}
+    # The name of a session tells the person nothing. A subagent has no record, so nobody can say how it stands.
+    if working or (asked.jobs and not own):
+        return {**line, "sign": "state-doing", "said": asked.doing}
     if not own:
         return {**line, "sign": "idle", "said": "Nobody is on it yet."}
     ended = max(job.closed for job in own.values())
@@ -123,7 +136,7 @@ def told(
         reply = entry["reply"]
         if entry["state"] == DONE_WITH and reply and (at := moment(reply["at"])) >= since:
             said = reply["doing"] or reply["understood"] or "Done."
-            line = {"sign": "state-done", "title": entry["short"], "said": said, "go": f"a{entry['id']}", "at": at}
+            line = {"sign": "carried", "title": entry["short"], "said": said, "go": f"a{entry['id']}", "at": at}
             lines.append(line)
     return sorted(lines, key=lambda line: cast("float", line["at"]), reverse=True)
 
@@ -133,23 +146,36 @@ def _file() -> Path:
 
 
 def tell(last_word: float, store: Path | None, after: Sequence[dict[str, Any]], at: float) -> dict[str, Any]:
-    """What there is to tell, or was told last; {} for nothing. `last_word`: when the person last gave an answer."""
+    """What there is to tell; {} for nothing. `last_word`: when the person last gave an answer.
+
+    It goes back a day at least, so that it reads as what was done and when, and `new` marks what they have not seen.
+    Once seen it goes on being true: it is told anew each time, and comes back to the Inbox after the next absence.
+    """
     kept = read_json(_file())
-    if not kept or kept["seen"]:
-        since = max(last_word, float(kept.get("to", 0)))
-        if not since or at - since < AWAY:
-            return kept
+    waiting = bool(kept) and not kept["seen"]
+    since = float(kept["from"]) if waiting else max(last_word, float(kept.get("to", 0)))
+    again = bool(since) and at - since >= AWAY
+    if not kept and not again:
+        return {}
+    lines = [
+        {**line, "new": _is_new(line, since)} for line in told(requests(store), jobs(), after, min(since, at - DAY))
+    ]
+    if waiting or (again and any(line["new"] or line["sign"] in UNDER_WAY for line in lines)):
+        news = {"from": since, "to": at, "seen": False}
+        write_json(_file(), news)
     else:
-        since = float(kept["from"])
-    lines = told(requests(store), jobs(), after, since)
-    if not lines:
-        return kept
-    news = {"from": since, "to": at, "seen": False, "shown": SHOWN, "lines": lines}
-    write_json(_file(), news)
-    return news
+        news = kept
+    return {"from": news["from"], "to": at, "seen": news["seen"], "lines": lines} if lines else {}
+
+
+UNDER_WAY = ("state-doing", "idle", "trouble")
+
+
+def _is_new(line: dict[str, object], since: float) -> bool:
+    return cast("float", line["at"]) > since
 
 
 def seen() -> None:
-    """It stays as it was told last, to be looked up."""
+    """It leaves the Inbox, and can still be looked up."""
     if kept := read_json(_file()):
         write_json(_file(), {**kept, "seen": True})

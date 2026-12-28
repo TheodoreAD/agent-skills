@@ -85,6 +85,9 @@ function timesOf(own, room) {
   return Math.max(1, Math.floor(Math.min(room.width / own.width, room.height / own.height)));
 }
 
+// The part of a day, for a timeline: what came of the night is read as one piece.
+const partOf = (hour) => ["night", "morning", "afternoon", "evening"][Math.floor(hour / 6)];
+
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, lineOf, places, grouped, following, timesOf };
+  module.exports = { groundOf, lineOf, places, grouped, following, timesOf, partOf };
 }

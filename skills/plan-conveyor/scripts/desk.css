@@ -160,7 +160,6 @@ main > p {
 }
 #entry,
 #empty,
-#news,
 .sight {
   max-width: 52rem;
 }
@@ -815,31 +814,87 @@ article pre {
   padding: 0.6rem;
   border-radius: 6px;
 }
-/* since you left */
+/* since you left: a line of time, its kinds told apart by a word, a sign and a colour */
+#news {
+  max-width: 90rem;
+}
+#news .body,
+#news .lines,
+#news .lines b,
+.when {
+  max-width: none;
+}
+.times h2 {
+  font-size: 1rem;
+  color: var(--quiet);
+  margin: 1.4rem 0 0.3rem;
+}
 .lines {
   list-style: none;
   padding: 0;
+  margin: 0;
 }
 .lines li {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-  border-top: 1px solid var(--line);
-  padding: 0.6rem 0;
+  display: grid;
+  grid-template-columns: 3.2rem 7rem minmax(0, 1fr) auto;
+  gap: 0.2rem 0.9rem;
+  align-items: baseline;
+  border-left: 3px solid var(--line);
+  padding: 0.45rem 0 0.45rem 0.8rem;
 }
-.lines li > div {
-  flex: 1;
+.lines time {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.lines .tag {
+  font-size: 0.86rem;
+  color: var(--quiet);
+}
+.lines .here {
+  display: block;
+  border: 0;
+  border-top: 2px solid var(--accent);
+  color: var(--accent);
+  margin: 0.8rem 0;
 }
 .lines b {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  font-weight: 500;
+}
+.lines .new b {
+  font-weight: 700;
 }
 .lines p,
+.lines summary,
 .when {
   margin: 0;
   color: var(--quiet);
+}
+.lines .kind-state-done {
+  border-color: #4c9a5b;
+}
+.lines .kind-carried {
+  border-color: var(--accent);
+}
+.lines .kind-state-doing {
+  border-left-style: dashed;
+}
+.lines .kind-waits,
+.lines .kind-trouble {
+  border-color: var(--hold);
+}
+.lines .kind-waits .tag,
+.lines .kind-trouble .tag {
+  color: var(--hold);
+}
+@media (max-width: 60rem) {
+  .lines li {
+    grid-template-columns: 3.2rem minmax(0, 1fr);
+  }
+  .lines li > div,
+  .lines li > button {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 /* things to look at, with nothing asked */
 .sight .pic {

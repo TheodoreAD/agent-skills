@@ -115,6 +115,12 @@ def test_a_small_picture_is_drawn_at_a_whole_multiple(own: tuple[int, int], time
 
 
 @needs_node
+def test_an_hour_belongs_to_a_part_of_its_day():
+    said = ask("[0, 5, 6, 12, 17, 18, 23].map(l.partOf)")
+    assert said == ["night", "night", "morning", "afternoon", "afternoon", "evening", "evening"]
+
+
+@needs_node
 def test_a_line_is_never_said_twice_in_a_row():
     assert ask('[0, 0.5, 0.99].map((chance) => l.lineOf(["a", "b"], "a", chance))') == ["b", "b", "b"]
 

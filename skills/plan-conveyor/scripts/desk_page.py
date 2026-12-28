@@ -520,8 +520,7 @@ MAIN = (
 OTHERS = (
     "<section class=screen id=entry hidden><div class=body><ul id=after></ul></div></section>"
     f"<section class=screen id=news hidden><div class=body><h1 tabindex=-1>{sign('news')} Since you left</h1>"
-    "<p class=when></p><ul class=lines></ul>"
-    "<details class=others hidden><summary></summary><ul class=lines></ul></details>"
+    "<p class=when></p><div class=times></div>"
     f"<p>{button('seen', 'seen')}</p></div></section>"
     "<section class=screen id=empty hidden><div class=body><h1 tabindex=-1></h1>"
     "<p id=coming hidden></p></div></section>"

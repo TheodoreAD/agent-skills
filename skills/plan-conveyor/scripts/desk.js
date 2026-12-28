@@ -410,19 +410,26 @@ function run(drafts) {
     return inbox.find((key) => key !== "news" && line.jobs?.includes(itemOf.get(key.slice(1))?.labels.session)) ?? "";
   }
 
-  const clock = (at) => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const clock = (at, how) => new Date(at * 1000).toLocaleString("en-GB", how);
+  const HOUR = { hour: "2-digit", minute: "2-digit" };
+  const midnight = (at) => new Date(at * 1000).setHours(0, 0, 0, 0);
 
   function lineNode(line) {
-    const li = element("li");
-    const [sign, word] = WORDS[line.sign];
-    const mark = element("span", "sign", sign);
-    mark.append(element("span", "sr", word));
-    const text = element("div");
-    const said = element("p", "", line.said);
-    if (line.at) said.prepend(element("small", "", clock(line.at)), " ");
-    text.append(element("b", "", line.title), said);
-    li.append(mark, text);
     const way = wayFrom(line);
+    // Work that has asked something waits for the person, whatever its record says.
+    const kind = way[0] === "q" && line.sign === "state-doing" ? "waits" : line.sign;
+    const li = element("li", `kind-${kind}${line.new ? " new" : ""}`);
+    li.append(element("time", "", line.at ? clock(line.at, HOUR) : ""));
+    li.append(worded(element("span", "tag"), kind));
+    const text = element("div");
+    text.append(element("b", "", line.title));
+    if (line.said && line.said !== "Done.") text.append(element("p", "", line.said));
+    if (line.words) {
+      const own = element("details");
+      own.append(element("summary", "", "Your words"), element("p", "", line.words));
+      text.append(own);
+    }
+    li.append(text);
     if (way) {
       const look = wordedButton("look", "open");
       look.dataset.go = way;
@@ -434,14 +441,27 @@ function run(drafts) {
   function drawNews() {
     const news = status?.news;
     const box = $("#news");
-    if (!news || box.dataset.drawn === JSON.stringify(news.lines)) return;
-    box.dataset.drawn = JSON.stringify(news.lines);
-    $(".when", box).textContent = `${clock(news.from)} to ${clock(news.to)}. What you asked for, and what came of it.`;
-    const [first, others] = $$(".lines", box);
-    first.replaceChildren(...news.lines.slice(0, news.shown).map(lineNode));
-    others.replaceChildren(...news.lines.slice(news.shown).map(lineNode));
-    $(".others", box).hidden = news.lines.length <= news.shown;
-    $(".others summary", box).textContent = `${news.lines.length - news.shown} more`;
+    if (!news || box.dataset.drawn === JSON.stringify([news.lines, news.seen])) return;
+    box.dataset.drawn = JSON.stringify([news.lines, news.seen]);
+    const done = news.lines.filter((line) => line.new && ["state-done", "carried"].includes(line.sign)).length;
+    $(".when", box).textContent = `You left ${clock(news.from, { weekday: "long", ...HOUR })}. ${done} done since.`;
+    const parts = new Map();
+    // One mark where they left says more than a mark on every line that came after.
+    const left = news.lines.findIndex((line) => !line.new);
+    for (const [i, line] of news.lines.entries()) {
+      const days = Math.round((midnight(news.to) - midnight(line.at)) / 86400000);
+      const day = ["Today", "Yesterday"][days] ?? clock(line.at, { weekday: "long", day: "numeric", month: "long" });
+      const name = `${day}, ${partOf(new Date(line.at * 1000).getHours())}`;
+      const here = i === left && i ? [element("li", "here", `You left here, ${clock(news.from, { weekday: "long", ...HOUR })}`)] : [];
+      parts.set(name, [...(parts.get(name) ?? []), ...here, lineNode(line)]);
+    }
+    $(".times", box).replaceChildren(
+      ...[...parts].flatMap(([name, lines]) => {
+        const list = element("ul", "lines");
+        list.append(...lines);
+        return [element("h2", "", name), list];
+      }),
+    );
     $(".seen", box).hidden = news.seen;
   }
 

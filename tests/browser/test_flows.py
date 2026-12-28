@@ -158,7 +158,7 @@ def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, ba
     bakery.crowley("open", "--stop")
     bakery.crowley("open", "--no-browser")
     person.page.goto(bakery.address)
-    person.sees("#news >> text=The bridge stands.")
+    person.sees("#news .kind-carried >> text=The bridge stands.")
     person.presses = 0
     person.click("#news .seen")
     person.reads("2")

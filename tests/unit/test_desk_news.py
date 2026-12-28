@@ -69,8 +69,10 @@ def test_what_was_asked_for_is_told_by_how_its_sessions_stand(store: Path):
     works(store, "icon", closed=LEFT + HOUR, left=2)
     works(store, "mill", closed=LEFT - HOUR)
     told = news.tell(LEFT, store, [], BACK)
-    assert signs(told) == [("an icon", "state-done"), ("a tram", "state-doing"), ("a well", "idle")]
-    assert [line["at"] for line in told["lines"]] == [LEFT + HOUR, LEFT, LEFT]
+    kinds = [("an icon", "state-done"), ("a tram", "state-doing"), ("a well", "idle"), ("a mill", "state-done")]
+    assert signs(told) == kinds
+    assert [line["at"] for line in told["lines"]] == [LEFT + HOUR, LEFT, LEFT, LEFT - HOUR]
+    assert [line["new"] for line in told["lines"]] == [True, False, False, False]
     assert "2 things left open" in told["lines"][0]["said"]
 
 
@@ -92,14 +94,45 @@ def test_a_request_that_is_said_to_be_done_is_done_though_its_session_works_on(s
     assert [(line["title"], line["said"]) for line in told["lines"]] == [
         ("a well", "It holds water."),
         ("a tram", "Done."),
-        ("a gate", "At work: office."),
+        ("a mill", "Done."),
+        ("a gate", ""),
     ]
 
 
 def test_a_job_without_a_record_is_not_called_nobody(store: Path):
     asks(store, {"id": "1", "at": stamp(LEFT), "asked": "a tram", "jobs": ["subagent"]})
     [line] = news.tell(LEFT, store, [], BACK)["lines"]
-    assert (line["sign"], line["said"]) == ("state-doing", "Given to subagent.")
+    assert (line["sign"], line["said"]) == ("state-doing", "")
+
+
+def test_a_line_gives_a_short_title_what_is_being_done_and_what_is_in_the_way(store: Path):
+    works(store, "rails")
+    first = {"id": "1", "at": stamp(LEFT), "asked": "i want a tram, a long one", "jobs": ["rails"], "short": "A tram"}
+    asks(store, first)
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["title"], line["words"], line["said"]) == ("A tram", "i want a tram, a long one", "")
+    asks(store, first, {"id": "1", "trouble": "No steel."})
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["sign"], line["said"]) == ("trouble", "No steel.")
+    asks(store, first, {"id": "1", "trouble": "No steel."}, {"id": "1", "doing": "The rails are laid."})
+    [line] = news.tell(LEFT, store, [], BACK)["lines"]
+    assert (line["sign"], line["said"]) == ("state-doing", "The rails are laid.")
+
+
+def test_it_goes_back_a_day_and_marks_what_is_new(store: Path):
+    done = {"early": LEFT - 2 * HOUR, "late": LEFT + HOUR, "last week": LEFT - 100 * HOUR}
+    asks(
+        store,
+        *({"id": n, "at": stamp(at), "asked": n} for n, at in done.items()),
+        *({"id": n, "done": stamp(at)} for n, at in done.items()),
+    )
+    told = news.tell(LEFT, store, [], BACK)
+    assert [(line["title"], line["new"]) for line in told["lines"]] == [("late", True), ("early", False)]
+    news.seen()
+    # What comes after that is told at once to whoever looks, though it is no reason to come back.
+    asks(store, {"id": "now", "at": stamp(BACK), "asked": "now"}, {"id": "now", "done": stamp(BACK + 120)})
+    told = news.tell(BACK, store, [], BACK + 180)
+    assert (told["seen"], [(line["title"], line["new"]) for line in told["lines"]]) == (True, [("now", True)])
 
 
 def test_answers_and_requests_stand_in_one_order_the_newest_first(store: Path):
@@ -142,10 +175,11 @@ def test_an_answer_that_was_carried_out_is_told_with_the_way_to_it(store: Path):
     after = [
         {"id": "b/1", "short": "Which oven?", "state": "done", "reply": reply},
         {"id": "b/2", "short": "Which flour?", "state": "doing", "reply": reply},
-        {"id": "b/3", "short": "Which salt?", "state": "done", "reply": {**reply, "at": stamp(LEFT - HOUR)}},
+        {"id": "b/3", "short": "Which salt?", "state": "done", "reply": {**reply, "at": stamp(LEFT - 24 * HOUR)}},
     ]
     [line] = news.tell(LEFT, store, after, BACK)["lines"]
     assert (line["title"], line["said"], line["go"]) == ("Which oven?", "The oven stands.", "ab/1")
+    assert line["sign"] == "carried"
 
 
 def test_with_nothing_to_tell_there_is_no_such_item(store: Path):

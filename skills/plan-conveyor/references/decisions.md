@@ -159,8 +159,9 @@ asked for and what came of it. It is as good as the records. Whoever takes a req
 a line to `_unscoped/requests.jsonl` in the plans store:
 `{"id": "…", "at": "<time>", "asked": "<their words>", "jobs": ["<session>"]}`, and a line with the
 same id for each session that joins later. When it is done, a line says so, since a session may go
-on with other work: `{"id": "…", "done": "<time>", "said": "<what came of it, a few words>"}`.
-Nothing from a client's root goes in.
+on with other work: `{"id": "…", "done": "<time>", "said": "<what came of it, a few words>"}`. A
+line may also hold `short`, a title of a few words, `doing`, what is being done in words that they
+understand, and `trouble`, why it stands still. Nothing from a client's root goes in.
 
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only

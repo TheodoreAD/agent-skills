@@ -941,19 +941,47 @@ def here() -> list[Record]:
 
 
 def held_too_long(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
-    """One that delivered and was then told to wait for something: nothing else would ever name it again."""
+    """A rest for anything but a merge runs out, or the session that was told to wait is never named again."""
     rest = record.get("resting") or {}
     if not rest or rest.get("branch") or record.get("counter") or record.get("handed_by") or record.get("finished"):
         return ""
     if at - rest["since"] < AGAIN_SECONDS or stands(record, running, at).word == "works":
         return ""
+    rests = f"rests {span(at - rest['since'])} for {rest['for']}"
     if left_items(reading(transcript(record["session"]))[1]) is None:
-        return ""
-    return f"delivered, and rests {span(at - rest['since'])} for {rest['for']}: put it to the user, or `close` it"
+        return f"{rests}, with no list headed LEFT: ask it where it stands, or `close` it"
+    return f"delivered, and {rests}: if it waits only for the user, `ask` them, and `close` it"
 
 
 def to_settle(record: Record, running: dict[str, dict[str, Any]], at: float) -> str:
     return unsettled(record, running, at) or held_too_long(record, running, at)
+
+
+def close_now(running: dict[str, dict[str, Any]], at: float) -> list[str]:
+    """The command for each finished session of this job, so that closing one takes no look-up."""
+    lines: list[str] = []
+    for record in here():
+        if record.get("counter") or not to_settle(record, running, at):
+            continue
+        mark, reply = reading(transcript(record["session"]))[:2]
+        if (items := left_items(reply)) is not None:
+            left = "--left-as-said" if items else "--nothing-left"
+            command = f"close {record['name']} --read {mark} --verdict <enough|fell-short|more-than-needed> {left}"
+            lines.append(f"finished, close now: {record['name']}: `{command}`")
+    return lines
+
+
+def say_started(running: dict[str, dict[str, Any]], at: float) -> None:
+    """How spread out the work is: an open session is not a working one."""
+    states = Counter[str]()
+    for record in (r for r in records() if r["state"] == "open" and not r.get("counter")):
+        word = stands(record, running, at).word
+        states[word if word in ("works", "asks", "rests") else "idle"] += 1
+    if states:
+        print(
+            f"started sessions open: {states['works']} working, {states['asks']} asking, {states['rests']} resting,"
+            f" {states['idle']} idle"
+        )
 
 
 def unsettled_here(running: dict[str, dict[str, Any]], at: float) -> list[str]:
@@ -1095,7 +1123,8 @@ def let_rest(args: argparse.Namespace, runner: Runner = run) -> int:
     if not args.what.strip():
         raise Refused("say what it waits for")
     save({**record, "resting": {"for": args.what.strip(), "since": time.time()}})
-    print(f"{record['name']} rests: waits for {args.what.strip()}")
+    print(f"{record['name']} rests: waits for {args.what.strip()}, for four hours")
+    print("if it waits only for the user: `ask` them, and `close` it (`reopen` brings it back)")
     return 0
 
 
@@ -1224,6 +1253,9 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
     most = paced(limits(), known)
     agents = working(running, most.cheap, clock())
     left, count = places(agents, most)
+    look_for_merges(runner)
+    for line in close_now(running, clock()):
+        print(line)
     print(f"expensive agents: {count}")
     cheap = [agent for agent in agents if not agent.expensive]
     mine = sum(agent.driver == this_session() for agent in cheap)
@@ -1233,12 +1265,12 @@ def room(args: argparse.Namespace, runner: Runner = run, clock: Callable[[], flo
         print(f"{name}{' (this session)' if driver and driver == this_session() else ''}")
         for agent in (a for a in agents if a.driver == driver):
             print(f"  {'expensive' if agent.expensive else 'cheap'}  {agent.model}: {agent.what}")
+    say_started(running, clock())
     say_counters(running)
     say_usage(running, clock())
     if known:
         print(f"pace: {known.said}")
     say_models(clock())
-    look_for_merges(runner)
     for line in unsettled_here(running, clock()):
         print(f"not settled: {line}")
     say_loose_ends(runner, running, clock())
@@ -2538,6 +2570,12 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
             f'"{mine["driver_name"] or mine["driver"][:8]}" started you, and a started session starts none: file the'
             " plan and ask that one for a session beside you, which it then owns and closes"
         )
+    if not args.counter and (done := close_now(claude_sessions(runner), time.time())):
+        raise Refused(
+            "close what is finished before you start another",
+            *done,
+            'still needed? `rest <name> --for "<what it waits for>"` keeps it for four hours',
+        )
     owner = {"driver": driver, "clone": full(args.clone)}
     owner["brief"] = full(args.task_file)
     owner["task"] = task.strip().splitlines()[0][:200] if task.strip() else "the counter"
@@ -3394,6 +3432,8 @@ def job(args: argparse.Namespace, runner: Runner = run) -> int:
     own = next((r for r in records() if r["session"] == mine), None)
     plan = own_plan(mine or "", own, args.plan)
     look_for_merges(runner)
+    for line in close_now(running, time.time()):
+        print(line)
     rows = [r for r in records() if mine and r["driver"] == mine and not r.get("finished")]
     rows = [r for r in rows if r["state"] == "open" or not r.get("counter")]  # an earlier conversation of a seat
     for record in sorted(rows, key=lambda r: r["state"] != "open"):

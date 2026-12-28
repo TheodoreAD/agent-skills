@@ -632,3 +632,18 @@ office was not the cause. Three things were, read from the records that day:
 So `wait` repeats after four hours, the head office sees every driver's loose ends with their LEFT,
 and a session nobody drives can be adopted. Four hours is a guess: often enough to be seen the same
 day, seldom enough not to fill a driver's context.
+
+## Close what is not working (2026-12-28)
+
+The user: "keeping sessions around makes it much harder for me to gauge how spread out the work is
+and how much parallel work is going on, and the orchestrator also loses context after a while". And
+of a session that waits for their decision: better to close it and leave the question to the page of
+open questions.
+
+- Four finished sessions had rested 7 to 22 hours. So a rest for anything but a merge runs out, with
+  or without a LEFT list, `room` and `job` lead with the `close` command, and `start` refuses while
+  a finished session is neither closed nor resting.
+- Measured the same day: of 10 open driven sessions, 8 worked and 2 rested until a merge. The limits
+  count busy sessions only, so closing an idle one frees no slot: the gain is the user's overview
+  and the driver's context. `room` now counts the states apart.
+- Herdr reports no unsent typed text, so no guard looks for a draft.

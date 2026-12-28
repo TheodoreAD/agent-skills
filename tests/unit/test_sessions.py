@@ -3221,6 +3221,80 @@ def test_one_that_was_told_to_wait_is_named_again_only_after_it_delivered_again(
     assert "delivered 58 minutes ago" in room(machine, capsys)[1]
 
 
+def rested_since(machine: Machine, monkeypatch: pytest.MonkeyPatch, hours: float) -> None:
+    with monkeypatch.context() as at:
+        at.setattr(sessions.time, "time", lambda: NOW - hours * HOUR)
+        assert act(machine, "rest", "job", "--for", "the user's answer") == 0
+
+
+def test_a_rest_runs_out_even_where_the_last_reply_has_no_list(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    """What the user typed into it, and what it answered, can end without the LEFT list."""
+    begin(machine)
+    ends_with(machine, "Yes, that is so.")
+    rested_since(machine, monkeypatch, 5)
+    last_word(machine, 299)
+
+    assert "not settled: job: rests 5 h for the user's answer" in room(machine, capsys)[1]
+
+
+@pytest.mark.parametrize(("reply", "left"), [(DONE, "--left-as-said"), ("Built.\n\nLEFT: nothing", "--nothing-left")])
+def test_room_and_job_lead_with_the_command_that_closes_a_finished_one(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, reply: str, left: str
+):
+    monkeypatch.setattr(sessions.time, "time", lambda: NOW)  # `job` reads the clock itself
+    begin(machine)
+    ends_with(machine, reply)
+    last_word(machine, 25)
+    command = f"`close job --read eeeeeeee --verdict <enough|fell-short|more-than-needed> {left}`"
+
+    assert room(machine, capsys)[1].startswith("finished, close now: job")
+    assert command in room(machine, capsys)[1]
+    act(machine, "job")
+    said = capsys.readouterr().out
+    assert said.startswith("finished, close now: job")
+    assert command in said
+
+
+def test_nothing_new_starts_while_a_finished_one_is_neither_closed_nor_resting(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(sessions.time, "time", lambda: NOW)  # `start` reads the clock itself
+    begin(machine)
+    ends_with(machine, DONE)
+    last_word(machine, 25)
+
+    with pytest.raises(sessions.Refused, match="close job --read eeeeeeee"):
+        begin_second(machine)
+    assert len(machine.started) == 1
+
+    rested_since(machine, monkeypatch, 5)
+    last_word(machine, 299)
+    with pytest.raises(sessions.Refused, match="close job"):
+        begin_second(machine)
+
+    act(machine, "rest", "job", "--for", "the user's answer")
+    begin_second(machine)
+    assert len(machine.started) == 2
+
+
+def test_room_says_how_many_started_sessions_work_rest_and_only_stand_open(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    ends_with(machine, DONE)
+    last_word(machine, 25)
+    said = "started sessions open: {} working, {} asking, {} resting, {} idle"
+
+    assert said.format(0, 0, 0, 1) in room(machine, capsys)[1]
+    rested_since(machine, monkeypatch, 1)
+    last_word(machine, 59)
+    assert said.format(0, 0, 1, 0) in room(machine, capsys)[1]
+    machine.running[job_session()]["status"] = "busy"
+    assert said.format(1, 0, 0, 0) in room(machine, capsys)[1]
+
+
 def test_only_its_starter_can_let_a_session_rest(machine: Machine, another: Callable[[], None]):
     begin(machine)
     another()

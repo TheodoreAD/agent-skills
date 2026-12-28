@@ -276,10 +276,15 @@ opened themselves stays, and no command here touches it. A session that was star
      there**, a background command's too.
    - Never name in `.worktree-rebuildable` a folder that can hold notes, settings or a key.
    - **The user typed into it? It is still yours to close.** Leave it open only when they say so.
-   - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now. Does
-     it wait for a merge? `rest <name> --until-merged <its branch>`. For the user or another repo?
-     `--for "<what>"`. **Waiting for the user to read its end is no reason to rest it**: put what it
-     left to them, and close it on their answer.
+   - **Finished, or waiting only for the user: close it at once.** Its question goes to `ask`, what
+     it leaves into a plan, and `reopen` brings the conversation back. An open session costs you
+     context and hides from the user how much work really runs. `room` and `job` lead with the
+     command for each finished one, and `start` refuses while one is neither closed nor resting.
+   - **It shows a dialog that only its own tab can answer** (a permission, a trust question): tell
+     the user the tab's name, and don't close it.
+   - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now.
+     `rest` is only for what goes on without the user: `rest <name> --until-merged <its branch>` for
+     a merge, `--for "<what>"` for work elsewhere. A `--for` runs out after four hours.
 4. **`reopen <name>`** brings the conversation back when a question turns up later.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when

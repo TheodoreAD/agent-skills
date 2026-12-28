@@ -363,10 +363,10 @@ and closed, with a test for it.
 
 ### Later: numbers claimed between computers
 
-[DEFERRED: claims pushed to the remote, so that two computers cannot take one number. Reopen it when
-a second computer asks questions in the same repo.] Until then git shows the conflict, since the
-file is named by the number, and `renumber` settles it. The test that shows why today's claims would
-not do is under "Progress". How to build it:
+(closed here: DEFERRED: claims pushed to the remote, so that two computers cannot take one number.
+Reopen it when a second computer asks questions in the same repo.] Until then git shows the
+conflict, since the file is named by the number, and `renumber` settles it. The test that shows why
+today's claims would not do is under "Progress". How to build it:
 
 - `new` makes the claim with random contents and pushes that one ref. Refused means the number is
   taken: it fetches the claims and takes the next.
@@ -438,3 +438,9 @@ Step 4. Not tried yet: Linux, a browser other than Chromium, and sessions that w
 `plans.py` cannot say whether a repo is published: it classifies whole roots, and one root holds
 public and private repos. So a repo with no remote is not published, for any other the host is asked
 (`gh`), and no answer counts as published.
+
+## Migrated to
+
+- Built in: af897a4, 3c4999c, 63b6f2d (Crowley and decisions.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under crowley.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

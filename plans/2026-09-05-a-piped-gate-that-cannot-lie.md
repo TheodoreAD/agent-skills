@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-28
 ---
 
@@ -116,11 +116,11 @@ documented status, but a session filtering a gate for `error` and seeing nothing
 "exit 0, empty" as clean and would now see "exit 1, empty". 147 calls a week end in `rg`/`grep`.
 Cheap to name in the fact rule; not a reason to hold the change.]
 
-[UNVERIFIED: that the option survives into a live session end to end. The invocation line and the
-snapshot's additive `setopt` list both say it does, and the probe ran under a bare `setopt` in a
-child zsh, but no session has run with the `~/.zshenv` snippet deployed. First check after deploy:
-`setopt` in a Bash call lists `pipefail`; then `(exit 3) | tail -1` reports exit 3 in the tool
-result.]
+(closed here: UNVERIFIED: that the option survives into a live session end to end. The invocation
+line and the snapshot's additive `setopt` list both say it does, and the probe ran under a bare
+`setopt` in a child zsh, but no session has run with the `~/.zshenv` snippet deployed. First check
+after deploy: `setopt` in a Bash call lists `pipefail`; then `(exit 3) | tail -1` reports exit 3 in
+the tool result.]
 
 ### 2. A quiet gate whose last line is the verdict — nothing left to `tail` for
 
@@ -180,8 +180,8 @@ folded. Filed for that repo. Applies to every consumer's gate and CI log at once
 - No hook, no wrapper function for `tail`, no rewrite of the command. Same reason as 2026-08-24 and
   2026-09-02.
 - No further rewording of the ban. The 2026-09-04 clause stays deployed and gets its measurement,
-  which the watch's own `[UNVERIFIED:]` asks for; the expected verdict is "did not move it", and the
-  watch should then record that as a finding and stop testing wording.
+  which the watch's own `(closed here: UNVERIFIED:]` asks for; the expected verdict is "did not move
+  it", and the watch should then record that as a finding and stop testing wording.
 - Nothing asks the model to run gates plain. If it keeps piping, the pipe is harmless.
 
 ## Open questions
@@ -283,3 +283,10 @@ now false for these ten.
 - After layer 3: `plans.py list --scope family | head -1` exits 141 with no traceback.
 - A week after each of layers 1 and 2: `audit.py --days 7 --compare <that baseline>`; report the
   truncation-event row and the green-claim column, not only `head/tail`.
+
+## Migrated to
+
+- Built in: PIPE_FAIL and report mode in power-user-linux-setup and repo-tasks; 1687f35 (SIGPIPE in
+  the scripts).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under testing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

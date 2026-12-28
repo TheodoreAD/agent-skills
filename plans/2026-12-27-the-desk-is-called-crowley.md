@@ -66,3 +66,9 @@ what comes before: `plans/2026-12-27-crowley-moves-out.md`.]
 2. Name and command on a branch of their own, from main after the batch of 2026-12-27 is on it.
 3. The thirty lines in the chosen tone.
 4. Close-out: this plan retires into the skill's text; the move has its own plan by then.
+
+## Migrated to
+
+- Built in: aaa632c (crowley.py), 81a4beb (his voice).
+- Still open: nothing.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

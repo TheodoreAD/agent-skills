@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-09-28
+status: landed
+updated: 2026-12-28
 ---
 
 # Store mirror keyed by repository
@@ -218,10 +218,10 @@ everywhere** is uniform but brings back the split. Measured the same day over ev
 `projects_root`: 68 remote URLs, 63 distinct identities, **0 that differ only in case**. So nothing
 here depends on the choice today, and the rule is for the clone typed from memory later.]
 
-[UNVERIFIED: that every host this machine uses (GitHub, a Bitbucket Server instance, Azure DevOps)
-matches repository paths case-insensitively. It does not block shipping — the "ignoring letter case"
-note and the `doctor` check make a wrong assumption visible instead of silent — but it belongs in
-the design rationale once checked.]
+(closed here: UNVERIFIED: that every host this machine uses (GitHub, a Bitbucket Server instance,
+Azure DevOps) matches repository paths case-insensitively. It does not block shipping — the
+"ignoring letter case" note and the `doctor` check make a wrong assumption visible instead of silent
+— but it belongs in the design rationale once checked.]
 
 ### 2. A clone with remotes but no `origin`
 
@@ -490,3 +490,9 @@ different folders is a real conflict, and it is the "two folders for one identit
 6. Rewrite `references/design-rationale.md`'s "Why the store mirrors the clone path" to say the path
    is now only the default name, citing this plan's measurements.
 7. Ship in the order push, re-install, then run `links fix` on this machine.
+
+## Migrated to
+
+- Built in: 92e8fca (routing through the link table), the `link` and `links` commands.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under plans.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

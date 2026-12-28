@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-25
+status: landed
+updated: 2026-12-28
 ---
 
 # Closing reviews what agents made
@@ -198,8 +198,8 @@ user's words.
 
 This changes two lines above: "Drop" and "Order of work", step 3, now include the holding folder.
 
-[UNVERIFIED: that `/clear` is why a folder is used under a later session's id. It was inferred from
-who wrote where. The design holds either way, since it never takes the id as proof.]
+(closed here: UNVERIFIED: that `/clear` is why a folder is used under a later session's id. It was
+inferred from who wrote where. The design holds either way, since it never takes the id as proof.]
 
 ## As built
 
@@ -240,8 +240,9 @@ who wrote where. The design holds either way, since it never takes the id as pro
   such folder free, and the session living there said so when asked. The transcript has the path in
   `backgroundOutputPath`; `old` and `apply` go by that now.
 
-[UNVERIFIED: a review in a real close, with its cost in tokens and minutes. `list` and `check` take
-1 to 2 seconds on this repo's own session. Three real closes after the merge give the rest.]
+(closed here: UNVERIFIED: a review in a real close, with its cost in tokens and minutes. `list` and
+`check` take 1 to 2 seconds on this repo's own session. Three real closes after the merge give the
+rest.]
 
 ## The old folders (2026-12-25)
 
@@ -296,7 +297,7 @@ it leaves none. Chrome leaves none on Windows (one start) or on Linux (two).
 - **Older ones are never the session's own.** `old` counts them, and `--declared` is for them, after
   the user's yes. There each needs an answer, Edge's profiles too.
 
-[UNVERIFIED: macOS, for the profiles and for the script.]
+(closed here: UNVERIFIED: macOS, for the profiles and for the script.]
 
 ## Progress
 
@@ -330,3 +331,9 @@ it leaves none. Chrome leaves none on Windows (one start) or on Linux (two).
   the review, 8 things taken away, the whole close within two minutes. The second: 50 seconds, 29
   things. The third: 36 seconds and 3 calls of the driver's, 153 things, its review complete before
   anybody asked. **Next**: the old folders after the user's yes, then step 7.
+
+## Migrated to
+
+- Built in: d74a028, b20f60b, ec2e947, 573140d, 8f3b8c0 (closing.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

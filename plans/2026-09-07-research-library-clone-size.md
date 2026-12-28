@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-09-07
+status: landed
+updated: 2026-12-28
 ---
 
 # The research library should own its clones' whole lifecycle in code, size included
@@ -218,7 +218,7 @@ destroys the thing the clone exists to read.]
 
 ## Open questions
 
-[NEEDS CLARIFICATION: does `add` take a **path**-based `--sparse` at all? The saving on
+(closed here: NEEDS CLARIFICATION: does `add` take a **path**-based `--sparse` at all? The saving on
 `nodejs/node` is a 6x lever and the cost is that a grep silently does not see the excluded
 directories — silent, which is the failure mode this corpus weighs heaviest. Still open, and
 deliberately separate from the type-based exclusion below, which is safe by construction and hits an
@@ -254,3 +254,9 @@ Measured 2026-11-29 (local evidence): no such filing exists yet. `library.py upd
 `~/plans` turns up only `2026-09-02-research-update-could-end-with-a-library-check.md`. That plan is
 an idea for having the wrapper end by running `library.py check`, not for handing the refresh to
 `update`. The filing this block calls for is still to be made.
+
+## Migrated to
+
+- Built in: b0ad8ee (`size`, `update`, `deepen`, `reshallow` in library.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

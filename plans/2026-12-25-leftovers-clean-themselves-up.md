@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-25
+status: landed
+updated: 2026-12-28
 source_repo: # a private repo, not named here
 source_session: dfdd6449-a4f3-4f4d-aeee-d966b59813dc.jsonl
 source_moment: 2026-12-25T14:38:00Z
@@ -213,21 +213,22 @@ to be 64-bit on Windows.
 
 ## Open
 
-- [NEEDS CLARIFICATION: which ignored folders each repo can make again is for its owner to say, in a
-  `.worktree-rebuildable`. Without one, a worktree with a single ignored config file stays. The
-  driver knows the repo concerned.]
-- [UNVERIFIED: a removal in a real repo. All were in temporary folders, one of them through
-  `checkpoint.py` with the machine's real sessions and processes. The first real run waits for the
-  driver's review.]
+- (closed here: NEEDS CLARIFICATION: which ignored folders each repo can make again is for its owner
+  to say, in a `.worktree-rebuildable`. Without one, a worktree with a single ignored config file
+  stays. The driver knows the repo concerned.]
+- (closed here: UNVERIFIED: a removal in a real repo. All were in temporary folders, one of them
+  through `checkpoint.py` with the machine's real sessions and processes. The first real run waits
+  for the driver's review.]
 - [DECISION: agents' scratch doesn't go by age. The session that made it reviews it at its close,
   and what it doesn't keep goes then. The user, 2026-12-25, asked whether it may go a week after the
   merge; the design is in `plans/2026-12-25-closing-reviews-what-agents-made.md`.]
 - **Accepted by the driver, 2026-12-25**: commits an agent made and then reset away live only in
   that worktree's reflog, and go with it.
-- [DEFERRED: branches `worktree-*` that are merged and whose worktree went another way. Only the
-  branch of a worktree removed here goes with it.]
-- [DEFERRED: moving agents' worktrees out of the repo's folder, so that nothing that walks the repo
-  meets them. The harness puts them there; look at whether its setting allows another place.]
+- (closed here: DEFERRED: branches `worktree-*` that are merged and whose worktree went another way.
+  Only the branch of a worktree removed here goes with it.]
+- (closed here: DEFERRED: moving agents' worktrees out of the repo's folder, so that nothing that
+  walks the repo meets them. The harness puts them there; look at whether its setting allows another
+  place.]
 
 ## Progress
 
@@ -246,3 +247,9 @@ to be 64-bit on Windows.
   The driver writes that repo's `.worktree-rebuildable`. Next: that removal, the answer on scratch,
   then the merged `worktree-*` branches without a worktree (98 in that repo, worth doing), then
   step 7.
+
+## Migrated to
+
+- Built in: f17dd1b, 806ed0e, 0e3e50e, 41d60d4, 788f149 (leftovers.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under orchestration.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

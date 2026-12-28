@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-10
+status: landed
+updated: 2026-12-28
 ---
 
 # Package health: report what a release actually ships
@@ -110,11 +110,11 @@ What each registry exposes, verified 2026-09-27 against live payloads fetched wi
   through `gh api repos/<owner>/<repo>/releases/latest`. That also answers the same question for Go
   tools (gmailctl, gws), which ship the same way.
 
-[UNVERIFIED: how often sessions still hand-roll the PyPI fetch after `package_health.py` landed. A
-rough `rg` for `curl…pypi.org/pypi/` over `~/.claude/projects` matched around 170 transcripts on
-2026-09-27. That count is contaminated, because the home `AGENTS.md` rule text contains the same
-string and is loaded into sessions. Measure it with `session-bash-audit` or `skill-fitness`'s
-repeated-script mode, counting Bash tool-use commands only.]
+(closed here: UNVERIFIED: how often sessions still hand-roll the PyPI fetch after
+`package_health.py` landed. A rough `rg` for `curl…pypi.org/pypi/` over `~/.claude/projects` matched
+around 170 transcripts on 2026-09-27. That count is contaminated, because the home `AGENTS.md` rule
+text contains the same string and is loaded into sessions. Measure it with `session-bash-audit` or
+`skill-fitness`'s repeated-script mode, counting Bash tool-use commands only.]
 
 ## Open questions
 
@@ -334,10 +334,10 @@ Against "What building it fully entails":
   stable cadence from one page of the releases list (pre-release by GitHub's flag or by tag
   spelling, drafts skipped), and the latest release's Linux assets through a `LatestRelease` that
   `Upstream` now extends. Fixtures `ripgrep-releases.json` (75 releases) and `ripgrep-repo.json`.
-  Monorepo tags such as `@biomejs/biome@2.5.14` read as their version. [UNVERIFIED: a monorepo's
-  releases list mixes packages — `biomejs/biome` interleaves `@biomejs/js-api@6.0.0` with the CLI's
-  — so its cadence counts all of them. Not handled; a filter by tag prefix is the obvious fix if it
-  misleads in practice.]
+  Monorepo tags such as `@biomejs/biome@2.5.14` read as their version. (closed here: UNVERIFIED: a
+  monorepo's releases list mixes packages — `biomejs/biome` interleaves `@biomejs/js-api@6.0.0` with
+  the CLI's — so its cadence counts all of them. Not handled; a filter by tag prefix is the obvious
+  fix if it misleads in practice.]
 - **Build stage 3, floors, landed 2026-09-27** (`9ef0a2d`). One `floors` section, the machine read
   through the transport seam (`python3`, glibc via `os.confstr`, `node --version` when on PATH) so
   tests pin it. PyPI: `requires_python` and the lowest manylinux glibc floor, a musllinux-only
@@ -355,7 +355,8 @@ Against "What building it fully entails":
 - **Build stage 5, crates, landed 2026-09-27** (`31118d8`). `max_stable_version`, cadence, yanked,
   `crate_size`, `bin_names`, MSRV floor (`undeclared` when null). `repository` feeds the maintenance
   axis and, when `bin_names` is non-empty, a `prebuilt binary` section from the latest GitHub
-  release. [UNVERIFIED: what crates.io does without a `User-Agent`; the script always sends one.]
+  release. (closed here: UNVERIFIED: what crates.io does without a `User-Agent`; the script always
+  sends one.]
 - **Build stage 6, apt, landed 2026-09-27.** Fixtures first (`5f056f8`), then the parser
   (`471b08b`). Both cross-release endpoints were verified live before any parser existed:
   - Debian madison (`?package=<binary>&f=json`) is keyed by suite name and carries `-debug` and
@@ -415,3 +416,9 @@ named like the repo and links back to it. The forced re-run (7.1 minutes) record
 PyPI, 28 npm, 9 crates.io. One is `VULNERABLE` (macroquad 0.4.16, RUSTSEC-2025-0035). 237 publish no
 package that passes, among them aider, whose `pypi:aider-chat` is not named like its repo and so
 needs `package:` set by hand. INDEX.md was rebuilt.]
+
+## Migrated to
+
+- Built in: c800f05 to 2d446af, 03d9570, 1ae102d (package_health.py).
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under research.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

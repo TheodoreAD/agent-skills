@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-09-22
+status: landed
+updated: 2026-12-28
 ---
 
 # The commit step made deterministic, and a consolidation that can prove it lost nothing
@@ -208,22 +208,22 @@ house rule that an agent should know what to run instead of being corrected behi
 scans the **outgoing range** rather than the working tree, since that is what a push actually
 publishes and is exactly the case `--mode tree` cannot see.]
 
-[DEFERRED: **the raw-git fallback has not been re-measured.** 88 `git commit` and 42 `git add` /
-`git rm` calls naming plan paths sat within two Bash calls of a `plans.py commit` — the shared-index
-hazard reopened by hand. The messages and the verification either side of the call were two of the
-reasons for reaching past it, so the right next step is to re-run the audit after this change rather
-than to add anything.]
+(closed here: DEFERRED: **the raw-git fallback has not been re-measured.** 88 `git commit` and 42
+`git add` / `git rm` calls naming plan paths sat within two Bash calls of a `plans.py commit` — the
+shared-index hazard reopened by hand. The messages and the verification either side of the call were
+two of the reasons for reaching past it, so the right next step is to re-run the audit after this
+change rather than to add anything.]
 
-[DEFERRED: **the gate runs in the wrong order.** 95 `inv quality.precommit` calls came _after_ a
-`plans.py commit` against 42 before it. The first reading of that — sessions committing before
-gating — does not survive its own check: of the 95, only **2** re-committed the same plan, while 89
-went on to commit a _different_ one, which is a batch rhythm rather than a mistake. The real
-evidence is elsewhere and is weaker but genuine: `power-user-linux-setup` carries four reflow-only
-cleanup commits against plan files (`e79bb6b`, `7869a38`, `f195fef`, and `ddec24d`'s tail) and one,
-`bb74cce`, whose subject records "4 dprint-shaped CI failures". The cost is paid a push later, not a
-call later, which is why the transcript window could not see it. Whether `commit` should run the
-repo's gate itself still has its objection — it would make a plan commit in the store run a work
-repo's toolchain, which is what the store exists to avoid.]
+(closed here: DEFERRED: **the gate runs in the wrong order.** 95 `inv quality.precommit` calls came
+_after_ a `plans.py commit` against 42 before it. The first reading of that — sessions committing
+before gating — does not survive its own check: of the 95, only **2** re-committed the same plan,
+while 89 went on to commit a _different_ one, which is a batch rhythm rather than a mistake. The
+real evidence is elsewhere and is weaker but genuine: `power-user-linux-setup` carries four
+reflow-only cleanup commits against plan files (`e79bb6b`, `7869a38`, `f195fef`, and `ddec24d`'s
+tail) and one, `bb74cce`, whose subject records "4 dprint-shaped CI failures". The cost is paid a
+push later, not a call later, which is why the transcript window could not see it. Whether `commit`
+should run the repo's gate itself still has its objection — it would make a plan commit in the store
+run a work repo's toolchain, which is what the store exists to avoid.]
 
 ### 5. What the derived subject costs, measured after the fact
 
@@ -285,23 +285,24 @@ One quadrant moves. `-m` stays the escape hatch for the genuine minority, and it
 more expensive path to type, so it is not the lazy default — an opt-out cheaper than compliance is
 the opt-out everyone takes.
 
-[UNVERIFIED: the 97% is strong evidence of practice and weaker evidence of necessity. Every one of
-those bodies was written when the author had to write the whole message anyway, so the marginal cost
-of a body was near zero; now that the subject is free, the rate might have fallen on its own without
-anything being lost. Two things argue it would not. A body's vocabulary is a median 73% already
-present in the plan it commits, so most of them are restatement — and restatement _at `git log`
-speed_ is exactly the artifact being asked for, since the alternative is opening forty files. And
-the retirement case is not restatement at all: the file is gone from the tip, so the commit is the
-only thing there. Settling this properly means re-measuring the rate after the rule ships.]
+(closed here: UNVERIFIED: the 97% is strong evidence of practice and weaker evidence of necessity.
+Every one of those bodies was written when the author had to write the whole message anyway, so the
+marginal cost of a body was near zero; now that the subject is free, the rate might have fallen on
+its own without anything being lost. Two things argue it would not. A body's vocabulary is a median
+73% already present in the plan it commits, so most of them are restatement — and restatement _at
+`git log` speed_ is exactly the artifact being asked for, since the alternative is opening forty
+files. And the retirement case is not restatement at all: the file is gone from the tip, so the
+commit is the only thing there. Settling this properly means re-measuring the rate after the rule
+ships.]
 
-[UNVERIFIED: **and the sharper version of that, raised by the user: the 97% came from agents writing
-whole messages after `-m`, never from anyone writing a `--why`.** So the open question is not only
-whether the rate holds but whether the _quality_ does, and there is a mechanism for it not to. `-m`
-reads as "write a commit message", which a model has enormous priors for; a flag named `--why` with
-a placeholder reading "the reason" reads as a sentence fragment. The wording at all three prompts
-now states the body standard for exactly that reason, but the only evidence either way is five
-`--why` bodies written in the session that designed the flag — 257 to 1,156 characters against a
-corpus median of 716 for repo-held plan commits. Comparable, and worthless as a sample:
+(closed here: UNVERIFIED: **and the sharper version of that, raised by the user: the 97% came from
+agents writing whole messages after `-m`, never from anyone writing a `--why`.** So the open
+question is not only whether the rate holds but whether the _quality_ does, and there is a mechanism
+for it not to. `-m` reads as "write a commit message", which a model has enormous priors for; a flag
+named `--why` with a placeholder reading "the reason" reads as a sentence fragment. The wording at
+all three prompts now states the body standard for exactly that reason, but the only evidence either
+way is five `--why` bodies written in the session that designed the flag — 257 to 1,156 characters
+against a corpus median of 716 for repo-held plan commits. Comparable, and worthless as a sample:
 self-selected, primed, and the thinnest of them was the first one written. Re-measure body length
 **and** whether bodies still name an alternative, which is the part a thin one drops first.
 
@@ -374,3 +375,9 @@ change is for, what it beat, what it cost — stays at every prompt, and a test 
 ## Attachments
 
 - `body_measure.py` — committed, 2 KB, attached 2026-09-26
+
+## Migrated to
+
+- Built in: `pending`, `migrate`, `push`, `rename` and `commit --body` of plans.py.
+- Still open: plans/2026-12-28-loose-ends-from-retired-plans.md, under plans.
+- Not migrated: the reasoning and rejected alternatives above, read back with `plans.py archive`.

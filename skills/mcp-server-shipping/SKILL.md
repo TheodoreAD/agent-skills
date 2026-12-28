@@ -1,7 +1,7 @@
 ---
 name: mcp-server-shipping
-description: "Use when building, installing or registering a personal MCP server — adding its `[project.scripts]` entry point, installing it with `uv tool install` from a local checkout or straight from git instead of publishing to PyPI, registering it with `claude mcp add` and choosing local/project/user scope, switching between an editable dev install and a released one without re-registering, and the per-repo dev loop (`inv dev-env.setup`, `inv quality.precommit`, why automation needs `uv run inv`) for the repos that produce these servers."
-compatibility: uv and the claude CLI. The dev-loop section names the author's own task runner as a worked example, not a requirement.
+description: "Use when building, installing or registering a personal MCP server — adding its `[project.scripts]` entry point, installing it with `uv tool install` from a local checkout or straight from git instead of publishing to PyPI, registering it with Claude Code, Codex, GitHub Copilot CLI or Antigravity, switching between an editable dev install and a released one without re-registering, and the per-repo dev loop (`inv dev-env.setup`, `inv quality.precommit`, why automation needs `uv run inv`) for the repos that produce these servers."
+compatibility: uv and one of the Claude Code, Codex, GitHub Copilot CLI or Antigravity CLIs. The dev-loop section names the author's own task runner as a worked example, not a requirement.
 ---
 
 # Shipping a personal MCP server
@@ -19,12 +19,14 @@ Shipping an **Agent Skill** is a different job with a different mechanism — se
 
 This skill ships no scripts; what it touches, it touches through the commands it tells you to run.
 
-- **Runs**: `uv tool install`, `claude mcp add`, `claude mcp list`.
+- **Runs**: `uv tool install`; for registration, `claude mcp add`, `codex mcp add`,
+  `copilot mcp add` or `agy mcp add`; and `claude mcp list`.
 - **Writes**: `uv tool install` puts a tool environment under uv's tool directory and a shim on
-  `PATH` (`~/.local/bin/` by default); `claude mcp add --scope user` writes the server registration
-  into Claude Code's user-level config, `--scope project` into the repo's `.mcp.json`. Both are
-  reversible with the same tools' `uninstall`/`remove`. Nothing else, and nothing in the repo the
-  server lives in beyond the `[project.scripts]` entry you add by hand.
+  `PATH` (`~/.local/bin/` by default); the client `mcp add` commands write the server registration
+  into that client's configuration. Claude Code `--scope user` writes its user-level config and
+  `--scope project` writes the repo's `.mcp.json`. Registrations are reversible with the same
+  clients' remove commands. Nothing else, and nothing in the repo the server lives in beyond the
+  `[project.scripts]` entry you add by hand.
 - **Network**: `uv tool install git+…` clones the repo you name.
 
 ## Per-repo dev loop
@@ -79,6 +81,16 @@ Either way, registration is the same one-liner, independent of which source was 
 ```shell
 claude mcp add --scope user bookshop-mcp bookshop-mcp
 ```
+
+For the same local stdio server in other clients, use their CLI syntax:
+
+```shell
+codex mcp add bookshop-mcp -- bookshop-mcp
+copilot mcp add bookshop-mcp -- bookshop-mcp
+agy mcp add bookshop-mcp bookshop-mcp
+```
+
+These are the CLIs' local-server forms; scope and config location are client-specific.
 
 Switching sources is `uv tool install` again with the other source (uv replaces the existing tool) —
 no `claude mcp remove`/re-`add` needed, since the registered command name never changes.

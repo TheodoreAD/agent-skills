@@ -162,8 +162,9 @@ def _drafts(home: Path) -> dict[str, dict[str, Any]]:
 
 
 class Listener(http.server.ThreadingHTTPServer):
-    # On Windows this would let a second listener take the same port without an error.
-    allow_reuse_address = False
+    # On Windows this would let a second listener take the same port without an error. Elsewhere it only means that
+    # a port can be taken again at once, which the one that starts in the place of an older one needs.
+    allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
     request_queue_size = 128  # a question with many pictures asks for all of them at once; 5 turned some away
 

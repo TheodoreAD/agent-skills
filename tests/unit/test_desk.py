@@ -1441,6 +1441,14 @@ def test_the_listener_ends_when_nobody_is_there_and_stays_for_a_session(bakery: 
             assert not server.over(server.asked + 3601)
 
 
+def test_nothing_of_a_listener_goes_on_after_it_has_ended(bakery: Path):
+    on_desk(bakery)
+    before = set(threading.enumerate())
+    with listening():
+        assert set(threading.enumerate()) - before
+    assert set(threading.enumerate()) <= before
+
+
 def test_the_listener_gives_way_to_newer_code_that_starts(bakery: Path, monkeypatch: pytest.MonkeyPatch):
     on_desk(bakery)
     server = desk_listen.Listener("", 0)

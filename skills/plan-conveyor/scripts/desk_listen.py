@@ -237,15 +237,20 @@ class Listener(http.server.ThreadingHTTPServer):
         stop = _stop_file(self.server_address[1])
         stop.unlink(missing_ok=True)
 
+        ended = threading.Event()
+
         def watch() -> None:
-            while not (stop.exists() or self.over(time.time()) or self.replaced(time.time())):
-                time.sleep(every)
+            while not (ended.is_set() or stop.exists() or self.over(time.time()) or self.replaced(time.time())):
+                ended.wait(every)
             stop.unlink(missing_ok=True)
             self.shutdown()
 
         with self:
-            threading.Thread(target=watch, daemon=True).start()
+            watching = threading.Thread(target=watch, daemon=True)
+            watching.start()
             self.serve_forever(poll_interval=min(every, 0.2))
+            ended.set()
+            watching.join()
         for thread in self.looking:  # each writes the desk's files, and is not cut off in the middle
             thread.join(30)
 

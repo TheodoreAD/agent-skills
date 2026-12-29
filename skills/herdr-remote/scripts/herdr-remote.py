@@ -209,13 +209,15 @@ def ps_json(script: str, timeout: int = 60):
 
 
 def win_elevated() -> bool:
-    try:
-        import ctypes  # noqa: PLC0415 -- Windows only; windll exists nowhere else
+    # The platform as a block: the form the checker narrows `windll` by on either platform.
+    if sys.platform == "win32":
+        try:
+            import ctypes  # noqa: PLC0415 -- Windows only
 
-        # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    return False
 
 
 def win_admin_member() -> bool:
@@ -225,16 +227,16 @@ def win_admin_member() -> bool:
 
 
 def win_user_path_dirs() -> list[str]:
-    try:
-        import winreg  # noqa: PLC0415 -- Windows only; the module doesn't exist on Linux
+    if sys.platform == "win32":
+        try:
+            import winreg  # noqa: PLC0415 -- Windows only; the module doesn't exist on Linux
 
-        # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
-            # pyrefly: ignore[missing-attribute]  # Windows only, checked as linux
-            value, _ = winreg.QueryValueEx(k, "Path")
-        return [os.path.expandvars(p).rstrip("\\").lower() for p in value.split(";") if p]
-    except OSError:
-        return []
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                value, _ = winreg.QueryValueEx(k, "Path")
+            return [os.path.expandvars(p).rstrip("\\").lower() for p in value.split(";") if p]
+        except OSError:
+            return []
+    return []
 
 
 def parse_sshd_config(text: str) -> tuple[dict, list[dict]]:

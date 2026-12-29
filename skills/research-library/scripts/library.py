@@ -61,7 +61,6 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 
 import argparse
 import concurrent.futures
-import ctypes  # pyrefly: ignore[unused-import]  # used in Windows branches, unread on a linux check
 import email.utils
 import fnmatch
 import functools
@@ -98,6 +97,9 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol, TypeVar
 from xml.etree import ElementTree
+
+if sys.platform == "win32":
+    import ctypes
 
 NEEDS_DECISION = 3
 ROBOTS_CLOSED = 4  # one named page its site closes to robots: not fetched, not a failure

@@ -268,10 +268,12 @@ class NotFound(HealthError):
 
 def _glibc_version() -> str | None:
     """`os.confstr` answers without a subprocess (`glibc 2.39`), and is absent off glibc."""
-    try:
-        found = os.confstr("CS_GNU_LIBC_VERSION")
-    except (AttributeError, ValueError, OSError):
-        return None
+    found = None
+    if sys.platform != "win32":
+        try:
+            found = os.confstr("CS_GNU_LIBC_VERSION")
+        except (AttributeError, ValueError, OSError):
+            return None
     if not found or not found.startswith("glibc "):
         return None
     return found.removeprefix("glibc ").strip()

@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-29
 ---
 
@@ -55,7 +55,10 @@ The change is the `"advice not sure"` line in `desk_screens.unlike`.]
 - [x] The rule for "of one kind", tried on copies.
 - [x] The screen, with browser flows in `tests/browser/test_flows.py`.
 - [x] Looked at on copies, in Playwright's Chromium at 1600, 1100 and 600 wide.
-- [ ] Tests on Linux, full gate on both, push, CI.
-- [ ] Install, look at the real page without pressing, `say s-0e6256 --state done`.
+- [x] Tests on Linux (672), full gate on Windows (3579), pushed as `71f2cb1`, CI green.
+- [x] Installed; the real page shows one joint screen of 6, nothing pressed; `s-0e6256` said done.
+
+The `leaning` question waits until the user has seen the real screen (the driver's call,
+2026-12-29).
 
 How to try, test and install: `2026-12-29-crowley-what-is-open.md`, in the plans store.

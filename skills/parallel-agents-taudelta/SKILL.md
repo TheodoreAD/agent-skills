@@ -46,6 +46,9 @@ whether you may:
 - **The user may still have you change another repo.** It takes their own request for that change;
   never propose it. Then make exactly that change, by that repo's rules and gate, commit only your
   own lines, and report the repo and the commit.
+- **One file, your lines and somebody else's:**
+  `python3 <skill>/scripts/stage-hunks.py list <file>`, then `stage <file> 1,3`. It changes the
+  index only. Commit without naming the file, or git takes all of it.
 - **Never across the border of a client's root**, in either direction: no plan, brief or session.
 
 ## Two ways to use another session
@@ -111,7 +114,8 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   Crowley, where it is in use. Its limits and the folders a started session may write to come from
   `~/.config/parallel-agents-taudelta/config.toml`, and the client roots from `plan-conveyor`'s
   config, where those exist. `scripts/measure.py` reads every transcript of the days it is asked
-  about, except those from a client's root, and the file of requests it is given. Otherwise only
+  about, except those from a client's root, and the file of requests it is given.
+  `scripts/stage-hunks.py` reads the one file it is given and its indexed version. Otherwise only
   what the work needs.
 - **Runs**: `claude`, `herdr-app`, `hc` and `git` in that script, the repo's own setup command in a
   worktree it makes (`uv run inv dev-env.setup` or `uv sync`), the clean-up script of
@@ -132,8 +136,9 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same, by the same
   checks, to sessions that another one started with this script and nobody closes any more. `close`
   and `finish` also run `session-harvest`'s clean-up, which removes other agents' worktrees in that
-  repo that are merged, clean, unlocked, used by nobody and a day old, and logs each. Sessions and
-  agents write in their own repos and worktrees.
+  repo that are merged, clean, unlocked, used by nobody and a day old, and logs each.
+  `scripts/stage-hunks.py stage` writes to the index of the repo you stand in. Sessions and agents
+  write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 

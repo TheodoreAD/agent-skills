@@ -114,7 +114,7 @@ def test_utc_annotation_normalises_and_rejects() -> None:
 
 def test_strict_decimal_refuses_a_float() -> None:
     with pytest.raises(ValidationError):
-        Reading(at=datetime.now(UTC), amount=2.5)  # pyright: ignore[reportArgumentType]
+        Reading(at=datetime.now(UTC), amount=2.5)  # pyrefly: ignore[bad-argument-type]
 
 
 def test_model_copy_update_skips_validation_and_replace_does_not() -> None:

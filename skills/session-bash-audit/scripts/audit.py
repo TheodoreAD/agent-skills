@@ -1688,7 +1688,7 @@ def _split_by_compaction(calls: list[Call], instants: Sequence[str]) -> tuple[li
 # `0 wrapped a gate, 3 a listing` (2026-09-13), which is the verdict `session-harvest` treats as
 # licence to skip checking the greens — for the one gate whose failure publishes a client's name.
 GATE_RE = re.compile(
-    r"\b(inv\s+\S*(quality|test|check|precommit)|pytest|basedpyright|ruff\b|mypy|npm\s+(run\s+)?test"
+    r"\b(inv\s+\S*(quality|test|check|precommit)|pytest|pyrefly|basedpyright|ruff\b|mypy|npm\s+(run\s+)?test"
     r"|cargo\s+test|make\b|tox|nox|pre-commit\s+run|plans\.py\s+scan)",
     re.IGNORECASE,
 )

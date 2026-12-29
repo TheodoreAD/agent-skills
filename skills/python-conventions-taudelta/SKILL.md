@@ -19,9 +19,9 @@ the others.
 
 **This is design guidance, not tool config.** Nothing here tells you which type checker or linter to
 install, or how to configure one — that belongs to whatever your repo uses to enforce its own
-standards (basedpyright, ruff, shellcheck/shfmt, dprint and pytest config, in this author's case).
-This skill is what to reference _while writing code_; tooling config is what a repo enforces _once,
-at setup_.
+standards (pyrefly, ruff, shellcheck/shfmt, dprint and pytest config, in this author's case). This
+skill is what to reference _while writing code_; tooling config is what a repo enforces _once, at
+setup_.
 
 **Each topic below states whether it's overriding your own default instinct or just confirming
 one.** A capable model already gets a lot of this right without being told — early returns, EAFP for
@@ -268,7 +268,7 @@ rather than a call site.
 - One gotcha across every immutability mechanism: freezing a container only freezes the container,
   never its contents (`obj.items.append(x)` works fine on a frozen dataclass with a `list` field).
   `Final`/`ClassVar` have zero runtime enforcement — a type checker actually running is what makes
-  them real (see the scaffolding plan's basedpyright config).
+  them real.
 - Model default: **overrides.** Models don't default to `frozen=True` — mutable-by-default matches
   Python's own language default, so this is a deliberate opt-in a model won't reach for unassisted.
 
@@ -302,7 +302,7 @@ rather than a call site.
 
 ## Type hygiene
 
-- Scope `# type: ignore`/`# pyright: ignore` comments to a specific error code — never blanket-
+- Scope `# type: ignore`/`# pyrefly: ignore` comments to a specific error code — never blanket-
   silence a line. Type real code fully, including throwaway example/snippet code — an untyped
   snippet reads as license to skip typing elsewhere to a pattern-matching agent.
 - Model default: **mostly confirms.** Scoped ignores are already close to default behavior; "type

@@ -10,7 +10,7 @@ promoted from `idea` to this built skill.
 For type-checker/linter/formatter/shell-check _tool configuration_ (a different concern — applied
 once at repo setup, not referenced while writing code), see `power-user-linux-setup`'s
 `contributing/quality-tooling.md` instead, and `repo-tasks`' `contributing/type-checking.md` for the
-tuned basedpyright profile specifically.
+tuned type-checker profile specifically.
 
 ## 1. Data modeling — Pydantic vs dataclass vs NamedTuple vs TypedDict vs attrs vs msgspec
 
@@ -470,8 +470,7 @@ a frozen dataclass with a `list` field can't be reassigned, but `obj.items.appen
 through it. `Final`/`ClassVar` have **zero runtime enforcement** — purely a static-checker contract,
 confirmed directly from the typing spec ("there is no runtime checking of these properties"), which
 is exactly why running a type checker in CI matters: without one actually running, `Final` is a
-comment, not a guarantee (see the scaffolding plan's basedpyright section for what makes that check
-real).
+comment, not a guarantee.
 
 **Why immutability matters — four distinct, separately-sourced arguments, not one vague appeal:**
 thread/free-threading correctness (ties directly to §5's free-threading finding); easier reasoning
@@ -506,16 +505,16 @@ measured, not guessed, copy-cost problem on a large nested collection.
 ## 8. Type hygiene
 
 **`Any` / `# type: ignore` hygiene:** community-uncontested — scope ignores to a specific error code
-(`# type: ignore[code]` / `# pyright: ignore[reportX]`) rather than blanket-silencing a line. Ruff's
+(`# type: ignore[code]` / `# pyrefly: ignore[kind]`) rather than blanket-silencing a line. Ruff's
 `PGH003` (blanket-type-ignore) enforces exactly this mechanically — see the scaffolding plan's ruff
 section for whether it's selected in a given repo; the convention itself holds regardless of whether
 the lint rule is turned on.
 
 The pre-existing "type everything, even snippets" precedent still holds: annotate real code paths
 fully, including throwaway example/snippet code, since agents pattern-match off existing precedent
-and an untyped snippet reads as license to skip typing elsewhere. The scaffolding plan's
-basedpyright profile is how that precedent gets enforced without also demanding annotation ceremony
-that doesn't catch bugs.
+and an untyped snippet reads as license to skip typing elsewhere. `repo-tasks`' shared pyrefly
+profile is how that precedent gets enforced without also demanding annotation ceremony that doesn't
+catch bugs.
 
 ## 12. Async and concurrency
 

@@ -101,8 +101,8 @@ PRERELEASE_RE = re.compile(r"[._-]?(?:a|b|c|rc|alpha|beta|pre|preview|dev)[._-]?
 REQUIREMENT_NAME_RE = re.compile(r"^\s*([A-Za-z0-9._-]+)")
 
 # Files that answer "how much work does the consumer inherit", found by name rather than by parsing.
-TYPE_CHECKER_CONFIGS = ("pyrightconfig.json", "mypy.ini", ".mypy.ini")
-TYPE_CHECKER_TABLES = ("[tool.mypy]", "[tool.pyright]", "[tool.basedpyright]", "[tool.ty]")
+TYPE_CHECKER_CONFIGS = ("pyrefly.toml", "pyrightconfig.json", "mypy.ini", ".mypy.ini")
+TYPE_CHECKER_TABLES = ("[tool.mypy]", "[tool.pyrefly]", "[tool.pyright]", "[tool.basedpyright]", "[tool.ty]")
 
 # How many pages of commits the contributor window reads before it stops and says so. A bounded
 # answer that names its own bound beats an unbounded walk of a large project's history.

@@ -136,8 +136,8 @@ def skill_id(path: Path) -> str:
     return path.name
 
 
-# Parametrizing directly rather than through a params= fixture: `request.param` is untyped, and the
-# repo's basedpyright profile rejects the Any that leaks out of it.
+# Parametrizing directly rather than through a params= fixture: `request.param` is untyped, and a
+# fixture would hand every test the Any that leaks out of it.
 each_skill = pytest.mark.parametrize("skill", skill_dirs(), ids=skill_id)
 
 

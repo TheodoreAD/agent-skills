@@ -100,6 +100,8 @@ LABELS = {
     "close": Label("close", "Close", "Close the picture"),
     "play": Label("play", "Play", "Play the moving picture"),
     "stop": Label("stop", "Stop", "Stop the moving picture"),
+    "hear": Label("play", "Play", "Play the sound"),
+    "hush": Label("stop", "Stop", "Stop the sound"),
     "fine": Label("fine", "Fine", "I looked at it, and it is fine"),
     "bad": Label("wrong", "Wrong", "Something is wrong with it: say what"),
     "misread": Label("wrong", "Wrong", "That is not what I meant: say it again"),

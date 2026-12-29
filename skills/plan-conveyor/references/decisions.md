@@ -194,7 +194,9 @@ on no other page.
 file or one for each view, `moving` beside the still, which plays by itself and has a Stop button,
 and `small` for the list. A film named alone (a `.gif`) has the button too, and stops at its first
 frame. A sound is named the same way, by its file (`.wav`, `.mp3`, `.ogg`, `.opus`, `.flac`,
-`.m4a`), and gets a player; in a record too, `![A tune of forty seconds](docs/tune.wav)`.
+`.m4a`), and gets a player with a Play button, and its file's full path on the page for a view that
+cannot play; in a record too, `![A tune of forty seconds](docs/tune.wav)`. A page that is open says
+there is something new when a question's pictures or sounds change and its words do not.
 
 **The person may answer in the chat instead.** Then write it with
 `decisions.py answer <number> --by user --option <X> --effect "<what it means>"`. The question

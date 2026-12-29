@@ -1,5 +1,6 @@
 """The desk, `skills/plan-conveyor/scripts/desk.py`: which open questions may be put to somebody."""
 
+import html
 import http.client
 import importlib.util
 import json
@@ -2010,10 +2011,29 @@ def test_a_sound_gets_a_player_and_is_given_out_in_parts(bakery: Path):
     at = f"/{name}/picture?name=tune.wav&amp;view="
     assert f'controls preload=metadata data-src="{at}" aria-label="A bell that repeats"' in page
     assert "autoplay" not in page
+    assert 'class="hear"' in page
+    # For a view of the page that cannot play it.
+    assert f"<p class=path>Sound file: <code>{html.escape(str((bakery / 'tune.wav').resolve()))}</code></p>" in page
     assert (whole[0], whole[1], whole[2]["Content-Type"]) == (200, b"RIFF0123456789", "audio/wav")
     assert (part[0], part[1], part[2]["Content-Range"]) == (206, b"0123", "bytes 4-7/14")
     assert (rest[0], rest[1]) == (206, b"6789")
     assert (beyond[0], beyond[1]) == (200, b"RIFF0123456789")
+
+
+def test_an_open_page_learns_of_a_sound_added_to_a_question_whose_words_stand(bakery: Path):
+    (bakery / "tune.wav").write_bytes(b"RIFF0123456789")
+    name = desk_screens.project_of(bakery).home.name
+    extras = bakery / "extras.json"
+    extras.write_text(json.dumps({"schema": "desk/1"}), encoding="utf-8")
+    with listening() as server:
+        desk_screens.refresh(bakery, str(extras))
+        before = json.loads(ask(server, f"/{name}/status")[1])
+        asked = {"pictures": {"tune": {"file": "tune.wav", "alt": "A bell"}}, "questions": {"1": {"show": ["tune"]}}}
+        extras.write_text(json.dumps({"schema": "desk/1", **asked}), encoding="utf-8")
+        desk_screens.refresh(bakery)
+        after = json.loads(ask(server, f"/{name}/status")[1])
+    assert after["questions"] == before["questions"]
+    assert after["shows"]["1"] != before["shows"]["1"]
 
 
 def test_a_project_adds_what_is_behind_a_question(bakery: Path):

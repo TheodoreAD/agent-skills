@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -37,10 +38,13 @@ class Bakery:
     def sent(self) -> dict[str, dict[str, Any]]:
         """The newest answer to each question that no session has taken yet."""
         [home] = Path(self.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/desk.json")
-        found = (
-            json.loads(file.read_text(encoding="utf-8")) for file in sorted((home.parent / "given").glob("*.json"))
-        )
-        return {answer["id"]: answer for answer in found}
+        found: dict[str, dict[str, Any]] = {}
+        for file in sorted((home.parent / "given").glob("*.json")):
+            # Windows refuses a file that is being taken back this moment.
+            with suppress(FileNotFoundError, PermissionError):
+                answer = json.loads(file.read_text(encoding="utf-8"))
+                found[answer["id"]] = answer
+        return found
 
 
 @dataclass

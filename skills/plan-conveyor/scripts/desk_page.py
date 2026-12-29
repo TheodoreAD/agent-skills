@@ -107,8 +107,9 @@ def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool
         attrs = f' data-view="{esc(view)}"' if changes else ""
         attrs += " hidden" if changes and view != switch[0] else ""
         if is_sound(file["file"]):
-            out += f'<audio{attrs} controls preload=metadata data-src="{address(drawn, name, view)}" '
-            out += f'aria-label="{esc(found["alt"])}"></audio>'
+            out += f"<div class=sound{attrs}>{button('hear', 'hear', of=esc(found['alt']))}"
+            out += f'<audio controls preload=metadata data-src="{address(drawn, name, view)}" '
+            out += f'aria-label="{esc(found["alt"])}"></audio></div>'
             continue
         size = f' width="{file["width"]}" height="{file["height"]}"' if "width" in file else ""
         moves = f' data-moving="{address(drawn, name, view, "moving")}"' if file.get("moving") else ""
@@ -164,7 +165,8 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     pictures += 2 * len(question["compare"]) + sum(len(r["cells"]) for r in question["rows"] if r["kind"] == "pictures")
     kind = "screen question wide" if pictures >= MANY_PICTURES else "screen question"
     return (
-        f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"{hard} hidden>'
+        f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"'
+        f' data-shows="{esc(question.get("shows", ""))}"{hard} hidden>'
         f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
         f"{holds}{paragraphs(question['about'], ' class=about')}{first}{_explains(drawn, question)}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
@@ -383,7 +385,17 @@ def _details(drawn: Json, question: Json) -> str:
     out += "".join(f"<div class=figure>{figure}</div>" for figure in figures)
     for table in (table for table in question["tables"] if table["title"] not in needed):
         out += f"<h3>{inline(table['title'])}</h3>{_table(table['head'], table['rows'])}{paragraphs(table['note'])}"
-    return out
+    return out + _paths(_sounds(drawn, question))
+
+
+def _sounds(drawn: Json, question: Json) -> list[str]:
+    found = (drawn["pictures"][name]["views"].values() for name in question.get("media", ()))
+    return [file["file"] for views in found for file in views if is_sound(file["file"])]
+
+
+def _paths(files: Sequence[str]) -> str:
+    """Where each sound lies, for a view of the page that cannot play it."""
+    return "".join(f"<p class=path>Sound file: <code>{esc(file)}</code></p>" for file in files)
 
 
 def _only_fills(name: str, label: str) -> bool:
@@ -507,7 +519,8 @@ def _sight(drawn: Json, sight: Json) -> str:
     sid = esc(uid(drawn, sight["id"]))
     source = f"{'/' + quote(drawn['desk']) + '/' if drawn.get('desk') else ''}sight?id={esc(sight['id'])}"
     pictures = "".join(
-        f'<audio controls preload=metadata src="{source}&amp;n={i}" aria-label="{esc(sight["title"])}"></audio>'
+        f'<div class=sound>{button("hear", "hear")}<audio controls preload=metadata src="{source}&amp;n={i}" '
+        f'aria-label="{esc(sight["title"])}"></audio></div>{_paths([file])}'
         if is_sound(file)
         else '<figure><button type=button class=zoom aria-label="Enlarge">'
         f'<img loading=lazy src="{source}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'

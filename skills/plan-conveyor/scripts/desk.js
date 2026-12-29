@@ -476,7 +476,8 @@ function run(drafts) {
     if (ALIKE.has(open)) drawAlike(likeScreen(open));
     drawLine();
     drawNews();
-    const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to);
+    const shows = (id) => (screenOf(id)?.dataset.shows ?? "") === (status.shows?.[id] ?? "");
+    const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to || !shows(id));
     const seen = (status?.sights ?? []).filter((id) => !screenOf(id));
     const fresh = $("#list .fresh");
     fresh.hidden = !added.length && !seen.length;
@@ -629,6 +630,29 @@ function run(drafts) {
     control.dataset.moves = moves ? "" : "yes";
     worded(control, moves ? "play" : "stop");
   }
+  function hear(sound) {
+    if (!sound.paused) return sound.pause();
+    if (sound.dataset.src) {
+      sound.src = sound.dataset.src;
+      sound.removeAttribute("data-src");
+    }
+    return sound.play().catch(() => {
+      trouble = "This view cannot play it. The path of the file is under Details.";
+      draw();
+    });
+  }
+  // The button says what a press on it does, however the sound was started or ended.
+  for (const change of ["play", "pause"]) {
+    document.addEventListener(
+      change,
+      ({ target }) => {
+        const one = target instanceof HTMLAudioElement && $(".hear", target.parentElement);
+        if (one) worded(one, target.paused ? "hear" : "hush");
+      },
+      true,
+    );
+  }
+
   // A film behind a button was taken for a picture, so it plays by itself, unless the system asks for rest.
   const rest = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -800,12 +824,13 @@ function run(drafts) {
     view: (one, screen) => {
       for (const other of $$(".view", screen)) other.setAttribute("aria-pressed", String(other === one));
       for (const view of $$("[data-view]", screen)) view.hidden = view.dataset.view !== one.dataset.show;
-      for (const sound of $$("[data-view][hidden]", screen)) sound.pause?.();
+      for (const sound of $$("[data-view][hidden] audio", screen)) sound.pause();
       loadPictures(screen);
       fit(screen);
     },
     zoom: (one) => enlarge(one),
     play: (one) => film($("img", one.parentElement), one),
+    hear: (one) => hear($("audio", one.parentElement)),
     close: (one) => one.closest("dialog").close(),
     pick: (one, screen) => pick(one, screen),
     sendall: (_one, screen) => sendAll(screen),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -155,6 +156,23 @@ def a_whole_question_from_its_line(person: Person, bakery: Bakery) -> None:
     assert bakery.sent["2"]["option"] == "B"
 
 
+def a_sound_is_played(person: Person, bakery: Bakery) -> None:
+    with wave.open(str(bakery.repo / "bell.wav"), "wb") as bell:
+        bell.setnchannels(1)
+        bell.setsampwidth(2)
+        bell.setframerate(8000)
+        bell.writeframes(bytes(8000 * 2 * 5))
+    record = bakery.repo / "docs/decisions/1.md"
+    text = record.read_text(encoding="utf-8")
+    record.write_text(text.replace("Which one?", "Which one?\n\n![A bell](bell.wav)"), encoding="utf-8")
+    bakery.crowley("subjects")
+    person.page.reload()
+    shown = "section.question:not([hidden])"
+    person.click(f"{shown} .hear")
+    person.sees(f"{shown} .hear:has-text('Stop')")
+    assert person.page.locator(f"{shown} audio").evaluate("sound => !sound.paused")
+
+
 class Flow(NamedTuple):
     does: Callable[[Person, Bakery], None]
     most: int
@@ -175,6 +193,7 @@ FLOWS = (
     Flow(one_line_changed_before_all_are_sent, 2),
     Flow(all_taken_back_at_once, 2),
     Flow(a_whole_question_from_its_line, 3),
+    Flow(a_sound_is_played, 1),
 )
 
 

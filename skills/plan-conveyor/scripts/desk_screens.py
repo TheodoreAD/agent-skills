@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 import os
 import re
@@ -329,6 +330,14 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
     own = [own_pictures(question.record, ledger.root, extras.kept) for question in drawn]
     known = {name: picture for found in (*own, extras.pictures) for name, picture in found.items()}
     named = dict.fromkeys(name for question in drawn for name in question.picture_ids())
+    pictures = {name: _picture_json(known[name]) for name in named if name in known}
+    questions = {}
+    for question in drawn:
+        media = [name for name in question.picture_ids() if name in pictures]
+        shows = json.dumps([pictures[name] for name in media], sort_keys=True)
+        # A page that is open has to learn of a new picture or sound, where no word of the question changed.
+        mark = hashlib.sha256(shows.encode("utf-8")).hexdigest()[:10]
+        questions[question.id] = {**_screen(question, ledger), "media": media, "shows": mark}
     return {
         "schema": SCREENS_SCHEMA,
         "written": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -347,8 +356,8 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
             }
             for subject in desk.subjects
         ],
-        "questions": {question.id: _screen(question, ledger) for question in drawn},
-        "pictures": {name: _picture_json(known[name]) for name in named if name in known},
+        "questions": questions,
+        "pictures": pictures,
         "not_shown": len(desk.refused),
         "refused": {refused.question.id: list(refused.why) for refused in desk.refused},
         # Of what is decided: who had asked, and whether the record names what carried it out.

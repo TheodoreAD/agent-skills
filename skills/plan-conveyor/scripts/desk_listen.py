@@ -274,6 +274,7 @@ class Listener(http.server.ThreadingHTTPServer):
         return {
             "who": self.who,
             "questions": {number: q["to"] for number, q in drawn.get("questions", {}).items()},
+            "shows": {number: q.get("shows", "") for number, q in drawn.get("questions", {}).items()},
             "later": [n for subject in drawn.get("subjects", ()) for n in subject["later"]],
             "given": {
                 n: {"kind": given.kind, "said": given.you_said, "words": given.words} for n, given in untaken.items()
@@ -287,11 +288,19 @@ class Listener(http.server.ThreadingHTTPServer):
 
     def all_of_them(self) -> dict[str, object]:
         """The status of every desk in one, with each item called as the page calls it."""
-        out: dict[str, Any] = {"who": self.who, "questions": {}, "given": {}, "later": [], "sights": [], "after": []}
+        out: dict[str, Any] = {
+            "who": self.who,
+            "questions": {},
+            "shows": {},
+            "given": {},
+            "later": [],
+            "sights": [],
+            "after": [],
+        }
         out |= {"waiting": {}, "away": {}, "next": []}
         for name, home in self.desks().items():
             one = cast("dict[str, Any]", self.status(name, home))
-            for key in ("questions", "given"):
+            for key in ("questions", "shows", "given"):
                 out[key] |= {f"{name}/{number}": found for number, found in one[key].items()}
             for key in ("later", "sights"):
                 out[key] += [f"{name}/{number}" for number in one[key]]

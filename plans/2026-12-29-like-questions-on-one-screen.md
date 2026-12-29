@@ -46,8 +46,10 @@ screen. Of the second, the "close it?" questions that the sketch was drawn from,
 other 7 say `leaning`, which the page calls "Unsure", and "one whose advice is not sure" was to stay
 single.
 
-[NEEDS CLARIFICATION: should `leaning` advice go on the screen too? Without an answer it stays off.
-The change is the `"advice not sure"` line in `desk_screens.unlike`.]
+[DECISION: `leaning` advice goes on the screen too, the line saying "Unsure" with the advised option
+still picked. The user, 2026-12-29: "yes, put the unsure ones on the joint screen too". This replaces
+"one whose advice is not sure" above; the other reasons to stay single hold. `taste` has no advised
+option, so it stays off.]
 
 ## Steps
 
@@ -58,7 +60,7 @@ The change is the `"advice not sure"` line in `desk_screens.unlike`.]
 - [x] Tests on Linux (672), full gate on Windows (3579), pushed as `71f2cb1`, CI green.
 - [x] Installed; the real page shows one joint screen of 6, nothing pressed; `s-0e6256` said done.
 
-The `leaning` question waits until the user has seen the real screen (the driver's call,
-2026-12-29).
+The browser tests' own project now seeds its questions as `taste`, so that only the flows about like
+questions get a joint screen.
 
 How to try, test and install: `2026-12-29-crowley-what-is-open.md`, in the plans store.

@@ -47,9 +47,9 @@ other 7 say `leaning`, which the page calls "Unsure", and "one whose advice is n
 single.
 
 [DECISION: `leaning` advice goes on the screen too, the line saying "Unsure" with the advised option
-still picked. The user, 2026-12-29: "yes, put the unsure ones on the joint screen too". This replaces
-"one whose advice is not sure" above; the other reasons to stay single hold. `taste` has no advised
-option, so it stays off.]
+still picked. The user, 2026-12-29: "yes, put the unsure ones on the joint screen too". This
+replaces "one whose advice is not sure" above; the other reasons to stay single hold. `taste` has no
+advised option, so it stays off.]
 
 ## Steps
 

@@ -177,11 +177,11 @@ is to be known about it once. Three or more subjects of a single question stand 
 each" by themselves.
 
 **Like questions of a subject are answered with one press.** Three or more also get one screen
-together, a line each with the advised option picked. A question is on it only when it is
-`--sure
-sure`, is not hard to undo, has no picture and no table, and no option of it needs words. So
-say `sure` where you are, and keep what has to be weighed for the question that needs it: each
-answer still comes by itself, to `wait` and `take` as ever.
+together, a line each with the advised option picked, and a line whose advice is `leaning` says
+"Unsure". A question is on it when it has an advised option (`taste` has none), is not hard to undo,
+has no picture and no table, no option of it needs words, and it has not come back after an answer.
+So keep what has to be weighed for the question that needs it: each answer still comes by itself, to
+`wait` and `take` as ever.
 
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
 asked; `--text <file.md>` a text to read, beside a picture or alone.

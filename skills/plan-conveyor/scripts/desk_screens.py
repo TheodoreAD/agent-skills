@@ -279,7 +279,6 @@ def unlike(question: dict[str, Any]) -> str:
         ("no options", not options),
         ("hard to undo", question["undo"]["how"] == "hard"),
         ("no advice", not advice["option"]),
-        ("advice not sure", advice["sure"] != "sure"),
         ("a picture", any(option["picture"] for option in options)),
         ("a picture", any(question[name] for name in ("show", "compare", "figures", "explains", "switch"))),
         ("a table", bool(question["rows"] or question["tables"])),

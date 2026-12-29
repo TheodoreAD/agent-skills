@@ -108,13 +108,17 @@ def alike(person: Person, bakery: Bakery, count: int = 9) -> None:
     for number in range(1, len(SUBJECTS) * EACH + 1):
         record = bakery.repo / f"docs/decisions/{number}.md"
         text = record.read_text(encoding="utf-8")
+        sure = "leaning" if number == 4 or number > count else "sure"
+        text = text.replace(
+            "Recommended: none (taste). It is a matter of liking.", f"Recommended: A ({sure}). It is the shorter one."
+        )
         if number <= count:
-            text = text.replace("Recommended: A (leaning)", "Recommended: A (sure)")
             text = text.replace(f"topic: {SUBJECTS[1]}", f"topic: {SUBJECTS[0]}")
         record.write_text(text, encoding="utf-8")
     bakery.crowley("subjects")
     person.page.goto(bakery.address)
     person.sees(f"section.together .sendall:has-text('Send all {count}')")
+    person.sees("section.together li[data-line$='/4'] .label:has-text('Unsure')")
 
 
 def nine_like_questions_with_one_press(person: Person, bakery: Bakery) -> None:

@@ -46,7 +46,7 @@ Two ways lead on from here. Which one?
 - **A, The first way** (First): Shorter, and steeper.
 - **B, The second way** (Second): Longer, with a view.
 
-Recommended: A (leaning). It is the shorter one.
+Recommended: none (taste). It is a matter of liking.
 
 Without an answer: Nobody goes anywhere.
 """

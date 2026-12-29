@@ -558,6 +558,7 @@ def _together_screen(drawn: Json, subject: Json) -> str:
         question = drawn["questions"][number]
         line, advice = esc(uid(drawn, number)), question["advice"]
         holds = "".join(f"<p class=holds>{label('blocks')} {sentence(held)}</p>" for held in question["holds_up"])
+        unsure = f"{label('unsure')} " if advice["sure"] == "leaning" else ""
         picks = "".join(
             f'<button type=button class=pick data-option="{esc(option["key"])}" data-said="{esc(option["label"])}" '
             f'aria-pressed="{str(option["key"] == advice["option"]).lower()}" title="{esc(option["differs"])}">'
@@ -567,7 +568,8 @@ def _together_screen(drawn: Json, subject: Json) -> str:
         )
         lines += (
             f'<li data-line="{line}" data-advised="{esc(advice["option"])}"><b class=number>{esc(number)}</b>'
-            f"<div><b>{inline(question['short'])}</b><p>{sentence(advice['why'])}</p>{holds}</div>"
+            f"<div><b>{inline(question['short'])}</b>"
+            f"<p>{unsure}{sentence(advice['why'])}</p>{holds}</div>"
             f"<div class=picks role=group aria-label='Answer to {esc(number)}'>{picks}</div>"
             f"<a class=whole href='#q{line}' title='{esc(LABELS['whole'].full)}'>{LABELS['whole'].word}"
             f"<span class=sr> {esc(number)}</span></a></li>"

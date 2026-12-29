@@ -415,7 +415,7 @@ LIKE: dict[str, object] = {
         ({"options": []}, "no options"),
         ({"undo": {"how": "hard"}}, "hard to undo"),
         ({"advice": {"option": "", "sure": "taste"}}, "no advice"),
-        ({"advice": {"option": "A", "sure": "leaning"}}, "advice not sure"),
+        ({"advice": {"option": "A", "sure": "leaning"}}, ""),
         ({"options": [{"picture": "loaf", "say": ""}]}, "a picture"),
         ({"compare": [{}]}, "a picture"),
         ({"rows": [{}]}, "a table"),
@@ -427,15 +427,19 @@ def test_what_can_be_answered_from_one_line(other: dict[str, object], why: str):
     assert desk_screens.unlike(LIKE | other) == why
 
 
-@pytest.mark.parametrize(("sure", "together"), [(3, ["1", "2", "3"]), (2, [])], ids=["three", "two are too few"])
-def test_like_questions_of_one_subject_go_together(bakery: Path, sure: int, together: list[str]):
-    for number in range(1, 4):
-        text = about("ovens").replace("(sure)", "(sure)" if number <= sure else "(leaning)")
+@pytest.mark.parametrize(("count", "together"), [(3, ["1", "2", "3"]), (2, [])], ids=["three", "two are too few"])
+def test_like_questions_of_one_subject_go_together(bakery: Path, count: int, together: list[str]):
+    for number in range(1, count + 1):
+        text = about("ovens").replace("(sure)", "(leaning)" if number == 2 else "(sure)")
         (bakery / f"docs/decisions/{number}.md").write_text(text, encoding="utf-8")
     assert desk.main(["subjects", "--path", str(bakery)]) == 0
     home = desk_screens.project_of(bakery).home
     drawn = json.loads((home / "screens.json").read_text(encoding="utf-8"))
     assert [subject["together"] for subject in drawn["subjects"]] == [together]
+    if together:
+        lines = desk_page._together_screen(drawn, drawn["subjects"][0]).split("<li ")[1:]
+        assert ["Unsure" in line for line in lines] == [False, True, False]
+        assert 'data-option="A" data-said="Stone" aria-pressed="true"' in lines[1]
 
 
 def test_a_long_title_is_cut_at_a_word():

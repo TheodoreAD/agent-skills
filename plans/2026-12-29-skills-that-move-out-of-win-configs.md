@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-12-29
 source_repo: ~/plans
 source_session: 5f51a623-1d91-46b7-a6a5-44caa2621db9.jsonl
@@ -21,3 +21,28 @@ private.
   they can be deleted.
 - Tell the head office when something landed, so win-configs removes its copy only after it is
   installed and tried.
+
+## Progress, 2026-12-29
+
+- **`stage-hunks.py`: on `main`**, in `parallel-agents-taudelta/scripts/` (f235683), with
+  `tests/unit/test_stage_hunks.py`. Run from the repository path in tests; not yet through an
+  installed copy.
+- **`claude-session-extract.py`: not taken, and can be deleted.** `session-harvest`'s
+  `harvest.py turns` gives a session's requests and answers. Its `dialog` and `commands` modes have
+  no replacement; they were used to write one setup log.
+- **`drive-salvage`: held.** This repository is public and a push cannot be taken back, so it waits
+  for the user's yes. It is one commit, 2124ebf, on the local branch `held/drive-salvage`, which is
+  never pushed as it is without that yes.
+
+### After the user's yes
+
+1. Rebase `held/drive-salvage` on `main` and run the gate.
+2. `plans.py scan --mode outgoing` reports three lines of `game-saves.py` and its reference, where a
+   mod site's product name is also a repository's name. It is a false match: decide it in
+   plan-conveyor's `[private] ignore`, then scan again.
+3. Push, install, try `personal-data.py copy` on a made-up drive from the installed copy.
+4. Only then does the config repository remove its copy and its test. Its open plan about profile
+   gaps and install dates in `drive-salvage` moves here.
+
+No script was run against a real drive after the port. Its scripts are exempt from ruff's style
+rules in `ruff.toml`; refactoring them waits for tests that hold what they do.

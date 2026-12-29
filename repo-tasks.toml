@@ -155,7 +155,7 @@ changed = "tests/fixtures/research-library/**"
 tests = ["tests/unit/test_browser_download.py", "tests/unit/test_library.py"]
 why = "saved pages"
 
-[pyright]
+[typecheck]
 # Trees pyrefly does not check, on purpose, so `inv configs.check-include` reports them as declared
 # rather than failing: a plan's probe scripts, written to answer one question and never run again.
 unchecked = ["plans*"]

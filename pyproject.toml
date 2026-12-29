@@ -8,11 +8,10 @@ dependencies = []
 package = false
 
 [tool.uv.sources]
-repo-tasks = { git = "https://github.com/TheodoreAD/repo-tasks", tag = "v0.19.0" }
+repo-tasks = { git = "https://github.com/TheodoreAD/repo-tasks", tag = "v0.20.0" }
 
 [dependency-groups]
 dev = [
-  "basedpyright>=1.39.10",
   "invoke-stubs @ git+https://github.com/TheodoreAD/invoke-stubs",
   "pytest",
   "ruff",

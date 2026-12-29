@@ -222,6 +222,13 @@ plan goes when none is left.
 
 ## Crowley
 
+### Seen on 2026-12-29 while unsure advice was put on the joint screen
+
+- The browser suite once ran 27 green and one error: the setup of a film case failed with "Response
+  has been disposed", raised by the `**/status` route of the test before it
+  (`test_an_open_page_renews_itself_after_an_update_but_not_under_the_pen`), whose page had closed.
+  Seen once, under load; not repeated.
+
 ### From 2026-12-25-one-desk-for-deciding.md, retired
 
 - [DEFERRED: claims pushed to the remote, so that two computers cannot take one number. Reopen it

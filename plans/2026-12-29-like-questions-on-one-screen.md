@@ -63,4 +63,8 @@ advised option, so it stays off.]
 The browser tests' own project now seeds its questions as `taste`, so that only the flows about like
 questions get a joint screen.
 
+Unsure advice on the screen: pushed as `0ab3c00`, CI green on `a2dc168`, installed, and seen on the
+real page on 2026-12-30 (screens of 9 and 10 lines, nothing pressed). The restart after an install
+redraws the desks one by one, so a desk read in the first seconds still shows the old grouping.
+
 How to try, test and install: `2026-12-29-crowley-what-is-open.md`, in the plans store.

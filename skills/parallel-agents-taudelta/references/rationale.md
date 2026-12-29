@@ -673,3 +673,15 @@ turn waiting for a typed yes, and the tab showed it as done.
   questions, the driver's `wait` among them. An instruction alone would be forgotten, and a mark
   that stays after the answer teaches the user to pass over it. The price: when they type something
   else, the session has to ask again.
+
+## Foreman, space names and old records (2026-12-29)
+
+- The user named the session that drives a crew in one repo's main folder: "yes, rename it to
+  Foreman". Head office works across repos, a Keeper looks after one repo with no crew, a Foreman
+  runs a crew there and does the keeper's job.
+- "the spaces should have the name of the repo, unless there is a clash": a worktree session in a
+  repo with no space made one named after the worktree. Herdr calls a space after where its first
+  terminal is, so the space is made from the main folder first, with a tab of its own that is closed
+  once the session's is in it. Probed the same day: name and folder stay after that tab goes.
+- "the keeper sessions are still called counter": records from before 2026-12-28 kept the title
+  "Counter", which a tab took again on reopening. They are read as today's words.

@@ -243,6 +243,7 @@ REBUILDABLE_FILE = ".worktree-rebuildable"  # what else a repository can make ag
 # its own. Both drew in colour and at one width in Herdr on 2026-12-27; a bell that rings reads as a notification.
 KEEPER_SIGN, OFFICE_SIGN = "\U0001f5dd\ufe0f", "\U0001f3e2"
 OFFICE_TITLE = f"{OFFICE_SIGN} Head office"
+FOREMAN_TITLE = "\U0001f3d7\ufe0f Foreman"  # runs a crew in one repository's main folder, and keeps it
 TAKEOVER_AIM = 100_000  # tokens a driver holds once it has taken over: a guess until more takeovers are measured
 
 
@@ -473,8 +474,17 @@ def records(kind: str = "sessions") -> list[Record]:
         except (OSError, json.JSONDecodeError):
             print(f"skipped a damaged record: {path}", file=sys.stderr)
             continue
-        found.append(record)
+        found.append(todays(record))
     return sorted(found, key=lambda r: r["started"])
+
+
+def todays(record: Record) -> Record:
+    """A keeper was a counter until 2026-12-28. Records from then still say so, and their tabs would again."""
+    if not record.get("counter"):
+        return record
+    if record.get("kept_for") == "it is the counter":
+        record = {**record, "kept_for": SEAT}
+    return {**record, "title": record["name"]} if record.get("title") == "Counter" else record
 
 
 def pick(name: str, state: str) -> Record:
@@ -1652,6 +1662,7 @@ def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> 
     """Puts the title on the tab, which shows its number until somebody names it. A failure costs only the title."""
     title = record.get("title") or in_words(record["name"])
     title = f"{KEEPER_SIGN} {title}" if record.get("counter") else title
+    title = FOREMAN_TITLE if record.get("counter") and has_crew(record) else title
     title = OFFICE_TITLE if record.get("office") else title
     for attempt in range(5):
         try:
@@ -1662,6 +1673,34 @@ def name_tab(runner: Runner, record: Record, sleep: Callable[[float], None]) -> 
             sleep(1)  # the window learns of a new terminal a moment after `hc run` returns
         else:
             return
+
+
+def has_crew(record: Record) -> bool:
+    """Whether a session drives others in the folder it sits in."""
+    return any(
+        r["state"] == "open"
+        and r.get("driver") == record["session"]
+        and not r.get("counter")
+        and parts(r["folder"]) == parts(record["folder"])
+        for r in records()
+    )
+
+
+def wear_foreman(runner: Runner, folder: str) -> None:
+    """A session that starts a crew for the main folder it stands in is its foreman, and its tab says so.
+    The head office, which starts jobs everywhere, is not one."""
+    if office_file(this_session()).is_file() or is_store(folder) or parts(str(Path.cwd())) != parts(folder):
+        return
+    with suppress(Unavailable):
+        retitle(runner, own_tab(runner), FOREMAN_TITLE)
+
+
+def off_duty(runner: Runner, sleep: Callable[[float], None]) -> None:
+    """A keeper whose crew is gone is a keeper again."""
+    mine = this_session()
+    own = next((r for r in records() if r["session"] == mine and r["state"] == "open" and r.get("counter")), None)
+    if own and not has_crew(own):
+        name_tab(runner, own, sleep)
 
 
 def office_file(session: str | None) -> Path:
@@ -1693,11 +1732,44 @@ def head_office(args: argparse.Namespace, runner: Runner = run) -> int:
     return 0
 
 
+def space_name(folder: str, known: Iterable[dict[str, Any]]) -> str:
+    """The repository's name, with its parent's where a space of another folder has that name already."""
+    name, parent = Path(folder).name, Path(folder).parent.name
+    taken = any(
+        str(s.get("name") or "").casefold() == name.casefold() and parts(s.get("folder") or "") != parts(folder)
+        for s in known
+    )
+    return f"{name} ({parent})" if taken else name
+
+
+def make_space(runner: Runner, folder: str) -> dict[str, str] | None:
+    """A space named and rooted on the repository. Left to itself Herdr calls a new space after where its first
+    terminal is, which for a worktree is the worktree. It comes with a tab of its own, to be closed once the
+    session's tab is there. None where no window can make one."""
+    try:
+        name = space_name(folder, spaces(runner))
+        made = ask(runner, "herdr-app", "do", "space.new", "--name", name, "--folder", folder, "--focus", "false")
+    except Unavailable as error:
+        print(f"no space was made for {folder}: {error}", file=sys.stderr)
+        return None
+    return {"id": made["space"], "spare": made["tab"]}
+
+
+def close_spare_tab(runner: Runner, space: dict[str, str], sleep: Callable[[float], None] = time.sleep) -> None:
+    """Closes the tab a new space came with. A space goes with its last tab, so not before the session's is in it."""
+    with suppress(Unavailable):
+        for _ in range(20):
+            if any(s["id"] == space["id"] and len(s["tabs"]) > 1 for s in spaces(runner)):
+                runner(["herdr-app", "do", "tab.close", "--id", space["spare"], "--confirmed", "true"])
+                return
+            sleep(0.5)
+
+
 def open_tab(runner: Runner, record: Record, claude: Sequence[str], beside: Record | None = None) -> Record:
     """Runs claude in a tab of its own and returns the terminal's address and the tab's id, for the record.
 
-    A space id Herdr does not know becomes a new space in the terminal's folder. --outlive-parent keeps a
-    session working when the one that started it ends; without it both end together.
+    Where no space holds the repository one is made for it first. --outlive-parent keeps a session working when
+    the one that started it ends; without it both end together.
 
     With `beside`, a terminal that lives: the new one joins its tab, which keeps its title and place. A tab goes
     with its last terminal, so this is the only way to keep it.
@@ -1707,6 +1779,8 @@ def open_tab(runner: Runner, record: Record, claude: Sequence[str], beside: Reco
     old = (beside or {}).get("labels") or {}
     if beside:  # a terminal's name is one among the live ones, and the old one still has it
         tab, name = old.get("herdr.tab") or record["tab"], f"{name[:27]}-{record['session'][:4]}"
+    made = None if space or old.get("herdr.space") else make_space(runner, record["folder"])
+    space = space or made
     labels = {
         "herdr.space": old.get("herdr.space") or (space["id"] if space else f"space-{record['session'][:8]}"),
         "herdr.tab": tab,
@@ -1721,6 +1795,8 @@ def open_tab(runner: Runner, record: Record, claude: Sequence[str], beside: Reco
         "claude",
         *claude,
     )
+    if made:
+        close_spare_tab(runner, made)
     return {"terminal": answer["address"], "tab": tab}
 
 
@@ -2613,6 +2689,8 @@ def start(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
 
     record = launch(args, owner, message, runner, sleep)
     mark_office(record)
+    if not args.keeper:
+        wear_foreman(runner, record["folder"])
     if unreachable(record["driver_name"]) and not address_of(claude_sessions(runner), driver or ""):
         called = record["driver_name"]
         print(f'write to it first: nobody can message a session called "{called}" before it has written to them')
@@ -3160,6 +3238,7 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         print("  tells you what they say to it; every crowley.py command for it takes that --path")
     for item in items if args.left_as_said else ():
         print(f"  left by {record['name']}: {item}")
+    off_duty(runner, sleep)
     tidy_up(runner, sleep, record["folder"])
     clear_leftovers([record["folder"]])
     return 0
@@ -4269,7 +4348,7 @@ def show(args: argparse.Namespace, runner: Runner = run) -> int:
         where = (
             ["tab.new", "--space", space["id"], "--name", name, "--folder", space["folder"]]
             if space
-            else ["space.new", "--name", Path(folder).name, "--folder", folder, "--tab", name]
+            else ["space.new", "--name", space_name(folder, spaces(runner)), "--folder", folder, "--tab", name]
         )
         argv = json.dumps(["claude", "attach", session["id"]])
         runner(["herdr-app", "do", *where, "--argv", argv, "--focus", "false"])

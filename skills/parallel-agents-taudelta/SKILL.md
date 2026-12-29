@@ -85,6 +85,9 @@ does no repo's work, and its file tools reach the plans alone.
   subject, or at 75% of its context, `fresh <keeper>` starts a new conversation in the same tab. It
   refuses while anything is at hand or unsaved. The keeper cannot run it on itself.
 - **No clean-up closes a keeper.** `close` takes the user's word (`--user-asked`).
+- **With a crew it is the Foreman.** A session that starts others for the main folder it stands in
+  has the tab "🏗️ Foreman", and does the keeper's job there. A keeper gets its own title back when
+  the last of them is closed. A keeper with no crew is a keeper; the head office works across repos.
 
 ## What every job leaves
 

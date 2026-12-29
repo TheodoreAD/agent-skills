@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import pytest
 
@@ -57,6 +58,10 @@ def option(command: Sequence[str], name: str) -> str:
     return command[command.index(name) + 1]
 
 
+def tabs_of(space: dict[str, object]) -> list[dict[str, object]]:
+    return cast("list[dict[str, object]]", space["tabs"])
+
+
 class Machine:
     """Herdr and Claude Code as far as the script sees them. `hc run` starts a session that has answered."""
 
@@ -87,6 +92,12 @@ class Machine:
                 return json.dumps({"spaces": self.spaces})
             case ["herdr-app", "status"]:
                 return json.dumps({"focused_pane": self.focused})
+            case ["herdr-app", "do", "space.new", *_]:
+                return self.make_space(list(command))
+            case ["herdr-app", "do", "tab.close", *_]:
+                for space in self.spaces:
+                    space["tabs"] = [tab for tab in tabs_of(space) if tab["id"] != option(command, "--id")]
+                return "{}"
             case ["herdr-app", "do", *_]:
                 self.opened.append(list(command))
                 return "{}"
@@ -110,8 +121,21 @@ class Machine:
             case other:
                 raise AssertionError(f"unexpected command {other}")
 
+    def make_space(self, command: list[str]) -> str:
+        if "--argv" in command:  # one that shows a session, which tests read
+            self.opened.append(command)
+        number = len(self.spaces) + 1
+        spare = {"id": f"spare{number}", "name": "1", "terminals": []}
+        made = {"id": f"sp{number}", "name": option(command, "--name"), "folder": option(command, "--folder")}
+        self.spaces.append({**made, "machine": None, "tabs": [spare]})
+        return json.dumps({"space": made["id"], "tab": spare["id"]})
+
     def start(self, command: list[str]) -> str:
         self.started.append(command)
+        labelled = dict(command[i + 1].split("=", 1) for i, word in enumerate(command) if word == "--label")
+        for space in self.spaces:
+            if space["id"] == labelled.get("herdr.space"):
+                space["tabs"] = [*tabs_of(space), {"id": labelled["herdr.tab"], "terminals": []}]
         address = f"t{len(self.started)}"
         labels = dict(command[i + 1].split("=", 1) for i, word in enumerate(command) if word == "--label")
         resumed = "--resume" in command
@@ -435,6 +459,53 @@ def test_the_old_word_still_starts_a_keeper_and_its_tab_has_the_key(machine: Mac
 
     assert sessions.pick("app", "open")["counter"] is True
     assert sessions.KEEPER_SIGN == "\U0001f5dd\ufe0f"
+
+
+def test_a_repository_with_no_space_gets_one_named_after_it_not_after_the_worktree(machine: Machine):
+    machine.spaces = []
+
+    begin(machine)
+
+    [space] = machine.spaces
+    assert (space["name"], space["folder"]) == ("app", str(machine.repo))
+    assert [str(tab["id"]).startswith("job-") for tab in tabs_of(space)] == [True]  # its own first tab is gone
+
+
+def test_two_repositories_of_one_name_are_told_apart_by_their_parent(machine: Machine):
+    elsewhere = str(machine.repo.parent / "other" / "app")
+    machine.spaces = [{"id": "sp1", "name": "app", "folder": elsewhere, "machine": None, "tabs": []}]
+
+    begin(machine)
+
+    assert machine.spaces[-1]["name"] == f"app ({machine.repo.parent.name})"
+
+
+def test_a_keeper_with_a_crew_is_the_foreman_and_a_keeper_again_without(machine: Machine):
+    session = keeper(machine)
+    begin_from_the_seat = ("--folder", str(machine.repo), "--kind", "build", "--task", "x", "--worktree")
+    machine.say("driver", "assistant", "dddddddd")
+    record = sessions.pick("app", "open")
+    sessions.save({**record, "session": "driver"})
+    (sessions.state_folder() / f"{session}.json").unlink()
+
+    act(machine, "start", "job", *begin_from_the_seat)
+    crewed = sessions.pick("app", "open")
+    sessions.name_tab(machine, crewed, lambda _seconds: None)
+    with_crew = machine.opened[-1][-1]
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+
+    assert with_crew == sessions.FOREMAN_TITLE
+    assert machine.opened[-1][-1] == f"{sessions.KEEPER_SIGN} app"
+
+
+def test_a_record_from_when_a_keeper_was_a_counter_says_keeper_now(machine: Machine):
+    keeper(machine)
+    record = sessions.pick("app", "open")
+    sessions.save({**record, "title": "Counter", "kept_for": "it is the counter"})
+
+    again = sessions.pick("app", "open")
+
+    assert (again["title"], again["kept_for"]) == ("app", sessions.SEAT)
 
 
 def test_a_repository_has_one_keeper(machine: Machine):

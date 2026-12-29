@@ -102,6 +102,59 @@ def a_page_behind_the_question(person: Person, _bakery: Bakery) -> None:
     person.reads("1")
 
 
+def alike(person: Person, bakery: Bakery, count: int = 9) -> None:
+    """Gives the project one subject of like questions, which then has a screen of its own."""
+    for number in range(1, len(SUBJECTS) * EACH + 1):
+        record = bakery.repo / f"docs/decisions/{number}.md"
+        text = record.read_text(encoding="utf-8")
+        if number <= count:
+            text = text.replace("Recommended: A (leaning)", "Recommended: A (sure)")
+            text = text.replace(f"topic: {SUBJECTS[1]}", f"topic: {SUBJECTS[0]}")
+        record.write_text(text, encoding="utf-8")
+    bakery.crowley("subjects")
+    person.page.goto(bakery.address)
+    person.sees(f"section.together .sendall:has-text('Send all {count}')")
+
+
+def nine_like_questions_with_one_press(person: Person, bakery: Bakery) -> None:
+    alike(person, bakery)
+    person.click(".together .sendall")
+    person.until(lambda: len(bakery.sent) == 9)
+    assert {(answer["kind"], answer["option"]) for answer in bakery.sent.values()} == {("option", "A")}
+    person.reads("10")
+
+
+def one_line_changed_before_all_are_sent(person: Person, bakery: Bakery) -> None:
+    alike(person, bakery)
+    person.click("li[data-line$='/3'] .pick[data-option=B]")
+    person.sees("text=1 differs from the advice")
+    person.click(".together .sendall")
+    person.until(lambda: len(bakery.sent) == 9)
+    assert [number for number, answer in bakery.sent.items() if answer["option"] == "B"] == ["3"]
+
+
+def all_taken_back_at_once(person: Person, bakery: Bakery) -> None:
+    alike(person, bakery)
+    person.click(".together .sendall")
+    person.until(lambda: len(bakery.sent) == 9)
+    person.sees("#went >> text=9 answers")
+    person.click("#went .undo")
+    person.until(lambda: bakery.sent == {})
+    person.sees(".together .sendall:has-text('Send all 9')")
+
+
+def a_whole_question_from_its_line(person: Person, bakery: Bakery) -> None:
+    alike(person, bakery)
+    person.click("li[data-line$='/2'] .whole")
+    person.reads("2")
+    person.answers("2")
+    person.until(lambda: "2" in bakery.sent)
+    person.sees(".together .sendall:has-text('Send all 8')")
+    person.click(".together .sendall")
+    person.until(lambda: len(bakery.sent) == 9)
+    assert bakery.sent["2"]["option"] == "B"
+
+
 class Flow(NamedTuple):
     does: Callable[[Person, Bakery], None]
     most: int
@@ -118,6 +171,10 @@ FLOWS = (
     Flow(what_became_of_it, 1),
     Flow(a_session_asks_back, 2),
     Flow(a_page_behind_the_question, 2),
+    Flow(nine_like_questions_with_one_press, 1),
+    Flow(one_line_changed_before_all_are_sent, 2),
+    Flow(all_taken_back_at_once, 2),
+    Flow(a_whole_question_from_its_line, 3),
 )
 
 

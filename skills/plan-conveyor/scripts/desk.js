@@ -93,6 +93,11 @@ function run(drafts) {
   const screenOf = (id) => byId.get(id);
   const fieldOf = (id) => $("textarea", screenOf(id));
   const numberOf = (id) => id.slice(id.lastIndexOf("/") + 1);
+  // The screens for like questions, by their keys: g<desk>/<topic>.
+  const ALIKE = new Map(fromPage("together").map((one) => [one.key, one]));
+  const written = (id) => Boolean(fieldOf(id).value.trim());
+  const likeScreen = (key) => $$("main > section.together").find((one) => one.dataset.group === key);
+  const leftOn = (key) => members(places(ITEMS, unsent, status).inbox, ALIKE.get(key).ids, written);
 
   const remembered = (key, other) => {
     try {
@@ -117,8 +122,10 @@ function run(drafts) {
   let place = "inbox";
   let axis = remembered("crowley:axis", "repo");
   let open = ""; // the key of the row that is open: q<id> a question or a thing to see, a<id> an answer, or "news"
-  let last = ""; // the id whose answer the line above speaks of
+  let last = []; // the ids whose answers the line above speaks of: one, or all of one press
+  let from = ""; // what was open when they were sent
   let trouble = "";
+  const picks = remembered("crowley:picks", {}); // what was changed on a screen for like questions, by id
 
   // The page before this one gathered answers until Finish was pressed. What it still holds goes out now.
   function fromTheOldPage() {
@@ -157,6 +164,13 @@ function run(drafts) {
   // An answered item that is not on this page any more has only what its receipt says.
   function rowOf(key) {
     if (key === "news") return { key, short: "Since you left", sign: "news", first: true, labels: {} };
+    if (key[0] === "g") {
+      const rows = leftOn(key).map((id) => rowOf(`q${id}`));
+      // A label that all of its questions share is its own.
+      const shared = (name) => (rows.every((row) => row.labels[name] === rows[0].labels[name]) ? rows[0].labels[name] : "");
+      const labels = Object.fromEntries(["repo", "feature", "request", "session"].map((name) => [name, shared(name)]));
+      return { key, short: `${rows.length} like questions`, sign: "together", blocks: rows.some((row) => row.blocks), labels };
+    }
     const id = key.slice(1);
     const item = itemOf.get(id);
     const labels = item?.labels ?? { repo: REPOS[deskOf(id)] };
@@ -169,7 +183,8 @@ function run(drafts) {
   function listed() {
     const all = places(ITEMS, unsent, status);
     // The newest first among what is done; elsewhere the order in which it is best decided.
-    return { all, groups: grouped((place === "archive" ? all.archive.toReversed() : all[place]).map(rowOf), axis) };
+    const keys = place === "inbox" ? gathered(all.inbox, [...ALIKE.values()], written) : all[place];
+    return { all, groups: grouped((place === "archive" ? keys.toReversed() : keys).map(rowOf), axis) };
   }
   const orderOf = (groups) => groups.flatMap((group) => group.rows.map((row) => row.key));
 
@@ -259,17 +274,75 @@ function run(drafts) {
   // It counts at once: the next item opens while the answer is on its way.
   function give(id, answer) {
     const order = orderOf(listed().groups);
-    const next = place === "inbox" ? following(order, `q${id}`) : "";
+    hold(id, answer);
+    let next = "";
+    if (place === "inbox") {
+      const rows = orderOf(listed().groups);
+      next = following(order.filter((key) => key[0] !== "g" || rows.includes(key)), `q${id}`);
+      // A question that has a line beside others is answered there.
+      next = rows.find((key) => key[0] === "g" && leftOn(key).includes(next.slice(1))) ?? next;
+    }
+    send([id], next, answer.kind);
+  }
+
+  function hold(id, answer) {
     unsent[id] = { ...answer, to: screenOf(id).dataset.to ?? "" };
+    clearTimeout(resting.get(id)); // else what was just sent would be kept as a draft again
+  }
+
+  // One press, one answer or many: each goes out by itself, and Undo takes back all of the press.
+  function send(ids, next, kind) {
     remember(KEY, unsent);
     remember("crowley:pressed", Date.now());
     trouble = "";
-    last = id;
-    const content = ["option", "later", "fine"].includes(answer.kind);
-    voice($("#aside"), !content ? "" : answer.kind === "later" ? "later" : "sent");
-    clearTimeout(resting.get(id)); // else what was just sent would be kept as a draft again
+    last = ids;
+    from = open;
+    const content = ["option", "later", "fine"].includes(kind);
+    voice($("#aside"), !content ? "" : kind === "later" ? "later" : "sent");
     go(next);
     flush();
+  }
+
+  // ---- like questions on one screen ---------------------------------------------------------------
+
+  const picked = (line) => picks[line.dataset.line] ?? line.dataset.advised;
+
+  function drawAlike(screen) {
+    const ids = leftOn(screen.dataset.group);
+    let differs = 0;
+    for (const line of $$("li[data-line]", screen)) {
+      line.hidden = !ids.includes(line.dataset.line);
+      const changed = picked(line) !== line.dataset.advised;
+      if (changed && !line.hidden) differs += 1;
+      for (const one of $$(".pick", line)) {
+        one.setAttribute("aria-pressed", String(one.dataset.option === picked(line)));
+        one.classList.toggle("changed", changed);
+      }
+    }
+    write($(".count", screen), ids.length ? `${ids.length} questions of one kind.` : "Nothing is left here.");
+    write($(".differs", screen), differs ? `${differs} ${differs === 1 ? "differs" : "differ"} from the advice` : "");
+    $(".sendall", screen).hidden = !ids.length;
+    worded($(".sendall", screen), "sendall", String(ids.length));
+  }
+
+  function pick(one, screen) {
+    picks[one.closest("li").dataset.line] = one.dataset.option;
+    remember("crowley:picks", picks);
+    drawAlike(screen);
+  }
+
+  function sendAll(screen) {
+    const key = screen.dataset.group;
+    const ids = leftOn(key);
+    if (!ids.length) return;
+    const order = orderOf(listed().groups).filter((row) => row === key || !ids.includes(row.slice(1)));
+    for (const line of $$("li[data-line]", screen)) {
+      const id = line.dataset.line;
+      if (!ids.includes(id)) continue;
+      const one = $$(".pick", line).find((pick) => pick.dataset.option === picked(line));
+      hold(id, { kind: "option", option: one.dataset.option, said: one.dataset.said, why: "", words: "" });
+    }
+    send(ids, place === "inbox" ? following(order, key) : "", "option");
   }
 
   const resting = new Map(); // the drafts about to be kept, by question
@@ -318,37 +391,45 @@ function run(drafts) {
     status.after = [...old, { id, short, chose: said, words, state: "sent", heard: false, reply: null }];
   }
 
-  async function undo() {
-    const id = last;
-    if (!id) return;
-    if (running) await running; // it is taken back where it has arrived
+  // False where a session has read it, which leaves it sent.
+  async function takeBack(id) {
     const was = given(id);
     if (unsent[id]) {
       delete unsent[id];
       remember(KEY, unsent);
-    } else {
-      try {
-        const got = await post(id, "withdraw", {});
-        if (got.status !== 204) {
-          trouble = "Too late to undo: a session has read it. Open it in the Outbox and say what you meant.";
-          await poll();
-          return;
-        }
-      } catch {
-        online = false;
-        draw();
-        return;
-      }
-      if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
-      // Seen at once; the listener says the same a moment later.
-      changes += 1;
-      delete status.given[id];
-      status.after = status.after.filter((one) => one.id !== id);
+      return true;
     }
-    last = "";
-    trouble = "";
+    const got = await post(id, "withdraw", {});
+    if (got.status !== 204) return false;
+    if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
+    // Seen at once; the listener says the same a moment later.
+    changes += 1;
+    delete status.given[id];
+    status.after = status.after.filter((one) => one.id !== id);
+    return true;
+  }
+
+  async function undo() {
+    if (running) await running; // it is taken back where it has arrived
+    const ids = last.filter((id) => unsent[id] || given(id));
+    if (!ids.length) return;
+    let read = 0;
+    try {
+      for (const id of ids) if (!(await takeBack(id))) read += 1;
+    } catch {
+      online = false;
+      draw();
+      return;
+    }
+    if (read === ids.length) {
+      trouble = "Too late to undo: a session has read it. Open it in the Outbox and say what you meant.";
+      await poll();
+      return;
+    }
+    last = [];
+    trouble = read ? `${read} of ${ids.length} stay sent: a session has read them. The others are back.` : "";
     place = "inbox";
-    go(`q${id}`);
+    go(ALIKE.has(from) ? from : `q${ids[0]}`);
     await poll();
   }
 
@@ -392,6 +473,7 @@ function run(drafts) {
         write(hears, there ? "\u{1f7e2} listening" : "");
       }
     }
+    if (ALIKE.has(open)) drawAlike(likeScreen(open));
     drawLine();
     drawNews();
     const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to);
@@ -496,11 +578,15 @@ function run(drafts) {
     write($("main > .away"), line);
     $("main > .away").classList.toggle("quiet", online);
 
-    const said = trouble || (last && `${plain(unsent[last]?.kind === "later" || given(last)?.kind === "later" ? "later" : "outbox")}: ${shortOf(last)}`);
+    const [first] = last;
+    const later = unsent[first]?.kind === "later" || given(first)?.kind === "later";
+    const what = last.length > 1 ? `${last.length} answers` : first && shortOf(first);
+    const said = trouble || (first ? `${plain(later ? "later" : "outbox")}: ${what}` : "");
     $("#went").hidden = !said;
     $("#went").classList.toggle("trouble", Boolean(trouble));
     $("#went .said").textContent = said;
-    $("#went .undo").hidden = Boolean(trouble) || !(unsent[last] || given(last));
+    // Of many, the others can still be taken back where one of them met trouble.
+    $("#went .undo").hidden = (Boolean(trouble) && last.length < 2) || !last.some((id) => unsent[id] || given(id));
   }
 
   // Crowley starts anew after an update, and a page of the old one would not know the new one's ways. What is
@@ -570,13 +656,15 @@ function run(drafts) {
     if (/^q[^/]+$/.test(key) && HERE) key = `q${HERE}/${key.slice(1)}`;
     const id = key.slice(1);
     const screen = key[0] === "q" ? screenOf(id) : null;
-    open = screen || (key[0] === "a" && id) || key === "news" ? key : "";
-    if (open && status) {
+    const like = ALIKE.has(key) ? likeScreen(key) : null;
+    open = screen || like || (key[0] === "a" && id) || key === "news" ? key : "";
+    if (like) place = "inbox";
+    else if (open && status) {
       const found = Object.entries(places(ITEMS, unsent, status)).find(([, keys]) => keys.includes(open));
       if (found) [place] = found;
     }
     for (const other of screens) unask(other);
-    const shown = screen ?? (key[0] === "a" && id ? $("#entry") : (key === "news" && $("#news")) || $("#empty"));
+    const shown = screen ?? like ?? (key[0] === "a" && id ? $("#entry") : (key === "news" && $("#news")) || $("#empty"));
     for (const other of $$("main > section")) other.hidden = other !== shown;
     for (const sound of $$("audio")) if (!shown.contains(sound)) sound.pause();
     document.body.classList.toggle("opened", Boolean(open));
@@ -587,6 +675,7 @@ function run(drafts) {
       if (next) loadPictures(next);
     }
     window.scrollTo(0, 0);
+    if (like) drawAlike(like);
     if (open) $("h1, a.q", shown)?.focus({ preventScroll: true });
     draw();
     fit(shown);
@@ -718,6 +807,8 @@ function run(drafts) {
     zoom: (one) => enlarge(one),
     play: (one) => film($("img", one.parentElement), one),
     close: (one) => one.closest("dialog").close(),
+    pick: (one, screen) => pick(one, screen),
+    sendall: (_one, screen) => sendAll(screen),
     fine: (_one, screen) => sendSight(screen, "fine"),
     bad: (one, screen) => {
       const form = $("form", screen);
@@ -729,7 +820,7 @@ function run(drafts) {
   document.addEventListener("click", (event) => {
     const one = event.target.closest("button");
     const name = [...(one?.classList ?? [])].find((known) => Object.hasOwn(presses, known));
-    if (name) presses[name](one, one.closest("section[data-id]"));
+    if (name) presses[name](one, one.closest("main > section"));
   });
   // A page behind the question opens over it, so that what is typed stays; with Ctrl it gets a tab.
   document.addEventListener("click", async (event) => {

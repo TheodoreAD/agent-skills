@@ -176,6 +176,13 @@ which may also hold the subject's title, `order: <number>` for its place among t
 is to be known about it once. Three or more subjects of a single question stand under "One question
 each" by themselves.
 
+**Like questions of a subject are answered with one press.** Three or more also get one screen
+together, a line each with the advised option picked. A question is on it only when it is
+`--sure
+sure`, is not hard to undo, has no picture and no table, and no option of it needs words. So
+say `sure` where you are, and keep what has to be weighed for the question that needs it: each
+answer still comes by itself, to `wait` and `take` as ever.
+
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
 asked; `--text <file.md>` a text to read, beside a picture or alone.
 `crowley.py next "<a few words>"` says for a day what is being prepared; the person sees it when

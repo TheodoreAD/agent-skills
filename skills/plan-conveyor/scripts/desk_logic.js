@@ -50,6 +50,23 @@ function places(items, unsent, status) {
   return { inbox, outbox, later, archive };
 }
 
+// Which questions of a screen for like ones can still be answered there: those that wait, and about which
+// the person has written nothing of their own.
+function members(inbox, ids, written) {
+  return ids.filter((id) => inbox.includes(`q${id}`) && !written(id));
+}
+
+// The inbox with each screen for like questions before the first of its own, while two or more are left.
+// `screens` is [{key, ids}].
+function gathered(inbox, screens, written) {
+  const out = [...inbox];
+  for (const { key, ids } of screens) {
+    const left = members(inbox, ids, written);
+    if (left.length > 1) out.splice(out.indexOf(`q${left[0]}`), 0, key);
+  }
+  return out;
+}
+
 // The rows of one place under their headings: what needs the person first, then by one label. A row without
 // that label stands last. `rows` is [{key, first, blocks, labels}].
 function grouped(rows, axis) {
@@ -89,5 +106,5 @@ function timesOf(own, room) {
 const partOf = (hour) => ["night", "morning", "afternoon", "evening"][Math.floor(hour / 6)];
 
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, lineOf, places, grouped, following, timesOf, partOf };
+  module.exports = { groundOf, lineOf, places, members, gathered, grouped, following, timesOf, partOf };
 }

@@ -99,6 +99,23 @@ def test_what_opens_next(start: str, opens: str):
 
 
 @needs_node
+@pytest.mark.parametrize(
+    ("inbox", "written", "rows"),
+    [
+        (["q1", "q2", "q3"], "", ["g", "q1", "q2", "q3"]),
+        (["q9", "q2", "q3"], "", ["q9", "g", "q2", "q3"]),
+        (["q1"], "", ["q1"]),
+        (["q1", "q2", "q3"], "1", ["q1", "g", "q2", "q3"]),
+    ],
+    ids=["before the first", "after what is not one of them", "one alone has no screen", "not where words stand"],
+)
+def test_the_screen_for_like_questions_stands_before_them(inbox: list[str], written: str, rows: list[str]):
+    screens = [{"key": "g", "ids": ["1", "2", "3"]}]
+    expression = f"l.gathered({json.dumps(inbox)}, {json.dumps(screens)}, (id) => id === {json.dumps(written)})"
+    assert ask(expression) == rows
+
+
+@needs_node
 def test_after_the_last_one_nothing_opens():
     assert ask("l.following(['a'], 'a')") == ""
 

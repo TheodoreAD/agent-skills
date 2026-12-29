@@ -525,6 +525,50 @@ def _sight(drawn: Json, sight: Json) -> str:
     )
 
 
+def together(drawn: Json) -> list[Json]:
+    """The screens of like questions that one desk has: the key of each, and what stands on it."""
+    return [
+        {
+            "key": f"g{uid(drawn, subject['topic'])}",
+            "title": subject["title"],
+            "ids": [uid(drawn, number) for number in subject["together"]],
+        }
+        for subject in drawn["subjects"]
+        if subject.get("together")  # not in a file that was written before there were such screens
+    ]
+
+
+def _together_screen(drawn: Json, subject: Json) -> str:
+    """Like questions of a subject, a line each: the question, why its advice, and its options to press."""
+    lines = ""
+    for number in subject["together"]:
+        question = drawn["questions"][number]
+        line, advice = esc(uid(drawn, number)), question["advice"]
+        holds = "".join(f"<p class=holds>{label('blocks')} {sentence(held)}</p>" for held in question["holds_up"])
+        picks = "".join(
+            f'<button type=button class=pick data-option="{esc(option["key"])}" data-said="{esc(option["label"])}" '
+            f'aria-pressed="{str(option["key"] == advice["option"]).lower()}" title="{esc(option["differs"])}">'
+            f"{sign('advised') if option['key'] == advice['option'] else ''}{inline(option['label'])}"
+            f"{'<span class=sr> advised</span>' if option['key'] == advice['option'] else ''}</button>"
+            for option in question["options"]
+        )
+        lines += (
+            f'<li data-line="{line}" data-advised="{esc(advice["option"])}"><b class=number>{esc(number)}</b>'
+            f"<div><b>{inline(question['short'])}</b><p>{sentence(advice['why'])}</p>{holds}</div>"
+            f"<div class=picks role=group aria-label='Answer to {esc(number)}'>{picks}</div>"
+            f"<a class=whole href='#q{line}' title='{esc(LABELS['whole'].full)}'>{LABELS['whole'].word}"
+            f"<span class=sr> {esc(number)}</span></a></li>"
+        )
+    key = esc(f"g{uid(drawn, subject['topic'])}")
+    return (
+        f'<section class="screen together" id="{key}" data-group="{key}" hidden><div class=body>'
+        f"<h1 tabindex=-1>{inline(subject['title'])}</h1>"
+        "<p class=about><span class=count></span> The advised answer is picked on each line; press another "
+        f"to change it.</p><ul class=alike>{lines}</ul>"
+        f"<p class=acts>{button('sendall', 'sendall')}<span class=differs></span></p></div></section>"
+    )
+
+
 PLACES = ("inbox", "outbox", "later", "archive")
 AXES = {"repo": "Repo", "feature": "Feature", "request": "Request", "session": "Session"}
 
@@ -584,17 +628,19 @@ def page(desks: Sequence[Json], here: str = "", status: Json | None = None) -> s
     """The whole page over these desks. `here` is the desk whose address was opened: an old address names a
     question by its number alone. `status` is what the listener would say now: with it the first list is right,
     where one drawn before the first answer came showed what had long been answered."""
-    screens, listed, unready = "", [], []
+    screens, listed, alike, unready = "", [], [], []
     for drawn in sorted(desks, key=lambda one: (not one.get("first"), str(one["title"]).casefold())):
         listed += items(drawn)
+        alike += together(drawn)
         for subject in drawn["subjects"]:
+            screens += _together_screen(drawn, subject) if subject.get("together") else ""
             numbers = [n for n in (*subject["questions"], *subject["later"]) if n in drawn["questions"]]
             screens += "".join(question_screen(drawn, subject, drawn["questions"][number]) for number in numbers)
         screens += "".join(_sight(drawn, sight) for sight in drawn["sights"])
         if drawn["not_shown"]:
             unready.append(f"{drawn['title']}: {drawn['not_shown']} not ready to be asked yet")
     data = _data("words", for_script()) + _data("voice", desk_voice.lines()) + _data("items", listed)
-    data += _data("here", here) + _data("status", status)
+    data += _data("here", here) + _data("status", status) + _data("together", alike)
     data += _data("repos", {drawn.get("desk", ""): _repo(drawn) for drawn in desks})
     foot = f"<p class=other>{esc('; '.join(unready))}</p>" if unready else ""
     greets = "<p class=voice id=greets hidden></p>"

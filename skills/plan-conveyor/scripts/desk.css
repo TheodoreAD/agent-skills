@@ -418,6 +418,70 @@ summary {
   font-weight: 600;
   color: var(--accent);
 }
+/* like questions, a line each: what is picked is framed, and what differs from the advice has its own colour */
+.together {
+  max-width: 100rem;
+}
+.together .about {
+  color: var(--quiet);
+}
+.alike {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.alike li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto auto;
+  gap: 0.3rem 0.9rem;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 0.55rem 0;
+}
+.alike p {
+  margin: 0.1rem 0 0;
+  color: var(--quiet);
+}
+.alike .holds {
+  color: var(--hold);
+}
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+.pick[aria-pressed="true"] {
+  background: #17273a;
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.pick.changed[aria-pressed="true"] {
+  background: #2d2314;
+  border-color: var(--hold);
+}
+.together .acts {
+  gap: 1rem;
+  padding: 0.8rem 0;
+}
+.sendall {
+  background: #17273a;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.differs {
+  color: var(--quiet);
+}
+@media (max-width: 75rem) {
+  .alike li {
+    grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  }
+  .picks {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+}
 /* what has to be understood before choosing: read down, then choose */
 .explains .part {
   border-top: 2px solid var(--line);

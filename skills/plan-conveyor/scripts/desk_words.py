@@ -56,6 +56,7 @@ SIGNS = {
     "related": "\U0001f517",
     "asker": "\U0001f3f7\ufe0f",
     "soon": "\U0001f331",
+    "together": "\U0001f5c2\ufe0f",
 }
 
 
@@ -74,6 +75,10 @@ LABELS = {
     "later": Label("later", "Later", "Not now: it comes back when it has changed"),
     "words": Label("write", "Words", "Your own words; they go with the option you choose"),
     "answer": Label("send", "Send", "Answer with these words alone (Ctrl+Enter)"),
+    # like questions on one screen
+    "together": Label("together", "Together", "Like questions of one subject, answered with one press"),
+    "sendall": Label("send", "Send all", "Send the picked answer of every line, each as an answer of its own"),
+    "whole": Label("read", "Open", "Open the whole question on a screen of its own"),
     # to send and to take back
     "sendwords": Label("send", "Send", "Send these words (Ctrl+Enter)"),
     "undo": Label("undo", "Undo", "Take your last answer back, while no session has read it"),

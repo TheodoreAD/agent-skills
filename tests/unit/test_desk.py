@@ -399,6 +399,44 @@ def test_subjects_says_what_waits_and_writes_it_down(bakery: Path, capsys: pytes
     ]
 
 
+LIKE: dict[str, object] = {
+    "options": [{"picture": "", "say": ""}, {"picture": "", "say": ""}],
+    "advice": {"option": "A", "sure": "sure"},
+    "undo": {"how": "easy"},
+    **{name: [] for name in ("show", "compare", "figures", "explains", "switch", "rows", "tables", "said_before")},
+}
+
+
+@pytest.mark.parametrize(
+    ("other", "why"),
+    [
+        ({}, ""),
+        ({"options": []}, "no options"),
+        ({"undo": {"how": "hard"}}, "hard to undo"),
+        ({"advice": {"option": "", "sure": "taste"}}, "no advice"),
+        ({"advice": {"option": "A", "sure": "leaning"}}, "advice not sure"),
+        ({"options": [{"picture": "loaf", "say": ""}]}, "a picture"),
+        ({"compare": [{}]}, "a picture"),
+        ({"rows": [{}]}, "a table"),
+        ({"options": [{"picture": "", "say": "Which one?"}]}, "needs words"),
+        ({"said_before": [{}]}, "it came back"),
+    ],
+)
+def test_what_can_be_answered_from_one_line(other: dict[str, object], why: str):
+    assert desk_screens.unlike(LIKE | other) == why
+
+
+@pytest.mark.parametrize(("sure", "together"), [(3, ["1", "2", "3"]), (2, [])], ids=["three", "two are too few"])
+def test_like_questions_of_one_subject_go_together(bakery: Path, sure: int, together: list[str]):
+    for number in range(1, 4):
+        text = about("ovens").replace("(sure)", "(sure)" if number <= sure else "(leaning)")
+        (bakery / f"docs/decisions/{number}.md").write_text(text, encoding="utf-8")
+    assert desk.main(["subjects", "--path", str(bakery)]) == 0
+    home = desk_screens.project_of(bakery).home
+    drawn = json.loads((home / "screens.json").read_text(encoding="utf-8"))
+    assert [subject["together"] for subject in drawn["subjects"]] == [together]
+
+
 def test_a_long_title_is_cut_at_a_word():
     assert desk_screens._shorter("Ovens") == "Ovens"
     assert desk_screens._shorter("Which ovens the new bakery gets") == "Which ovens the new…"
@@ -1994,7 +2032,9 @@ def test_a_project_adds_what_is_behind_a_question(bakery: Path):
 # ---------------------------------------------------------------- words and signs on the pages
 
 
-MORE_THAN_ONE_WORD: dict[str, str] = {}  # a label's name: why one word would not do
+MORE_THAN_ONE_WORD = {  # a label's name: why one word would not do
+    "sendall": "the person approved the sketch that says it, and Send alone does not say that every line goes",
+}
 
 
 @pytest.mark.parametrize("name", sorted(desk_words.LABELS))

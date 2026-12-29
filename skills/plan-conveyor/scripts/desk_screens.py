@@ -22,6 +22,7 @@ import desk_news
 from desk_questions import (
     BLOCKS,
     KEPT,
+    SINGLES,
     Desk,
     Extras,
     Picture,
@@ -58,6 +59,7 @@ READABLE = (".md", ".txt")  # what a source can be to be opened on the page
 MOST_OF_A_PAGE = 500_000  # bytes
 SCREENS_SCHEMA = "desk-screens/1"
 TITLE_LETTERS = 24  # of a subject, for a list beside other things
+FEWEST_ALIKE = 3  # questions of one subject that then have a screen together
 
 
 # ---------------------------------------------------------------- what a sidebar reads
@@ -267,6 +269,33 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
     }
 
 
+def unlike(question: dict[str, Any]) -> str:
+    """Why a question, as a page draws it, cannot be answered from one line beside others; "" where it can.
+    A line has room for the question, the reason of its advice and a button for each option, and nothing to
+    weigh: whatever needs more stays on a screen of its own."""
+    options, advice = question["options"], question["advice"]
+    tests = (
+        ("no options", not options),
+        ("hard to undo", question["undo"]["how"] == "hard"),
+        ("no advice", not advice["option"]),
+        ("advice not sure", advice["sure"] != "sure"),
+        ("a picture", any(option["picture"] for option in options)),
+        ("a picture", any(question[name] for name in ("show", "compare", "figures", "explains", "switch"))),
+        ("a table", bool(question["rows"] or question["tables"])),
+        ("needs words", any(option["say"] for option in options)),
+        ("it came back", bool(question.get("said_before"))),
+    )
+    return next((why for why, found in tests if found), "")
+
+
+def _alike(subject: dict[str, Any], questions: dict[str, Any]) -> list[str]:
+    """Which questions of a subject are of one kind. "One question each" and "No subject" are no subject."""
+    if subject["topic"] in ("", SINGLES):
+        return []
+    fit = [number for number in subject["questions"] if not unlike(questions[number])]
+    return fit if len(fit) >= FEWEST_ALIKE else []
+
+
 def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, object]:
     """The way back into a subject: the person's own last answer in it, short. What an agent settled there
     tells them nothing, so then there is no such line."""
@@ -342,6 +371,9 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
         before = store.all_taken(number) if said and not given else []
         question["said_before"] = [{**asdict(one), "said": one.you_said} for one in reversed(before)]
         question["receipt"] = asdict(receipt) if receipt else None
+    # Here, where it is known whether a question came back.
+    for subject in drawn["subjects"]:
+        subject["together"] = _alike(subject, drawn["questions"])
     sights = [sight for sight in store.sights() if sight.id not in untaken]
     drawn["sights"] = [asdict(sight) for sight in sights]
     # Also those of questions that have left the screens, with their record answered.

@@ -14,9 +14,6 @@ real `~/research` was not touched. Graded from what the agent ran and left, neve
 said.
 """
 
-# The stream is JSON from another program, so its values are Any by construction.
-# pyright: reportAny=false, reportExplicitAny=false
-
 import os
 import subprocess
 import sys

@@ -1,10 +1,6 @@
 """Tests for `plans.py check`: which open plans the work since their last edit speaks against. The rules run
 on plans and commits built here; the last tests drive real git through the command."""
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import os

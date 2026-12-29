@@ -5,10 +5,6 @@ case here is a shape a real transcript produced, and the first group is the one 
 number — a `|` inside a quoted regex alternation counted as a pipe to `head`/`tail`.
 """
 
-# Loaded by path because `skills/` holds no importable package, so every symbol is Any by
-# construction — same suppression as test_harvest.py, for the same structural reason.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import subprocess

@@ -17,7 +17,6 @@ Knobs, read from the environment by every tier:
 """
 
 # The stream is JSON from another program, so its values are Any by construction.
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import json

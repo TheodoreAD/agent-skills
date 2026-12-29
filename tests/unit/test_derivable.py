@@ -10,11 +10,6 @@ deterministically belongs in a script, especially CLI syntax, HTTP APIs and SQL.
 an agent how to spell a command has to be followed correctly every time; a script is followed once.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction, not through a missing
-# annotation. Structural, so suppressed for the file rather than at every call site.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import sys

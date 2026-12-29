@@ -5,8 +5,6 @@ added it); these cover the parts that decide what it would do, and that the scri
 Playwright installed at all.
 """
 
-# pyright: reportAny=false
-
 import importlib.util
 import subprocess
 import sys

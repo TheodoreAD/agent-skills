@@ -16,10 +16,6 @@ every path in the process dies rather than the branch being exercised. A per-mod
 seam, and it costs the scripts one line each.
 """
 
-# The modules under test are standalone CLI scripts, loaded by path because `skills/` holds no
-# importable package — so every symbol they expose is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import sys
 from pathlib import Path

@@ -4,7 +4,6 @@ No network: the API is a callable handed to `cmd_wiki` as its fetcher, and the f
 bytes handed to it as the byte fetcher. The real-wiki runs are recorded in the plan, not here.
 """
 
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import argparse
@@ -100,7 +99,7 @@ class FakeWiki:
 
     def records(self) -> list[dict[str, Any]]:
         # pyrefly: ignore[bad-argument-type]
-        return [image(n, d, **extra) for n, (d, extra) in self.files.items()]  # pyright: ignore[reportArgumentType]
+        return [image(n, d, **extra) for n, (d, extra) in self.files.items()]
 
     def __call__(self, url: str):
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))

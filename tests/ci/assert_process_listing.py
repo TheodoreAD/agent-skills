@@ -3,9 +3,6 @@ unit suite only proves the parsers against documented output, and this is the on
 commands execute for real.
 """
 
-# The script is loaded by path, so it is Any by construction, as in the unit tests.
-# pyright: reportAny=false
-
 import importlib.util
 import sys
 from pathlib import Path

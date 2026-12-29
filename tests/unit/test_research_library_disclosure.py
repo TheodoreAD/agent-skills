@@ -1,10 +1,6 @@
 """research-library's own disclosure checks. The ones every routed skill shares are in
 test_skill_disclosure.py."""
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import argparse
 import importlib.util
 import json

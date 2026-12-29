@@ -6,11 +6,6 @@ by the autouse fixture below rather than intended, because a test that clones fo
 and a test that writes into the real library would corrupt the thing it is checking.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction, not through a missing
-# annotation. Structural, so suppressed for the file rather than at every call site.
-# pyright: reportAny=false
-
 import argparse
 import gzip
 import http.client

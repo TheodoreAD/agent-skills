@@ -1051,7 +1051,7 @@ def _rules(raw: dict[str, object], section: str) -> dict[str, Rule]:
     if not isinstance(block, dict):
         raise PlanError(f"[{section}] must be a table of path = mode entries")
     out: dict[str, Rule] = {}
-    for name, value in block.items():  # pyright: ignore[reportUnknownVariableType]
+    for name, value in block.items():
         out[str(name).strip("/")] = parse_rule(value, f"{section}.{name}")
     return out
 
@@ -1257,7 +1257,7 @@ def _table(raw: dict[str, object], key: str) -> dict[str, object]:
     block = raw.get(key, {})
     if not isinstance(block, dict):
         raise PlanError(f"[{key}] must be a table")
-    return {str(name): value for name, value in block.items()}  # pyright: ignore[reportUnknownVariableType]
+    return {str(name): value for name, value in block.items()}
 
 
 def _sanctioned_remotes(value: object) -> tuple[str, ...]:
@@ -1285,9 +1285,9 @@ def _sanctioned_remotes(value: object) -> tuple[str, ...]:
 def _strings(value: object, key: str) -> tuple[str, ...]:
     if value is None:
         return ()
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):  # pyright: ignore[reportUnknownVariableType]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise PlanError(f"{key} must be a list of strings")
-    return tuple(str(item) for item in value)  # pyright: ignore[reportUnknownVariableType]
+    return tuple(str(item) for item in value)
 
 
 # --------------------------------------------------------------------------------------------

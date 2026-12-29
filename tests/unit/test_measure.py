@@ -4,10 +4,6 @@ What can go wrong quietly: a client's transcript that is read, time counted twic
 something and is counted as one that changed nothing.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package, so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import sys

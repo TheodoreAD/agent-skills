@@ -7,10 +7,6 @@ plan-conveyor's `references/design-rationale.md`, "Why a machine is classified b
 ownership".
 """
 
-# Loaded by path because `skills/` holds no importable package, so every symbol is Any by
-# construction — same suppression as test_harvest.py, for the same structural reason.
-# pyright: reportAny=false
-
 from __future__ import annotations
 
 import importlib.util

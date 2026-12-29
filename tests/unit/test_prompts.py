@@ -10,9 +10,6 @@ recorded in `references/research.md`, so a test that starts failing is a claim t
 rather than a detail that moved.
 """
 
-# The module under test is a standalone CLI script that imports its sibling by bare name.
-# pyright: reportAny=false, reportExplicitAny=false
-
 import importlib.util
 import sys
 from pathlib import Path

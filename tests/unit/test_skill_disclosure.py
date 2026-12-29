@@ -10,10 +10,6 @@ paragraph at a time, and keep the router honest: a link, a guide name or an exam
 exist is an instruction no agent can follow. What is particular to one skill stays in its own file.
 """
 
-# The modules under test are standalone CLI scripts, loaded by path because `skills/` holds no
-# importable package — so every symbol they expose is Any by construction.
-# pyright: reportAny=false
-
 import argparse
 import importlib.util
 import re

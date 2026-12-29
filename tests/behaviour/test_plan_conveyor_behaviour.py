@@ -29,9 +29,6 @@ with cost, tokens, turns, context per call and the guides read, so two skill ver
 compared run for run (plans/2026-12-09-plan-conveyor-progressive-disclosure-and-behaviour-evals.md).
 """
 
-# The stream is JSON from another program, so its values are Any by construction.
-# pyright: reportAny=false, reportExplicitAny=false
-
 import os
 import sys
 import time

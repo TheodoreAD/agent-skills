@@ -1,6 +1,5 @@
 """`library.py lens` and `ask`: one project's interests asked of every root."""
 
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import importlib.util

@@ -1,10 +1,6 @@
 """Tests for `skills/session-harvest/scripts/leftovers.py`, on real git repositories in a temporary
 folder. Who runs on the machine is made up here, so no test sees the user's own sessions."""
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package, so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import os

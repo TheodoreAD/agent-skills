@@ -6,11 +6,6 @@ against a fake `$HOME` and a fake projects root: the real config, the real store
 `~/projects` are never read or written.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction, not through a missing
-# annotation. Structural, so suppressed for the file rather than at 74 call sites.
-# pyright: reportAny=false
-
 import hashlib
 import importlib.util
 import json

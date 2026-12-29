@@ -5,9 +5,6 @@ decisions had: an answer corrected later, a part of one replaced, two names for 
 branches that take one number.
 """
 
-# The script is loaded by path, so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import dataclasses
 import importlib.util
 import json

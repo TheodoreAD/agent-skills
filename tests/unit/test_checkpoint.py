@@ -1,10 +1,6 @@
 """Tests for `skills/session-harvest/scripts/checkpoint.py`: it hands on plan-conveyor's list and cleans up.
 Which plans are on the list is `plans.py check`'s, tested in test_plan_check.py."""
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import sys

@@ -21,7 +21,6 @@ Code renews a sign-in where it finds it, the copies went with their folders, and
 """
 
 # The stream is JSON from another program, so its values are Any by construction.
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import json

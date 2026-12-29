@@ -1,7 +1,6 @@
 """`library.py roots`, the union of several roots for reading, the rules for writing, `move`, `prune`
 and `archive`. Real files in `tmp_path`; an offline root is a path that is not there."""
 
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import argparse

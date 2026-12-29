@@ -7,11 +7,6 @@ which is where the real defects were — three of them, each found by running it
 repo rather than by reading it.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction, not through a missing
-# annotation. Structural, so suppressed for the file rather than at every call site.
-# pyright: reportAny=false
-
 import importlib.util
 import sys
 from pathlib import Path

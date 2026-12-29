@@ -8,7 +8,6 @@ diff, so a table of numbers that disagrees with `git diff --numstat` cannot hide
 # The module under test is a standalone CLI script, loaded by path because `skills/` holds no
 # importable package, so every symbol it exposes is Any by construction; so are the GitHub JSON
 # shapes the fake gh returns.
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 from __future__ import annotations

@@ -12,7 +12,6 @@ compliant skills as defective, and that is how an audit gets switched off after 
 
 # The module under test is a standalone CLI script, loaded by path because `skills/` holds no
 # importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 import importlib.util

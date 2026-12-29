@@ -6,10 +6,6 @@ audit run against sandboxed fake machines. Pure functions only: nothing here tou
 outside `tmp_path`.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import codecs
 import importlib.util
 import re

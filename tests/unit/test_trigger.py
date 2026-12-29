@@ -10,10 +10,6 @@ The rest decides which description of a skill gets adopted, so a misread stream 
 result misleads that decision without any sign of it. No test here starts the real `claude`.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import subprocess
@@ -161,7 +157,7 @@ class FakeClaude:
         self.script = root / "script.json"
         self.seen = root / "seen.json"
         # Text or bytes, as the caller opens it.
-        self.processes: list[subprocess.Popen[Any]] = []  # pyright: ignore[reportExplicitAny]  # pyrefly: ignore[explicit-any]
+        self.processes: list[subprocess.Popen[Any]] = []  # pyrefly: ignore[explicit-any]
         program = root / "fake_claude.py"
         program.write_text(FAKE_CLAUDE, encoding="utf-8")
         real_popen = subprocess.Popen

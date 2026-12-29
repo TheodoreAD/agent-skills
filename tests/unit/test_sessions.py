@@ -5,10 +5,6 @@ the wrong terminal killed, and a strong model started without a reason. Herdr an
 git is real, in repositories under tmp_path.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package, so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import re

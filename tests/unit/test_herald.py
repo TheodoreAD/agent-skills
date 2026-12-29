@@ -10,7 +10,6 @@ history, a back-merge PR, a version bump and a direct fix on the release branch.
 # The module under test is a standalone CLI script, loaded by path because `skills/` holds no
 # importable package — so every symbol it exposes is Any by construction. The fixtures below are
 # the GitHub API's own JSON shapes, which are `dict[str, Any]` for the same reason.
-# pyright: reportAny=false, reportExplicitAny=false
 # pyrefly: ignore-errors[explicit-any]
 
 from __future__ import annotations

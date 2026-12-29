@@ -4,8 +4,6 @@ Real files in `tmp_path`, a fake git runner for the "is the destination a tracke
 nothing touches the real `$RESEARCH_HOME` or the network.
 """
 
-# pyright: reportAny=false
-
 import argparse
 import hashlib
 import importlib.util
@@ -306,7 +304,7 @@ def test_a_robots_txt_that_redirects_is_read_not_recursed_into():
             self.wfile.write(body)
 
         # pyrefly: ignore[missing-override-decorator]
-        def log_message(self, format, *args):  # noqa: A002 — the base class's name; silence the test run  # pyright: ignore[reportImplicitOverride]
+        def log_message(self, format, *args):  # noqa: A002 — the base class's name; silence the test run
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)

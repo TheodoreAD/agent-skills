@@ -6,8 +6,6 @@ they moved here so a project keeps its subject list and not the code. Small stor
 nothing here reaches the network or the real research library.
 """
 
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import random

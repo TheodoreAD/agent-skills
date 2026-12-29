@@ -1,8 +1,6 @@
 """`backup.py`: sources, destinations by volume label, a verified mirror with history, and the
 state file `library.py` reads. Real files in `tmp_path`; the volume labels are faked."""
 
-# pyright: reportAny=false, reportExplicitAny=false
-
 import importlib.util
 import json
 import os

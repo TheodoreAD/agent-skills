@@ -10,11 +10,6 @@ One test per correction the script exists to make permanent. Each of those was a
 the fix being re-lost the next time somebody rewrites the paragraph.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction, not through a missing
-# annotation. Structural, so suppressed for the file rather than at every call site.
-# pyright: reportAny=false
-
 import importlib.util
 import json
 import sys

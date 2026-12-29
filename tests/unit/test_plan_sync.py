@@ -5,9 +5,6 @@ Two machines are two clones of one bare repository standing in for the remote, u
 plain git, the way another machine's session would. Nothing touches a network or the real store.
 """
 
-# The module under test is a standalone CLI script, loaded by path, so every symbol is Any.
-# pyright: reportAny=false
-
 import importlib.util
 import re
 import subprocess

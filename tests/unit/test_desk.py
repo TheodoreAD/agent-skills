@@ -1,8 +1,5 @@
 """The desk, `skills/plan-conveyor/scripts/desk.py`: which open questions may be put to somebody."""
 
-# The script is loaded by path, so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import http.client
 import importlib.util
 import json

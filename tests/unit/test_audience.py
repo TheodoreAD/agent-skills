@@ -10,10 +10,6 @@ source checkout hold the same fourteen names, so a broken split still looks righ
 therefore builds its own corpus rather than reading the real one.
 """
 
-# The module under test is a standalone CLI script, loaded by path because `skills/` holds no
-# importable package — so every symbol it exposes is Any by construction.
-# pyright: reportAny=false
-
 import argparse
 import importlib.util
 import subprocess

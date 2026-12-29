@@ -60,7 +60,8 @@ on disk. It asks what the session leaves undone (--left, once for each, with the
 
 Where the session-harvest skill is installed beside this one, `close` also wants the session to have said of
 each thing it made outside its project whether it is worth keeping (`closing.py` there). What it answered for
-goes with it. --unreviewed goes past that and leaves the files.
+goes with it. --unreviewed goes past that and leaves the files. It wants too that the session ran that skill
+since its last work, since nobody reopens one to ask what it knew; --unharvested '<why>' goes past that.
 Typing into a session does not make it the person's to clean up. Once what they asked there is done, --answered
 closes it. If they have not seen the answer (Herdr's `herdr.seen` label), or it is less than half an hour old,
 their words and the last reply go onto Crowley first, plan-conveyor's page; where that is not installed beside
@@ -210,6 +211,8 @@ FRESH_SECONDS = 180  # until a new conversation has answered once
 CROWLEY = Path(__file__).resolve().parents[2] / "plan-conveyor" / "scripts" / "crowley.py"
 LEFTOVERS = Path(__file__).resolve().parents[2] / "session-harvest" / "scripts" / "leftovers.py"
 CLOSING = LEFTOVERS.with_name("closing.py")
+HARVEST = CLOSING.parent.with_name("SKILL.md")  # where it is installed, `close` wants a harvest first
+FILE_EDITS = ("Edit", "Write", "NotebookEdit")
 LEFTOVERS_SECONDS = 300  # a first run may have many old worktrees to walk and delete
 # How a new worktree gets its environment: the first of these files that it holds decides.
 SETUP = (("repo-tasks.toml", ("uv", "run", "inv", "dev-env.setup")), ("uv.lock", ("uv", "sync")))
@@ -2290,6 +2293,39 @@ def unreviewed(record: Record) -> list[str]:
     ]
 
 
+def harvested(path: Path | None) -> bool:
+    """Whether session-harvest ran since its last work: none was run, or it was asked for more afterwards and
+    changed a file or committed for that. The harvest's own edits come before anybody asks for more."""
+    done, asked = False, False
+    for row in turns(path) if path else ():
+        source = row.get("attachment") if row.get("type") == "attachment" else row
+        content = (row.get("message") or {}).get("content")
+        if isinstance(source, dict) and (source.get("origin") or {}).get("kind") in ("human", "peer"):
+            asked = True
+        if isinstance(content, str) and "<command-name>/session-harvest</command-name>" in content:
+            done, asked = True, False
+        for block in content if isinstance(content, list) and row.get("type") == "assistant" else ():
+            if not isinstance(block, dict) or block.get("type") != "tool_use":
+                continue
+            name, given = block.get("name"), block.get("input") or {}
+            if name == "Skill" and str(given.get("skill", "")).endswith("session-harvest"):
+                done, asked = True, False
+            elif asked and (name in FILE_EDITS or "git commit" in str(given.get("command", ""))):
+                done = False
+    return done
+
+
+def unharvested(record: Record) -> list[str]:
+    """What a session knows and has not written down goes when it ends, and nobody reopens one to get it."""
+    if not HARVEST.is_file() or harvested(transcript(record["session"])):
+        return []
+    return [
+        "it has not run session-harvest since its last work: send it `Run /session-harvest, then answer again.` "
+        "Where it cannot answer, have another session harvest its transcript. --unharvested '<why>' closes it "
+        "as it is, for one that only looked something up or whose transcript was harvested"
+    ]
+
+
 def clear_scratch(record: Record) -> str:
     """Takes away what an ended session answered for. Returns one line, and never fails a `close`."""
     code, said = closing_script("apply", record)
@@ -3212,6 +3248,8 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
     reasons = [reason for reason in reasons if reason not in unread]
     items = what_is_left(record) if args.left_as_said else args.left or []
     reasons += left_nowhere(runner, record, items)
+    excused = args.unharvested or never_began(record, terminal_of(runner, record), running)
+    reasons += [] if excused else unharvested(record)
     checked = {**record, "worktree": None} if args.keep_worktree else record
     unasked = args.unreviewed or never_began(record, terminal_of(runner, record), running)
     open_ones = [] if unasked else unreviewed(checked)
@@ -3229,6 +3267,8 @@ def close(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         ending["answered"] = args.answered
     if args.unreviewed:
         ending["unreviewed"] = args.unreviewed
+    if args.unharvested:
+        ending["unharvested"] = args.unharvested
     left = end(runner, record, ending, sleep, args.keep_worktree, reviewed, args.drop_ignored)
     print(f"closed {record['name']}: {left}; `reopen {record['name']}` brings the conversation back")
     if shown:
@@ -3328,6 +3368,8 @@ def still_needed(runner: Runner, record: Record, running: dict[str, dict[str, An
         reasons.append("it does not say that it is done: its last reply has no list headed LEFT")
     if rest := record.get("resting"):
         reasons.append(f"it waits for {rest['for']}")
+    if not never_began(record, terminal_of(runner, record), running):
+        reasons += unharvested(record)
     terminal = terminal_of(runner, record)
     if record.get("handed_by"):  # it talks to the person alone, so every turn is theirs to read
         if not was_seen(terminal):
@@ -4460,6 +4502,9 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--drop-ignored", action="store_true", help="ignored files in the worktree may go")
     end.add_argument(
         "--unreviewed", metavar="WHY", help="close it though it did not review what it made; its scratch files stay"
+    )
+    end.add_argument(
+        "--unharvested", metavar="WHY", help="close it though it ran no session-harvest since its last work"
     )
     end.add_argument("--user-asked", action="store_true", help="the user told you to close it, though it is theirs")
     end.add_argument("--answered", metavar="WORDS", help="what the user asked it directly, and how that ended")

@@ -297,7 +297,17 @@ opened themselves stays, and no command here touches it. A session that was star
    - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now.
      `rest` is only for what goes on without the user: `rest <name> --until-merged <its branch>` for
      a merge, `--for "<what>"` for work elsewhere. A `--for` runs out after four hours.
-4. **`reopen <name>`** brings the conversation back when a question turns up later.
+4. **`reopen <name>`** brings the conversation back when a question turns up later. That is yours to
+   do: **the user never reopens a session**, so no report, card or note offers it to them, and
+   whatever they may want is in a plan or a card before the close.
+
+   **Harvest before the close.** Where `session-harvest` is installed, `close` and `tidy` leave open
+   a session that has not run it since its last work: send it
+   `Run /session-harvest, then answer again.` A session that cannot answer has its transcript
+   harvested by another first. `--unharvested '<why>'` is for one that only looked something up, or
+   whose transcript was harvested. A session the user opened is asked to harvest before anybody
+   proposes closing it. An Opus session is closed as soon as its hard part is settled and written
+   down, and a Sonnet session takes what remains.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
    they typed into it, have yet to see the answer and Crowley cannot show it. It prints everything

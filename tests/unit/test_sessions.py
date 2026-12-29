@@ -211,6 +211,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> 
     monkeypatch.setattr(sessions, "LEFTOVERS", stand_in)
     monkeypatch.setattr(sessions, "CLOSING", tmp_path / "closing.py")  # not installed, unless a test writes one
     monkeypatch.setattr(sessions, "CROWLEY", tmp_path / "crowley.py")  # the same
+    monkeypatch.setattr(sessions, "HARVEST", tmp_path / "session-harvest.md")  # the same
     return Machine(repo, tmp_path / "claude" / "projects" / "app")
 
 
@@ -4119,3 +4120,54 @@ def test_a_session_in_the_same_repository_is_given_one_whose_job_is_over(
     assert "yours now: job (that job is over)" in capsys.readouterr().out
     [record] = sessions.records()
     assert (record["driver"], record["finished"]) == ("other", None)
+
+
+# --- no session ends before it wrote down what it knows --------------------------------------------
+
+
+def did(tmp_path: Path, *rows: str) -> Path:
+    """A transcript of the named steps: `ask` of another session, `edit`, `harvest`, or a typed `command`."""
+    tool = {"edit": ("Edit", {}), "harvest": ("Skill", {"skill": "session-harvest"})}
+    lines: list[dict[str, object]] = []
+    for row in rows:
+        if row == "ask":
+            lines.append({"type": "user", "origin": {"kind": "peer"}, "message": {"content": "more"}})
+        elif row == "command":
+            content = "<command-name>/session-harvest</command-name>"
+            lines.append({"type": "user", "message": {"content": content}})
+        else:
+            name, given = tool[row]
+            block = {"type": "tool_use", "name": name, "input": given}
+            lines.append({"type": "assistant", "message": {"content": [block]}})
+    path = tmp_path / "transcript.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("rows", "done"),
+    [
+        (("ask", "edit"), False),
+        (("ask", "edit", "harvest", "edit"), True),  # the harvest's own edits
+        (("ask", "harvest", "ask"), True),  # asked afterwards, and changed nothing
+        (("ask", "harvest", "ask", "edit"), False),
+        (("edit", "command"), True),
+    ],
+)
+def test_a_harvest_counts_until_the_session_changes_something_it_was_asked_for(
+    tmp_path: Path, rows: tuple[str, ...], done: bool
+):
+    assert sessions.harvested(did(tmp_path, *rows)) is done
+
+
+def test_a_session_is_not_closed_before_it_harvested_unless_the_reason_is_said(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    sessions.HARVEST.write_text("installed", encoding="utf-8")
+
+    with pytest.raises(sessions.Refused, match="has not run session-harvest"):
+        act(machine, *CLOSE)
+
+    assert act(machine, *CLOSE, "--unharvested", "it only looked something up") == 0
+    assert "closed job" in capsys.readouterr().out

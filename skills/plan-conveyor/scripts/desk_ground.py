@@ -2,6 +2,7 @@
 
 Only a PNG can be looked into with what Python brings along. `why_not` therefore refuses every other
 kind where somebody hands a picture in, and `desk.js` measures by the same rule whatever reaches the page.
+`first_frame` is the one thing a GIF is opened for: what the page shows of a film that was stopped.
 """
 
 import struct
@@ -16,6 +17,7 @@ SAMPLES = 200  # points looked at along the shorter side
 PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp")
 CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}  # by the colour type of a PNG
 GREY, PALETTE, GREY_ALPHA = 0, 3, 4
+GIF_EXTRA, GIF_FRAME, GIF_END = 0x21, 0x2C, 0x3B  # what a part of a GIF begins with
 
 
 class UnreadableError(ValueError):
@@ -41,6 +43,39 @@ def why_not(file: Path) -> str:
     except UnreadableError as exc:
         return f"{file.name} {exc}, so nobody can tell whether its ground is dark: save it as a plain PNG"
     return too_light(file.name, share)
+
+
+def first_frame(content: bytes) -> bytes | None:
+    """A GIF of the first frame alone. None for anything that is no film: another kind, one frame, or cut off."""
+    if content[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    try:
+        at = 13 + _colours(content[10])
+        ends = 0
+        while content[at] != GIF_END:
+            if content[at] == GIF_FRAME:
+                if ends:
+                    return content[:ends] + bytes([GIF_END])
+                at += 11 + _colours(content[at + 9])  # the frame's place, its colours, and the size of its codes
+                ends = at = _after_blocks(content, at)
+            elif content[at] == GIF_EXTRA:
+                at = _after_blocks(content, at + 2)
+            else:
+                return None
+    except IndexError:
+        return None
+    return None
+
+
+def _colours(flags: int) -> int:
+    """The length of the colour table that a GIF's flags announce."""
+    return 3 * 2 ** ((flags & 7) + 1) if flags & 0x80 else 0
+
+
+def _after_blocks(content: bytes, at: int) -> int:
+    while content[at]:
+        at += content[at] + 1
+    return at + 1
 
 
 def too_light(name: str, share: float) -> str:

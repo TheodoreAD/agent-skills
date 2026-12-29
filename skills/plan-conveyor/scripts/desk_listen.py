@@ -35,6 +35,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import decisions
 import desk
+import desk_ground
 import desk_news
 import desk_page
 import desk_screens
@@ -445,6 +446,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.NOT_FOUND)
             return
         content, suffix = path.read_bytes(), path.suffix.lower()
+        if asked.get("kind") == "still":
+            content = desk_ground.first_frame(content) or content
         if suffix in desk_page.SOUNDS:
             self._sound(content, desk_page.SOUNDS[suffix])
         else:

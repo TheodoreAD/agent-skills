@@ -89,7 +89,7 @@ def uid(drawn: Json, number: str) -> str:
 
 def address(drawn: Json, name: str, view: str, kind: str = "") -> str:
     """Where the listener gives a picture out: by its name in `screens.json`, never by a path. `kind` is
-    "moving" for another file of the same picture."""
+    "moving" for another file of the same picture, "still" for the first frame of a film that has none."""
     of = f"&amp;kind={kind}" if kind else ""
     desk = f"/{quote(drawn['desk'])}/" if drawn.get("desk") else ""
     return f"{desk}picture?name={quote(name, safe='')}&amp;view={quote(view, safe='')}{of}"
@@ -113,7 +113,8 @@ def picture(drawn: Json, name: str, switch: Sequence[str] = (), *, caption: bool
         size = f' width="{file["width"]}" height="{file["height"]}"' if "width" in file else ""
         moves = f' data-moving="{address(drawn, name, view, "moving")}"' if file.get("moving") else ""
         play = button("play", "play") if moves else ""
-        image = f'<img data-src="{address(drawn, name, view)}"{moves} alt="{esc(found["alt"])}"{size}'
+        still = "still" if file.get("moving") == file["file"] else ""
+        image = f'<img data-src="{address(drawn, name, view, still)}"{moves} alt="{esc(found["alt"])}"{size}'
         cut = _cut(found["crop"], file)
         inside = f"<span class=crop style='{cut[0]}'>{image} style='{cut[1]}'></span>" if cut else f"{image}>"
         zoom = f'<button type=button class=zoom aria-label="Enlarge: {esc(found["alt"])}">{inside}</button>'

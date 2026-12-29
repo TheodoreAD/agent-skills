@@ -198,14 +198,17 @@ def test_an_open_page_renews_itself_after_an_update_but_not_under_the_pen(person
     assert page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
 
 
+@pytest.mark.parametrize("files", [{"file": "still.png", "moving": "film.gif"}, {"file": "film.gif"}])
 @pytest.mark.parametrize(("motion", "word"), [("no-preference", "Stop"), ("reduce", "Play")])
-def test_a_film_plays_by_itself_unless_the_system_asks_for_rest(person: Person, bakery: Bakery, motion: str, word: str):
+def test_a_film_plays_by_itself_unless_the_system_asks_for_rest(
+    person: Person, bakery: Bakery, motion: str, word: str, files: dict[str, str]
+):
     frames = [Image.new("RGB", (60, 40), (shade, shade, shade)) for shade in (30, 60)]
     frames[0].save(bakery.repo / "still.png")
     frames[0].save(bakery.repo / "film.gif", save_all=True, append_images=frames[1:], duration=200, loop=0)
     asked = {
         "schema": "desk/1",
-        "pictures": {"walk": {"file": "still.png", "moving": "film.gif", "alt": "A walk"}},
+        "pictures": {"walk": {**files, "alt": "A walk"}},
         "questions": {"1": {"show": ["walk"]}},
     }
     extras = bakery.repo / "extras.json"

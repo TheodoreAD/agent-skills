@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import decisions
+import desk_ground
 import desk_news
 from desk_questions import (
     BLOCKS,
@@ -156,6 +157,9 @@ def _picture_json(picture: Picture) -> dict[str, object]:
     }
     for name, file in picture.moving.items():
         views[name]["moving"] = str(file)
+    for name, file in picture.views.items():
+        if name not in picture.moving and _is_film(file):
+            views[name]["moving"] = str(file)  # the page asks for its first frame as the still
     return {
         "alt": picture.alt,
         "caption": picture.caption,
@@ -164,6 +168,13 @@ def _picture_json(picture: Picture) -> dict[str, object]:
         "views": views,
         **({"small": str(picture.small)} if picture.small else {}),
     }
+
+
+def _is_film(file: Path) -> bool:
+    try:
+        return file.suffix.lower() == ".gif" and desk_ground.first_frame(file.read_bytes()) is not None
+    except OSError:
+        return False
 
 
 def _size(file: Path) -> dict[str, int]:

@@ -1718,6 +1718,26 @@ def test_no_light_picture_gets_onto_the_desk(bakery: Path, capsys: pytest.Captur
         assert why in capsys.readouterr().err
 
 
+def gif(frames: int) -> bytes:
+    """One point, black or white by turns, with colours of its own on every second frame."""
+    out = b"GIF89a" + bytes([1, 0, 1, 0, 0x80, 0, 0]) + bytes(3) + b"\xff" * 3
+    out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    for number in range(frames):
+        own = bytes(6) if number % 2 else b""
+        out += b"\x21\xf9\x04\x00\x14\x00\x00\x00"
+        out += b"\x2c" + bytes([0, 0, 0, 0, 1, 0, 1, 0, 0x80 if own else 0]) + own + b"\x02\x02\x44\x01\x00"
+    return out + b"\x3b"
+
+
+def test_a_stopped_film_is_its_first_frame():
+    assert desk_ground.first_frame(gif(3)) == gif(1)
+
+
+@pytest.mark.parametrize("content", [gif(1), gif(3)[:-30][:40], b"\x89PNG\r\n\x1a\n", b"", b"GIF89a"])
+def test_what_is_no_whole_film_has_no_first_frame_to_stop_at(content: bytes):
+    assert desk_ground.first_frame(content) is None
+
+
 def test_a_light_picture_of_the_repo_keeps_its_question_from_being_shown(bakery: Path):
     (bakery / "docs/decisions/1.md").write_text(LOOK, encoding="utf-8")
     picture = bakery / "stone.png"

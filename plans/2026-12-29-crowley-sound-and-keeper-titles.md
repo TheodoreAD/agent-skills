@@ -36,4 +36,7 @@ cause, another view of the page the other. Both are covered; neither was reprodu
 
 - [x] Sound button, path, and news of changed media, with tests
 - [x] Old keeper records, space names, Foreman, with tests
-- [ ] Gate on Windows and Linux, push, CI, install
+- [x] Full gate on Windows (3592 passed), Linux tests (685), pushed as `8133df2`, CI green
+- [ ] Install, then see live: a Play button on a question with a sound, and a keeper with a crew
+      titled Foreman. Neither was seen outside the tests (no question on the page had a sound on
+      2026-12-29). Land this plan then.

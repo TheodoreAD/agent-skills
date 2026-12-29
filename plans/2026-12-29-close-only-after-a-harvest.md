@@ -30,4 +30,6 @@ Not seen: work done after a harvest by shell commands alone, without a commit.
 ## Steps
 
 - [x] The check, its tests, the skill's words
-- [ ] Gate on Windows and Linux, push, CI, install
+- [x] Full gate on Windows (3592 passed), Linux tests (685), pushed as `8133df2`, CI green
+- [x] `harvested` read one real transcript rightly (the builder's own, after its harvest)
+- [ ] Install, then see one real `close` refuse or pass; land this plan then

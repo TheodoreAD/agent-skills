@@ -4173,6 +4173,121 @@ def test_a_session_is_not_closed_before_it_harvested_unless_the_reason_is_said(
     assert "closed job" in capsys.readouterr().out
 
 
+# --- a lost process, a second wait, `reopen` and the spaces -----------------------------------------------
+
+
+def lost(machine: Machine, session: str) -> None:
+    """Its process ends from outside, and its terminal goes with it."""
+    machine.running.pop(session)
+    for address, terminal in list(machine.terminals.items()):
+        if terminal["session"] == session:
+            del machine.terminals[address]
+
+
+def test_wait_says_at_once_that_a_session_it_saw_has_lost_its_process(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+):
+    begin(machine)
+    status("driver", 5, 9 * HOUR)
+    job = job_session()
+    last_word(machine, 0)
+    capsys.readouterr()
+
+    code, took = watched(machine, then=lambda passed: lost(machine, job) if passed == 20 else None)
+
+    assert (code, took) == (0, 60)
+    out = capsys.readouterr().out
+    assert f"GONE: job has no process any more, and nothing here closed it: `reopen {job[:8]}`" in out
+    assert "SESSION: job" not in out
+    assert watched(machine, "--hours", "0.1")[0] == 1
+
+
+def test_wait_takes_no_session_for_lost_that_this_script_ended(machine: Machine, capsys: pytest.CaptureFixture[str]):
+    begin(machine)
+    status("driver", 5, 9 * HOUR)
+    job = job_session()
+
+    def closing(passed: float) -> None:
+        if passed == 20:  # `close` has ended the process and still clears away what it left
+            sessions.mark_ending(sessions.pick("job", "open"))
+            lost(machine, job)
+
+    watched(machine, "--hours", "0.1", then=closing)
+
+    assert "GONE" not in capsys.readouterr().out
+
+
+def test_the_head_office_hears_of_a_lost_driver_of_another_job(
+    machine: Machine, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    begin(machine)
+    status("driver", 5, 9 * HOUR)
+    status("office", 5, 9 * HOUR)
+    job = job_session()
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "office")
+    machine.running["office"] = {"sessionId": "office", "pid": 9, "name": "office"}
+    sessions.write(sessions.office_file("office"), {"since": "now"})
+    capsys.readouterr()
+
+    watched(machine, then=lambda passed: lost(machine, job) if passed == 20 else None)
+
+    assert "GONE: job, started by the driver, has no process any more" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("second", "ends"), [((), True), (("--own",), False)], ids=["the-same-kind", "another-kind"])
+def test_a_second_wait_of_a_session_ends_the_first(
+    machine: Machine, capsys: pytest.CaptureFixture[str], second: tuple[str, ...], ends: bool
+):
+    status("driver", 5, 9 * HOUR)
+    newer = sessions.build_parser().parse_args(["wait", *second])
+
+    code, took = watched(machine, "--hours", "0.1", then=lambda t: sessions.claim_wait(newer) if t == 40 else None)
+
+    assert ("SUPERSEDED" in capsys.readouterr().out) is ends
+    assert (code, took) == ((0, 40) if ends else (1, 360))
+
+
+def test_reopen_brings_back_the_lost_session_and_not_an_older_closed_one_of_its_name(machine: Machine):
+    begin(machine)
+    old = job_session()
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    begin(machine)
+    new = sessions.pick("job", "open")["session"]
+    lost(machine, new)
+
+    assert act(machine, "reopen", "job") == 0
+
+    assert option(machine.started[-1], "--resume") == new != old
+    assert sessions.pick("job", "open")["session"] == new
+
+
+def test_reopen_says_why_it_cannot_while_a_session_of_that_name_runs(machine: Machine):
+    begin(machine)
+    act(machine, "close", "job", "--read", "bbbbbbbb", "--verdict", "enough", "--nothing-left")
+    begin(machine)
+    new = sessions.pick("job", "open")["session"]
+
+    with pytest.raises(sessions.Refused, match=f"already running: {new[:8]}"):
+        act(machine, "reopen", "job")
+
+    assert len(machine.started) == 2
+
+
+def test_reopen_does_not_choose_between_two_lost_sessions_of_one_name(machine: Machine):
+    begin(machine)
+    record = sessions.pick("job", "open")
+    lost(machine, record["session"])
+    other = "0ther-session"
+    sessions.save(record | {"session": other})
+
+    with pytest.raises(sessions.Refused, match="fits several") as refusal:
+        act(machine, "reopen", "job")
+
+    assert record["session"][:8] in str(refusal.value)
+    assert other[:8] in str(refusal.value)
+    assert len(machine.started) == 1
+
+
 def test_a_transcript_is_read_on_from_where_it_was_left(machine: Machine, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(sessions, "DIGEST_SAVE_BYTES", 1)
     machine.say("s", "user", "aaaaaaaa", "go", origin={"kind": "human"})

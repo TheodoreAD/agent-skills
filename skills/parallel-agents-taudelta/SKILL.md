@@ -129,19 +129,20 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
   with, what `wait` has said, the last replies it brought to Crowley (and through `crowley.py`, that
   page's own files), how much of the week was spent when, and one record per question for the user
-  (its choices, what it holds up, the answer). `start` and `handover` make a worktree and a branch
-  in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in the
-  Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old conversation
-  once the new one has answered. `close` ends a session it started and removes its tab. Its worktree
-  and branch go too, only where nothing in them is the only copy: no uncommitted change, no unpushed
-  commit, and no ignored file that neither the main checkout nor a command gives back, unless the
-  caller passes `--drop-ignored`. Otherwise it refuses, and it never passes `--force` to git.
-  `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same, by the same
-  checks, to sessions that another one started with this script and nobody closes any more. `close`
-  and `finish` also run `session-harvest`'s clean-up, which removes other agents' worktrees in that
-  repo that are merged, clean, unlocked, used by nobody and a day old, and logs each.
-  `scripts/stage-hunks.py stage` writes to the index of the repo you stand in. Sessions and agents
-  write in their own repos and worktrees.
+  (its choices, what it holds up, the answer), one per waiting `wait`, and how far each large
+  transcript was read (places and ids, no words). `start` and `handover` make a worktree and a
+  branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
+  the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old
+  conversation once the new one has answered. `close` ends a session it started and removes its tab.
+  Its worktree and branch go too, only where nothing in them is the only copy: no uncommitted
+  change, no unpushed commit, and no ignored file that neither the main checkout nor a command gives
+  back, unless the caller passes `--drop-ignored`. Otherwise it refuses, and it never passes
+  `--force` to git. `tidy`, which `start`, `handover`, `close` and `finish` run too, does the same,
+  by the same checks, to sessions that another one started with this script and nobody closes any
+  more. `close` and `finish` also run `session-harvest`'s clean-up, which removes other agents'
+  worktrees in that repo that are merged, clean, unlocked, used by nobody and a day old, and logs
+  each. `scripts/stage-hunks.py stage` writes to the index of the repo you stand in. Sessions and
+  agents write in their own repos and worktrees.
 - **Network**: `git fetch`, the setup command, and `gh`, asked whether a commit's pull request was
   merged.
 
@@ -241,7 +242,10 @@ long job, and correct the brief or the question that chose wrong.
   `sessions.py wait` in the background: it ends when one finished, asks, stopped, is gone or was
   typed into by the user, when the branch one rests for is merged, or when a limit is near. It says
   a thing once, and again after four hours while nobody settled it, a finished session that rests
-  `--for` something too. Start it again (`--reset`: only at the window's reset).
+  `--for` something too. Start it again (`--reset`: only at the window's reset). A newer wait of the
+  same kind ends the older one, which says `SUPERSEDED`: start none for that.
+- **`GONE` from `wait`: the session's process ended and nothing here closed it.** `reopen` it and
+  see that its work goes on. The head office hears it of every job's sessions, drivers included.
 - **A longer job keeps its state in a plan file**, not in chat: `## Progress` updated as it works,
   `## Handoff` for what it needs or leaves. One writer per plan file. The test is whether a fresh
   session could carry on from the file alone.
@@ -297,9 +301,11 @@ opened themselves stays, and no command here touches it. A session that was star
    - **"not settled" in `room` or `list`, or a line from `wait`**: talk to it or close it now.
      `rest` is only for what goes on without the user: `rest <name> --until-merged <its branch>` for
      a merge, `--for "<what>"` for work elsewhere. A `--for` runs out after four hours.
-4. **`reopen <name>`** brings the conversation back when a question turns up later. That is yours to
-   do: **the user never reopens a session**, so no report, card or note offers it to them, and
-   whatever they may want is in a plan or a card before the close.
+4. **`reopen <name>`** brings the conversation back when a question turns up later, or when its
+   process was ended from outside: a session still on record as open with no process comes before
+   any closed one of the name. Where a name fits several it says their ids. That is yours to do:
+   **the user never reopens a session**, so no report, card or note offers it to them, and whatever
+   they may want is in a plan or a card before the close.
 
    **Harvest before the close.** Where `session-harvest` is installed, `close` and `tidy` leave open
    a session that has not run it since its last work: send it

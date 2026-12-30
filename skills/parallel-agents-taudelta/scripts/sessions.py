@@ -20,7 +20,7 @@
     sessions.py tidy                      # close what other sessions started and nobody will close any more
     sessions.py tree                      # who started whom, over every job that is not finished
     sessions.py tree --since 2026-12-01   # the ledger: finished jobs too (--why, --left for more)
-    sessions.py reopen docs-fix           # the same conversation in a new tab
+    sessions.py reopen docs-fix           # the same conversation in a new tab, closed or lost
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
     sessions.py ask --here "Type yes: may I merge?" --title "Merge"   # its own tab shows that it needs the user
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
@@ -118,8 +118,10 @@ an answer to a message is given two hours. `rest --for` says that it waits for s
 or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
 once the remote's develop or default branch holds that branch, squashed or not.
 
-`wait` reads each transcript once and then only what was added, and keeps how far it got in digests/
-beside the records: places and ids, no words.
+`wait` also says at once when a session it saw running has no process any more and nothing here ended it; the
+head office hears it of every job's, drivers included. A newer `wait` of the same session and kind (plain,
+--own, --reset) ends the older one. It reads each transcript once and then only what was added, and keeps how far
+it got in digests/ beside the records: places and ids, no words.
 
 `ask --here` is for a session that only the user's own typing in its tab can let go on, such as after the
 permission check refused a step. It works for a started session too, and the question is its own, not its
@@ -132,7 +134,8 @@ shown cost, by the same status files, with the totals by model first.
 Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
 setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
-writes one JSON record per session and per question, one settings file per session and what `wait` has said, under
+writes one JSON record per session, question and waiting `wait`, one settings file per session and
+what `wait` has said, under
 ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
 
@@ -1575,6 +1578,38 @@ def told_file() -> Path:
     return state_folder("told") / f"{this_session() or 'nobody'}.json"
 
 
+ENDING_SECONDS = 10 * 60  # how long a command that ends a session may take over it
+
+
+def mark_ending(record: Record) -> None:
+    """Notes that this script is about to end a session, so that no `wait` takes it for one that was lost."""
+    save({**record, "ending": time.time()})
+
+
+def lost_news(running: dict[str, dict[str, Any]], before: dict[str, Any], after: dict[str, Any]) -> list[Record]:
+    """The sessions that a `wait` saw running and that no longer are, though nothing here ended them. The head
+    office looks at every job's, since a driver that is lost cannot say so itself."""
+    lost: list[Record] = []
+    for record in records() if is_office() else here():
+        session, key = record["session"], f"alive {record['session']}"
+        dismissed = (state_folder("ended") / f"{session}.json").is_file()
+        if record["state"] != "open" or session == this_session() or dismissed:
+            continue
+        if session in running:
+            after[key] = True
+        elif after.pop(key, None) and time.time() - record.get("ending", 0) >= ENDING_SECONDS:
+            lost.append(record)
+    return lost
+
+
+def lost_line(record: Record) -> str:
+    whose = "" if record["driver"] == this_session() else f", started by {record.get('driver_name') or 'nobody'},"
+    return (
+        f"GONE: {record['name']}{whose} has no process any more, and nothing here closed it: `reopen"
+        f" {record['session'][:8]}` brings it back"
+    )
+
+
 def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], at: float) -> list[str]:
     """What is new about the sessions of this job. Notes in `after` what it says."""
     try:
@@ -1582,7 +1617,9 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
     except Unavailable:  # it is asked again in a minute
         return []
     look_for_merges(runner)
-    lines: list[str] = []
+    lost = lost_news(running, before, after)
+    lines = [lost_line(record) for record in lost]
+    said_gone = {record["session"] for record in lost}
     for record in here():
         why = to_settle(record, running, at)
         said_at = f"at {record['session']}"
@@ -1593,7 +1630,9 @@ def session_news(runner: Runner, before: dict[str, Any], after: dict[str, Any], 
         if (new := words[before.get(key) or 0 :]) and not record.get("counter"):
             lines += [f"USER, into {record['name']}: {text}" for text in new[-3:]]  # `read` has them all
             after[key] = len(words)
-        if why and (before.get(record["session"]) != state or at - before.get(said_at, 0) >= AGAIN_SECONDS):
+        if record["session"] in said_gone:  # its GONE line has said it
+            after[record["session"]], after[said_at] = state, at
+        elif why and (before.get(record["session"]) != state or at - before.get(said_at, 0) >= AGAIN_SECONDS):
             lines.append(f"SESSION: {record['name']}: {why}")
             after[record["session"]] = state
             after[said_at] = at
@@ -1663,6 +1702,24 @@ def by_its_own_name(given: Sequence[str], runner: Runner) -> list[str]:
     ]
 
 
+def claim_wait(args: argparse.Namespace) -> Callable[[], bool]:
+    """Makes this the one `wait` of its session and kind. Returns whether a newer one has taken over since. The
+    older one ends itself: nothing is killed, so no process can be taken for another."""
+    if not this_session():
+        return lambda: False
+    kind = "own" if args.own else "reset" if args.reset else "all"
+    path, token = state_folder("waits") / f"{this_session()}-{kind}.json", uuid.uuid4().hex
+    write(path, {"token": token, "pid": os.getpid()})
+
+    def superseded() -> bool:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))["token"] != token
+        except (OSError, ValueError, KeyError, TypeError):
+            return False  # unreadable is no reason to stop watching
+
+    return superseded
+
+
 def watch(
     args: argparse.Namespace,
     runner: Runner = run,
@@ -1684,7 +1741,11 @@ def watch(
     # Without a running window, what is known is the old one, and it has reset already.
     window = known if known and not args.own and (args.reset or known.resets > began) else None
     looked = 0.0
+    superseded = claim_wait(args)
     while clock() < began + args.hours * 3600:
+        if superseded():
+            print("SUPERSEDED: a newer `wait` of this session watches now; there is nothing to do for this one")
+            return 0
         seen = statuses()
         newest = latest(status.five_hour for status in seen.values())
         # A minute later, so that whoever is woken by this finds the new window.
@@ -3410,6 +3471,7 @@ def end(
     of the worktree, which stays if the files in it could not be taken away first."""
     if (terminal := terminal_of(runner, record)) is not None:
         if terminal.get("state") == "live":
+            mark_ending(record)
             runner(["hc", "kill", record["terminal"], "--json"])
             for _ in range(10):
                 if record["session"] not in claude_sessions(runner):
@@ -3551,17 +3613,40 @@ def tidy(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float]
     return 0
 
 
+def to_reopen(name: str, running: dict[str, dict[str, Any]]) -> Record:
+    """The session `reopen` means: by its name, or by the start of its id. One that is still on record as open and
+    lost its process comes before any closed one of the name, and two such are not chosen between."""
+    known = records()
+    named = [r for r in known if r["name"] == name]
+    matching = named or [r for r in known if r["session"].startswith(name)]
+    if not matching:
+        raise Refused(f"no session named {name} was started from here; `list --all` shows every one")
+
+    def said(record: Record) -> str:
+        return f"{record['session'][:8]} ({record['state']}, started {record['started'][:16]})"
+
+    opened = [r for r in matching if r["state"] == "open"]
+    gone = [r for r in opened if r["session"] not in running]
+    if live := [r for r in opened if r["session"] in running]:
+        more = f"; one that lost its process is {', '.join(map(said, gone))}: reopen it by that id" if gone else ""
+        raise Refused(f"that conversation is already running: {', '.join(map(said, live))}{more}")
+    if len(gone) > 1:
+        raise Refused(f"{name} fits several that lost their process, name one by its id: {', '.join(map(said, gone))}")
+    if gone:
+        return gone[0]
+    if not (closed := [r for r in matching if r["state"] == "closed"]):
+        raise Refused(f"{name} is neither closed nor open: {', '.join(map(said, matching))}")
+    if len(closed) > 1:
+        print(f"{name} fits several, this is the newest; by id: {', '.join(map(said, closed[:-1]))}")
+    return closed[-1]
+
+
 def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
     running = claude_sessions(runner)
-    gone = [
-        r
-        for r in records()
-        if r["state"] == "open" and r.get("counter") and args.name in (r["name"], r["session"])
-        if r["session"] not in running
-    ]
-    record: Record = gone[-1] if gone else pick(args.name, "closed")
+    record: Record = to_reopen(args.name, running)
     if record["session"] in running:
         raise Refused("that conversation is already running somewhere")
+    lost = record["state"] == "open"
     if record.get("counter") and (sits := keeper_in(record["folder"])) and sits["session"] != record["session"]:
         record = {**record, "counter": False}  # the seat is taken: it comes back as an ordinary session
     path = transcript(record["session"])
@@ -3583,11 +3668,19 @@ def reopen(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[floa
         "kept_for": SEAT if record.get("counter") else None,
         "resting": None,
     }
-    if not record.get("handed_by"):  # that one stays its own
-        driver = this_session()
-        if driver != record["driver"]:
-            record = drive(record, driver, claude_sessions(runner).get(driver or "", {}).get("name"), "reopen")
-    record |= open_tab(runner, record, claude)
+    driver = this_session()
+    theirs = lost and record["driver"] in running  # it was never closed, and whoever drives it still does
+    if not record.get("handed_by") and not theirs and driver != record["driver"]:  # a handed one stays its own
+        record = drive(record, driver, running.get(driver or "", {}).get("name"), "reopen")
+    old = terminal_of(runner, record) if lost else None  # what is left of its terminal
+    beside = old if old and old.get("state") == "live" else None
+    before = record.get("terminal")
+    record = {**record, "ending": 0}
+    record |= open_tab(runner, record, claude, beside)
+    if old:
+        if beside:
+            runner(["hc", "kill", str(before), "--json"])
+        runner(["hc", "rm", str(before), "--json"])
     save(record)
     name_tab(runner, record, sleep)
     await_start(runner, record, sleep)
@@ -4443,6 +4536,7 @@ def fresh(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float
         raise give_up(runner, new, sits, why, sleep) from why
     save(new)
     mark_office(new)
+    mark_ending(record)
     if plan:
         write(state_folder("plan") / f"{session}.json", {"plan": plan})
     ended = drop_terminal(runner, record, sleep)
@@ -4696,8 +4790,8 @@ def build_parser() -> argparse.ArgumentParser:
     how.add_argument("--moot", metavar="WHY", help="why nobody has to answer it any more")
     settled.set_defaults(act=settle)
 
-    again = commands.add_parser("reopen", help="bring a closed session's conversation back in a new tab")
-    again.add_argument("name")
+    again = commands.add_parser("reopen", help="bring a closed or lost session's conversation back in a new tab")
+    again.add_argument("name", help="its name, or the start of its session id")
     again.set_defaults(act=reopen)
 
     stray = commands.add_parser("show", help="open tabs for sessions started with `claude --bg`")

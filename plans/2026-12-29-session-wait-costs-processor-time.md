@@ -39,3 +39,6 @@ wait from the same session should end the first or refuse.
       first read of real transcripts of 290 to 590 MB: 1.5 to 3.5 s, later ones under 0.1 s.
 - [x] A newer `wait` of the same session and kind ends the older one.
 - [ ] Measure a running `wait` once the drivers have restarted theirs on the new code.
+
+Pushed as `e80299c`, CI green, installed with `inv ai.update-skills` the same day. A `wait` started
+before the install runs the old code until its driver starts it again.

@@ -1,0 +1,54 @@
+---
+status: idea
+updated: 2026-12-30
+source_repo: ~/plans
+source_session: 5f51a623-1d91-46b7-a6a5-44caa2621db9.jsonl
+source_moment: 2026-12-30T14:11:00Z
+source_plan: # the filing repo's plan that owns this decision, or blank if it reports a fact
+---
+
+# Crowley a reading part
+
+## Context
+
+The user, 2026-12-30, to the game's driver: "i'll need the results of reserach in the catalog
+somehow, i won't read it from here", then "they can go to crowley too, no problem, just need them
+somewhere organized" and "and easy to reference inside our own system". It fits decision 423 of the
+game (2026-12-25): lessons, vocabulary, studies and the library move beside the decisions; nothing
+shows them there yet.
+
+Today a thing is put there with `crowley.py show --text`. Read in the code (head office,
+2026-12-30): it stays until the person says something on it and a session takes that; `take` then
+drops it, files and all (`desk.py` `_take_sight`, `desk_state.py` `drop_sight`). So a piece read and
+commented on is gone.
+
+## Progress
+
+- **2026-12-30, point 6 is built.** `take` on a shown thing keeps it on the desk and writes it, with
+  its text, pictures and the person's words, to `docs/reading/<number>.md`
+  (`skills/plan-conveyor/scripts/desk_reading.py`). A published repo keeps that file in the plans
+  store (`_reading/<repo>/`), and without a store it holds neither text nor words. An answered thing
+  can be opened from the Archive for 30 days; points 1 to 4 give these files a lasting list.
+- **Next:** points 1 to 4.
+- **Seen and left:** an answer to a _question_ that is changed before any session reads it keeps
+  only the newest words in the record; the earlier ones stay in the desk's `done/` folder.
+
+## Recommended direction
+
+A **Reading** part beside the questions.
+
+1. Organized by labels, not a tree (subject, project, day, who asked); new and unread first; found
+   by a word.
+2. Each piece has a short, lasting name, usable in speech, commits, plans, decisions and pages, like
+   a decision's number; links both ways between a piece and the decisions and plans that rest on it.
+3. A short version first: a picture or two, one sentence, five points, how sure it is, three minutes
+   at most; the long page one press behind. The page in the project's repo stays the only original:
+   Crowley shows it and holds no second copy.
+4. The person can answer there: a word, or "tell me more", and the piece stays afterwards.
+5. Published nowhere: other games' pictures are for private study.
+
+6. Nothing is lost on submit (the user asked, 2026-12-30: "are we losing information after
+   submitting it in crowley?"). Checked that day: an answer to a question goes into its record in
+   git, and every answer stays as JSON under the desk's `done/`. But `take` on a shown thing deletes
+   its text and pictures, and what the person said on it is then only in `done/` on this one
+   computer, outside git. Keep the shown thing, and put the words where they last.

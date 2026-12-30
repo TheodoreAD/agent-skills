@@ -926,10 +926,13 @@ def _add_session_commands(commands: Any) -> None:
     show.add_argument("--who", help="the name of this session")
 
     piece = add("reading", "write a piece to read: the short version, and where the long page is", cmd_reading)
-    piece.add_argument("title")
-    piece.add_argument("--sentence", required=True, help="what was found, in one sentence")
-    piece.add_argument("--point", action="append", metavar="TEXT", help="up to five points")
-    piece.add_argument("--picture", action="append", metavar="FILE", help="up to two, on a dark ground")
+    most = desk_reading.MOST_WORDS
+    piece.add_argument("title", help=f"at most {most['title']} words")
+    piece.add_argument("--sentence", required=True, help=f"what was found, in one of at most {most['sentence']} words")
+    points = f"one point of at most {most['point']} words; at most {desk_reading.MOST_POINTS} of them"
+    piece.add_argument("--point", action="append", metavar="TEXT", help=points)
+    pictures = f"on a dark ground; at most {desk_reading.MOST_PICTURES}"
+    piece.add_argument("--picture", action="append", metavar="FILE", help=pictures)
     piece.add_argument("--sure", choices=desk_reading.SURE, help="how sure it is")
     piece.add_argument("--label", action="append", help="its subject; several times")
     piece.add_argument("--page", metavar="PATH", help="the long page, by its path in the repo")

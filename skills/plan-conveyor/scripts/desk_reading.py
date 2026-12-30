@@ -10,6 +10,11 @@ copy of what was said: the desk's state folder is on one computer only. Where th
   person said are not for everybody. Without a store the piece is in the repo, holding neither.
 
 Pictures of a shown thing lie outside git, with those of the questions, and a piece names them `pic:<name>`.
+
+Pieces link to one another by wikilinks, `[[./3|Its title]]`: the file `3.md` beside this one, whatever other
+`3.md` a vault of many projects holds. What another tool adds to the frontmatter stays.
+They stand under `## Links`, one a line, `- Answers [[1]]` for a follow-up; one in the short version or the
+text counts too. Only one end is written: "linked from" is worked out on reading.
 """
 
 from __future__ import annotations
@@ -34,6 +39,10 @@ MOST_POINTS, MOST_PICTURES = 5, 2
 SAID_RE = re.compile(r"^## Said (\S+): (.+?)\s*$")
 GIVEN_RE = re.compile(r"^<!-- given (\S+) -->$")
 TEXT_HEADING = "## Text"  # all after it is the text, whatever it holds
+LINKS_HEADING = "## Links"
+# A wikilink to a piece: `[[./3|words]]`, and as typed by hand `[[3]]` or `[[reading/3.md|words]]`.
+WIKI_RE = re.compile(r"\[\[(?:\./|(?:[^\[\]|]*/)?reading/)?(\d+)(?:\.md)?(?:\|([^\[\]]*))?\]\]")
+ANSWERS = "Answers "
 PICTURE_LINE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)$")
 # How a decision or a plan cites a piece.
 CITE_RE = re.compile(r"\breading (\d+)\b|\bdocs/reading/(\d+)\.md\b", re.IGNORECASE)
@@ -60,31 +69,58 @@ class Piece:
     pictures: tuple[tuple[str, str], ...] = ()  # what each shows, and its name
     said: tuple[Said, ...] = ()
     text: str = ""
+    links: tuple[str, ...] = ()  # the lines under `## Links`, as they stand
+    extra: tuple[str, ...] = ()  # the frontmatter lines of keys that are not ours, as they stand
 
 
 def parse(text: str, number: str, path: Path | None = None) -> Piece:
     text = text.replace("\r\n", "\n")
-    front = {key: value for key, value in plans.parse_frontmatter(text).items() if value}
+    front = {key: value for key, value in plans.parse_frontmatter(text).items() if key in KEYS and value}
     body = text.split("\n")
+    extra = list[str]()
     if body and body[0] == "---" and "---" in body[1:]:
-        body = body[body.index("---", 1) + 1 :]
+        end = body.index("---", 1)
+        extra = _others(body[1:end], front)
+        body = body[end + 1 :]
     rest = ""
     if TEXT_HEADING in body:
         at = body.index(TEXT_HEADING)
         body, rest = body[:at], "\n".join(body[at + 1 :]).strip()
     title, head, said = "", list[str](), list[tuple[str, str, list[str]]]()
+    links, linking = list[str](), False
     for line in body:
         if line.startswith("# ") and not title:
             title = line[2:].strip()
+        elif line.rstrip() == LINKS_HEADING:
+            linking = True
         elif found := SAID_RE.match(line):
             said.append((found[1], found[2], []))
+            linking = False
+        elif linking:
+            links += [line.rstrip()] if line.strip() else []
         elif said:
             said[-1][2].append(line)
         else:
             head.append(line)
     pictures = tuple((m[1], m[2]) for line in head if (m := PICTURE_LINE_RE.match(line)))
     note = "\n".join(line for line in head if not PICTURE_LINE_RE.match(line)).strip()
-    return Piece(number, title, path, front, note, pictures, tuple(_said(*one) for one in said), rest)
+    kept = tuple(_said(*one) for one in said)
+    return Piece(number, title, path, front, note, pictures, kept, rest, tuple(links), tuple(extra))
+
+
+def _others(lines: Sequence[str], front: dict[str, str]) -> list[str]:
+    """The lines of keys that are not ours. A key of ours that another tool made a list is read into `front`."""
+    other, key, listed_values = list[str](), "", list[str]()
+    for line in (*lines, "end:"):
+        if found := re.match(r"([^\s:#-][^:]*):", line):
+            if key in KEYS and listed_values:
+                front[key] = ", ".join(listed_values)
+            key, listed_values = found[1], []
+        elif key in KEYS and (item := re.match(r"\s*- +(.*)", line)):
+            listed_values.append(item[1].strip().strip("\"'"))
+        if key not in KEYS and line != "end:":
+            other.append(line)
+    return other
 
 
 def _said(day: str, what: str, lines: Sequence[str]) -> Said:
@@ -97,9 +133,10 @@ def _said(day: str, what: str, lines: Sequence[str]) -> Said:
 def render(piece: Piece) -> str:
     """The file for a piece. `parse(render(p))` gives the same piece back."""
     front = [f"{key}: {plans.yaml_scalar(piece.front[key])}" for key in KEYS if piece.front.get(key)]
-    out = ["---", *front, "---", "", f"# {piece.title}", ""]
+    out = ["---", *front, *piece.extra, "---", "", f"# {piece.title}", ""]
     out += [piece.note, ""] if piece.note else []
     out += [line for alt, name in piece.pictures for line in (f"![{alt}]({name})", "")]
+    out += [LINKS_HEADING, "", *piece.links, ""] if piece.links else []
     for said in piece.said:
         out += [f"## Said {said.day}: {said.what}", ""]
         out += [f"<!-- given {said.given} -->", ""] if said.given else []
@@ -124,6 +161,26 @@ def add_said(piece: Piece, said: Sequence[Said]) -> Piece:
     """With those that it does not hold yet."""
     known = {one.given for one in piece.said if one.given}
     return replace(piece, said=(*piece.said, *(one for one in said if one.given not in known)))
+
+
+def links_of(piece: Piece) -> dict[str, str]:
+    """The pieces that this one names: each number with "answers" or "related"."""
+    found: dict[str, str] = {}
+    for line in (*piece.links, piece.note, piece.text):
+        how = "answers" if line.lstrip("-* ").startswith(ANSWERS) else "related"
+        for match in WIKI_RE.finditer(line):
+            if match[1] != piece.number and found.get(match[1]) != "answers":
+                found[match[1]] = how
+    return found
+
+
+def add_link(piece: Piece, number: str, title: str = "", *, answers: bool = False) -> Piece:
+    """With a line under Links for `number`, where none of them names it yet."""
+    if number == piece.number or any(m[1] == number for line in piece.links for m in WIKI_RE.finditer(line)):
+        return piece
+    words = re.sub(r"[\[\]|]+", " ", title).strip()
+    target = f"[[./{number}|{words}]]" if words else f"[[./{number}]]"
+    return replace(piece, links=(*piece.links, f"- {ANSWERS if answers else ''}{target}"))
 
 
 def listed(value: str) -> list[str]:

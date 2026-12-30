@@ -22,6 +22,7 @@ this file still answers to its old name.
     crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
     crowley.py reading "Three ovens compared" --sentence "..." --page docs/ovens.md   # a piece to read
     crowley.py readings oven                              # the pieces that hold the word
+    crowley.py link 1 3                                   # reading 1 links to reading 3, in its file
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
     crowley.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
 
@@ -87,6 +88,7 @@ from desk_state import (
     CORRECTION,
     FINE,
     LATER,
+    LINK,
     MORE,
     NONE,
     OPTION,
@@ -218,8 +220,15 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
     question = drawn.get("questions", {}).get(given.id, {})
     titles = {sight["id"]: sight["title"] for sight in drawn.get("sights", ())}
     titles |= {f"{PIECE}{number}": piece["title"] for number, piece in drawn.get("reading", {}).items()}
+    if given.id.startswith(PIECE):
+        pieces = drawn["reading"]
+        given = replace(given, doc=pieces[given.id.removeprefix(PIECE)]["doc"])
+        if given.kind == LINK:
+            given = replace(given, about=pieces[given.option]["doc"])
     label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
     said = label if given.kind == OPTION else SAID[given.kind]
+    if given.kind == LINK:
+        said = f"{said} {given.option}"
     return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
 
 
@@ -233,8 +242,11 @@ def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
 def _check_piece(given: Given, drawn: dict[str, Any]) -> None:
     if given.id.removeprefix(PIECE) not in drawn.get("reading", {}):
         raise decisions.DecisionError(f"there is no piece called {given.id}")
-    if given.kind not in (WORDS, MORE) or (given.kind == WORDS and not given.words.strip()):
-        raise decisions.DecisionError("on a piece one says a word, or asks to be told more")
+    if given.kind == LINK:
+        if given.option == given.id.removeprefix(PIECE) or given.option not in drawn.get("reading", {}):
+            raise decisions.DecisionError(f"{given.id} cannot be linked to reading {given.option!r}")
+    elif given.kind not in (WORDS, MORE, *AFTER) or (given.kind != MORE and not given.words.strip()):
+        raise decisions.DecisionError("on a piece one says a word, asks to be told more, or links it")
 
 
 def _check_answer(given: Given, drawn: dict[str, Any]) -> str:
@@ -279,7 +291,15 @@ def cmd_wait(args: argparse.Namespace) -> int:
     began = f"{time.time_ns()}"
     reasons = {refused.question.id: refused.why for refused in desk.refused}
     on_desk = {question.id for question in (*desk.shown, *desk.later)} | {sight.id for sight in store.sights()}
-    on_desk |= {f"{PIECE}{piece.number}" for piece in desk_reading.load(reading_folders(project.repo))}
+    who = args.who or ""
+    pieces = desk_reading.load(reading_folders(project.repo))
+    on_desk |= {f"{PIECE}{piece.number}" for piece in pieces}
+
+    def waiting_news() -> list[Given]:
+        found = _news(store, args.ids, who, project.repo)
+        # On a piece every send counts, not only the newest.
+        return [one for new in found for one in (store.all_given(new.id) if new.id.startswith(PIECE) else [new])]
+
     for number in args.ids:
         if number in reasons:
             raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
@@ -291,9 +311,9 @@ def cmd_wait(args: argparse.Namespace) -> int:
     until = time.monotonic() + args.seconds if args.seconds else math.inf
     with store.waiting(args.ids, args.who or "") as sign:
         while time.monotonic() < until:
-            if news := _news(store, args.ids):
+            if news := waiting_news():
                 time.sleep(args.gather)  # what the person sends with it comes along
-                _tell(_news(store, args.ids) or news, args.json)
+                _tell(waiting_news() or news, args.json)
                 return 0
             if gone := [n for n in args.ids if (t := store.taken(n)) and t.key > began]:
                 print(f"{', '.join(gone)}: answered, and another session has taken it: read the record")
@@ -304,14 +324,39 @@ def cmd_wait(args: argparse.Namespace) -> int:
     return LOOK_AGAIN
 
 
-def _news(store: Store, numbers: Sequence[str]) -> list[Given]:
+# How long what is sent on a piece waits for the session that wrote it, while that one is at work and not waiting.
+WRITERS_TIME = 600.0
+
+
+def _news(store: Store, numbers: Sequence[str], who: str = "", repo: Path | None = None) -> list[Given]:
+    """What this session is to hear: the numbers it names, else all that nobody names; what is sent on a piece
+    goes to the session that wrote it, and to anybody once that one is gone."""
     untaken = store.untaken()
-    if numbers:
-        return [untaken[number] for number in numbers if number in untaken]
     if not untaken:
         return []
     claimed = store.waited_for()
-    return [given for number, given in untaken.items() if number not in claimed]
+    writers: dict[str, str] = {}
+    if repo and any(number.startswith(PIECE) for number in untaken):
+        pieces = desk_reading.load(reading_folders(repo))
+        writers = {f"{PIECE}{one.number}": one.front.get("asked-by", "") for one in pieces}
+    listening = {str(waiter.get("who")) for waiter in store.waiters()}
+    jobs: dict[str, desk_news.Job] = {}
+
+    def mine(number: str, given: Given) -> bool:
+        if number in numbers:
+            return True
+        writer = writers.get(number, "")
+        if writer and writer == who:
+            return number not in claimed
+        if numbers or number in claimed or writer in listening - {""}:
+            return False
+        if not writer:
+            return True
+        jobs.update(jobs or desk_news.jobs())
+        at_work = writer in jobs and not jobs[writer].closed
+        return not at_work or time.time() - desk_news.moment(given.at) > WRITERS_TIME
+
+    return [given for number, given in untaken.items() if mine(number, given)]
 
 
 SAID = {
@@ -319,6 +364,7 @@ SAID = {
     LATER: "not now",
     MORE: "show me more",
     WORDS: "in their own words",
+    LINK: "link to reading",
     REPLY: "answers your question",
     CORRECTION: "corrects what you understood",
     FINE: "looked at it: fine",
@@ -332,13 +378,19 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
         return
     for given in news:
         said = f"option {given.option}" if given.kind == OPTION else SAID[given.kind]
-        about = f' "{given.about}"' if given.about else ""
+        said += f" {given.option}" if given.kind == LINK else ""
+        about = f' "{given.about}"' if given.about and given.kind != LINK else ""
         print(f"THE USER on {given.id}: {said}{about}{f', because: {given.why}' if given.why else ''}")
         print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
     print(
         "Now, for each: crowley.py take <number>."
         " With words, read them first: --understood says what you took them to mean."
     )
+    if any(given.id.startswith(PIECE) for given in news):
+        print(
+            "On a reading (r-N): take writes a link into its file by itself. Then do what they asked, and end it with"
+            ' a follow-up, crowley.py reading "..." --answers N, or with crowley.py say r-N --state done.'
+        )
 
 
 def published(folder: Path) -> bool:
@@ -492,26 +544,59 @@ def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
 
 def _take_piece(store: Store, given: Given, args: argparse.Namespace) -> int:
     """What they say on a piece goes into its file, and the piece stays."""
-    if given.words and not args.understood:
-        _tell([given], as_data=False)
+    waiting = [one for one in store.all_given(given.id) if one.key <= given.key]
+    if any(one.words for one in waiting) and not args.understood:
+        _tell(waiting, as_data=False)
         raise decisions.DecisionError("read it, then give --understood: what it means for the work")
     number = args.id.removeprefix(PIECE)
-    folders = reading_folders(project_of(args.path).repo)
-    at = decisions.place(args)
-    own = desk_reading.folder_of(at)
-    # The file of this checkout where it has one, so that what is added is committed with its work.
-    file = next((f / f"{number}.md" for f in [own, *folders] if (f / f"{number}.md").is_file()), None)
-    if file is None:
-        raise decisions.DecisionError(f"there is no reading {number} here: take it where it was written, or merge")
+    file = _piece_file(args, number)
     private = _in_store(file.parent) or not published(file.parent)
     said = _said_on(store, given, args, words_stay=private)
-    desk_reading.save(desk_reading.add_said(desk_reading.read(file), said))
+    piece = desk_reading.add_said(desk_reading.read(file), said)
+    for one in waiting:
+        if one.kind == LINK:
+            piece = _with_link(args, piece, one.option)
+    desk_reading.save(piece)
+    _tell(waiting, as_data=False)
     print(f"reading {number} written: {file}\n{_how_to_commit(file)}")
     if not private:
         print("the user's words stay out of the piece: this repo is public, or nobody could say that it is not")
     store.say(args.id, given.key, {"understood": _first_line(args.understood)})
     store.finish(given)
     refresh_if_any(args.path)
+    return 0
+
+
+def _piece_file(args: argparse.Namespace, number: str) -> Path:
+    """The file of this checkout where it has one, so that what is added is committed with its work."""
+    own = desk_reading.folder_of(decisions.place(args))
+    folders = [own, *reading_folders(project_of(args.path).repo)]
+    file = next((f / f"{number}.md" for f in folders if (f / f"{number}.md").is_file()), None)
+    if file is None:
+        raise decisions.DecisionError(f"there is no reading {number} here: take it where it was written, or merge")
+    return file
+
+
+def _with_link(
+    args: argparse.Namespace, piece: desk_reading.Piece, to: str, *, answers: bool = False
+) -> desk_reading.Piece:
+    """The title goes beside the number only where the other piece lies in the same folder: what is kept apart in
+    the store, out of a public repo, must not be named there."""
+    target = _piece_file(args, to)
+    assert piece.path is not None
+    title = desk_reading.read(target).title if target.parent.name == piece.path.parent.name else ""
+    return desk_reading.add_link(piece, to, title, answers=answers)
+
+
+def cmd_link(args: argparse.Namespace) -> int:
+    """One piece links to others; the other end shows it by itself."""
+    file = _piece_file(args, args.number)
+    piece = desk_reading.read(file)
+    for to in args.to:
+        piece = _with_link(args, piece, to)
+    desk_reading.save(piece)
+    refresh_if_any(args.path)
+    print(f"reading {args.number} written: {file}\n{_how_to_commit(file)}")
     return 0
 
 
@@ -586,10 +671,16 @@ def _said_on(store: Store, given: Given, args: argparse.Namespace, *, words_stay
     ]
 
 
+def _spoken_of(store: Store, number: str) -> Given | None:
+    """The answer that a session speaks of. On a piece the one it has read: what they sent since still waits."""
+    waits, read = store.untaken().get(number), store.taken(number)
+    return read or waits if number.startswith(PIECE) else waits or read
+
+
 def cmd_say(args: argparse.Namespace) -> int:
     """What became of an answer. The person reads it, so it is held short."""
     store = Store(project_of(args.path).home)
-    given = store.untaken().get(args.id) or store.taken(args.id)
+    given = _spoken_of(store, args.id)
     if given is None:
         raise decisions.DecisionError(f"nobody has answered {args.id} yet")
     texts = [(name, getattr(args, name) or "") for name in ("understood", "doing", "ask", "explain")]
@@ -615,8 +706,16 @@ def cmd_say(args: argparse.Namespace) -> int:
         changes["show"] = store.keep_file(f"{args.id}-shown", _file(args.show))
     if any(changes.values()):
         store.say(args.id, given.key, changes)
+    if state == "done":
+        _finish(store, args.id)
     refresh_if_any(args.path)
     return 0
+
+
+def _finish(store: Store, number: str) -> None:
+    """On a piece, what a session has read of their words is done."""
+    if number.startswith(PIECE) and (taken := store.taken(number)):
+        store.finish_prompts(taken.doc, taken.key)
 
 
 def cmd_loose(args: argparse.Namespace) -> int:
@@ -730,12 +829,30 @@ def cmd_reading(args: argparse.Namespace) -> int:
     draft = desk_reading.Piece("0", decisions.one_line(args.title), None, front, note.strip(), tuple(pictures))
     if faults := desk_reading.faults(draft):
         raise decisions.DecisionError("; ".join(faults))
+    for other in (*(args.link or ()), *(args.answers or ())):
+        _piece_file(args, other)  # before a number is claimed
     number = desk_reading.next_number(folder, reading_folders(project.repo))
     piece = replace(draft, number=number, path=folder / f"{number}.md")
+    for other in args.answers or ():
+        piece = _with_link(args, piece, other, answers=True)
+    for other in args.link or ():
+        piece = _with_link(args, piece, other)
     desk_reading.save(piece)
+    for other in args.answers or ():
+        _answered(Store(project.home), other)
     refresh_if_any(args.path)
     print(f"reading {number}: {piece.path}\n{_how_to_commit(folder / f'{number}.md')}")
     return 0
+
+
+def _answered(store: Store, number: str) -> None:
+    """A follow-up is there: what was read of their words on that piece is done."""
+    of = f"{PIECE}{number}"
+    if taken := store.taken(of):
+        store.finish_prompts(taken.doc, taken.key)
+        store.say(of, taken.key, {"state": "done"})
+    if store.all_given(of):
+        print(f"what they sent on reading {number} since is not read yet: crowley.py take {of}")
 
 
 def cmd_readings(args: argparse.Namespace) -> int:
@@ -866,7 +983,7 @@ def _add_session_commands(commands: Any) -> None:
     page = add("open", "open the page on which the person answers", cmd_open)
     page.epilog = (
         "To check the page yourself, use a headless browser, or put ?look before the # in any other: "
-        "a piece that you open then stays new to the person."
+        "a piece that you open is then not counted as started by the person."
     )
     page.add_argument("id", nargs="?", metavar="number", help="at this question")
     page.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
@@ -939,7 +1056,14 @@ def _add_session_commands(commands: Any) -> None:
     piece.add_argument("--decision", action="append", metavar="N", help="a decision that rests on it")
     piece.add_argument("--plan", action="append", metavar="PATH", help="a plan that rests on it")
     piece.add_argument("--who", help="the name of this session")
+    piece.add_argument("--link", action="append", metavar="N", help="another piece that has to do with it")
+    piece.add_argument("--answers", action="append", metavar="N", help="the piece on which this was asked for")
     piece.set_defaults(dir=None)
+
+    link = add("link", "link a piece to others, in its file", cmd_link)
+    link.add_argument("number")
+    link.add_argument("to", nargs="+", metavar="other")
+    link.set_defaults(dir=None)
 
     pieces = add("readings", "the pieces of this project, or those that hold every word given", cmd_readings)
     pieces.add_argument("words", nargs="*", metavar="word")

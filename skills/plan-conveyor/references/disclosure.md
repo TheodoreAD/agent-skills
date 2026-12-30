@@ -95,6 +95,7 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   the pictures folder below. Before it writes the person's words into a record, `take` asks GitHub
   through `gh repo view` whether the repo is private: only then do the words go in. That sends the
   address of the repo's remote and nothing else. The other commands use no network.
+- **`scripts/crowley.py link`** adds a line to the file of a piece in the checkout.
 - **`scripts/crowley.py reading` and `readings`**: `reading` writes one piece to
   `docs/reading/<number>.md` (the store's `_reading/` for a store-routed project), takes a git ref
   for the number and copies the pictures you name to the pictures folder. `readings` only reads the

@@ -83,7 +83,7 @@ function run(drafts) {
   const LONG = 12 * 3600_000; // since the last press here, after which one has been away
   const AWAY = 300; // seconds: between two rounds a session is gone for a moment, which says nothing
   const NARROW = window.matchMedia("(max-width: 60rem)"); // the list and an item are two screens then
-  const LOOKING = looking(location.search, navigator); // then a piece that is opened stays new to the person
+  const LOOKING = looking(location.search, navigator); // then a piece that is opened does not count as started
   const ITEMS = fromPage("items");
   const HERE = fromPage("here");
   const REPOS = fromPage("repos"); // what each desk is called
@@ -117,6 +117,11 @@ function run(drafts) {
 
   // Pressed, and not arrived yet: for a moment, or for as long as the listener is away.
   const unsent = remembered(KEY, {});
+  // What was sent on pieces and has not arrived: one after the other, so that none takes another's place.
+  const queue = remembered("crowley:queue", []);
+  // Where they were reading: the last piece, and how far down each piece and each long page.
+  const spot = { last: "", at: {}, long: {}, ...remembered("crowley:spot", {}) };
+  const keepSpot = () => remember("crowley:spot", spot);
   const before = remembered("crowley:pressed", 0);
   let status = fromPage("status"); // how it stood when the page was made; asked for anew all the time
   let online = true;
@@ -158,8 +163,7 @@ function run(drafts) {
 
   const given = (id) => status?.given[id];
   const gone = (id) => Boolean(status) && !(id in status.questions) && !itemOf.get(id)?.sight && !itemOf.get(id)?.piece;
-  // What was new when the page was made keeps its place at the top until the page is made again.
-  const opened = new Set();
+  const stateOf = (id) => status?.pieces?.[id];
   const finding = () => $("#find").value.toLowerCase().split(/\s+/).filter(Boolean);
   const shortOf = (id) => itemOf.get(id)?.short ?? status?.after.find((entry) => entry.id === id)?.short ?? numberOf(id);
 
@@ -179,8 +183,10 @@ function run(drafts) {
     const item = itemOf.get(id);
     const labels = item?.labels ?? { repo: REPOS[deskOf(id)] };
     if (item?.piece) {
-      const sign = item.unread && !opened.has(id) ? "unread" : "reading";
-      return { key, id, short: item.short, sign, fresh: item.unread, labels };
+      const now = stateOf(id);
+      const read = now ? now.read : !item.unread;
+      const sign = read ? "readit" : now?.opened ? "started" : "unread";
+      return { key, id, short: item.short, sign, fresh: !read, labels };
     }
     if (key[0] === "q") return { key, id, short: item.short, sign: item.sign, blocks: item.blocks && place === "inbox", labels };
     const entry = status.after.find((one) => one.id === id);
@@ -208,7 +214,7 @@ function run(drafts) {
     for (const tab of $$("#top .place")) {
       // What nobody is working on is listed, and not counted as if somebody were. Of the reading only what is new.
       const count = all[tab.dataset.place].filter((key) =>
-        tab.dataset.place === "reading" ? rowOf(key).sign === "unread" : key[0] !== "a" || !rowOf(key).loose,
+        tab.dataset.place === "reading" ? rowOf(key).fresh : key[0] !== "a" || !rowOf(key).loose,
       ).length;
       $("b", tab).textContent = tab.dataset.place === "archive" || !count ? "" : String(count);
       tab.setAttribute("aria-pressed", String(tab.dataset.place === place));
@@ -292,17 +298,50 @@ function run(drafts) {
 
   // It counts at once: the next item opens while the answer is on its way.
   function give(id, answer) {
+    // A piece stays open: it is there to be read, whatever was said.
+    if (itemOf.get(id)?.piece) return tell(id, answer);
     const order = orderOf(listed().groups);
     hold(id, answer);
-    // A piece stays open: it is there to be read, whatever was said.
-    let next = itemOf.get(id)?.piece ? `q${id}` : "";
-    if (!next && place === "inbox") {
+    let next = "";
+    if (place === "inbox") {
       const rows = orderOf(listed().groups);
       next = following(order.filter((key) => key[0] !== "g" || rows.includes(key)), `q${id}`);
       // A question that has a line beside others is answered there.
       next = rows.find((key) => key[0] === "g" && leftOn(key).includes(next.slice(1))) ?? next;
     }
     send([id], next, answer.kind);
+  }
+
+  // On a piece: kept in line, and the field is free at once for the next thing.
+  function tell(id, { kind, option, said, words }) {
+    queue.push({ id, kind, option, said, words });
+    remember("crowley:queue", queue);
+    clearTimeout(resting.get(id));
+    if (words) fieldOf(id).value = "";
+    remember("crowley:pressed", Date.now());
+    trouble = "";
+    last = [id];
+    from = open;
+    draw();
+    flush();
+  }
+
+  const giveBack = (id, words) => {
+    if (words && screenOf(id)) fieldOf(id).value = [words, fieldOf(id).value].filter(Boolean).join("\n\n");
+  };
+
+  async function flushQueue() {
+    while (queue.length) {
+      const { id, kind, option, said, words } = queue[0];
+      const got = await post(id, "give", { kind, option, words });
+      queue.shift();
+      remember("crowley:queue", queue);
+      if (got.status === 200) arrived(id, { kind, said, words });
+      else {
+        trouble = `Not sent: ${got.said.error ?? shortOf(id)}`;
+        giveBack(id, words);
+      }
+    }
   }
 
   function hold(id, answer) {
@@ -370,7 +409,7 @@ function run(drafts) {
   function flush() {
     running ??= (async () => {
       try {
-        for (let ids = Object.keys(unsent); ids.length; ids = Object.keys(unsent)) {
+        for (let ids = Object.keys(unsent); ids.length || queue.length; ids = Object.keys(unsent)) {
           for (const id of ids) {
             const { to, kind, option, words, why, about, said } = unsent[id];
             const got = await post(id, "give", { to, kind, option, words, why, about });
@@ -387,6 +426,7 @@ function run(drafts) {
             delete unsent[id];
             remember(KEY, unsent);
           }
+          await flushQueue();
         }
       } catch {
         online = false;
@@ -414,6 +454,12 @@ function run(drafts) {
   // False where a session has read it, which leaves it sent.
   async function takeBack(id) {
     const was = given(id);
+    const at = queue.findLastIndex((one) => one.id === id);
+    if (at >= 0) {
+      giveBack(id, queue.splice(at, 1)[0].words);
+      remember("crowley:queue", queue);
+      return true;
+    }
     if (unsent[id]) {
       delete unsent[id];
       remember(KEY, unsent);
@@ -421,7 +467,8 @@ function run(drafts) {
     }
     const got = await post(id, "withdraw", {});
     if (got.status !== 204) return false;
-    if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
+    if (itemOf.get(id)?.piece) giveBack(id, was?.words);
+    else if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
     // Seen at once; the listener says the same a moment later.
     changes += 1;
     delete status.given[id];
@@ -429,9 +476,11 @@ function run(drafts) {
     return true;
   }
 
+  const held_ = (id) => Boolean(unsent[id] || given(id) || queue.some((one) => one.id === id));
+
   async function undo() {
     if (running) await running; // it is taken back where it has arrived
-    const ids = last.filter((id) => unsent[id] || given(id));
+    const ids = last.filter(held_);
     if (!ids.length) return;
     let read = 0;
     try {
@@ -485,6 +534,7 @@ function run(drafts) {
       const id = screen.dataset.id;
       const sent = unsent[id] ?? given(id);
       const line = $(".now", screen);
+      if (itemOf.get(id)?.piece) drawPiece(screen, id);
       if (line) line.textContent = sent ? `${plain("given")}: ${sent.words || sent.said}` : gone(id) ? "This is decided, or it was withdrawn." : "";
       for (const one of $$(".choose", screen)) one.disabled = gone(id);
       const hears = $(".hears", screen);
@@ -515,6 +565,78 @@ function run(drafts) {
       $("#empty h1").textContent = !status ? "" : place === "inbox" ? "No more questions for now. New ones appear here." : "Nothing here.";
     }
   }
+
+  // ---- a piece of reading -------------------------------------------------------------------------
+
+  // A piece by its number on the same desk: a way to it where it is on this page.
+  function pieceLink(id, one) {
+    const other = `${id.slice(0, id.lastIndexOf("/") + 1)}r-${one.number}`;
+    const link = element(itemOf.has(other) ? "a" : "span", "wiki", `${one.number}. ${one.title}`);
+    if (itemOf.has(other)) link.href = `#q${other}`;
+    const li = element("li");
+    li.append(link);
+    if (one.how === "answers") li.append(element("small", "", " (follow-up)"));
+    if (one.pending) li.append(element("small", "", " (not in the file yet)"));
+    return li;
+  }
+
+  function drawPiece(screen, id) {
+    const now = stateOf(id);
+    if (!now) return;
+    for (const one of $$(".markread", screen)) worded(one, now.read ? "markunread" : "markread");
+    const waiting = queue.filter((one) => one.id === id).map((one) => ({ ...one, state: "unsent" }));
+    const prompts = [...now.prompts, ...waiting];
+    const drawn = JSON.stringify([prompts, now.links, now.back]);
+    if (screen.dataset.drawn === drawn) return;
+    screen.dataset.drawn = drawn;
+    const section = (name, items) => [element("h2", "", plain(name)), items];
+    const listOf = (ones) => {
+      const list = element("ul");
+      list.append(...ones.map((one) => pieceLink(id, one)));
+      return list;
+    };
+    $(".links", screen).replaceChildren(
+      ...(now.links.length ? section("linked", listOf(now.links)) : []),
+      ...(now.back.length ? section("backlinks", listOf(now.back)) : []),
+    );
+    const sent = element("ol", "sent");
+    for (const one of prompts) {
+      const li = element("li");
+      const head = element("p", "head");
+      if (one.state) head.append(worded(element("span", "tag"), `state-${one.state}`), " ");
+      head.append(element("small", "", one.day ?? ""), " ", element("span", "chose", one.said ?? ""));
+      li.append(head);
+      if (one.words) li.append(element("p", "words", one.words));
+      if (one.understood) li.append(element("p", "understood", one.understood));
+      sent.append(li);
+    }
+    $(".prompts", screen).replaceChildren(...(prompts.length ? section("asked", sent) : []));
+  }
+
+  async function markRead(screen) {
+    const id = screen.dataset.id;
+    const now = stateOf(id);
+    if (!now) return;
+    const read = !now.read;
+    try {
+      const got = await post(id, "mark", { read });
+      if (got.status !== 204) return;
+      changes += 1;
+      now.read = read;
+    } catch {
+      online = false;
+    }
+    draw();
+  }
+
+  // Back to where they were: the last piece they had open, else the one that was opened last.
+  function whereReading() {
+    if (itemOf.get(spot.last)?.piece) return spot.last;
+    const opened = Object.entries(status?.pieces ?? {}).filter(([id, now]) => now.opened_at && itemOf.has(id));
+    return opened.sort(([, a], [, b]) => b.opened_at.localeCompare(a.opened_at))[0]?.[0] ?? "";
+  }
+
+  const openPiece = () => (open[0] === "q" && itemOf.get(open.slice(1))?.piece ? open.slice(1) : "");
 
   // ---- since you left ----------------------------------------------------------------------------
 
@@ -595,7 +717,7 @@ function run(drafts) {
   }
 
   function drawLine() {
-    const held = Object.keys(unsent).length;
+    const held = Object.keys(unsent).length + queue.length;
     const away = Object.values(status?.away ?? {});
     let line = "";
     if (!online) line = `Crowley is not running. ${held ? `${held} kept in this browser, and sent` : "What you answer is kept in this browser, and sent"} when he is back.`;
@@ -611,7 +733,7 @@ function run(drafts) {
     $("#went").classList.toggle("trouble", Boolean(trouble));
     $("#went .said").textContent = said;
     // Of many, the others can still be taken back where one of them met trouble.
-    $("#went .undo").hidden = (Boolean(trouble) && last.length < 2) || !last.some((id) => unsent[id] || given(id));
+    $("#went .undo").hidden = (Boolean(trouble) && last.length < 2) || !last.some(held_);
   }
 
   // Crowley starts anew after an update, and a page of the old one would not know the new one's ways. What is
@@ -636,7 +758,7 @@ function run(drafts) {
       if (known === changes) status = said;
       online = true;
       if (renewed()) return;
-      if (Object.keys(unsent).length) flush();
+      if (Object.keys(unsent).length || queue.length) flush();
     } catch {
       online = false;
     }
@@ -717,9 +839,15 @@ function run(drafts) {
     for (const sound of $$("audio")) if (!shown.contains(sound)) sound.pause();
     document.body.classList.toggle("opened", Boolean(open));
     const piece = screen && itemOf.get(id)?.piece ? itemOf.get(id) : null;
-    if (piece && piece.unread && !opened.has(id) && !LOOKING) {
-      opened.add(id);
-      post(id, "read", {}).catch(() => (online = false));
+    if (piece) {
+      spot.last = id;
+      keepSpot();
+      const now = stateOf(id);
+      // Opening says that it is started, and nothing more: "read" is theirs to say.
+      if (!LOOKING && !now?.opened) {
+        if (now) Object.assign(now, { opened: true, opened_at: new Date().toISOString() });
+        post(id, "read", {}).catch(() => (online = false));
+      }
     }
     if (screen) {
       loadPictures(screen);
@@ -733,6 +861,7 @@ function run(drafts) {
     draw();
     fit(shown);
     $$("textarea", shown).forEach(grow);
+    if (piece) window.scrollTo(0, spot.at[id] ?? 0);
   }
 
   // A picture that stands alone takes the width, at a whole number of screen pixels to one of its own;
@@ -839,8 +968,10 @@ function run(drafts) {
     place: (one) => {
       ({ place } = one.dataset);
       open = "";
-      go("");
+      const back = place === "reading" ? whereReading() : "";
+      go(back && `q${back}`);
     },
+    markread: (_one, screen) => markRead(screen),
     tolist: () => go(""),
     undo: () => undo(),
     seen: () => seen(),
@@ -890,9 +1021,28 @@ function run(drafts) {
     } catch {
       $("article", box).textContent = "This page is not there any more.";
     }
+    const where = link.classList.contains("whole-page") ? link.getAttribute("href") : "";
+    box.dataset.spot = "";
     box.showModal();
     box.scrollTop = 0;
+    if (!where) return;
+    // Only when the pictures have their size is the page as long as it was.
+    await Promise.allSettled($$("img", box).map((img) => img.decode()));
+    box.scrollTop = spot.long[where] ?? 0;
+    box.dataset.spot = where;
   });
+  $("#behind").addEventListener("scroll", ({ target }) => {
+    if (!target.dataset.spot || !target.open) return;
+    spot.long[target.dataset.spot] = target.scrollTop;
+    keepSpot();
+  });
+  window.addEventListener("scroll", () => {
+    const id = openPiece();
+    if (!id) return;
+    spot.at[id] = window.scrollY;
+    keepSpot();
+  });
+  window.history.scrollRestoration = "manual"; // the browser's own would fight the kept places
   $("#big img").addEventListener("click", () => $("#big").close());
   $("#find").addEventListener("input", () => draw());
   $("#axis").value = axis;
@@ -905,6 +1055,13 @@ function run(drafts) {
   document.addEventListener("submit", (event) => {
     event.preventDefault();
     const screen = event.target.closest("section[data-id]");
+    if (screen && event.target.matches("form.link")) {
+      const list = $("select", event.target);
+      if (!list.value) return;
+      tell(screen.dataset.id, { kind: "link", option: list.value, said: `link to reading ${list.value}`, words: "" });
+      list.value = "";
+      return;
+    }
     if (!screen || !fieldOf(screen.dataset.id).value.trim()) return;
     if (screen.classList.contains("sight")) {
       sendSight(screen, "wrong");

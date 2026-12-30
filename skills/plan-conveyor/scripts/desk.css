@@ -1014,6 +1014,34 @@ article pre {
   font-size: 0.92rem;
   color: var(--quiet);
 }
+.piece .link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.6rem 0;
+}
+.piece .link select {
+  flex: 1 1 14rem;
+  max-width: 30rem;
+}
+.piece .sent {
+  list-style: none;
+  padding: 0;
+  max-width: 46em;
+}
+.piece .sent li {
+  border-left: 3px solid var(--line);
+  padding-left: 0.7rem;
+  margin: 0.5rem 0;
+}
+.piece .sent .head,
+.piece .sent .words {
+  margin: 0.1rem 0;
+}
+.piece .sent .words {
+  white-space: pre-wrap;
+}
 #find {
   width: 100%;
   margin: 0.2rem 0 0.4rem;

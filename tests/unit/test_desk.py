@@ -1297,16 +1297,22 @@ def test_what_is_said_on_a_piece_goes_into_it_and_it_stays(bakery: Path, capsys:
     assert (said.words, said.understood) == ("and the steel one?", "Compare the steel one too.")
     drawn, _ = on_desk(bakery)
     assert [one["words"] for one in drawn["reading"]["1"]["said"]] == ["and the steel one?"]
-    assert drawn["reading"]["1"]["unread"] is False
+    assert drawn["reading"]["1"]["unread"] is True  # asking about it is not having read it
 
 
-def test_an_opened_piece_is_new_again_only_when_its_text_changes(bakery: Path):
+def test_a_piece_stays_unread_until_they_mark_it(bakery: Path):
     assert write_piece(bakery) == 0
     drawn, _ = on_desk(bakery)
     home = f"/{desk_screens.project_of(bakery).home.name}/"
     with listening() as server:
         assert ask(server, f"{home}read", {"id": "r-9"})[0] == 404
         assert ask(server, f"{home}read", {"id": "r-1"})[0] == 204
+        assert on_desk(bakery)[0]["reading"]["1"]["unread"] is True  # it was only opened
+        opened = json.loads(ask(server, f"{home}status")[1])["pieces"]["r-1"]
+        assert (opened["read"], opened["opened"]) == (False, True)
+        assert ask(server, f"{home}mark", {"id": "r-1", "read": False})[0] == 204
+        assert on_desk(bakery)[0]["reading"]["1"]["unread"] is True
+        assert ask(server, f"{home}mark", {"id": "r-1", "read": True})[0] == 204
         status = json.loads(ask(server, f"{home}status")[1])
         code, long, _ = ask(server, f"{home}source?id=r-1")
         address = re.search(rb'<img src="([^"]+)"', long)
@@ -1320,6 +1326,146 @@ def test_an_opened_piece_is_new_again_only_when_its_text_changes(bakery: Path):
     file = bakery / "docs/reading/1.md"
     file.write_text(file.read_text(encoding="utf-8").replace("bakes best", "bakes well"), encoding="utf-8")
     assert on_desk(bakery)[0]["reading"]["1"]["unread"] is True
+
+
+def on_piece(repo: Path, number: str = "1") -> dict[str, list[dict[str, str]]]:
+    drawn, store = on_desk(repo)
+    return desk_screens.piece_states(drawn, store)[number]
+
+
+def two_pieces(repo: Path) -> None:
+    assert write_piece(repo) == 0
+    assert write_piece(repo, title="Where the rye comes from") == 0
+
+
+def test_what_opening_alone_had_marked_is_started_and_unread(bakery: Path):
+    assert write_piece(bakery) == 0
+    drawn, store = on_desk(bakery)
+    record = store.home / "opened/1.json"  # as the code before "Mark as read" wrote it
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(json.dumps({"mark": drawn["reading"]["1"]["mark"], "at": "2026-12-30T10:00:00+00:00"}))
+    found = on_piece(bakery)
+    assert (found["read"], found["opened"], found["opened_at"]) == (False, True, "2026-12-30T10:00:00+00:00")
+    assert on_desk(bakery)[0]["reading"]["1"]["unread"] is True
+    assert record.is_file()
+
+
+def test_what_is_sent_on_a_piece_is_never_overwritten_and_says_how_it_stands(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert write_piece(bakery) == 0
+    assert give(bakery, "r-1", capsys, kind="words", words="study the steel one")[0] == 0
+    assert give(bakery, "r-1", capsys, kind="words", words="and the clay one")[0] == 0
+    assert [(one["words"], one["state"]) for one in on_piece(bakery)["prompts"]] == [
+        ("study the steel one", "sent"),
+        ("and the clay one", "sent"),
+    ]
+    assert desk.main(["wait", "--who", "baker-job", "--gather", "0", "--path", str(bakery)]) == 0
+    heard = capsys.readouterr().out
+    assert "study the steel one" in heard
+    assert "and the clay one" in heard
+
+    assert take(bakery, "--understood", "Two more ovens.", number="r-1") == 0
+    assert [one["state"] for one in on_piece(bakery)["prompts"]] == ["taken", "taken"]
+    assert give(bakery, "r-1", capsys, kind="words", words="and a third thing")[0] == 0
+    assert write_piece(bakery, "--answers", "1", title="Steel and clay ovens") == 0
+    assert "not read yet" in capsys.readouterr().out
+    assert [one["state"] for one in on_piece(bakery)["prompts"]] == ["done", "done", "sent"]
+    assert [(one["number"], one["how"]) for one in on_piece(bakery)["back"]] == [("2", "answers")]
+    assert [(one["number"], one["how"]) for one in on_piece(bakery, "2")["links"]] == [("1", "answers")]
+    assert "- Answers [[./1|Three ovens compared]]" in (bakery / "docs/reading/2.md").read_text(encoding="utf-8")
+
+    assert take(bakery, "--understood", "The third too.", number="r-1") == 0
+    assert desk.main(["say", "r-1", "--state", "done", "--path", str(bakery)]) == 0
+    assert [one["state"] for one in on_piece(bakery)["prompts"]] == ["done", "done", "done"]
+
+
+def test_taking_back_on_a_piece_takes_the_last_send_alone(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    assert write_piece(bakery) == 0
+    for words in ("first", "second"):
+        assert give(bakery, "r-1", capsys, kind="words", words=words)[0] == 0
+    assert on_desk(bakery)[1].withdraw("r-1")
+    assert [one["words"] for one in on_piece(bakery)["prompts"]] == ["first"]
+
+
+def test_a_link_from_the_page_shows_at_once_and_is_written_when_taken(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    two_pieces(bakery)
+    assert give(bakery, "r-1", capsys, kind="link", option="1")[0] == 1
+    assert give(bakery, "r-1", capsys, kind="link", option="9")[0] == 1
+    assert give(bakery, "r-1", capsys, kind="link", option="2")[0] == 0
+    assert [(one["number"], one["pending"]) for one in on_piece(bakery)["links"]] == [("2", True)]
+    assert [(one["number"], one["pending"]) for one in on_piece(bakery, "2")["back"]] == [("1", True)]
+
+    assert take(bakery, number="r-1") == 0  # a link needs no words of the session's
+    assert "- [[./2|Where the rye comes from]]" in (bakery / "docs/reading/1.md").read_text(encoding="utf-8")
+    assert [(one["number"], one["pending"]) for one in on_piece(bakery)["links"]] == [("2", False)]
+    assert [one["number"] for one in on_piece(bakery, "2")["back"]] == ["1"]
+
+
+def test_a_session_links_pieces_and_a_wikilink_is_a_way_on_the_page(bakery: Path):
+    two_pieces(bakery)
+    assert desk.main(["link", "2", "1", "--path", str(bakery)]) == 0
+    assert desk.main(["link", "2", "1", "--path", str(bakery)]) == 0  # once is enough
+    piece = desk_reading.read(bakery / "docs/reading/2.md")
+    assert piece.links == ("- [[./1|Three ovens compared]]",)
+    assert desk_reading.parse(desk_reading.render(piece), "2", piece.path) == piece
+
+    file = bakery / "docs/reading/1.md"
+    file.write_text(file.read_text(encoding="utf-8") + "\n## Text\n\nAs [[2|the rye one]] says.\n", encoding="utf-8")
+    assert [one["number"] for one in on_piece(bakery)["links"]] == ["2"]
+    page = desk_page.project_page(on_desk(bakery)[0])
+    screen = page[page.index("data-id='r-1'") :].split("</section>")[0]
+    assert "<a class=wiki href='#qr-2'>the rye one</a>" in screen
+
+
+def test_what_another_tool_adds_to_the_frontmatter_stays(bakery: Path):
+    two_pieces(bakery)
+    file = bakery / "docs/reading/1.md"
+    added = "read: 2026-12-30\ntags:\n  - ovens\n  - heat\n"
+    text = file.read_text(encoding="utf-8").replace("labels: ovens, heat\n", "labels:\n  - ovens\n  - heat\n")
+    file.write_text(text.replace("---\n", "---\n" + added, 1), encoding="utf-8")
+    assert desk.main(["link", "1", "2", "--path", str(bakery)]) == 0
+    written = file.read_text(encoding="utf-8")
+    assert added in written
+    assert "labels: ovens, heat" in written
+
+
+@pytest.mark.parametrize(
+    ("who", "writer_waits", "writer_at_work", "hears"),
+    [
+        ("baker-job", False, True, True),  # the writer itself
+        ("other", True, True, False),  # the writer listens
+        ("other", False, True, False),  # the writer is at work: it has a moment to come back
+        ("other", False, False, True),  # the writer is gone
+    ],
+)
+def test_what_is_sent_on_a_piece_reaches_its_writer_and_else_whoever_waits(
+    bakery: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    who: str,
+    writer_waits: bool,
+    writer_at_work: bool,
+    hears: bool,
+):
+    assert write_piece(bakery) == 0
+    assert give(bakery, "r-1", capsys, kind="more")[0] == 0
+    jobs = {"baker-job": desk_news.Job(0.0, 0, "baker-job")} if writer_at_work else {}
+    monkeypatch.setattr(desk.desk_news, "jobs", lambda: jobs)
+    store = on_desk(bakery)[1]
+    with store.waiting([], "baker-job" if writer_waits else "nobody-in-particular"):
+        assert bool(desk._news(store, [], who, bakery)) is hears
+
+
+def test_a_writer_that_stays_away_does_not_keep_what_is_sent(
+    bakery: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    assert write_piece(bakery) == 0
+    assert give(bakery, "r-1", capsys, kind="more")[0] == 0
+    monkeypatch.setattr(desk.desk_news, "jobs", lambda: {"baker-job": desk_news.Job(0.0, 0, "baker-job")})
+    monkeypatch.setattr(desk, "WRITERS_TIME", -1.0)
+    assert desk._news(on_desk(bakery)[1], [], "other", bakery)
 
 
 def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, capsys: pytest.CaptureFixture[str]):
@@ -2242,6 +2388,8 @@ def test_a_project_adds_what_is_behind_a_question(bakery: Path):
 
 MORE_THAN_ONE_WORD = {  # a label's name: why one word would not do
     "sendall": "the person approved the sketch that says it, and Send alone does not say that every line goes",
+    "markread": 'the person asked for a "mark as read" button; Read alone says how it stands, not what a press does',
+    "markunread": "the way back from the one above",
 }
 
 

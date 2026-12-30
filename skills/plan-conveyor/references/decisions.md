@@ -163,20 +163,27 @@ At most 15 words of title, one sentence of 30, five points of 25 each and two pi
 `sure`, `leaning` or `guess`, `--plan` names a plan that rests on it, and `--page` is Markdown or
 text in the repo. It is written to `docs/reading/<number>.md` (in the store for a store-routed
 project), which you commit. It is cited as "reading 12" or by that path, and a decision record or a
-plan that does so is linked both ways. New pieces stand first until opened, and again when their
-text changes.
+plan that does so is linked both ways.
 
-**Look at what you put there without reading it for them.** `crowley.py open --no-browser` prints
+**A piece is unread until the person presses "Mark as read"**, and again when its text changes.
+Opening it only counts it as started. Nothing you run marks it read.
+
+**Look at what you put there without starting it for them.** `crowley.py open --no-browser` prints
 the address. A headless browser, or one that a program drives (Playwright, DevTools with automation
-on), marks nothing. In any other, such as the person's own Chrome, put `?look` before the `#`
-(`…/<project>/?look#qr-2`), or the piece is marked as read by them. Looking at a question marks
-nothing in either.
+on), leaves no trace. In any other, such as the person's own Chrome, put `?look` before the `#`
+(`…/<project>/?look#qr-2`).
 
-What the person says on one reaches `wait` as `r-<number>`; `take r-<number>
---understood "…"` adds
-it to the file, and the piece stays. `crowley.py readings <word>…` finds them, so look there before
-you study the same thing again. In a published repo a piece's file is public: write it for that, and
-the person's words stay out of it.
+**Pieces link to one another** with `[[./3|title]]` under `## Links`, shown from both ends:
+`crowley.py link 3 5`, or `--link 5` on a new piece. A wikilink to a piece in its text counts too.
+
+**What the person sends on a piece** (more research, a link, any operation on the pages) reaches the
+session that wrote it (`--who`) when it runs `wait`, and anybody who waits once that one is gone, or
+has not listened for ten minutes. Then `take r-<number> --understood "…"`, which writes every send
+and every link into the file. Do the work, and end it with a follow-up,
+`crowley.py reading "…" --answers <number>`, or with `say r-<number> --state done`.
+
+`crowley.py readings <word>…` finds pieces, so look there before you study the same thing again. In
+a published repo a piece's file is public: write it for that, and the person's words stay out of it.
 
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.

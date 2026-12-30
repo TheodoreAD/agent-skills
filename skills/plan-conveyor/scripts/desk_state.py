@@ -9,7 +9,12 @@
 - `receipts/<number>.json`: what an agent says about an answer.
 - `rests/<number>.json`: how the page's own record looked when its answer was taken.
 - `sights/<id>.json`: a finished thing to look at, with nothing asked.
-- `opened/<number>.json`: which text of a piece of reading the person has had open.
+- `opened/<document>.json`: which text of a document the person has had open.
+- `read/<document>.json`: which text of it they have marked as read. Only their press writes it.
+- `finished/<document>.json`: up to which of their words on it a session has said it is done.
+
+A document is named by its path in its repo (`docs/reading/3.md`), so that any Markdown note can carry these
+later. `opened/<number>.json` is how a piece's was named at first, and is still read.
 
 Each file has one writer at a time and is replaced whole. Nothing here knows the ledger.
 """
@@ -27,16 +32,18 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote
 
 import plans
 
 OPTION, NONE, LATER, MORE, WORDS = "option", "none", "later", "more", "words"
 FINE, WRONG = "fine", "wrong"  # of a thing to see
 REPLY, CORRECTION = "reply", "correction"  # after an answer: to an agent's question, or to what it understood
+LINK = "link"  # of a piece of reading: `option` holds the number of the piece to link it to
 AFTER = (REPLY, CORRECTION)
 # Where the person reads what they did. `Given.said` is for the agents.
 YOU_SAID = {LATER: "later", WORDS: "in your own words", REPLY: "your reply", CORRECTION: "your correction"}
-KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, *AFTER)
+KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, LINK, *AFTER)
 DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
@@ -113,6 +120,7 @@ class Given:
     said: str = ""
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
+    doc: str = ""  # on a piece: the path of the document; with a link, `about` holds the other one's
 
     @property
     def you_said(self) -> str:
@@ -163,7 +171,8 @@ class Store:
         if not ID_RE.match(given.id) or given.kind not in KINDS:
             raise StateError(f"no such answer: {given.id} {given.kind}")
         waits = self.untaken().get(given.id)
-        if given.kind in AFTER and waits:
+        # On a piece each send stays one of its own: there is no one answer that they would be more words of.
+        if given.kind in AFTER and waits and not given.id.startswith(PIECE):
             # Nobody has read the answer yet, so these are more words of it, and must not take its place.
             given = replace(waits, words="\n\n".join(part for part in (waits.words, given.words) if part))
         # The time leads, so names sort by it; two in one tick of the clock stay apart by the second try.
@@ -223,6 +232,8 @@ class Store:
     def withdraw(self, number: str) -> bool:
         """The person takes an answer back that nobody has taken yet. False when it is too late for that."""
         waits = self._in("given", number)
+        if number.startswith(PIECE):
+            waits = waits[-1:]  # what they sent before stays sent
         if waits:
             (self.home / "withdrawn").mkdir(mode=0o700, parents=True, exist_ok=True)
         for given in waits:
@@ -231,12 +242,39 @@ class Store:
 
     # ---- what has been read
 
-    def open_piece(self, number: str, mark: str) -> None:
-        write_json(self.home / "opened" / f"{number}.json", {"mark": mark, "at": _now()})
+    def _about(self, folder: str, doc: str) -> Path:
+        return self.home / folder / f"{quote(doc, safe='')}.json"
 
-    def opened(self, number: str) -> str:
+    def _opened(self, doc: str) -> dict[str, Any]:
+        return read_json(self._about("opened", doc)) or read_json(self.home / "opened" / f"{Path(doc).stem}.json")
+
+    def open_document(self, doc: str, mark: str) -> None:
+        write_json(self._about("opened", doc), {"doc": doc, "mark": mark, "at": _now()})
+
+    def opened(self, doc: str) -> str:
         """The mark of the text that they have had open, "" for never."""
-        return str(read_json(self.home / "opened" / f"{number}.json").get("mark", ""))
+        return str(self._opened(doc).get("mark", ""))
+
+    def opened_at(self, doc: str) -> str:
+        return str(self._opened(doc).get("at", ""))
+
+    def mark_read(self, doc: str, mark: str) -> None:
+        """The person's own press; "" takes it back."""
+        if mark:
+            write_json(self._about("read", doc), {"doc": doc, "mark": mark, "at": _now()})
+        else:
+            _remove(self._about("read", doc))
+
+    def read_mark(self, doc: str) -> str:
+        return str(read_json(self._about("read", doc)).get("mark", ""))
+
+    def finish_prompts(self, doc: str, key: str) -> None:
+        """What they sent on a document up to `key` is done."""
+        if key > self.finished(doc):
+            write_json(self._about("finished", doc), {"doc": doc, "key": key, "at": _now()})
+
+    def finished(self, doc: str) -> str:
+        return str(read_json(self._about("finished", doc)).get("key", ""))
 
     # ---- what is typed and not given
 

@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import desk_voice
 from decisions import ELSEWHERE_RE
+from desk_reading import WIKI_RE
 from desk_words import LABELS, SIGNS, button, for_script, label, sign
 
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
@@ -36,6 +37,7 @@ def esc(text: str) -> str:
 def inline(text: str) -> str:
     """**Bold**, `code`, and a link shown as its words. Everything else is text."""
     out = esc(PICTURE_RE.sub("", text))
+    out = WIKI_RE.sub(lambda m: f"<a class=wiki data-piece={m[1]}>{m[2] or f'reading {m[1]}'}</a>", out)
     out = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", out)
     out = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", out)
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
@@ -525,24 +527,36 @@ def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
         if piece["page"]
         else ""
     )
-    said = "".join(
-        f"<p><small>{esc(one['day'])}</small></p>{_spoken(one)}"
-        + (f"<p class=understood>{esc(one['understood'])}</p>" if one.get("understood") else "")
-        for one in piece["said"]
-    )
-    said = f"<div class=before><p>{label('before')}</p>{said}</div>" if said else ""
     text = f"<div class=full>{document(piece['text'])}</div>" if piece["text"] else ""
-    return (
+    mark = f"<p class=acts>{button('markread', 'markread')}</p>"
+    about = paragraphs(piece["note"], " class=about")
+    linking = "".join(
+        f"<option value={esc(other)}>{esc(other)}. {esc(found['title'])}</option>"
+        for other, found in drawn["reading"].items()
+        if other != number
+    )
+    linking = linking and (
+        f"<form class=link><label for='l{pid}'>{label('linkto')}</label><select id='l{pid}'>"
+        f"<option value=''>Choose a piece</option>{linking}</select>"
+        f"{button('linkto', 'dolink').replace('type=button', 'type=submit')}</form>"
+    )
+    out = (
         f"<section class='screen piece' id='q{pid}' data-id='{pid}' hidden><div class=body>"
         f"<h1 tabindex=-1><b class=number>Reading {esc(number)}</b> {inline(piece['title'])}</h1>"
-        f"<p class=marks>{marks}</p>{paragraphs(piece['note'], ' class=about')}"
-        f"{f'<div class=today>{pictures}</div>' if pictures else ''}{whole}{_linked(drawn, piece)}"
-        f"<p class=now aria-live=polite></p>{said}"
+        f"<p class=marks>{marks}</p>{about}"
+        f"{f'<div class=today>{pictures}</div>' if pictures else ''}{whole}{mark}{_linked(drawn, piece)}"
+        f"<div class=links></div>{linking}<div class=prompts></div>"
         f"<div class=answers>{button('more', 'choose', _ATTRIBUTES['more'])}"
-        f"<form class=own><label for='w{pid}'>{label('words')}</label>"
-        f"<textarea class=draft id='w{pid}' rows=1 placeholder=' '></textarea>"
+        f"<form class=own><label for='w{pid}'>{label('prompt')}</label>"
+        f"<textarea class=draft id='w{pid}' rows=2 placeholder=' '></textarea>"
         f"{button('sendwords', 'answer').replace('type=button', 'type=submit')}</form></div>"
-        f"{text}</div></section>"
+        f"{text}{mark if text else ''}</div></section>"
+    )
+    # A wikilink to a piece that is on the page is a way to it.
+    return re.sub(
+        r"<a class=wiki data-piece=(\d+)>",
+        lambda m: f"<a class=wiki href='#q{_piece_id(drawn, m[1])}'>" if m[1] in drawn["reading"] else m[0],
+        out,
     )
 
 

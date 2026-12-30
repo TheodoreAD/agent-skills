@@ -282,6 +282,7 @@ class Listener(http.server.ThreadingHTTPServer):
             },
             "sights": [sight.id for sight in store.unseen()],
             "reading": {f"{PIECE}{n}": piece["mark"] for n, piece in drawn.get("reading", {}).items()},
+            "pieces": {f"{PIECE}{n}": state for n, state in desk_screens.piece_states(drawn, store).items()},
             "waiting": waiters,
             "away": round(now - self.waited[name]),
             "after": after(store, now, drawn.get("answered", {}), self.jobs()),
@@ -298,12 +299,13 @@ class Listener(http.server.ThreadingHTTPServer):
             "later": [],
             "sights": [],
             "reading": {},
+            "pieces": {},
             "after": [],
         }
         out |= {"waiting": {}, "away": {}, "next": []}
         for name, home in self.desks().items():
             one = cast("dict[str, Any]", self.status(name, home))
-            for key in ("questions", "shows", "given", "reading"):
+            for key in ("questions", "shows", "given", "reading", "pieces"):
                 out[key] |= {f"{name}/{number}": found for number, found in one[key].items()}
             for key in ("later", "sights"):
                 out[key] += [f"{name}/{number}" for number in one[key]]
@@ -513,8 +515,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
     def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
-        if what == "read":
-            self._opened(home, str(sent.get("id", "")))
+        if what in ("read", "mark"):  # "read" says that a piece is open; only "mark" is the person's "read"
+            self._piece(home, str(sent.get("id", "")), sent.get("read") if what == "mark" else None)
             return
         if what not in ("give", "draft", "withdraw"):
             self._send(HTTPStatus.NOT_FOUND)
@@ -538,15 +540,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             kept, changed = desk.keep_answer(home, Given(number, front="page", **texts), drawn)
         self._json({"to": changed} if changed else {"kept": kept}, HTTPStatus.CONFLICT if changed else HTTPStatus.OK)
 
-    def _opened(self, home: Path, number: str) -> None:
-        """The person has a piece open: it is not new to them any more, until its text changes."""
+    def _piece(self, home: Path, number: str, read: object) -> None:
+        """The person has a piece open, or, with `read`, marks it as read or unread. Until its text changes."""
         drawn = read_json(home / "screens.json")
         piece = drawn.get("reading", {}).get(number.removeprefix(PIECE))
         if not number.startswith(PIECE) or piece is None:
             self._send(HTTPStatus.NOT_FOUND)
             return
         with self.ours.writing:
-            Store(home).open_piece(number.removeprefix(PIECE), piece["mark"])
+            if read is None:
+                Store(home).open_document(piece["doc"], piece["mark"])
+            else:
+                Store(home).mark_read(piece["doc"], piece["mark"] if read else "")
             desk_screens.publish(home, drawn)
         self._send(HTTPStatus.NO_CONTENT)
 

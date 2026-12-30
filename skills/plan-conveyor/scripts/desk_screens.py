@@ -43,11 +43,13 @@ from desk_questions import (
 )
 from desk_state import (
     LATER,
+    LINK,
     MORE,
     NONE,
     OPTION,
     PIECE,
     WORDS,
+    Given,
     Store,
     desks_home,
     read_json,
@@ -286,6 +288,12 @@ def _long_page(piece: desk_reading.Piece, root: Path) -> tuple[dict[str, object]
     return {"file": str(file), "ref": ref, "pictures": names}, pictures
 
 
+def document_of(path: Path) -> str:
+    """What the desk calls a document: its path in its repo, the same in every checkout."""
+    root = _root_of(path)
+    return path.resolve().relative_to(root).as_posix() if root else f"docs/{desk_reading.REPO_FOLDER}/{path.name}"
+
+
 def reading(
     project: Project, ledger: decisions.Ledger
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, object]]]:
@@ -308,6 +316,7 @@ def reading(
         records, plan_names = linked[piece.number]
         drawn[piece.number] = {
             "number": piece.number,
+            "doc": document_of(piece.path),
             "title": piece.title,
             "note": piece.note,
             "pictures": list(own),
@@ -323,12 +332,73 @@ def reading(
             "plans": plan_names,
             "faults": desk_reading.faults(piece),
             "mark": desk_reading.mark(piece),
+            "links": desk_reading.links_of(piece),
             "in_file": [
                 {"day": one.day, "said": one.what, "words": one.words, "understood": one.understood, "given": one.given}
                 for one in piece.said
             ],
         }
     return drawn, pictures
+
+
+def _you_said(given: Given) -> str:
+    return given.said if given.kind == LINK else given.you_said
+
+
+def _prompts(piece: dict[str, Any], store: Store, number: str) -> list[dict[str, str]]:
+    """What the person sent on a piece, each with how it stands: sent, taken up, done. From the piece's file and
+    from the desk's own, so that one taken in a worktree that is not merged is still shown."""
+    of = f"{PIECE}{number}"
+    waiting = {one.key: one for one in store.all_given(of)}
+    mine = {one.key: one for one in store.all_taken(of)} | waiting
+    done = store.finished(piece["doc"])
+
+    def state(key: str) -> str:
+        if not key:
+            return ""  # written by hand
+        return "sent" if key in waiting else "done" if key <= done else "taken"
+
+    found = []
+    for one in piece["in_file"]:
+        given = mine.pop(one["given"], None)
+        words = one["words"] or (given.words if given else "")  # a public file holds none, this computer does
+        said = {"said": _you_said(given)} if given else {}  # the file says it as an agent reads it
+        found.append({**one, **said, "words": words, "state": state(one["given"])})
+    for key, given in mine.items():
+        said = {"day": day_of(given.at), "said": _you_said(given)}
+        found.append({**said, "words": given.words, "understood": "", "given": key, "state": state(key)})
+    return sorted(found, key=lambda one: one["given"])
+
+
+def piece_states(drawn: dict[str, Any], store: Store) -> dict[str, dict[str, Any]]:
+    """What changes about each piece while the page is open, by number: read or not, what was sent, the links."""
+    pieces = drawn.get("reading", {})
+    links = {number: dict(piece.get("links", {})) for number, piece in pieces.items()}
+    pending: set[tuple[str, str]] = set()
+    for number in pieces:
+        of = f"{PIECE}{number}"
+        for given in (*store.all_taken(of), *store.all_given(of)):
+            # A link that they made on the page shows at once, before a session has written it into the file.
+            if given.kind == LINK and given.option in pieces and given.option not in links[number]:
+                links[number][given.option] = "related"
+                pending.add((number, given.option))
+
+    def one(number: str, how: str, *, waits: bool) -> dict[str, object]:
+        return {"number": number, "title": pieces[number]["title"], "how": how, "pending": waits}
+
+    found: dict[str, dict[str, Any]] = {}
+    for number, piece in pieces.items():
+        found[number] = {
+            "read": store.read_mark(piece["doc"]) == piece["mark"],
+            "opened": store.opened(piece["doc"]) == piece["mark"],
+            "opened_at": store.opened_at(piece["doc"]),
+            "prompts": _prompts(piece, store, number),
+            "links": [one(to, how, waits=(number, to) in pending) for to, how in links[number].items() if to in pieces],
+            "back": [
+                one(of, named[number], waits=(of, number) in pending) for of, named in links.items() if number in named
+            ],
+        }
+    return found
 
 
 def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
@@ -502,18 +572,14 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
     # Here, where it is known whether a question came back.
     for subject in drawn["subjects"]:
         subject["together"] = _alike(subject, drawn["questions"])
+    states = piece_states(drawn, store)
     for number, piece in drawn["reading"].items():
         of = f"{PIECE}{number}"
         given, receipt = untaken.get(of), store.receipt(of)
-        written = {one["given"] for one in piece["in_file"]}
-        waiting = [one for one in store.all_given(of) if one.key not in written]
-        piece["said"] = [
-            *piece["in_file"],
-            *({"day": day_of(one.at), "said": one.you_said, "words": one.words} for one in waiting),
-        ]
+        piece["said"] = states[number]["prompts"]
         piece["given"] = asdict(given) if given else None
         piece["receipt"] = asdict(receipt) if receipt else None
-        piece["unread"] = not given and store.opened(number) != piece["mark"] and not store.taken(of)
+        piece["unread"] = not states[number]["read"]
     # Those they have answered stay, with what they said, so that they can be opened; only the unseen wait.
     unseen = {sight.id for sight in store.unseen()}
     drawn["sights"] = [

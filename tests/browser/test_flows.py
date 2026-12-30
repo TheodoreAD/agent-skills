@@ -203,14 +203,88 @@ def a_piece_is_read_and_answered(person: Person, bakery: Bakery) -> None:
     person.sees("#top .place[data-place=reading] b:has-text('2')")
     person.click("[data-place=reading]")
     person.sees("section.piece h1:has-text('Reading 2')")  # the newest is open by itself
-    person.sees("#top .place[data-place=reading] b:has-text('1')")  # so only the other one is still new
     person.click("#rows .row:has-text('Three ovens compared')")
     person.sees("section.piece h1:has-text('Reading 1')")
-    person.until(lambda: person.page.inner_text("#top .place[data-place=reading] b") == "")
+    assert person.page.inner_text("#top .place[data-place=reading] b") == "2"  # opening reads nothing
+    person.click("section.piece .markread")
+    person.until(lambda: person.page.inner_text("#top .place[data-place=reading] b") == "1")
+    person.sees("section.piece .markread:has-text('Mark as unread')")
     person.click("section.piece .choose[data-kind=more]")
     person.until(lambda: "r-1" in bakery.sent)
     assert bakery.sent["r-1"]["kind"] == "more"
     person.sees("section.piece h1:has-text('Reading 1')")  # it stays
+
+
+def two_things_are_asked_on_a_piece_and_one_is_done(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.click("#rows .row:has-text('Three ovens compared')")
+    person.sees("section.piece h1:has-text('Reading 1')")
+    box = "section.piece .own textarea >> visible=true"
+    person.click("section.piece .own textarea")
+    person.types("Study the clay oven too.")
+    person.key("Control+Enter")
+    person.types("And compare what they cost.")
+    person.key("Control+Enter")
+    sent = "section.piece .sent li"
+    person.until(lambda: person.page.locator(f"{sent} [data-worded^=state-sent]").count() == 2)
+    assert person.page.locator(box).input_value() == ""
+    assert "Study the clay oven too." in person.page.locator(sent).nth(0).inner_text()
+    assert "And compare what they cost." in person.page.locator(sent).nth(1).inner_text()
+    bakery.crowley("take", "r-1", "--understood", "The clay oven and the prices.")
+    person.until(lambda: person.page.locator(f"{sent} [data-worded^=state-taken]").count() == 2)
+    bakery.crowley("reading", "The clay oven", "--sentence", "It bakes well and cracks.", "--answers", "1")
+    person.until(lambda: person.page.locator(f"{sent} [data-worded^=state-done]").count() == 2)
+    person.sees("#list .fresh")
+    person.click("#list .fresh")
+    person.click("[data-place=reading]")
+    person.click("#rows .row:has-text('Three ovens compared')")
+    person.click("section.piece .links a:has-text('The clay oven')")  # linked from the follow-up
+    person.sees("section.piece h1:has-text('The clay oven')")
+    person.sees("section.piece .links a:has-text('Three ovens compared')")
+
+
+def a_link_is_added_from_the_page(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.click("#rows .row:has-text('Three ovens compared')")
+    person.sees("section.piece h1:has-text('Reading 1')")
+    person.page.locator("section.piece .link select >> visible=true").select_option("2")
+    person.presses += 1
+    person.click("section.piece .link button")
+    person.sees("section.piece .links a:has-text('Where the rye comes from')")
+    person.until(lambda: "r-1" in bakery.sent)
+    bakery.crowley("take", "r-1")
+    assert "[[./2|Where the rye comes from]]" in (bakery.repo / "docs/reading/1.md").read_text(encoding="utf-8")
+    person.click("section.piece .links a:has-text('Where the rye comes from')")
+    person.sees("section.piece h1:has-text('Reading 2')")
+    person.sees("section.piece .links a:has-text('Three ovens compared')")
+
+
+def the_reading_tab_leads_back_to_where_they_were(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    long = "\n\n".join(f"Paragraph {i} of a study that takes a while." for i in range(80))
+    bakery.crowley("reading", "A long one", "--sentence", "It takes time.", "--label", "flour")
+    file = bakery.repo / "docs/reading/3.md"
+    file.write_text(f"{file.read_text(encoding='utf-8')}\n## Text\n\n{long}\n", encoding="utf-8")
+    bakery.crowley("subjects")
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.sees("section.piece h1:has-text('A long one')")
+    person.page.mouse.move(900, 500)
+    person.page.mouse.wheel(0, 1200)
+    person.until(lambda: person.page.evaluate("window.scrollY") > 1000)
+    where = person.page.evaluate("window.scrollY")
+    person.click("[data-place=inbox]")
+    person.sees("section.question")
+    person.click("[data-place=reading]")
+    person.sees("section.piece h1:has-text('A long one')")
+    person.until(lambda: person.page.evaluate("window.scrollY") == where)
+    person.page.goto(bakery.address)  # another day: a page anew
+    person.click("[data-place=reading]")
+    person.until(lambda: person.page.evaluate("window.scrollY") == where)
 
 
 def the_long_page_of_a_piece(person: Person, bakery: Bakery) -> None:
@@ -254,8 +328,11 @@ FLOWS = (
     Flow(all_taken_back_at_once, 2),
     Flow(a_whole_question_from_its_line, 3),
     Flow(a_sound_is_played, 1),
-    Flow(a_piece_is_read_and_answered, 3),
+    Flow(a_piece_is_read_and_answered, 4),
     Flow(the_long_page_of_a_piece, 3),
+    Flow(two_things_are_asked_on_a_piece_and_one_is_done, 9),
+    Flow(a_link_is_added_from_the_page, 6),
+    Flow(the_reading_tab_leads_back_to_where_they_were, 4),
     Flow(a_piece_is_found_by_a_word, 2),
 )
 

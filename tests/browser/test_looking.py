@@ -17,7 +17,7 @@ from .at_the_page import Bakery, as_a_person
     [(False, "", False), (True, "?look", False), (True, "", True)],
     ids=["driven", "look", "person"],
 )
-def test_only_the_person_marks_a_piece_read(
+def test_only_the_person_starts_a_piece_and_opening_reads_none(
     browser: Any, bakery: Bakery, persons_own: bool, query: str, marked: bool
 ) -> None:
     bakery.crowley("reading", "Two ways compared", "--sentence", "The second one has a bench.")
@@ -28,5 +28,6 @@ def test_only_the_person_marks_a_piece_read(
     page.wait_for_timeout(1000)
     page.close()
 
-    opened = Path(bakery.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/opened/1.json")
+    opened = Path(bakery.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/opened/*.json")
     assert bool(list(opened)) is marked
+    assert not list(Path(bakery.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/read/*"))  # that takes a press

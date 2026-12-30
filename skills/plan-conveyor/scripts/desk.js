@@ -339,7 +339,7 @@ function run(drafts) {
         one.classList.toggle("changed", changed);
       }
     }
-    write($(".count", screen), ids.length ? `${ids.length} questions of one kind.` : "Nothing is left here.");
+    write($(".count", screen), ids.length ? `${ids.length} similar ${ids.length === 1 ? "question" : "questions"}.` : "Nothing is left here.");
     write($(".differs", screen), differs ? `${differs} ${differs === 1 ? "differs" : "differ"} from the advice` : "");
     $(".sendall", screen).hidden = !ids.length;
     worded($(".sendall", screen), "sendall", String(ids.length));

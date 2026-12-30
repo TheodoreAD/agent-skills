@@ -6382,8 +6382,8 @@ def _transcript_api(runner: Runner, video: str, language: str, turn: Any = None)
 
 
 def _youtube_place(gate: Any, what: str) -> Any:
-    """A turn in the YouTube queue, or nothing to wait for on another site."""
-    return gate.turn(what) if gate else contextlib.nullcontext()
+    """A turn in the YouTube queue for a video's captions, or nothing to wait for on another site."""
+    return gate.turn(what, captions=True) if gate else contextlib.nullcontext()
 
 
 def _held_words(
@@ -6511,6 +6511,7 @@ def cmd_youtube(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
     status = youtube_gate().status()
     if not args.json:
         print(f"{status['used_today']} of {status['day_cap']} YouTube requests used in the last 24 hours")
+        print(f"{status['captions_today']} of {status['captions_day_cap']} caption downloads among them")
         if status["stopped_until"]:
             print(f"REFUSED: nothing is asked before {status['stopped_until']}. It said: {status['why']}")
         print(f"log: {status['log']}")

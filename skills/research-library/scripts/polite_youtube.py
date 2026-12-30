@@ -12,6 +12,8 @@ constants, with no flag or variable to raise them: an agent in a hurry is who th
 - `GAP` to `GAP + SPREAD` seconds from the end of one turn to the start of the next.
 - `DAY_CAP` requests in any 24 hours. A search or a list costs one for each page of results, and
   one for each video it looks up.
+- Captions are refused sooner than the rest, so they have caps of their own on top: `CAPTION_BATCH`,
+  then nothing for `CAPTION_PAUSE`, and `CAPTION_DAY_CAP` in any 24 hours.
 - A refusal stops every session: `FIRST_BACKOFF`, and for `DAY` when refused again within a day.
 - Every turn and every stop is a line in `log.jsonl`.
 """
@@ -41,6 +43,11 @@ GAP = 60.0  # seconds at least between two turns: 8 s drew a 429 after about 25,
 SPREAD = 30.0  # up to this much more, so the pace has no beat
 DAY = 24 * 3600.0
 DAY_CAP = 150
+# 2026-12-30: 48 caption downloads 75-90 s apart passed, and the next, from a second session, drew a 429
+# at 54 of 150 requests in 24 hours.
+CAPTION_BATCH = 30
+CAPTION_PAUSE = 2 * 3600.0
+CAPTION_DAY_CAP = 60
 FIRST_BACKOFF = 2 * 3600.0
 LOCK_POLL = 2.0
 
@@ -81,6 +88,16 @@ def base_dirs() -> tuple[Path, Path]:
 
 def when(at: float) -> str:
     return datetime.fromtimestamp(at).astimezone().isoformat(sep=" ", timespec="minutes")
+
+
+def captions_batch(asked: list[float], now: float) -> int:
+    """How many caption downloads the present batch holds: a batch ends with `CAPTION_PAUSE` without one."""
+    count, later = 0, now
+    for at in sorted(asked, reverse=True):
+        if later - at >= CAPTION_PAUSE:
+            break
+        count, later = count + 1, at
+    return count
 
 
 def _try_lock(handle: Any) -> bool:
@@ -149,6 +166,7 @@ class Gate:
     def read(self) -> dict[str, Any]:
         path = self.state_dir / "state.json"
         state: dict[str, Any] = {"next_at": 0.0, "spent": [], "refusals": [], "blocked_until": 0.0, "why": ""}
+        state["captions"] = []  # when each caption download of the last day was asked
         if not path.exists():
             return state
         try:
@@ -178,6 +196,8 @@ class Gate:
         return {
             "used_today": used,
             "day_cap": DAY_CAP,
+            "captions_today": sum(now - at < DAY for at in state["captions"]),
+            "captions_day_cap": CAPTION_DAY_CAP,
             "stopped_until": when(blocked) if blocked else "",
             "why": state["why"] if blocked else "",
             "log": str(self.state_dir / "log.jsonl"),
@@ -190,7 +210,22 @@ class Gate:
             "(yt-dlp, a browser, a proxy, cookies): tell the user, and go on with what does not need YouTube."
         )
 
-    def _check(self, state: dict[str, Any], what: str, cost: int) -> None:
+    def _check_captions(self, state: dict[str, Any], what: str) -> None:
+        now = self.clock()
+        asked = sorted(at for at in state["captions"] if now - at < DAY)
+        if len(asked) >= CAPTION_DAY_CAP:
+            why = f"{len(asked)} of {CAPTION_DAY_CAP} used in 24 hours", asked[-CAPTION_DAY_CAP] + DAY
+        elif captions_batch(asked, now) >= CAPTION_BATCH:
+            why = f"a batch of {CAPTION_BATCH} is full", asked[-1] + CAPTION_PAUSE
+        else:
+            return
+        self.log(what, "capped")
+        raise self.error(
+            f"the YouTube captions cap: {why[0]}; the next can be asked from {when(why[1])}. "
+            "Facts, lists and searches are not stopped."
+        )
+
+    def _check(self, state: dict[str, Any], what: str, cost: int, *, captions: bool = False) -> None:
         now = self.clock()
         if state["blocked_until"] > now:
             self.log(what, "stopped")
@@ -203,15 +238,19 @@ class Gate:
             raise self.error(
                 f"the day's YouTube cap: {used} of {DAY_CAP} requests used in 24 hours, this needs {cost}{freed}"
             )
+        if captions:
+            self._check_captions(state, what)
 
     # -- the queue -------------------------------------------------------------------------------
 
     @contextmanager
-    def turn(self, what: str, cost: int = 1) -> Generator[Turn]:
-        """Wait for this process's place, then hold it while the caller makes its request."""
+    def turn(self, what: str, cost: int = 1, *, captions: bool = False) -> Generator[Turn]:
+        """Wait for this process's place, then hold it while the caller makes its request. `captions`:
+        it downloads a video's captions, which have caps of their own."""
         self.state_dir.mkdir(parents=True, exist_ok=True)
         with (self.state_dir / "queue.lock").open("a+b") as handle:
-            self._check(self.read(), what, cost)  # a stop is said at once, not after a wait in line
+            # A stop is said at once, not after a wait in line.
+            self._check(self.read(), what, cost, captions=captions)
             told = False
             while not _try_lock(handle):
                 if not told:
@@ -220,7 +259,7 @@ class Gate:
                 self.sleep(LOCK_POLL)
             try:
                 state = self.read()
-                self._check(state, what, cost)
+                self._check(state, what, cost, captions=captions)
                 wait = min(state["next_at"] - self.clock(), (GAP + SPREAD) * 2)
                 if wait > 0:
                     self.say(f"youtube queue: {wait:.0f} s until the next request ({what})")
@@ -228,6 +267,7 @@ class Gate:
                 state = self.read()
                 now = self.clock()
                 state["spent"] = [[at, n] for at, n in state["spent"] if now - at < DAY] + [[now, cost]]
+                state["captions"] = [at for at in state["captions"] if now - at < DAY] + ([now] if captions else [])
                 self.write(state)  # counted before it is made: a killed process has still asked
                 try:
                     yield Turn(self, what)

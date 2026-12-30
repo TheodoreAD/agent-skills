@@ -37,6 +37,10 @@ One for the whole machine (`scripts/polite_youtube.py`), because a refusal is ag
 
 - one request at a time across sessions, 60 to 90 seconds apart, at most 150 in any 24 hours; a
   search or a list costs one for each page, comments one for each 20;
+- captions are refused sooner than the rest (a 429 at 54 requests in a day, after 48 transcripts),
+  so `transcript` also stops at 30 caption downloads in a batch, until 2 hours have passed without
+  one, and at 60 in any 24 hours. Facts, lists and searches go on, and captions already kept are
+  answered;
 - a 429 or a bot check stops every session for 2 hours, a second within a day for 24, and the
   command exits **5**;
 - nothing is retried, no browser is opened on YouTube, no second route follows a refusal, and no

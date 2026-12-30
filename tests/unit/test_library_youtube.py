@@ -128,6 +128,34 @@ def test_the_day_has_a_cap_that_frees_itself(clock):
         pass
 
 
+def captions(gate, count):
+    for _ in range(count):
+        with gate.turn("transcript", captions=True):
+            pass
+
+
+def test_captions_stop_after_a_batch_and_after_the_days_two(clock):
+    gate = gate_at(clock)
+    captions(gate, youtube.CAPTION_BATCH)
+    with pytest.raises(library.YouTubeStopped, match="a batch of 30 is full"):
+        captions(gate_at(clock), 1)  # another session, the same record
+    with gate.turn("a search"):  # everything else goes on
+        pass
+    clock.now += youtube.CAPTION_PAUSE
+    captions(gate, youtube.CAPTION_BATCH)
+    clock.now += youtube.CAPTION_PAUSE
+    with pytest.raises(library.YouTubeStopped, match="60 of 60 used"):
+        captions(gate, 1)
+    assert gate.status()["captions_today"] == youtube.CAPTION_DAY_CAP
+    clock.now += youtube.DAY
+    captions(gate, 1)
+
+
+def test_a_transcript_counts_as_a_caption_download(tmp_path):
+    assert run(tmp_path, FakeYtdlp(), VIDEO) == 0
+    assert library.youtube_gate().status()["captions_today"] == 1
+
+
 def test_a_refusal_stops_every_session_and_a_second_one_for_the_day(clock):
     def refused():
         with pytest.raises(library.YouTubeStopped, match="YOUTUBE REFUSED"), gate_at(clock).turn("x") as turn:

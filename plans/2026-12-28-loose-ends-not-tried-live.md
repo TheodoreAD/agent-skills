@@ -1,6 +1,6 @@
 ---
 status: idea
-updated: 2026-12-28
+updated: 2026-12-31
 ---
 
 # Loose ends not tried live
@@ -11,6 +11,10 @@ The head office's list of finished and driverless sessions (`loose_end` in
 `skills/parallel-agents-taudelta/scripts/sessions.py`, `840d142`) is tested with a faked Herdr and
 was run once, read-only, over one machine's real records. No head office has acted on it yet, since
 it reaches one only through the installed skill.
+
+`library.py audio --play` (research-library) opens a clip in the machine's player through
+`os.startfile`, `open` or `xdg-open`. Its tests replace the player, and no real one was opened: try
+it the first time the user asks to hear something.
 
 ## Open questions
 

@@ -143,6 +143,7 @@ class Sight:
     files: tuple[str, ...] = ()
     at: str = ""
     text: str = ""  # Markdown, such as the last reply of a session that was closed
+    piece: str = ""  # the file in git that keeps it, once a session has read what was said on it
 
 
 def _now() -> str:
@@ -183,6 +184,10 @@ class Store:
         found = [name for name in names if name.split("-")[0] >= after]
         read = (read_json(self.home / "given" / name) or read_json(self.home / "done" / name) for name in found)
         return [Given(**data) for data in read if data]
+
+    def all_given(self, number: str) -> list[Given]:
+        """Every answer to it that no session has taken, the oldest first."""
+        return self._in("given", number)
 
     def untaken(self) -> dict[str, Given]:
         """The newest answer to each question whose record does not have it yet."""
@@ -309,8 +314,11 @@ class Store:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
         sight = Sight(number, title, note, topic, by, kept, _now(), text)
-        write_json(self.home / "sights" / f"{number}.json", asdict(sight))
+        self.keep_sight(sight)
         return sight
+
+    def keep_sight(self, sight: Sight) -> None:
+        write_json(self.home / "sights" / f"{sight.id}.json", asdict(sight))
 
     def sights(self) -> list[Sight]:
         made: list[Sight] = []
@@ -320,7 +328,7 @@ class Store:
                 made.append(Sight(**data))
         return sorted(made, key=lambda sight: (sight.at, sight.id))
 
-    def drop_sight(self, number: str) -> None:
-        for path in (self.home / "files").glob(f"{number}-*"):
-            _remove(path)
-        _remove(self.home / "sights" / f"{number}.json")
+    def unseen(self) -> list[Sight]:
+        """Those that the person has said nothing on: what they have answered waits for nobody."""
+        untaken = self.untaken()
+        return [sight for sight in self.sights() if sight.id not in untaken and not self.taken(sight.id)]

@@ -184,11 +184,15 @@ So keep what has to be weighed for the question that needs it: each answer still
 `wait` and `take` as ever.
 
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
-asked; `--text <file.md>` a text to read, beside a picture or alone.
-`crowley.py next "<a few words>"` says for a day what is being prepared; the person sees it when
-nothing waits. `crowley.py open` opens the page. Its listener ends by itself some hours after the
-last page and session. Under a client's root a project has a page and a listener of its own, and is
-on no other page.
+asked; `--text <file.md>` a text to read, beside a picture or alone. When the person has said
+something on it, `crowley.py take <id>` writes the thing and their words to
+`docs/reading/<number>.md`; commit that file with your work. It leaves the Inbox, stays on the desk
+to be opened, and is cited as "reading 12". In a published repo the file goes to the plans store
+instead (`_reading/<repo>/`, committed with `plans.py commit`), and without a store it holds neither
+the text nor the person's words. `crowley.py next "<a few words>"` says for a day what is being
+prepared; the person sees it when nothing waits. `crowley.py open` opens the page. Its listener ends
+by itself some hours after the last page and session. Under a client's root a project has a page and
+a listener of its own, and is on no other page.
 
 **A project's own drawing step** hands its pictures over in a JSON file, `open --extras <file>`: a
 file or one for each view, `moving` beside the still, which plays by itself and has a Stop button,

@@ -87,6 +87,7 @@ def who(only: str) -> str:
         "desk_listen.py",
         "desk_page.py",
         "desk_news.py",
+        "desk_reading.py",
         "desk_words.py",
         "desk_voice.py",
         "desk_state.py",
@@ -279,7 +280,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "given": {
                 n: {"kind": given.kind, "said": given.you_said, "words": given.words} for n, given in untaken.items()
             },
-            "sights": [sight.id for sight in store.sights() if sight.id not in untaken],
+            "sights": [sight.id for sight in store.unseen()],
             "waiting": waiters,
             "away": round(now - self.waited[name]),
             "after": after(store, now, drawn.get("answered", {}), self.jobs()),

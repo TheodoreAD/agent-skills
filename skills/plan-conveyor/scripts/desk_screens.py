@@ -382,8 +382,19 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
     # Here, where it is known whether a question came back.
     for subject in drawn["subjects"]:
         subject["together"] = _alike(subject, drawn["questions"])
-    sights = [sight for sight in store.sights() if sight.id not in untaken]
-    drawn["sights"] = [asdict(sight) for sight in sights]
+    # Those they have answered stay, with what they said, so that they can be opened; only the unseen wait.
+    unseen = {sight.id for sight in store.unseen()}
+    drawn["sights"] = [
+        {
+            **asdict(sight),
+            "answered": sight.id not in unseen,
+            "said": [
+                {**asdict(one), "said": one.you_said}
+                for one in (*store.all_taken(sight.id), *store.all_given(sight.id))
+            ],
+        }
+        for sight in store.sights()
+    ]
     # Also those of questions that have left the screens, with their record answered.
     receipts = [(path.stem, store.receipt(path.stem)) for path in sorted((store.home / "receipts").glob("*.json"))]
     drawn["receipts"] = {number: asdict(receipt) for number, receipt in receipts if receipt}
@@ -421,7 +432,7 @@ def waiting_of(drawn: dict[str, Any]) -> dict[str, object]:
         "first": drawn.get("first", False),  # not in a file that was written before the head office
         "subjects": subjects,
         "not_shown": drawn["not_shown"],
-        "to_see": len(drawn["sights"]),
+        "to_see": sum(not sight["answered"] for sight in drawn["sights"]),
         "not_picked_up": len(drawn["not_picked_up"]),
     }
 

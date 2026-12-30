@@ -530,12 +530,23 @@ def _sight(drawn: Json, sight: Json) -> str:
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
         f"<h1 tabindex=-1>{label('look')} {inline(sight['title'])}</h1>{paragraphs(sight['note'])}"
         f"{pictures and f'<div class=pic>{pictures}</div>'}{document(sight.get('text') or '')}"
+        f"{_said_on(sight)}"
         f"<p class=acts>{button('fine', 'fine')}"
         f"{button('bad', 'bad', 'aria-expanded=false')}</p>"
         f"<form class='tell bad-words' hidden><label for='w{sid}'>{label('words')}</label>"
         f"<textarea class=draft id='w{sid}' rows=4></textarea>"
         f"{button('sendwords', 'submit').replace('type=button', 'type=submit')}</form></div></section>"
     )
+
+
+def _said_on(sight: Json) -> str:
+    """What the person said on a shown thing before, under it, and the name of the file that keeps it."""
+    said = "".join(f"<p><small>{esc(_day(one['at']))}</small></p>{_spoken(one)}" for one in sight.get("said", ()))
+    if not said:
+        return ""
+    piece = sight.get("piece")
+    kept = f"<p class=kept>Kept as <b>reading {esc(PurePath(piece).stem)}</b></p>" if piece else ""
+    return f"<div class=before><p>{label('before')}</p>{said}{kept}</div>"
 
 
 def together(drawn: Json) -> list[Json]:

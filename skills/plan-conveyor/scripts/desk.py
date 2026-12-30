@@ -51,6 +51,7 @@ from typing import Any, cast
 import decisions
 import desk_ground
 import desk_news
+import desk_reading
 from desk_questions import (
     ANSWERED,
     BLOCKS,
@@ -91,6 +92,7 @@ from desk_state import (
     WORDS,
     WRONG,
     Given,
+    Sight,
     StateError,
     Store,
     desks_home,
@@ -456,14 +458,80 @@ def _with_answer(
 
 
 def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
+    """The thing stays on the desk, and it goes into git as a piece of reading, with all that was said."""
     if given.kind == WRONG and not args.understood:
         _tell([given], as_data=False)
         raise decisions.DecisionError("read it, then give --understood: what is wrong, and what you do about it")
+    sight = next((one for one in store.sights() if one.id == args.id), None)
+    if sight is None:
+        raise decisions.DecisionError(f"there is nothing to see called {args.id}")
+    store.keep_sight(replace(sight, piece=str(_keep_piece(store, sight, given, args))))
     store.say(args.id, given.key, {"understood": _first_line(args.understood)})
     store.finish(given)
-    store.drop_sight(args.id)
     refresh_if_any(args.path)
     return 0
+
+
+def _keep_piece(store: Store, sight: Sight, given: Given, args: argparse.Namespace) -> Path:
+    """Writes what was shown and what was said on it where it lasts, and gives the file."""
+    at = decisions.place(args)
+    project = project_of(args.path)
+    folder, private = desk_reading.folder_of(at), True
+    if not decisions.store_at(args.path) and published(at.folder):
+        kept_apart = desk_reading.store_folder(args.path)
+        folder, private = (kept_apart, True) if kept_apart else (folder, False)
+    said = _said_on(store, given, args, words_stay=private)
+    before = Path(sight.piece)
+    if sight.piece and before.parent == folder and before.is_file():
+        piece = desk_reading.add_said(desk_reading.read(before), said)
+    else:
+        number = desk_reading.next_number(folder, [desk_reading.folder_of(at)])
+        front = {
+            "day": day_of(sight.at),
+            "labels": ", ".join(filter(None, [sight.topic])),
+            "asked-by": sight.by,
+            "shown": sight.id,
+        }
+        pictures = [
+            (decisions.one_line(sight.title), keep_picture(pictures_of(project.repo), Path(file)))
+            for file in sight.files
+            if Path(file).is_file()
+        ]
+        piece = desk_reading.Piece(
+            number,
+            decisions.one_line(sight.title),
+            folder / f"{number}.md",
+            front,
+            sight.note.strip() if private else "",
+            tuple(pictures),
+            tuple(said),
+            sight.text if private else "",
+        )
+    desk_reading.save(piece)
+    how = f"plans.py commit {piece.path} -m '<why>'" if _in_store(folder) else "commit it with your work"
+    print(f"reading {piece.number} written: {piece.path}\n{how}")
+    if not private:
+        print("this repo is published and there is no plans store: the text and the person's words are not in it")
+    return folder / f"{piece.number}.md"
+
+
+def _in_store(folder: Path) -> bool:
+    return desk_reading.STORE_AREA in folder.parts or plans.UNSCOPED_DIR in folder.parts
+
+
+def _said_on(store: Store, given: Given, args: argparse.Namespace, *, words_stay: bool) -> list[desk_reading.Said]:
+    """Every word they have given on it that no file has, not only the last: a second press must not lose the first."""
+    waiting = [one for one in store.all_given(given.id) if one.key <= given.key]
+    return [
+        desk_reading.Said(
+            day_of(one.at),
+            SAID[one.kind],
+            decisions.spoken(one.words) if words_stay else "",
+            (args.understood or "").strip() if one.key == given.key else "",
+            one.key,
+        )
+        for one in waiting
+    ]
 
 
 def cmd_say(args: argparse.Namespace) -> int:

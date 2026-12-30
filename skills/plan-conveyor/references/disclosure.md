@@ -89,10 +89,12 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   answered (`rests/`), what is being prepared (`next.json`), which questions cannot be shown
   (`refused.json`), who waits (`waits/`), and copies of the files put on the desk to look at
   (`files/`). `take` writes the answer into its record in the checkout it is called in, and
-  `say --point` changes that record; neither commits. Before it writes the person's words into a
-  record, `take` asks GitHub through `gh repo view` whether the repo is private: only then do the
-  words go in. That sends the address of the repo's remote and nothing else. The other commands use
-  no network.
+  `say --point` changes that record; neither commits. `take` on a thing to look at writes it, with
+  the person's words and its text, to `docs/reading/<number>.md` there (for a published repo to
+  `_reading/<repo>/` in the plans store), takes a git ref for the number, and copies its pictures to
+  the pictures folder below. Before it writes the person's words into a record, `take` asks GitHub
+  through `gh repo view` whether the repo is private: only then do the words go in. That sends the
+  address of the repo's remote and nothing else. The other commands use no network.
 - **`scripts/crowley.py open`** starts `desk_listen.py`, a web server for this computer only
   (127.0.0.1, port 8790; a client's project one of its own between 8800 and 9699), and opens the
   browser. It gives out its own pages and the pictures that a question, a receipt or a thing to look

@@ -50,7 +50,8 @@ to follow it.
   named paths are in, and pushes only a plans store, only after scanning what the push publishes.
 - **Writes**: its config, plan files in the session repo's `plans/` and the stores, decision records
   beside them (`docs/decisions/`, or `_decisions/` in a store) with a git ref for each number taken,
-  a per-session ledger under the state directory, and nothing in any other repo's working tree. It
+  what was shown on Crowley and said on it (`docs/reading/`, or `_reading/` in a store), a
+  per-session ledger under the state directory, and nothing in any other repo's working tree. It
   deletes files only through `migrate finish --delete-sources`, the retirement you perform and
   `crowley.py clean --apply`. The page for deciding (Crowley, `crowley.py`) keeps answers under the
   state directory and pictures of questions under `~/.local/share/plan-conveyor/`. The full

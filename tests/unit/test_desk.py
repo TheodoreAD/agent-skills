@@ -42,6 +42,7 @@ decisions = _load("decisions")
 state = _load("desk_state")
 desk_ground = _load("desk_ground")
 desk_news = _load("desk_news")
+desk_reading = _load("desk_reading")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
 desk = _load("desk")
@@ -1134,8 +1135,82 @@ def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path,
     assert give(bakery, sight["id"], capsys, kind="wrong", words="it leans")[0] == 0
     assert take(bakery, number=sight["id"]) == 1
     assert take(bakery, "--understood", "The shelf is straightened.", number=sight["id"]) == 0
-    assert on_desk(bakery)[0]["sights"] == []
+    assert files_of(bakery)[1]["to_see"] == 0
     assert store.receipt(sight["id"]).understood == "The shelf is straightened."
+
+
+def shown_and_said(repo: Path, capsys: pytest.CaptureFixture[str], *said: tuple[str, str]) -> str:
+    """A shown thing with a text and a picture, and what the person pressed on it."""
+    picture, reply = repo / "shelf.png", repo / "reply.md"
+    picture.write_bytes(plain(30))
+    reply.write_text("## Done\n\nThe shelf stands.\n\n## Said 2026: not a section of ours\n", encoding="utf-8")
+    call = ["show", "The new shelf", "--file", str(picture), "--text", str(reply), "--topic", "ovens"]
+    assert desk.main([*call, "--note", "Look at the left end.", "--who", "joiner", "--path", str(repo)]) == 0
+    picture.unlink()
+    reply.unlink()
+    [sight] = on_desk(repo)[0]["sights"]
+    for kind, words in said:
+        assert give(repo, sight["id"], capsys, kind=kind, words=words)[0] == 0
+    return str(sight["id"])
+
+
+def test_nothing_of_a_shown_thing_is_lost_on_take(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("wrong", "it leans"), ("fine", ""))
+    assert take(bakery, "--understood", "It leaned, and no longer does.", number=number) == 0
+
+    piece = desk_reading.read(bakery / "docs/reading/1.md")
+    assert (piece.title, piece.note, piece.front["asked-by"]) == ("The new shelf", "Look at the left end.", "joiner")
+    assert "## Said 2026: not a section of ours" in piece.text
+    assert [(one.what, one.words) for one in piece.said] == [
+        ("looked at it: something is wrong", "it leans"),
+        ("looked at it: fine", ""),
+    ]
+    assert piece.said[-1].understood == "It leaned, and no longer does."
+    assert desk_reading.parse(desk_reading.render(piece), "1", piece.path) == piece
+    [(_, kept)] = piece.pictures
+    assert (desk_screens.pictures_of(bakery) / kept.removeprefix("pic:")).read_bytes() == plain(30)
+
+    drawn, store = on_desk(bakery)
+    [sight] = drawn["sights"]
+    assert sight["answered"]
+    assert Path(sight["files"][0]).is_file()
+    assert store.unseen() == []
+    page = desk_page.project_page(drawn)
+    assert "The shelf stands." in page
+    assert "it leans" in page
+    assert "reading 1" in page
+
+    assert give(bakery, number, capsys, kind="wrong", words="and it creaks")[0] == 0
+    assert take(bakery, "--understood", "A screw more.", number=number) == 0
+    assert [one.words for one in desk_reading.read(bakery / "docs/reading/1.md").said] == [
+        "it leans",
+        "",
+        "and it creaks",
+    ]
+    assert not (bakery / "docs/reading/2.md").exists()
+
+
+@pytest.mark.parametrize("store_there", [True, False], ids=["a store", "no store"])
+def test_a_published_repo_keeps_what_was_shown_out_of_itself(
+    bakery: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    store_there: bool,
+):
+    monkeypatch.setattr(desk, "published", lambda _folder: True)
+    if store_there:
+        (tmp_path / "plans").mkdir()
+    number = shown_and_said(bakery, capsys, ("wrong", "my own private words"))
+    assert take(bakery, "--understood", "The shelf is straightened.", number=number) == 0
+
+    [file] = (tmp_path / "plans" if store_there else bakery / "docs/reading").rglob("1.md")
+    text = file.read_text(encoding="utf-8")
+    assert file.is_relative_to(tmp_path / "plans" / "_reading") == store_there
+    assert ("my own private words" in text) == store_there
+    assert ("The shelf stands." in text) == store_there
+    assert "The shelf is straightened." in text
 
 
 def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, capsys: pytest.CaptureFixture[str]):

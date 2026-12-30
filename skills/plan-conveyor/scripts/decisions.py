@@ -545,21 +545,22 @@ def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
 # ---------------------------------------------------------------- numbers
 
 
-def claim_number(folder: Path, namespace: str) -> str:
+def claim_number(folder: Path, namespace: str, *, area: str = "", floor: int = 0) -> str:
     """The next number, taken so that no other session of this clone can take it too.
 
     The floor is every number that this clone has seen: in the folder, in the last commit, on the
-    remote's default branch, and claimed by a session whose branch is not merged yet.
+    remote's default branch, and claimed by a session whose branch is not merged yet. `area` is where
+    the claims of another kind of file are kept, and `floor` a number that is taken somewhere else.
     """
     root = plans.repo_root_of(folder)
-    seen = {int(m[0]) for p in folder.glob("*.md") if (m := re.match(r"\d+", p.name))}
+    seen = {int(m[0]) for p in folder.glob("*.md") if (m := re.match(r"\d+", p.name))} | {floor}
     if root is None:
         return str(max(seen, default=0) + 1)
     rel = folder.resolve().relative_to(root.resolve()).as_posix()
     for ref in ("HEAD", "origin/HEAD"):
         listed = plans.git(["ls-tree", "--name-only", ref, f"{rel}/"], root) or ""
         seen |= {int(m[1]) for line in listed.splitlines() if (m := re.match(r".*/(\d+)[a-z]?\.md$", line))}
-    area = f"refs/decisions/{namespace}/" if namespace else "refs/decisions/id/"
+    area = area or (f"refs/decisions/{namespace}/" if namespace else "refs/decisions/id/")
     # Windows refuses one of two sessions that write the same object at the same moment ("Permission denied",
     # 1 of 960). The other one has written it by then, so asking again finds it there.
     writes = (plans.git(["hash-object", "-w", "--stdin"], root) for _ in range(3))

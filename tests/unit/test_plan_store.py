@@ -2066,7 +2066,11 @@ def test_absorb_holds_back_a_filing_its_author_has_not_committed(ws, capsys, mon
     """Confirmed 2026-11-08: `absorb --apply` took the empty skeleton a parallel session's `new --for`
     had just written, and that session then wrote and committed the real plan to the store path. An
     uncommitted filing is held back until it is committed."""
-    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    write_config(
+        ws,
+        'default = "store"\npublic_roots = ["nowhere"]\n'
+        'shareable_roots = ["github.com-personal"]\n[roots]\n"github.com-personal" = "repo"\n',
+    )
     plans.main(["install", "--path", str(ws.personal)])
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com")):
         subprocess.run(["git", "config", key, value], cwd=ws.store, check=True)
@@ -2090,7 +2094,12 @@ def test_absorb_holds_back_a_filing_its_author_has_not_committed(ws, capsys, mon
 def test_absorb_completes_the_round_trip_and_empties_the_store(ws, capsys, monkeypatch):
     """File from elsewhere, absorb from inside the owning repo — the full cycle, with the target's
     tree untouched until its own session does the taking."""
-    write_config(ws, 'default = "store"\n[roots]\n"github.com-personal" = "repo"\n')
+    # Not published here: filed from a client's repo, a published one would be told so, and exit 1.
+    write_config(
+        ws,
+        'default = "store"\npublic_roots = ["nowhere"]\n'
+        'shareable_roots = ["github.com-personal"]\n[roots]\n"github.com-personal" = "repo"\n',
+    )
     anchor_session_to(ws, ws.personal, monkeypatch)  # --apply is only allowed from the owning repo
     plans.main(["new", "filed-thing", "--for", "github.com-personal/agent-skills", "--path", str(ws.client)])
     capsys.readouterr()
@@ -2127,6 +2136,28 @@ def test_absorb_completes_the_round_trip_and_empties_the_store(ws, capsys, monke
 
     assert plans.main(["absorb", "--path", str(ws.personal)]) == 0
     assert capsys.readouterr().out == ""  # silent once drained
+
+
+@pytest.mark.parametrize(("public", "status"), [('["github.com-personal"]', 1), ('["nowhere"]', 0)])
+def test_absorb_says_what_a_published_repo_must_not_hold(ws, capsys, monkeypatch, public: str, status: int):
+    """2026-12-30: a filed plan naming a private repository was absorbed and committed without a word."""
+    write_config(
+        ws,
+        f'default = "store"\npublic_roots = {public}\n'
+        'shareable_roots = ["github.com-personal"]\n[roots]\n"github.com-personal" = "repo"\n',
+    )
+    anchor_session_to(ws, ws.personal, monkeypatch)
+    filed = ws.store / "github.com-personal" / "agent-skills"
+    plan(filed, "2026-01-01-leak.md", "status: idea\nupdated: 2026-01-01", "Seen in client.com-bitbucket.\n")
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for words in (["init", "-q"], ["add", "."], [*who, "commit", "-qm", "f"]):
+        subprocess.run(["git", *words], cwd=ws.store, check=True)
+
+    assert plans.main(["absorb", "--apply", "--path", str(ws.personal)]) == status
+    out = capsys.readouterr().out
+    assert (ws.personal / "plans" / "2026-01-01-leak.md").is_file()
+    assert ("PRIVATE:" in out) is bool(status)
+    assert ("2026-01-01-leak.md:" in out and "[client.com-bitbucket]" in out) is bool(status)
 
 
 def test_absorb_apply_refuses_for_a_repo_this_session_does_not_belong_to(ws, capsys, monkeypatch):

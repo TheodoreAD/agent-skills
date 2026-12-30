@@ -6699,6 +6699,7 @@ def _absorb_filed(
     for plan in blocked:
         print(f"CONFLICT: {plan.path.name} already exists in {target}; resolve it by hand — the two")
         print(f"          cover the same topic, which is a merge, not a rename. Filed copy: {plan.path}")
+    hits = _print_private_hits(ws, routing, moved)
     if moved:
         store = routing.store or cfg.store_for(routing.rel)
         print(f"\n{len(moved)} absorbed. Run this repo's quality gate, then commit here and in {store.path}.")
@@ -6715,7 +6716,31 @@ def _absorb_filed(
         for name, related in owed.items():
             print(f"references: {name} cites {', '.join(related)} — now both in {target}")
         _print_consolidation_note()
-    return 1 if blocked else 0
+    return 1 if blocked or hits else 0
+
+
+def _print_private_hits(ws: Workspace, routing: Routing, moved: list[MovedPlan]) -> int:
+    """Says what the scan finds in the plans just taken into a repo that is published, before anything
+    commits them. A filed plan was written for a private store: one that named a private repository was
+    absorbed and committed without a word, and the commit had to be rewritten (2026-12-30)."""
+    root = routing.repo_root
+    if root is None or (routing.rel or "").split("/")[0] not in ws.config.public_root_names():
+        return 0
+    terms = ws.private_terms
+    words = [word for word in own_repo_words(ws.config, root) if word not in terms]
+    hits = 0
+    for entry in moved:
+        folder = attachments_of(entry.destination)
+        for path in (entry.destination, *([folder] if folder.is_dir() else [])):
+            for target in plain_targets(path).targets:
+                for hit in scan_text(target.text, terms, words):
+                    if not hits:
+                        print("\nPRIVATE: this repo is published, and what was just absorbed names what it must not.")
+                        print("Redact these before the commit:")
+                    where = entry.destination.name if path == entry.destination else f"{folder.name}/{target.label}"
+                    print(f"  {where}:{hit.line}: [{hit.term}] {hit.text[:160]}")
+                    hits += 1
+    return hits
 
 
 def _print_retirement_prompt(stalled: list[PlanFile], aged: list[PlanFile]) -> None:

@@ -1,5 +1,5 @@
 ---
-status: idea
+status: in-progress
 updated: 2026-12-30
 source_repo: ~/plans
 source_session: 5f51a623-1d91-46b7-a6a5-44caa2621db9.jsonl
@@ -38,3 +38,17 @@ inside" and "i don't want to reopen any session myself, ever."
   session of the same name (opus, 2026-12-26) in the new one's worktree. It should prefer an open
   record whose process is gone, and name the session id when a name fits several. Seen at `bd5fe42`.
 - A space is closed only when every tab in it is one's own.
+
+## Progress (2026-12-30)
+
+- [x] 1 and 2: the rule is in the skill and in every brief `sessions.py` writes; trial tabs go in a
+      space of `sessions.py space new`.
+- [x] 3, as far as our code reaches: `space close` refuses a space the caller did not make or one
+      holding a terminal it did not start.
+- [x] 4: `wait` says `GONE`; the head office for every job's sessions.
+- [x] `reopen` prefers the lost session and lists ids where a name fits several.
+- [ ] Refuse `herdr-app do space.close` itself. [UNVERIFIED: whether a mod or a setting of herdr-app
+      can refuse a command; nobody has looked.]
+- [ ] Try `space new`, `tab` and `close` against a real window: tested with fakes only.
+
+A session the user opened has no record, so `wait` cannot say that one was lost.

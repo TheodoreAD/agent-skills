@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-29
+status: in-progress
+updated: 2026-12-30
 source_repo: ~/plans
 source_session: 5f51a623-1d91-46b7-a6a5-44caa2621db9.jsonl
 source_moment: 2026-12-29T14:44:00Z
@@ -30,3 +30,12 @@ round, and test it on a large transcript.]
 
 Measure what one look costs, then look less often or start fewer programs for each look. A second
 wait from the same session should end the first or refuse.
+
+## Progress (2026-12-30)
+
+- [x] The guess held: each look parsed every transcript whole, several times. `claude agents` costs
+      0.25 s. `digest` in `sessions.py` now reads only what was added.
+- [x] One look over 320 MB of made-up transcripts: 5.8 s of processor time before, 0.02 s after. A
+      first read of real transcripts of 290 to 590 MB: 1.5 to 3.5 s, later ones under 0.1 s.
+- [x] A newer `wait` of the same session and kind ends the older one.
+- [ ] Measure a running `wait` once the drivers have restarted theirs on the new code.

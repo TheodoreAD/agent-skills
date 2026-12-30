@@ -6229,25 +6229,34 @@ def vtt_text(vtt: str, every: int = 60) -> str:
     repeats the previous line before adding a word or two, so a line equal to the last one kept is
     dropped, which is what turns a rolling transcript back into prose."""
     lines: list[str] = []
-    last = ""
     next_mark = 0
+    for seconds, text in _cues(vtt):
+        if text is None:
+            if int(seconds) >= next_mark:
+                lines.append(f"\n[{int(seconds) // 60:02d}:{int(seconds) % 60:02d}]")
+                next_mark = int(seconds) + every
+        else:
+            lines.append(text)
+    return "\n".join(lines).strip() + "\n"
+
+
+def _cues(vtt: str) -> Iterator[tuple[float, str | None]]:
+    """`(seconds, None)` at each cue's start and `(seconds, line)` for each line it adds, `seconds`
+    being that cue's start: when a rolling caption first shows a line, it is being said."""
+    last, seconds = "", 0.0
     for raw in vtt.splitlines():
         line = raw.strip()
         if _VTT_TIME.match(line):
-            start = line.split("-->")[0].strip().replace(",", ".")
-            parts = [float(p) for p in start.split(":")]
-            seconds = int(parts[-1] + 60 * parts[-2] + (3600 * parts[-3] if len(parts) > 2 else 0))
-            if seconds >= next_mark:
-                lines.append(f"\n[{seconds // 60:02d}:{seconds % 60:02d}]")
-                next_mark = seconds + every
+            parts = [float(p) for p in line.split("-->")[0].strip().replace(",", ".").split(":")]
+            seconds = parts[-1] + 60 * parts[-2] + (3600 * parts[-3] if len(parts) > 2 else 0)
+            yield seconds, None
             continue
         if not line or line == "WEBVTT" or line.startswith(("Kind:", "Language:", "NOTE", "STYLE")) or line.isdigit():
             continue
         text = " ".join(html_unescape(_VTT_TAG.sub("", line)).split())
         if text and text != last:
-            lines.append(text)
+            yield seconds, text
             last = text
-    return "\n".join(lines).strip() + "\n"
 
 
 def _youtube_id(url: str) -> str:
@@ -6526,8 +6535,11 @@ def cmd_youtube(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
 
 SEARCH_PAGE, LIST_PAGE, COMMENT_PAGE = 20, 30, 20  # about what one request answers, for the queue
 CHANNEL_TABS = ("videos", "shorts", "streams")
-FRAME_LICENSE = "unknown: frames of a copyrighted video, study only, not for use"
+VIDEO_LICENSE = "unknown: frames and sound of a copyrighted video, private study only, not for use, never in a repo"
 FRAME_FORMAT = "bv*[height<=720]/b[height<=720]/bv*/b"
+AUDIO_FORMAT = "ba"  # the best audio-only stream, kept in the container it was served in
+CLIP_ENCODING = ("-vn", "-c:a", "libmp3lame", "-q:a", "2")  # MP3: every player and browser takes it
+MOMENT_BEFORE, MOMENT_AFTER = 2.0, 10.0  # seconds around one time, or around a phrase that runs on
 
 
 def stamp() -> str:
@@ -6738,9 +6750,9 @@ def _ffmpeg(runner: Runner) -> str:
     return ran.out.strip().splitlines()[-1]
 
 
-def _video_file(runner: Runner, entry: Path, video: str) -> Path:
-    """The video itself, at 720 pixels high at most, from the queue's cache or downloaded once."""
-    folder = youtube_gate().cache_dir / "video"
+def _download(runner: Runner, entry: Path, video: str, kind: str, *options: str) -> Path:
+    """One stream of the video, from the queue's cache or downloaded once, in one turn of the queue."""
+    folder = youtube_gate().cache_dir / kind
 
     def held() -> list[Path]:
         return [p for p in folder.glob(f"{video}.*") if p.suffix not in (".json", ".part", ".ytdl")]
@@ -6748,9 +6760,9 @@ def _video_file(runner: Runner, entry: Path, video: str) -> Path:
     if held():
         return held()[0]
     folder.mkdir(parents=True, exist_ok=True)
-    argv = [*YTDLP, *YTDLP_POLITE, "--no-playlist", "-f", FRAME_FORMAT, "--limit-rate", "2M"]
+    argv = [*YTDLP, *YTDLP_POLITE, "--no-playlist", *options, "--limit-rate", "2M"]
     argv += ["--max-filesize", "300M", "--write-info-json", "-o", str(folder / "%(id)s.%(ext)s"), _watch(video)]
-    with youtube_gate().turn(f"video {video}") as turn:
+    with youtube_gate().turn(f"{kind} {video}") as turn:
         ran = runner(argv)
         if line := youtube_module().refusal_line(ran.err, prefixed=True):
             turn.refused(line)
@@ -6761,8 +6773,16 @@ def _video_file(runner: Runner, entry: Path, video: str) -> Path:
         youtube_store().keep_video(entry, stamp(), json.loads(info.read_text(encoding="utf-8")))
         info.unlink()
     if not held():
-        raise LibraryError(f"{video}: nothing was downloaded (a video over 300 MB is left)")
+        raise LibraryError(f"{video}: nothing was downloaded (a file over 300 MB is left)")
     return held()[0]
+
+
+def _record_media(target: Path, video: str, origins: dict[str, str]) -> None:
+    """The entry's provenance and manifest, after frames or sound were added to it."""
+    note = "frames and sound taken by the library from the video"
+    record = render_provenance(_watch(video), ASSET_KIND, today(), today(), note, licence=VIDEO_LICENSE, downloads=[])
+    (target / PROVENANCE).write_text(record, encoding="utf-8", newline="\n")
+    write_manifest(target, origins)
 
 
 def cmd_frames(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
@@ -6776,7 +6796,7 @@ def cmd_frames(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     wanted = {f"t{seconds:08.2f}s.png": seconds for seconds in times}
     missing = {name: s for name, s in wanted.items() if not (target / name).is_file()}
     if missing:
-        source = _video_file(runner, youtube_entry(root), video)
+        source = _download(runner, youtube_entry(root), video, "video", "-f", FRAME_FORMAT)
         ffmpeg = _ffmpeg(runner)
         target.mkdir(parents=True, exist_ok=True)
         for name, seconds in missing.items():
@@ -6786,16 +6806,154 @@ def cmd_frames(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
             )
             if not ran.ok or not out.is_file():
                 raise LibraryError(f"no frame at {seconds} s (past the end?): {ran.err.strip()[-300:]}")
-        note = "frames taken by the library from the video"
-        record = render_provenance(
-            _watch(video), ASSET_KIND, today(), today(), note, licence=FRAME_LICENSE, downloads=[]
-        )
-        (target / PROVENANCE).write_text(record, encoding="utf-8", newline="\n")
-        write_manifest(target, {name: f"{_watch(video)} at {s} s" for name, s in missing.items()})
+        _record_media(target, video, {name: f"{_watch(video)} at {s} s" for name, s in missing.items()})
     paths = [str(target / name) for name in wanted]
     if not args.json:
         print("\n".join(paths))
     return {"path": str(target), "frames": paths}
+
+
+def _spans(text: str) -> list[tuple[float, float]]:
+    """`--at` of `audio`: `from-to` spans, or one time, which gets the seconds around it."""
+    spans: list[tuple[float, float]] = []
+    for piece in filter(str.strip, text.split(",")):
+        first, dash, last = piece.partition("-")
+        start = _seconds(first)
+        if not dash:
+            spans.append((max(0.0, start - MOMENT_BEFORE), start + MOMENT_AFTER))
+            continue
+        end = _seconds(last)
+        if end <= start:
+            raise LibraryError(f"--at: {piece.strip()!r} ends before it starts")
+        spans.append((start, end))
+    if not spans:
+        raise LibraryError("--at takes from-to or one time, comma separated: 0:05-0:12,1:30")
+    return spans
+
+
+def _plain_words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower().replace("'", "").replace("\u2019", ""))
+
+
+def phrase_spans(vtt: str, phrase: str) -> list[tuple[float, float]]:
+    """Where the captions say `phrase`, as spans to listen to. Captions time lines, not words, so a
+    span starts with the line the phrase starts in and ends where the line after it starts."""
+    lines = [(seconds, text) for seconds, text in _cues(vtt) if text is not None]
+    said = [(word, index) for index, (_, text) in enumerate(lines) for word in _plain_words(text)]
+    words, wanted = [word for word, _ in said], _plain_words(phrase)
+    spans: list[tuple[float, float]] = []
+    for i in range(len(words) - len(wanted) + 1):
+        if not wanted or words[i : i + len(wanted)] != wanted:
+            continue
+        first, last = said[i][1], said[i + len(wanted) - 1][1]
+        ends = lines[last][0]
+        later = next((seconds for seconds, _ in lines[last + 1 :] if seconds > ends), ends + MOMENT_AFTER)
+        span = (round(max(0.0, lines[first][0] - 1), 2), round(min(later, ends + MOMENT_AFTER) + 1, 2))
+        if span not in spans:
+            spans.append(span)
+    return spans
+
+
+def _held_vtt(runner: Runner, root: Path, video: str, language: str) -> str:
+    """The video's captions from its `pages/` entry, made by `transcript` when there is none."""
+    path = held_entry(root, "pages", f"youtube.com--{video}") / TRANSCRIPT_VTT
+    if not path.is_file():
+        argv = ["transcript", _watch(video), "--lang", language, "--root", str(root), "--json"]
+        path = Path(cmd_transcript(build_parser().parse_args(argv), runner)["path"]) / TRANSCRIPT_VTT
+    return path.read_text(encoding="utf-8")
+
+
+def _play(runner: Runner, path: Path) -> None:
+    """Open a file in this machine's player."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    else:
+        ran = runner(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+        if not ran.ok:
+            raise LibraryError(f"no player opened {path}: {ran.err.strip()[-300:]}")
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{seconds % 60:04.1f}"
+
+
+def _audio_spans(
+    args: argparse.Namespace, runner: Runner, root: Path, video: str
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """`(spans to cut, every place --find matched)`. Read before any download: a span that cannot be
+    read, or a phrase that is not there, costs no sound."""
+    if args.at is not None and args.find is not None:
+        raise LibraryError("--at or --find, not both")
+    spans = _spans(args.at) if args.at is not None else []
+    matches: list[tuple[float, float]] = []
+    if args.find is not None:
+        if not LANGUAGE.fullmatch(args.lang):
+            raise LibraryError(f"--lang takes one language code, such as en or pt-BR, not {args.lang!r}")
+        matches = phrase_spans(_held_vtt(runner, root, video, args.lang), args.find)
+        if not matches:
+            raise LibraryError(f"the captions of {video} do not say {args.find!r} (automatic ones mishear)")
+        spans = matches[:1]
+    if args.play and len(spans) > 1:
+        raise LibraryError("--play plays one thing: name one span")
+    return spans, matches
+
+
+def _take_audio(runner: Runner, root: Path, video: str, target: Path) -> tuple[Path, bool]:
+    """The whole sound into the entry, and whether YouTube was asked for it."""
+    asked = not list((youtube_gate().cache_dir / "audio").glob(f"{video}.*"))
+    got = _download(runner, youtube_entry(root), video, "audio", "-f", AUDIO_FORMAT, "--fixup", "never")
+    target.mkdir(parents=True, exist_ok=True)
+    whole = target / f"audio{got.suffix}"
+    shutil.move(got, whole)
+    _record_media(target, video, {whole.name: f"{_watch(video)} the audio stream as served"})
+    return whole, asked
+
+
+def _cut_clip(runner: Runner, video: str, whole: Path, start: float, end: float, length: float | None) -> Path:
+    """One MP3 of `start` to `end` seconds beside the whole sound, cut once."""
+    if length and start >= length:
+        raise LibraryError(f"{_clock(start)} is past the end: the video is {_clock(length)} long")
+    stop = min(end, length or end)
+    clip = whole.parent / f"a{start:08.2f}-{stop:08.2f}s.mp3"
+    if not clip.is_file():
+        argv = [_ffmpeg(runner), "-v", "error", "-y", "-ss", f"{start}", "-i", str(whole)]
+        ran = runner([*argv, "-t", f"{stop - start:.2f}", *CLIP_ENCODING, str(clip)])
+        if not ran.ok or not clip.is_file():
+            raise LibraryError(f"no clip from {start} s: {ran.err.strip()[-300:]}")
+        _record_media(whole.parent, video, {clip.name: f"{_watch(video)} from {start} s to {stop} s, as MP3"})
+    return clip
+
+
+def cmd_audio(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """A video's sound into `assets/youtube.com--<id>/`: all of it as served, and clips of it."""
+    video = _video_id(args.url)
+    root = store_root(args.root)
+    spans, matches = _audio_spans(args, runner, root, video)
+    target = held_entry(root, "assets", f"youtube.com--{video}")
+    whole, asked = next(iter(sorted(target.glob("audio.*"))), None), False
+    if whole is None:
+        whole, asked = _take_audio(runner, root, video, target)
+    store = youtube_store()
+    length = store.latest(store.path_of(youtube_entry(root), "videos", video)).get("duration")
+    clips = [_cut_clip(runner, video, whole, start, end, length) for start, end in spans]
+    size = whole.stat().st_size
+    if args.play:
+        _play(runner, clips[0] if clips else whole)
+    if not args.json:
+        how = "1 request in the YouTube queue" if asked else "no request for the sound"
+        print(f"{whole}  ({size:,} bytes, {how})")
+        for clip in clips:
+            print(clip)
+        if len(matches) > 1:
+            print("also said at: " + ", ".join(_clock(start) for start, _ in matches[1:]) + " (--at <time>)")
+    return {
+        "path": str(target),
+        "audio": str(whole),
+        "bytes": size,
+        "asked": asked,
+        "clips": [str(clip) for clip in clips],
+        "matches": [list(span) for span in matches],
+    }
 
 
 # --------------------------------------------------------------------------------------------
@@ -9239,6 +9397,12 @@ def build_parser() -> argparse.ArgumentParser:
     frames = subparsers.add_parser("frames", parents=[common], help="pictures of a video at chosen seconds")
     frames.add_argument("url", help="a YouTube video")
     frames.add_argument("--at", required=True, help="seconds or m:ss, comma separated: 0:05,42")
+    audio = subparsers.add_parser("audio", parents=[common], help="a video's sound, whole and in clips")
+    audio.add_argument("url", help="a YouTube video")
+    audio.add_argument("--at", help="clips: from-to, or one time, comma separated: 0:05-0:12,1:30")
+    audio.add_argument("--find", metavar="PHRASE", help="a clip of where the captions say this")
+    audio.add_argument("--lang", default="en", help="captions that --find reads (default: en)")
+    audio.add_argument("--play", action="store_true", help="open the clip, else the whole, in the player")
     youtube = subparsers.add_parser("youtube", help="where the machine's YouTube queue stands")
     youtube.add_argument("--json", action="store_true", help="machine-readable output")
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
@@ -9275,7 +9439,7 @@ GUIDES: dict[str, tuple[str, str]] = {
     "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
     "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
     "fetch": ("fetching", "robots.txt and politeness; the order of routes; cite-check's verdicts"),
-    "youtube": ("youtube", "a video's facts, words, comments and frames; what is kept; the queue"),
+    "youtube": ("youtube", "a video's facts, words, comments, frames and sound; what is kept; the queue"),
     "dependency": ("judging-a-dependency", "judging a package: which command, which report lines are traps"),
     "traps": ("dependency-health", "before writing a dependency recommendation: what the numbers hide"),
     "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
@@ -9327,6 +9491,7 @@ COMMAND_GUIDES = {
     "videos": "youtube",
     "comments": "youtube",
     "frames": "youtube",
+    "audio": "youtube",
     "screenshots": "assets",
     "api": "add",
     "asset": "assets",
@@ -9389,6 +9554,11 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     "videos": ("videos --channel someone", "videos --grep isometric --since 2026-01-01"),
     "comments": ("comments https://youtu.be/abc --max 100",),
     "frames": ("frames https://youtu.be/abc --at 0:05,0:42",),
+    "audio": (
+        "audio https://youtu.be/abc",
+        "audio https://youtu.be/abc --at 0:05-0:12,1:30",
+        "audio https://youtu.be/abc --find 'mumble speech' --play",
+    ),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
     "map": ("map github.com--owner--repo",),
@@ -9457,6 +9627,7 @@ COMMANDS = {
     "videos": cmd_videos,
     "comments": cmd_comments,
     "frames": cmd_frames,
+    "audio": cmd_audio,
     "screenshots": cmd_screenshots,
     "api": cmd_api,
     "asset": cmd_asset,

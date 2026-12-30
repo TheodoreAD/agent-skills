@@ -37,8 +37,8 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 - **Reads**: `$RESEARCH_HOME`, the other roots in `roots.toml` and their entries, a repo's
   `AGENTS.md` for pointers and its `.research/lens-*.toml`, and a file you name to `cite-check`.
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
-  cloning; a headless browser, `yt-dlp`, `pypdf`, `defuddle` or `trafilatura` through `uv`/`npx`
-  only when a page or video needs them; `apt-cache` for the apt source.
+  cloning; a headless browser, `yt-dlp`, `ffmpeg`, `pypdf`, `defuddle` or `trafilatura` through
+  `uv`/`npx` only when needed; `apt-cache` for the apt source; `audio --play`, a player.
 - **Writes**: inside the configured roots (`$RESEARCH_HOME` and any added by `roots add`) — the
   directory itself and its buckets through `init`, new entries with their `SOURCE.md`, refreshed
   clones and pages, `INDEX.md` and `catalog.jsonl`; `export` writes the directory you name with
@@ -103,6 +103,8 @@ whatever was answered once is read from disk. Put this rule in the prompt of any
 want a video. **Exit 5 means stop**: do not fetch it another way, tell the user or your driver. The
 commands and limits: `guide youtube`.
 
+**Sound and frames are for private study: never into a repo.**
+
 ## Run the script, don't derive by hand
 
 Entry names (`<host>--<owner>--<repo>`, read from the clone's own `origin`) and provenance files are
@@ -125,7 +127,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
 | a video's or channel's facts, a search    | `facts <url>…`, `facts --search "words"`                 |
 | what is already known of videos           | `videos --channel x --grep word --since <day>`           |
-| a video's comments, pictures of it        | `comments <url>`, `frames <url> --at 0:05,42`            |
+| a video's comments, pictures, sound       | `comments <url>`, `frames <url> --at 5`, `audio <url>`   |
 | may YouTube be asked? today's count       | `youtube`                                                |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
@@ -181,7 +183,7 @@ Print the procedure for the moment you are in — `library.py guide <moment>` �
 | `guide`            | the moment                                                          | file                                                                       |
 | ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones  | [`references/adding-entries.md`](references/adding-entries.md)             |
-| `guide youtube`    | facts, words, comments and frames of videos; what is kept; limits   | [`references/youtube.md`](references/youtube.md)                           |
+| `guide youtube`    | facts, words, comments, frames, sound; what is kept; limits         | [`references/youtube.md`](references/youtube.md)                           |
 | `guide assets`     | keeping art and other files for their bytes, licences, manifests    | [`references/assets.md`](references/assets.md)                             |
 | `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences      | [`references/wikis.md`](references/wikis.md)                               |
 | `guide backup`     | backing the roots up to a drive by label; the restore test          | [`references/backup.md`](references/backup.md)                             |

@@ -69,12 +69,15 @@ Every command, by what it touches. SKILL.md carries the summary.
 - **The YouTube queue**, whenever a YouTube address is asked for, on every OS:
   `$XDG_STATE_HOME/research-library/youtube/` (`queue.lock`, `state.json`, `log.jsonl`: what was
   asked and when) and `$XDG_CACHE_HOME/research-library/youtube/` (the captions answered, kept so
-  they are not asked twice, and the videos `frames` downloaded). `youtube` reads the record and
-  writes nothing.
-- **What `facts`, `comments`, `frames` and `transcript` keep**: `docs/youtube.com--videos/` in the
-  primary root (`videos/`, `channels/`, `searches/`, `comments/`, `counts.tsv`, `SOURCE.md`), and
-  for `frames` an entry `assets/youtube.com--<id>/` with its `MANIFEST.tsv`. `frames` runs `ffmpeg`
-  from `PATH`, else `uv run --with imageio-ffmpeg`. `videos` writes nothing.
+  they are not asked twice, the videos `frames` downloaded, and `audio`'s download until it is moved
+  into the library). `youtube` reads the record and writes nothing.
+- **What `facts`, `comments`, `frames`, `audio` and `transcript` keep**: `docs/youtube.com--videos/`
+  in the primary root (`videos/`, `channels/`, `searches/`, `comments/`, `counts.tsv`, `SOURCE.md`),
+  and for `frames` an entry `assets/youtube.com--<id>/` with its `MANIFEST.tsv`. `audio` puts the
+  sound and its MP3 clips in the same entry, and with `--find` may save the video's `pages/` entry.
+  Both run `ffmpeg` from `PATH`, else `uv run --with imageio-ffmpeg`, and `yt-dlp` in the queue to
+  download. `audio --play` opens a file in the machine's player (`os.startfile`, `open` or
+  `xdg-open`). `videos` writes nothing.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
   a pinned path of the list of roots (its records then sit beside it), `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` for the two directories above, `XDG_CACHE_HOME` for the queue's cache, `APPDATA`

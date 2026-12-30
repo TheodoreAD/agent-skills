@@ -21,6 +21,7 @@
     sessions.py tree                      # who started whom, over every job that is not finished
     sessions.py tree --since 2026-12-01   # the ledger: finished jobs too (--why, --left for more)
     sessions.py reopen docs-fix           # the same conversation in a new tab, closed or lost
+    sessions.py space new probe           # a space of its own for trials; `space tab`, `space close`
     sessions.py ask "Which port?" --choice 80 --choice 8080 --recommend 2 --blocks "the server" --otherwise "it waits"
     sessions.py ask --here "Type yes: may I merge?" --title "Merge"   # its own tab shows that it needs the user
     sessions.py questions                 # what waits for the user, over every job, blocking ones first
@@ -134,7 +135,7 @@ shown cost, by the same status files, with the totals by model first.
 Runs `hc`, `herdr-app`, `claude agents`, `git`, `gh` (was a commit's pull request merged?) and a new worktree's
 setup command; reads session transcripts
 under ~/.claude/projects, the headers of installed skills and plan-conveyor's config;
-writes one JSON record per session, question and waiting `wait`, one settings file per session and
+writes one JSON record per session, question, trial space and waiting `wait`, one settings file per session and
 what `wait` has said, under
 ~/.local/state/parallel-agents-taudelta
 ($XDG_STATE_HOME honoured). Stdlib only.
@@ -1925,6 +1926,82 @@ def close_spare_tab(runner: Runner, space: dict[str, str], sleep: Callable[[floa
             sleep(0.5)
 
 
+def terminals_in(runner: Runner, space: str) -> list[list[str]] | None:
+    """Each terminal of a space with its tab. None: there is no such space."""
+    found = next((s for s in spaces(runner) if s["id"] == space), None)
+    if found is None:
+        return None
+    return [[tab["id"], t["terminal"]] for tab in found["tabs"] for t in tab["terminals"]]
+
+
+def new_terminals(
+    runner: Runner, space: str, before: list[list[str]], sleep: Callable[[float], None]
+) -> list[list[str]]:
+    """The terminals that appeared in a space. The window learns of one a moment after it is asked for."""
+    for _ in range(20):
+        if found := [one for one in terminals_in(runner, space) or [] if one not in before]:
+            return found
+        sleep(0.5)
+    return []
+
+
+def trial_space(args: argparse.Namespace, runner: Runner = run, sleep: Callable[[float], None] = time.sleep) -> int:
+    """A space for trials and test tabs, never a repository's own, which only the session that made it closes.
+
+    On 2026-12-30 a session closed the space its trial tabs stood in, which was another job's: eleven sessions
+    ended with it.
+    """
+    if not (mine := this_session()):
+        raise Refused("which session this is is not known, so a space could not be kept as its own")
+    if args.action == "new":
+        folder = str(Path(args.folder or ".").expanduser().resolve())
+        words = ("herdr-app", "do", "space.new", "--name", f"Trial {args.id}", "--folder", folder, "--focus", "false")
+        space = ask(runner, *words)["space"]
+        record = {"space": space, "session": mine, "started": now()}
+        record["terminals"] = new_terminals(runner, space, [], sleep)
+        write(state_folder("spaces") / f"{space}.json", record)
+        print(f"space {space} is yours: `space tab {space}` adds a tab, `space close {space}` ends it")
+        return 0
+    path = state_folder("spaces") / f"{args.id}.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    if record.get("session") != mine:
+        raise Refused(
+            f"this session did not make the space {args.id} with `space new`, so it closes and fills none of it:"
+            " close each tab of yours by its own id"
+        )
+    if (there := terminals_in(runner, args.id)) is None:
+        path.unlink()
+        print(f"space {args.id} is gone already")
+        return 0
+    if args.action == "tab":
+        words = ["herdr-app", "do", "tab.new", "--space", args.id, "--focus", "false"]
+        runner([*words, *(["--argv", args.argv] if args.argv else [])])
+        if not (made := new_terminals(runner, args.id, there, sleep)):
+            raise Refused("no new terminal appeared in that space, so none is kept as yours")
+        write(path, record | {"terminals": record["terminals"] + made})
+        print(f"opened tab {made[0][0]}")
+        return 0
+    own = os.environ.get("HC_TERMINAL_ID")
+    foreign = [
+        address
+        for tab, address in there
+        if [tab, address] not in record["terminals"]
+        and not (own and ask(runner, "hc", "get", address, "--json").get("parent") == own)
+    ]
+    if foreign:
+        raise Refused(
+            f"the space {args.id} holds terminals this session did not start: {', '.join(foreign)}. It stays; close"
+            " each tab of yours by its own id"
+        )
+    runner(["herdr-app", "do", "space.close", "--id", args.id, "--confirmed", "true"])
+    path.unlink()
+    print(f"closed the space {args.id}")
+    return 0
+
+
 def open_tab(runner: Runner, record: Record, claude: Sequence[str], beside: Record | None = None) -> Record:
     """Runs claude in a tab of its own and returns the terminal's address and the tab's id, for the record.
 
@@ -2538,6 +2615,14 @@ SAVE_WORDS = "When a piece of work ends, write its findings and your promises in
 NEVER_COPY = "These are this machine's folders: never copy this paragraph into a file."
 
 
+def close_words() -> str:
+    return (
+        "Never close or delete a space, and close no tab or terminal that you did not create: close each of yours by"
+        " its own id. Trial and test tabs go in a space of their own, never in a repository's:"
+        f" `{script_words()} space new <word>`, then `space tab <id>` and `space close <id>`."
+    )
+
+
 def said_path(path: str | Path, home_word: str = "~") -> str:
     """A path as a session is told it. The home folder's own path names the computer, and what a session is told
     gets copied into plans."""
@@ -2577,6 +2662,7 @@ def closing_words(answer_to: str) -> str:
         " your last message with how to undo it. Ask about"
         " files that another session left from that session, if it is still open. Start no sessions of your own:"
         " where another repo has to change, file a plan for it, tell that session, and go on with what does not wait."
+        f" {close_words()}"
         "\n\nBefore your last message, close out, because nobody can ask you later: run the session-harvest skill"
         " if it is installed. Say of what you made outside the repo, scratch files included, what is worth keeping and"
         " why the rest may go (its `closing.py list` and `answer`): you cannot be closed before that. Leave the files"
@@ -2618,6 +2704,7 @@ def office_words(record: Record, order: str, plan: str | None = None) -> str:
         " rule you make, and note with its numbers; one for the user you put to them as one question.",
         f"- Keep your notes in a plan here, so that a new conversation could go on from them alone, and name it with"
         f" `{script} job --plan <file>`.",
+        f"- {close_words()}",
         f"\n{writing_words(record)}",
         f"\n{SAVE_WORDS} {NEVER_COPY}",
     ]
@@ -2649,6 +2736,7 @@ def keeper_words(record: Record, order: str, plan: str | None = None) -> str:
         f"- Keep your notes in the repo's plans, so that a new conversation could go on from them alone, and name the"
         f" plan with `{script} job --plan <file>`. After a finished batch: commit, leave the folder clean, and say"
         " that you are ready for `fresh`.",
+        f"- {close_words()}",
         f"\n{writing_words(record)}",
         f"\n{SAVE_WORDS} {NEVER_COPY}",
     ]
@@ -2740,6 +2828,7 @@ def handover_words(
         words += " These rest, which may be out of date: " + "; ".join(succession.resting) + "."
     return words + (
         "\n\n- Questions go to the user, by their rules on asking."
+        f"\n- {close_words()}"
         "\n- You decide, merge and push your own work, as far as the user's and the repo's instructions allow."
         "\n- Work that belongs to another repo goes to a session there, which you start and drive with the skill"
         " parallel-agents-taudelta."
@@ -4793,6 +4882,13 @@ def build_parser() -> argparse.ArgumentParser:
     again = commands.add_parser("reopen", help="bring a closed or lost session's conversation back in a new tab")
     again.add_argument("name", help="its name, or the start of its session id")
     again.set_defaults(act=reopen)
+
+    trial = commands.add_parser("space", help="a space of its own for trials, closed only while all in it is yours")
+    trial.add_argument("action", choices=("new", "tab", "close"))
+    trial.add_argument("id", help="for `new` a word or two for its name, else the id `new` printed")
+    trial.add_argument("--folder", help="with `new`: where its terminals start (default: here)")
+    trial.add_argument("--argv", metavar="JSON", help="with `tab`: what runs in it, as a JSON list")
+    trial.set_defaults(act=trial_space)
 
     stray = commands.add_parser("show", help="open tabs for sessions started with `claude --bg`")
     stray.set_defaults(act=show)

@@ -4312,3 +4312,73 @@ def test_a_transcript_is_read_on_from_where_it_was_left(machine: Machine, monkey
     path.write_text("", encoding="utf-8")  # another file under the name
     machine.say("s", "assistant", "dddddddd", "anew")
     assert sessions.reading(path)[:3] == ("dddddddd", "anew", 0)
+
+
+def window_with_a_trial_space(machine: Machine) -> None:
+    """`tab.new` as the window does it: a tab with a terminal of its own."""
+    ask_machine = machine.__call__
+
+    def tab(command: Sequence[str]) -> str:
+        space = next(s for s in machine.spaces if s["id"] == option(command, "--space"))
+        number = len(tabs_of(space)) + 1
+        space["tabs"] = [*tabs_of(space), {"id": f"trial{number}", "terminals": [{"terminal": f"x{number}"}]}]
+        return "{}"
+
+    def asked(command: Sequence[str]) -> str:
+        if list(command[:3]) == ["herdr-app", "do", "space.close"]:
+            machine.spaces = [s for s in machine.spaces if s["id"] != option(command, "--id")]
+            return "{}"
+        if list(command[:3]) == ["herdr-app", "do", "tab.new"]:
+            return tab(command)
+        answer = ask_machine(command)
+        if list(command[:3]) == ["herdr-app", "do", "space.new"]:
+            space = machine.spaces[-1]
+            tabs_of(space)[0]["terminals"] = [{"terminal": "x1"}]
+        return answer
+
+    machine.ask = asked  # type: ignore[attr-defined]
+
+
+def in_space(machine: Machine, *words: str) -> int:
+    args = sessions.build_parser().parse_args(["space", *words])
+    return args.act(args, machine.ask, lambda _seconds: None)  # type: ignore[attr-defined]
+
+
+def test_a_trial_space_is_closed_only_while_all_in_it_is_its_makers(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    window_with_a_trial_space(machine)
+    in_space(machine, "new", "probe", "--folder", str(machine.repo))
+    in_space(machine, "tab", "sp2")
+    space = machine.spaces[-1]
+    stranger = {"id": "theirs", "terminals": [{"terminal": "t9"}]}
+    space["tabs"] = [*tabs_of(space), stranger]
+    machine.terminals["t9"] = {"address": "t9"}
+    monkeypatch.setenv("HC_TERMINAL_ID", "t0")
+
+    with pytest.raises(sessions.Refused, match="did not start: t9"):
+        in_space(machine, "close", "sp2")
+    assert machine.spaces[-1]["id"] == "sp2"
+
+    space["tabs"] = tabs_of(space)[:-1]
+    assert in_space(machine, "close", "sp2") == 0
+    assert [s["id"] for s in machine.spaces] == ["sp1"]
+
+
+def test_a_space_this_session_did_not_make_is_never_closed(machine: Machine):
+    window_with_a_trial_space(machine)
+
+    with pytest.raises(sessions.Refused, match="did not make the space sp1"):
+        in_space(machine, "close", "sp1")
+
+    assert [s["id"] for s in machine.spaces] == ["sp1"]
+
+
+@pytest.mark.parametrize("words", ["started", "keeper"])
+def test_every_brief_says_that_a_session_closes_only_what_it_made(machine: Machine, words: str):
+    if words == "keeper":
+        keeper(machine)
+    else:
+        begin(machine)
+
+    brief = machine.started[-1][-1]
+    assert "Never close or delete a space, and close no tab or terminal that you did not create" in brief
+    assert "go in a space of their own" in brief

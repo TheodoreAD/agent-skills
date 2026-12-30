@@ -129,8 +129,9 @@ verdict. Nobody has to remember it, and it outlives the transcript.
   `jobs/` (a client's root has a file of its own; nothing is sent anywhere), the settings it starts
   with, what `wait` has said, the last replies it brought to Crowley (and through `crowley.py`, that
   page's own files), how much of the week was spent when, and one record per question for the user
-  (its choices, what it holds up, the answer), one per waiting `wait`, and how far each large
-  transcript was read (places and ids, no words). `start` and `handover` make a worktree and a
+  (its choices, what it holds up, the answer), one per trial space (its terminals) and per waiting
+  `wait`, and how far each large transcript was read (places and ids, no words). `space` makes,
+  fills and closes a trial space in the Herdr window. `start` and `handover` make a worktree and a
   branch in the repo they are given. `start`, `handover`, `reopen`, `fresh` and `show` open tabs in
   the Herdr window, and `head-office` and `seat` rename one. `fresh` ends a keeper's old
   conversation once the new one has answered. `close` ends a session it started and removes its tab.
@@ -259,6 +260,13 @@ long job, and correct the brief or the question that chose wrong.
 opened themselves stays, and no command here touches it. A session that was started starts none.
 
 `python3 <skill>/scripts/sessions.py <command>`; `--help` has the details.
+
+**Never close or delete a space, and close no tab or terminal that you did not create**: close each
+of yours by its own id. That holds with `herdr-app do`, `hc` and every other way, and for every
+brief you write. **Trial and test tabs go in a space of their own**, never in a repository's:
+`space new <word>`, `space tab <id>`, `space close <id>`, which refuses a space that this session
+did not make or that holds a terminal it did not start. Nothing stops `herdr-app do space.close`
+itself, so don't call it.
 
 1. **`start <name> --title "<plain words>" --folder <repo> --kind … --worktree --task-file <brief>`**
    opens it in a tab of its own, in that repo's space, without moving the user's view. The name is

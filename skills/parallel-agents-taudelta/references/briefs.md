@@ -38,6 +38,9 @@ Paste the limits that apply:
 - "Delete no scratch files. Name in your report the ones worth keeping, with the reason." You review
   them all when you close, and by then you may have needed one.
 - "Delete nothing you did not create, and stop no process you did not start."
+- Where the agent touches the Herdr window: "Never close or delete a space, and close no tab or
+  terminal that you did not create; close each of yours by its own id. Trial tabs go in a space of
+  their own (`sessions.py space new`), never a repository's."
 - For the built-in Explore, Plan and web-fetch agents, which load no instructions, and for
   claude-code-guide: "Read files with Read, Grep and Glob, not through the shell. One command per
   call, no change of directory, and no cutting output short with `head` or `tail`."

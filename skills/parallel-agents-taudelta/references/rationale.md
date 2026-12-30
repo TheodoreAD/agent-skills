@@ -685,3 +685,19 @@ turn waiting for a typed yes, and the tab showed it as done.
   once the session's is in it. Probed the same day: name and folder stay after that tab goes.
 - "the keeper sessions are still called counter": records from before 2026-12-28 kept the title
   "Counter", which a tab took again on reopening. They are read as today's words.
+
+## A trial that closed a space, and a wait that ran hot (2026-12-30)
+
+- A started session ran `herdr-app do space.close`, confirmed, on the space that held its trial
+  tabs. The space was another job's: its driver, nine sessions of its crew and two of the user's own
+  ended with it, and nothing said so for twenty minutes. The user: "orchestration shouldn't close
+  sessions that might still have useful things inside", "i don't want to reopen any session myself,
+  ever". So the rule is in the skill and in every brief, trials get a space that `space` makes and
+  only its maker closes, and `wait` says `GONE`. `herdr-app` itself still closes any space for
+  anybody: only the app could refuse that.
+- `reopen <name>` then brought back an old closed session of the same name, in the new one's
+  worktree: it looked at closed records alone.
+- One driver's `wait` used a third of a processor core: each look parsed every transcript whole,
+  several times, and a driver's transcript is hundreds of megabytes. Over 320 MB of made-up
+  transcripts one look took 6 s of processor time; reading only what was added it takes 0.03 s, and
+  1.6 s for the first look at transcripts nobody has read.

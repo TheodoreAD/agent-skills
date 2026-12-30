@@ -1518,7 +1518,10 @@ def test_plans_and_uninstalled_skills_come_from_the_commits(tmp_path: Path, monk
     found = harvest.session_commits(runner, repo, ["a" * 40])
     assert found == {"commits": 1, "plans": ["plans/2026-12-26-a-topic.md"], "skills_not_installed": ["a-skill"]}
     (installed / "SKILL.md").write_text("new", encoding="utf-8")
+    (installed / "LICENSE").write_text("added by the installer", encoding="utf-8")
     assert harvest.session_commits(runner, repo, ["a" * 40])["skills_not_installed"] == []
+    (installed / "gone-from-the-source.md").write_text("old", encoding="utf-8")
+    assert harvest.session_commits(runner, repo, ["a" * 40])["skills_not_installed"] == ["a-skill"]
 
 
 def test_a_long_sessions_plans_are_the_newest_and_a_count(capsys: pytest.CaptureFixture[str]):

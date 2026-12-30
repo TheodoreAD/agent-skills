@@ -893,7 +893,10 @@ def _installed_differs(source: Path, installed: Path) -> bool:
             if path.is_file() and "__pycache__" not in path.parts
         }
 
-    return contents(source) != contents(installed)
+    ours, theirs = contents(source), contents(installed)
+    if "LICENSE" not in ours:
+        theirs.pop("LICENSE", None)  # the installer adds the repo's
+    return ours != theirs
 
 
 # --------------------------------------------------------------------------------------------

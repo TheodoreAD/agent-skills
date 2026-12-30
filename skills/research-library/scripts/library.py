@@ -2845,6 +2845,7 @@ class LiveFetcher:
                 return within_time(functools.partial(self._ask, request, url), url, FETCH_LIMIT)
             except urllib.error.HTTPError as error:
                 if error.code == 429:
+                    error.close()  # it goes no further than here
                     turn.refused(f"HTTP 429 for {url}")
                 raise
 

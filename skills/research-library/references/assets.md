@@ -45,7 +45,7 @@ uv run $S/scripts/library.py add <repo url> --all-files --license CC0           
 - **When a page has no direct link, click through it with a browser.** Kenney's donation panel and
   itch.io's "No thanks, just take me to the downloads" build the link with JavaScript or sign it to
   expire within a minute, so there is no URL to pass. `browser_download.py` opens the page in a
-  headless Edge, Chrome or Playwright Chromium, clicks through and saves the files into
+  headless Playwright Chromium or Chrome, clicks through and saves the files into
   `$RESEARCH_HOME/.downloads/<host>--<slug>/` (a staging folder `check` never reads, safe to delete
   once stored); `asset` then takes those files like URLs, with `--page` required:
 

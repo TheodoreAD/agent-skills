@@ -5322,7 +5322,7 @@ def live_renderer(channel: str | None, headed: bool) -> Renderer:
                 message = (
                     "Playwright is not importable here; rerun as "
                     f"`uv run --with playwright {Path(__file__).resolve()} page <url>` with Chrome installed "
-                    "(or `--channel msedge`, or `--channel ''` after `python -m playwright install chromium`)"
+                    "(or `--channel ''` after `python -m playwright install chromium`)"
                 )
             raise RenderFailed(message) from error
         return RenderedPage(got.html, got.url, got.browser)
@@ -8994,9 +8994,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     archiving.add_argument("--no-archive", action="store_true", help="never fall back to the Wayback Machine")
     page.add_argument("--headed", action="store_true", help="show the browser window, for a site refusing headless")
-    page.add_argument(
-        "--channel", help="the browser to render with: chrome (default), msedge, or '' for Playwright's Chromium"
-    )
+    page.add_argument("--channel", help="the browser to render with: chrome (default), or '' for Playwright's Chromium")
     page.add_argument("--note")
     page.add_argument(
         "--refresh",

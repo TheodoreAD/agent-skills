@@ -12,12 +12,13 @@ Every command, by what it touches. SKILL.md carries the summary.
   package names, and `git ls-remote --tags` on that repository when a version is given.
   `package_health.py` also runs `node --version` when node is on `PATH`, to compare a floor, and for
   its `apt` source `apt-cache policy` and `apt-cache show`, which only read this machine's apt
-  cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's
-  Chromium) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome the same
-  way, through that script, only when a site refuses a direct fetch. `transcript` runs `uvx yt-dlp`,
-  with `--ignore-config` and no cookies, and `uv run --with youtube-transcript-api` as its fallback,
-  both in the YouTube queue; `page` on a PDF runs `uv run --with pypdf` (or pdfplumber), and
-  `page --extract` runs a pinned `npx defuddle` or `uv run --with trafilatura` over the saved HTML.
+  cache. `browser_download.py` runs a headless browser (Playwright's Chromium, else the installed
+  Chrome, never Edge) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome
+  the same way, through that script, only when a site refuses a direct fetch. `transcript` runs
+  `uvx yt-dlp`, with `--ignore-config` and no cookies, and `uv run --with youtube-transcript-api` as
+  its fallback, both in the YouTube queue; `page` on a PDF runs `uv run --with pypdf` (or
+  pdfplumber), and `page --extract` runs a pinned `npx defuddle` or `uv run --with trafilatura` over
+  the saved HTML.
 - **Writes**: inside the configured roots (`$RESEARCH_HOME` and each root `roots add` named; never a
   drive the tool chose, since it only lists drives, read only) — `init` creates that directory, its
   four buckets and an empty `INDEX.md`/`catalog.jsonl` when they are missing; `add` clones and

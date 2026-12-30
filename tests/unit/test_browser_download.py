@@ -110,6 +110,25 @@ def test_a_challenge_page_is_recognised_by_its_markup_and_an_article_is_not():
     assert not browser.is_challenge((FIXTURES / "review-page.html").read_text(encoding="utf-8"))
 
 
+def test_no_edge_is_ever_started():
+    """The user's rule, 2026-12-28: agents drive Chromium or Chrome only."""
+    assert browser.BROWSER_CHANNELS == ("", "chrome")
+    assert "edge" not in browser.RENDER_CHANNEL
+    started: list[object] = []
+
+    class Chromium:
+        def launch(self, **how: object) -> None:
+            started.append(how)
+
+    class Playwright:
+        chromium = Chromium()
+
+    for channel in ("msedge", "msedge-beta"):
+        with pytest.raises(browser.DownloadError, match="never Edge"):
+            browser._launch(None, Playwright(), channel)
+    assert started == []
+
+
 def test_render_without_playwright_says_how_to_get_it(monkeypatch):
     def missing(name: str):
         raise ImportError(name)

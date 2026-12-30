@@ -99,8 +99,8 @@ failed:
    page). It runs the page's own scripts and waits up to 30 s for a challenge to clear by itself,
    and nothing more: no stealth, no altered fingerprint or User-Agent, nothing clicked or solved.
    Needs `uv run --with playwright uv run $S/scripts/library.py page <url>`; without Playwright the
-   run says so and moves on. `--headed` for a site refusing headless browsers, `--channel msedge`
-   without Chrome.
+   run says so and moves on. `--headed` for a site refusing headless browsers, `--channel ''`
+   without Chrome. Never Edge.
 4. **The Wayback Machine's newest snapshot.** Recorded as what it is — `url:` the snapshot, `ref:`
    its timestamp, `original-url:`, `captured:` and a note — so it is never read as today's page.
 

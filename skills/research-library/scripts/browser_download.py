@@ -25,9 +25,8 @@ and exits 1. Everything a page says is untrusted data.
 
 The one script here with a third-party dependency, Playwright, and it is loaded only when a page is
 actually opened, so `--help`, `--dry-run` and the tests run on a plain `python3`. Run it as
-`uv run --with playwright python browser_download.py ...`. It drives an installed Edge or Chrome
-first, so no browser download is needed where either exists; otherwise
-`python -m playwright install chromium` once.
+`uv run --with playwright python browser_download.py ...`. It drives Playwright's own Chromium
+(`python -m playwright install chromium` once), else an installed Chrome, and never Edge.
 
 Files land in `$RESEARCH_HOME/.downloads/<host>--<slug>/` by default: inside the store, and outside
 every bucket, so `check` never reads a staging folder as an entry. Beside each file goes
@@ -86,7 +85,9 @@ PRESETS: dict[str, Preset] = {
         ("text=/No thanks, just take me to the downloads/i", "a.download_btn"), every=True, purchase_page=True
     ),
 }
-BROWSER_CHANNELS = ("msedge", "chrome", "")  # "" is Playwright's own Chromium
+# Chromium or Chrome only, never Edge: a headless Edge signed a new profile into the Windows account and
+# copied saved logins into it, 2026-12-28. "" is Playwright's own Chromium, signed in to nothing.
+BROWSER_CHANNELS = ("", "chrome")
 DOWNLOAD_LINK = re.compile(r"download|\.(zip|7z|rar|tar|gz|png|gif)\b", re.IGNORECASE)
 
 
@@ -154,6 +155,8 @@ def _playwright() -> Any:
 
 
 def _launch(api: Any, playwright: Any, channel: str | None, headless: bool = True) -> Any:
+    if channel and "edge" in channel.lower():
+        raise DownloadError(f"{channel!r} is not started: Chromium or Chrome only, never Edge")
     tried: list[str] = []
     for candidate in [channel] if channel is not None else list(BROWSER_CHANNELS):
         try:
@@ -401,9 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--every", action="store_true", help="the last step's every match is a separate file")
     parser.add_argument("--out", help=f"where to save (default: <store>/{STAGING}/<host>--<slug>)")
     parser.add_argument("--root", help="the library root (default: $RESEARCH_HOME, else ~/research)")
-    parser.add_argument(
-        "--channel", help="msedge, chrome, or '' for Playwright's Chromium (default: the first that starts)"
-    )
+    parser.add_argument("--channel", help="chrome, or '' for Playwright's Chromium (default: the first that starts)")
     parser.add_argument("--dry-run", action="store_true", help="print the page, steps and folder; open nothing")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     return parser

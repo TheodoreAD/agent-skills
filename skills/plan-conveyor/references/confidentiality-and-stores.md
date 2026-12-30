@@ -23,13 +23,13 @@ an upstream whatever no branch of that remote holds; every branch on a repo's fi
 whose old, already-owned hits make `--mode history` fail on every run can still be checked for what
 is new. That is the one scan per push the user made the gate on 2026-11-29: the per-commit
 `--mode staged` it replaces was skipped in two measured sessions of 13 and 14 commits.
-`--mode staged` still checks one commit before it is made, and
-`--mode history --range <first>..HEAD` checks a session's own commits after the fact. Each exits
-non-zero on a hit. The terms come from the machine — every root, project and repo name under
-`projects_root` that is not under a `public_roots` entry, each root name also split into its
-organisation (so the client behind `<org>.com-<host>-<team>` is caught in an `@<org>.com` address
-too), plus `[private] extra` — so a newly cloned client is covered with nothing to maintain, and the
-list itself never has to be written into a public repo.
+`--mode staged` still checks one commit before it is made, and `--mode history --commits <sha> …`
+checks a session's own commits after the fact, without what it merged in. Each exits non-zero on a
+hit. The terms come from the machine — every root, project and repo name under `projects_root` that
+is not under a `public_roots` entry, each root name also split into its organisation (so the client
+behind `<org>.com-<host>-<team>` is caught in an `@<org>.com` address too), plus `[private] extra` —
+so a newly cloned client is covered with nothing to maintain, and the list itself never has to be
+written into a public repo.
 
 `[private] extra` is not optional decoration: an employer with no repo on this machine has no
 directory to derive from, and is invisible to the scan until someone adds it.

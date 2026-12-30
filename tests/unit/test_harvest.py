@@ -933,8 +933,7 @@ def _scan_runner(scan_exit: int, scan_out: str) -> FakeRunner:
     return FakeRunner(
         {
             "git -C /repo log --no-walk": (0, "200 bbb\n100 aaa\n", ""),
-            "git -C /repo rev-parse --verify --quiet aaa^": (0, "parent\n", ""),
-            f"{exe} /plans.py scan --mode history --range aaa^..HEAD --path /repo": (scan_exit, scan_out, ""),
+            f"{exe} /plans.py scan --mode history --path /repo --commits aaa": (scan_exit, scan_out, ""),
         }
     )
 
@@ -957,7 +956,7 @@ def test_a_public_repos_session_commits_are_scanned_from_the_first_one(capsys):
         "rel": "own/repo",
         "commits": 2,
         "scans_named": 1,
-        "range": "aaa^..HEAD",
+        "scan": f"scan --mode history --path {Path('/repo')} --commits aaa bbb",
         "hits": 2,
     }
     harvest._print_scans({"available": True, "repos": [row]})

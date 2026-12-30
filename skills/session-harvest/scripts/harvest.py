@@ -1610,21 +1610,20 @@ def public_repo_scan(
     one audit sample line. The user decided 2026-11-29 that this row runs the scan itself, since it
     is read-only and is plan-conveyor's command rather than the repo's own.
 
-    The scan is `--mode history --range <first session commit>^..HEAD`, so it covers the session's
-    commits whether pushed or not, and never a repo's old, already-owned hits. Bare `--mode history`
-    reported 55 of those and said nothing about the session's own work (2026-09-28).
+    The scan is `--mode history --commits <the session's own>`, so it covers them whether pushed or
+    not, and never a repo's old, already-owned hits. Bare `--mode history` reported 55 of those and
+    said nothing about the session's own work (2026-09-28). A range from the first of them took in
+    what the session merged, and timed out (2026-12-30).
     """
     # A scan with no `--path` ran in the session's own directory, so it counts for that repo alone.
     here = session_repo is not None and _resolved(repo) == _resolved(session_repo)
     named = [c for c in commands if SCAN_CALL_RE.search(c) and (repo.name in c or (here and "--path" not in c))]
     row: dict[str, Any] = {"repo": str(repo), "rel": rel, "commits": len(commits), "scans_named": len(named)}
-    first = commits[0]
-    parent = runner(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{first}^"])
-    rev_range = f"{first}^..HEAD" if parent.ok else "HEAD"
-    scan = ["scan", "--mode", "history", "--range", rev_range, "--path", str(repo)]
+    # Twelve characters each, so that hundreds of them still fit on a Windows command line.
+    scan = ["scan", "--mode", "history", "--path", str(repo), "--commits", *[sha[:12] for sha in commits]]
     ran = runner([sys.executable, str(plans_py), *scan])
     found = SCAN_HITS_RE.search(ran.out)
-    row |= {"range": rev_range, "hits": int(found.group(1)) if found else None}
+    row |= {"scan": " ".join(scan), "hits": int(found.group(1)) if found else None}
     if found is None:
         row["error"] = ran.err.strip() or f"scan exited {ran.code} without a count"
     return row
@@ -1718,12 +1717,14 @@ def _print_scans(scans: dict[str, Any] | None) -> None:
     for row in rows:
         print(f"  {row['rel']}: {row['commits']} commit(s), {row['scans_named']} scan call(s) naming it")
         if row.get("error"):
-            print(f"      scan of {row.get('range')} FAILED: {row['error']} — not a clean result")
+            print(f"      scan of its {row['commits']} commit(s) FAILED: {row['error']} — not a clean result")
+            print(f"      run it yourself: plans.py {row['scan']}")
             continue
         hits = row.get("hits")
-        print(f"      scan --mode history --range {row['range']}: {hits} hit(s)")
+        print(f"      scan of those {row['commits']} commit(s): {hits} hit(s)")
         if hits:
-            print("      ^ a private name or secret is in this session's commits. Rerun that scan for the lines;")
+            print("      ^ a private name or secret is in this session's commits. For the lines, run:")
+            print(f"        plans.py {row['scan']}")
             print("        if any of them is pushed, report the commits and let the user decide on a purge")
         elif not row["scans_named"]:
             print("      ^ clean, but only because this row checked: no scan ran before these commits went out")

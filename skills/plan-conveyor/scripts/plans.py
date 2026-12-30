@@ -4294,15 +4294,26 @@ def _added_side(patch: str) -> str:
     return "\n".join("" if line.startswith("-") and not line.startswith("---") else line for line in patch.split("\n"))
 
 
-def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPlan:
+def _history_targets(root: Path, rev_range: str | None, commits: Sequence[str] | None) -> ScanPlan:
+    if commits:
+        patch = git_for_scan([*SCAN_LOG, "--no-walk=unsorted", *commits, "--"], root)
+        return ScanPlan([ScanTarget(f"({len(commits)} named commit(s))", _added_side(patch))], [])
+    if rev_range:
+        return ScanPlan([ScanTarget(f"({rev_range})", _added_side(git_for_scan([*SCAN_LOG, rev_range], root)))], [])
+    return ScanPlan([ScanTarget("(history)", git_for_scan([*SCAN_LOG, "--all"], root))], [])
+
+
+def scan_targets(root: Path, mode: str, rev_range: str | None = None, commits: Sequence[str] | None = None) -> ScanPlan:
     """What to scan: the tracked working tree, the staged diff, what a push would publish, all of
-    history, or one range of it.
+    history, one range of it, or named commits of it.
 
     `outgoing` is the per-push gate, the one scan sessions actually run (decided 2026-11-29). It reads
     exactly `outgoing_range`, the range `push` already scans for a store, so a repo with old,
-    already-owned hits in its history can still be checked for what is new. `--range` narrows
-    `history` for a harvest's retroactive "this session's commits" check, which starts at the
-    session's first commit rather than at the upstream.
+    already-owned hits in its history can still be checked for what is new. `--commits` is a harvest's
+    retroactive "this session's commits" check: exactly those, so what a merge brought in is left to
+    whoever made it, and of the merge itself only what it changed against its parents is read. A
+    range from the session's first commit held 1167 commits, 23 of them its own, and timed out
+    (2026-12-30).
     """
     if mode == "staged":
         return ScanPlan([ScanTarget("(staged diff)", git_for_scan(["diff", "--cached", "--text"], root))], [])
@@ -4314,10 +4325,7 @@ def scan_targets(root: Path, mode: str, rev_range: str | None = None) -> ScanPla
         label = f"(outgoing: {count} commit(s), {span})"
         return ScanPlan([ScanTarget(label, _added_side(git_for_scan([*SCAN_LOG, *span.split()], root)))], [])
     if mode == "history":
-        if rev_range:
-            text = _added_side(git_for_scan([*SCAN_LOG, rev_range], root))
-            return ScanPlan([ScanTarget(f"({rev_range})", text)], [])
-        return ScanPlan([ScanTarget("(history)", git_for_scan([*SCAN_LOG, "--all"], root))], [])
+        return _history_targets(root, rev_range, commits)
     # Tracked *and* untracked-not-ignored: a plan file written a moment ago is exactly the thing
     # being scanned for, and it is not tracked yet. NUL-separated and unquoted, so a non-ASCII name
     # is a path rather than git's `"caf\303\251.md"` spelling of one, which could not be opened.
@@ -10641,7 +10649,7 @@ def cmd_scan(args: argparse.Namespace, ws: Workspace) -> int:
 
     tally: Counter[str] = Counter()
     hits = 0
-    plan = scan_targets(root, args.mode, args.range) if root is not None else plain_targets(args.path)
+    plan = scan_targets(root, args.mode, args.range, args.commits) if root is not None else plain_targets(args.path)
     if args.mode == "outgoing" and not plan.targets:
         # Said rather than implied: "0 hits" alone reads the same as a scan of commits that were clean.
         print("outgoing: nothing — this branch is level with its upstream, so a push publishes nothing")
@@ -10669,15 +10677,19 @@ def _scan_root(args: argparse.Namespace) -> Path | None:
     root = repo_root_of(args.path)
     if root is None and args.mode != "tree":
         raise PlanError(f"{args.path} is not inside a git repository, so it has no {args.mode} to scan")
-    if args.range and args.mode != "history":
-        raise PlanError("--range narrows --mode history; for what a push would publish, use --mode outgoing")
+    if (args.range or args.commits) and args.mode != "history":
+        raise PlanError(
+            "--range narrows --mode history, and so does --commits; for what a push would publish, use --mode outgoing"
+        )
+    if args.range and args.commits:
+        raise PlanError("--range and --commits each say which commits: give one")
     return root
 
 
 def _scan_json(args: argparse.Namespace, root: Path | None, terms: list[str], words: list[str]) -> int:
     """`scan --json`: the same verdict and exit code, as data. Hits carry the matched term, exactly as
     the text output does, so the JSON is no safer to paste anywhere than the text is."""
-    plan = scan_targets(root, args.mode, args.range) if root is not None else plain_targets(args.path)
+    plan = scan_targets(root, args.mode, args.range, args.commits) if root is not None else plain_targets(args.path)
     found = [(target, hit) for target in plan.targets for hit in scan_text(target.text, terms, words)]
     payload = {
         "mode": args.mode,
@@ -13204,7 +13216,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="what to scan: the working tree, the staged diff, what a push would publish, or all of history "
         "(default: tree)",
     )
-    scan.add_argument("--range", metavar="A..B", help="with --mode history, only these commits (a session's own, say)")
+    scan.add_argument("--range", metavar="A..B", help="with --mode history, only these commits")
+    scan.add_argument(
+        "--commits",
+        metavar="SHA",
+        nargs="+",
+        help="with --mode history, exactly these commits and none that one of them merged in (a session's own)",
+    )
     scan.add_argument("--samples", type=int, default=40, help="how many hit lines to print (default: 40)")
     scan.add_argument("--list-terms", action="store_true", help="print the derived terms and stop")
     scan.add_argument("--json", action="store_true", help="the verdict as data; the exit code is unchanged")

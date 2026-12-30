@@ -1262,6 +1262,34 @@ def test_scan_history_range_reads_only_those_commits(ws, capsys):
     assert "--range narrows --mode history" in capsys.readouterr().err
 
 
+def test_scan_commits_leaves_out_what_a_merge_brought_in(ws, capsys):
+    """A long session's merges of a busy branch put 1167 commits in the range from its first commit."""
+    write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')
+
+    def git(*words: str) -> str:
+        done = subprocess.run(["git", *words], cwd=ws.personal, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    commit(ws.personal, "a.md", "start\n")
+    mine = git("rev-parse", "--abbrev-ref", "HEAD")
+    git("checkout", "-q", "-b", "theirs")
+    commit(ws.personal, "theirs.md", "client.com-bitbucket, scanned by whoever pushed it\n")
+    git("checkout", "-q", mine)
+    commit(ws.personal, "own.md", "nothing sensitive\n")
+    own = git("rev-parse", "HEAD")
+    git("merge", "-q", "--no-ff", "-m", "merge theirs", "theirs")
+    merge = git("rev-parse", "HEAD")
+    scan = ["scan", "--mode", "history", "--path", str(ws.personal), "--commits"]
+
+    assert plans.main([*scan, own, merge]) == 0
+    assert plans.main(["scan", "--mode", "history", "--range", f"{own}^..HEAD", "--path", str(ws.personal)]) == 1
+    commit(ws.personal, "b.md", "client.com-bitbucket, in the session's own commit\n")
+    assert plans.main([*scan, git("rev-parse", "HEAD")]) == 1
+    capsys.readouterr()
+    assert plans.main([*scan, merge, "--range", "a..b"]) != 0
+    assert "give one" in capsys.readouterr().err
+
+
 def test_scan_reads_a_name_that_exists_only_in_a_merge_resolution(ws, tmp_path, capsys):
     """Plain `git log -p` prints no diff for a merge, so this scanned 0 hits, exit 0 (2026-12-09)."""
     write_config(ws, 'default = "store"\npublic_roots = ["github.com-personal"]\n')

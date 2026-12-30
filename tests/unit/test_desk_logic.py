@@ -39,6 +39,22 @@ def where(unsent: object, status: object) -> dict[str, list[str]]:
 
 
 @needs_node
+@pytest.mark.parametrize(
+    ("search", "browser", "only_looks"),
+    [
+        ("", {"userAgent": "Chrome/140", "webdriver": False}, False),
+        ("?lookout=1", {"userAgent": "Chrome/140"}, False),
+        ("?look", {"userAgent": "Chrome/140"}, True),
+        ("?a=1&look&b=2", {"userAgent": "Chrome/140"}, True),
+        ("", {"userAgent": "Chrome/140", "webdriver": True}, True),
+        ("", {"userAgent": "HeadlessChrome/140"}, True),
+    ],
+)
+def test_a_program_or_a_look_is_not_the_person_reading(search: str, browser: dict[str, object], only_looks: bool):
+    assert ask(f"l.looking({json.dumps(search)}, {json.dumps(browser)})") is only_looks
+
+
+@needs_node
 def test_each_thing_stands_in_one_place():
     """Question 4 is on the page and no longer known to the listener: a session took it."""
     found = where({}, STATUS)

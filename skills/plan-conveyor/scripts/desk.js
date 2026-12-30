@@ -83,6 +83,7 @@ function run(drafts) {
   const LONG = 12 * 3600_000; // since the last press here, after which one has been away
   const AWAY = 300; // seconds: between two rounds a session is gone for a moment, which says nothing
   const NARROW = window.matchMedia("(max-width: 60rem)"); // the list and an item are two screens then
+  const LOOKING = looking(location.search, navigator); // then a piece that is opened stays new to the person
   const ITEMS = fromPage("items");
   const HERE = fromPage("here");
   const REPOS = fromPage("repos"); // what each desk is called
@@ -716,7 +717,7 @@ function run(drafts) {
     for (const sound of $$("audio")) if (!shown.contains(sound)) sound.pause();
     document.body.classList.toggle("opened", Boolean(open));
     const piece = screen && itemOf.get(id)?.piece ? itemOf.get(id) : null;
-    if (piece && piece.unread && !opened.has(id)) {
+    if (piece && piece.unread && !opened.has(id) && !LOOKING) {
       opened.add(id);
       post(id, "read", {}).catch(() => (online = false));
     }

@@ -20,6 +20,13 @@ SUBJECTS = ("flour", "ovens")
 EACH = 5
 
 
+def as_a_person(browser: Any, **options: Any) -> Any:
+    """A page whose browser says of itself what the person's own says, so that what it opens counts as read."""
+    page = browser.new_page(user_agent=f"Mozilla/5.0 Chrome/{browser.version}", **options)
+    page.add_init_script("Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', {get: () => false})")
+    return page
+
+
 @dataclass
 class Bakery:
     """The project, its page's address and the folder that holds what the person sent."""

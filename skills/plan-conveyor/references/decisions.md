@@ -164,11 +164,19 @@ At most 15 words of title, one sentence of 30, five points of 25 each and two pi
 text in the repo. It is written to `docs/reading/<number>.md` (in the store for a store-routed
 project), which you commit. It is cited as "reading 12" or by that path, and a decision record or a
 plan that does so is linked both ways. New pieces stand first until opened, and again when their
-text changes. What the person says on one reaches `wait` as `r-<number>`;
-`take r-<number>
---understood "…"` adds it to the file, and the piece stays.
-`crowley.py readings <word>…` finds them, so look there before you study the same thing again. In a
-published repo a piece's file is public: write it for that, and the person's words stay out of it.
+text changes.
+
+**Look at what you put there without reading it for them.** `crowley.py open --no-browser` prints
+the address. A headless browser, or one that a program drives (Playwright, DevTools with automation
+on), marks nothing. In any other, such as the person's own Chrome, put `?look` before the `#`
+(`…/<project>/?look#qr-2`), or the piece is marked as read by them. Looking at a question marks
+nothing in either.
+
+What the person says on one reaches `wait` as `r-<number>`; `take r-<number>
+--understood "…"` adds
+it to the file, and the piece stays. `crowley.py readings <word>…` finds them, so look there before
+you study the same thing again. In a published repo a piece's file is public: write it for that, and
+the person's words stay out of it.
 
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.

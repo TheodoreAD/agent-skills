@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from .at_the_page import CHANNELS, EACH, SUBJECTS, Bakery, Person
+from .at_the_page import CHANNELS, EACH, SUBJECTS, Bakery, Person, as_a_person
 
 # Not a dependency of the repo, so nothing here is collected without it.
 collect_ignore_glob = [] if importlib.util.find_spec("playwright") else ["test_*.py"]
@@ -104,11 +104,12 @@ def browser() -> Generator[Any, None, None]:
 
 @pytest.fixture
 def person(browser: Any, bakery: Bakery) -> Generator[Person, None, None]:
-    page = browser.new_page(viewport={"width": 1600, "height": 950}, color_scheme="dark")
+    page = as_a_person(browser, viewport={"width": 1600, "height": 950}, color_scheme="dark")
     somebody = Person(page)
     page.on("pageerror", lambda error: somebody.errors.append(str(error)))
     page.goto(bakery.address)
     somebody.reads("1")
     yield somebody
+    page.unroute_all(behavior="ignoreErrors")  # else a request still held fails the next test's setup
     page.close()
     assert somebody.errors == []

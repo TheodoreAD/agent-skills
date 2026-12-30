@@ -18,6 +18,12 @@ function groundOf(points) {
   return light / (points.length / 4) < MOST_LIGHT ? "dark" : "light";
 }
 
+// Whether somebody only looks: a browser that a program drives or that has no window, or `?look` in the
+// address. The person reads in neither.
+function looking(search, browser) {
+  return /[?&]look(?![^=&])/.test(search) || Boolean(browser.webdriver) || /Headless/.test(browser.userAgent);
+}
+
 // One of his lines, never the one before. `chance` is between 0 and 1.
 function lineOf(lines, before, chance) {
   const fresh = (lines ?? []).filter((line) => line !== before);
@@ -110,5 +116,5 @@ function timesOf(own, room) {
 const partOf = (hour) => ["night", "morning", "afternoon", "evening"][Math.floor(hour / 6)];
 
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, lineOf, places, members, gathered, grouped, following, timesOf, partOf };
+  module.exports = { groundOf, looking, lineOf, places, members, gathered, grouped, following, timesOf, partOf };
 }

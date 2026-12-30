@@ -864,6 +864,10 @@ def _add_session_commands(commands: Any) -> None:
         return parser
 
     page = add("open", "open the page on which the person answers", cmd_open)
+    page.epilog = (
+        "To check the page yourself, use a headless browser, or put ?look before the # in any other: "
+        "a piece that you open then stays new to the person."
+    )
     page.add_argument("id", nargs="?", metavar="number", help="at this question")
     page.add_argument("--extras", metavar="FILE", help="the project's JSON file; remembered for the next time")
     page.add_argument("--no-browser", action="store_true", help="only start the listener and print the address")

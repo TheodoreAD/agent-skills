@@ -15,9 +15,9 @@ Every command, by what it touches. SKILL.md carries the summary.
   cache. `browser_download.py` runs a headless browser (installed Edge or Chrome, else Playwright's
   Chromium) with a fresh profile: no cookies, no logins. `page` runs the installed Chrome the same
   way, through that script, only when a site refuses a direct fetch. `transcript` runs `uvx yt-dlp`,
-  and `uv run --with youtube-transcript-api` as its fallback; `page` on a PDF runs
-  `uv run --with pypdf` (or pdfplumber), and `page --extract` runs a pinned `npx defuddle` or
-  `uv run --with trafilatura` over the saved HTML.
+  with `--ignore-config` and no cookies, and `uv run --with youtube-transcript-api` as its fallback,
+  both in the YouTube queue; `page` on a PDF runs `uv run --with pypdf` (or pdfplumber), and
+  `page --extract` runs a pinned `npx defuddle` or `uv run --with trafilatura` over the saved HTML.
 - **Writes**: inside the configured roots (`$RESEARCH_HOME` and each root `roots add` named; never a
   drive the tool chose, since it only lists drives, read only) — `init` creates that directory, its
   four buckets and an empty `INDEX.md`/`catalog.jsonl` when they are missing; `add` clones and
@@ -65,12 +65,16 @@ Every command, by what it touches. SKILL.md carries the summary.
   files are read, and the commands above write, where they are), with a notice on stderr;
   `roots migrate` copies those files to the places above, verified by sha256, and **deletes
   nothing**. After it the old folder is not read again.
+- **The YouTube queue**, whenever a YouTube address is asked for, on every OS:
+  `$XDG_STATE_HOME/research-library/youtube/` (`queue.lock`, `state.json`, `log.jsonl`: what was
+  asked and when) and `$XDG_CACHE_HOME/research-library/youtube/` (the captions answered, kept so
+  they are not asked twice). `youtube` reads the record and writes nothing.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
   a pinned path of the list of roots (its records then sit beside it), `XDG_CONFIG_HOME` and
-  `XDG_STATE_HOME` for the two directories above, `APPDATA` on Windows only to find the old
-  location, and `RESEARCH_TEXT_ONLY` for whether `add` clones text-only by default. `add` and a
-  flagless `mode` also read the `.research/lens-*.toml` of the current directory or one above it,
-  for its `checkout`.
+  `XDG_STATE_HOME` for the two directories above, `XDG_CACHE_HOME` for the queue's cache, `APPDATA`
+  on Windows only to find the old location, and `RESEARCH_TEXT_ONLY` for whether `add` clones
+  text-only by default. `add` and a flagless `mode` also read the `.research/lens-*.toml` of the
+  current directory or one above it, for its `checkout`.
 - **Network**: the clone URL you give, for `svn` the Subversion URL you give, for `page` the page
   URL you give (and, as it falls back, that wiki's `api.php`, then the Wayback Machine at
   archive.org), for `wiki` and `wiki-info` that wiki's `api.php` and, with `--images`, the host its

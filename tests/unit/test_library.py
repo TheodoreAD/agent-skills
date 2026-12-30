@@ -60,6 +60,17 @@ def _no_ambient_text_only(monkeypatch, tmp_path_factory):
     monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
 
 
+@pytest.fixture(autouse=True)
+def _own_youtube_queue(monkeypatch, tmp_path_factory):
+    """The machine's YouTube queue stays untouched: a test waiting in it would wait for real, and a
+    fake refusal would stop every session on the machine. Its own tests are in test_library_youtube."""
+    folder = tmp_path_factory.mktemp("youtube")
+    youtube = library.youtube_module()
+    places = {"state_dir": folder / "state", "cache_dir": folder / "cache"}
+    quiet = {"sleep": lambda _: None, "say": lambda _: None}
+    monkeypatch.setattr(library, "youtube_gate", lambda: youtube.Gate(error=library.YouTubeStopped, **places, **quiet))
+
+
 class FakeGit:
     """Canned git output, keyed by the start of the command line, longest match first."""
 
@@ -1775,7 +1786,7 @@ def ytdlp_runner(tracks: dict[str, str], manual: tuple[str, ...] = (), fails: bo
         calls.append(args)
         if args[:2] == ["uvx", "yt-dlp"]:
             if fails:
-                return library.Ran(tuple(args), 1, "", "ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+                return library.Ran(tuple(args), 1, "", "ERROR: [youtube] abc: Unable to extract player response")
             out = Path(args[args.index("-o") + 1]).parent
             info: dict[str, object] = {"id": "abc", "title": "A talk", "channel": "Someone", "upload_date": "20120524"}
             info["subtitles"] = {lang: [] for lang in manual}

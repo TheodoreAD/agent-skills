@@ -193,9 +193,12 @@ the captions the host publishes, never the video: `transcript.vtt` as served, an
 header (title, channel, date, duration, whether the captions were written by hand or generated) and
 the text with rolling auto-captions folded back into lines and a `[mm:ss]` mark each minute. It runs
 `uvx yt-dlp --skip-download` (YouTube and every site yt-dlp supports, asking as itself, no
-impersonation), then youtube-transcript-api through `uv run --with` for YouTube when yt-dlp is
-refused. Needs uv; exits 1 naming both failures when neither works. Checked live 2026-12-09 on a
-2012 GDC-style talk: the hand-written English track, chosen over the automatic and translated ones.
+impersonation, no config file or cookie of the user's), then youtube-transcript-api through
+`uv run --with` for YouTube when yt-dlp fails for a reason of its own: never after a refusal. A
+YouTube video waits its turn in the machine's queue and is never asked twice (`guide fetch`).
+`--lang` takes one code, `en` by default. Needs uv; exits 1 naming the failures when neither works,
+5 when YouTube is not to be asked. Checked live 2026-12-09 on a 2012 GDC-style talk: the
+hand-written English track, chosen over the automatic and translated ones.
 
 For any other entry that is not a git clone — a downloaded PDF, a mirrored docs site — fetch it
 however the material requires, then

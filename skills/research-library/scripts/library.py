@@ -61,6 +61,7 @@ if sys.version_info[:2] < (3, 11):  # noqa: UP036 — runs exactly where require
 
 import argparse
 import concurrent.futures
+import contextlib
 import email.utils
 import fnmatch
 import functools
@@ -103,6 +104,7 @@ if sys.platform == "win32":
 
 NEEDS_DECISION = 3
 ROBOTS_CLOSED = 4  # one named page its site closes to robots: not fetched, not a failure
+YOUTUBE_STOPPED = 5  # YouTube refused this machine, or the day's cap is used: ask it nothing more
 
 MB = 1024 * 1024
 
@@ -440,6 +442,27 @@ def health_module() -> Any:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+class YouTubeStopped(LibraryError):
+    """The machine's YouTube queue asks nothing more: YouTube refused, or the day's cap is used."""
+
+
+@functools.cache
+def youtube_module() -> Any:
+    """`polite_youtube.py`, the sibling every YouTube request goes through, loaded by path."""
+    path = Path(__file__).with_name("polite_youtube.py")
+    spec = importlib.util.spec_from_file_location("research_library_youtube", path)
+    if spec is None or spec.loader is None:  # pragma: no cover — the file ships beside this one
+        raise LibraryError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def youtube_gate() -> Any:
+    return youtube_module().Gate(error=YouTubeStopped)
 
 
 def package_repository(eco: str, name: str, transport: Any = None) -> str:
@@ -2785,6 +2808,8 @@ class LiveFetcher:
         headers = {"User-Agent": self.user_agent} | ({"Accept": accept} if accept else {}) | (extra or {})
         request = urllib.request.Request(wire_url(url), headers=headers)
 
+        if youtube_module().is_youtube(url):
+            return self._open_youtube(request, url)
         if self.policy is not None:
             self.policy.admit(url)
         for attempt in range(1, self.attempts + 1):
@@ -2809,6 +2834,19 @@ class LiveFetcher:
                     raise
                 self.sleep(self.pause * attempt)
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _open_youtube(self, request: urllib.request.Request, url: str) -> tuple[bytes, Any]:
+        """One try in the machine's queue: no retry and no other pace of its own, and a 429 stops
+        every session. robots.txt is asked inside the turn, so a stop asks nothing at all."""
+        with youtube_gate().turn(f"GET {url}") as turn:
+            if self.policy is not None:
+                self.policy.admit(url)
+            try:
+                return within_time(functools.partial(self._ask, request, url), url, FETCH_LIMIT)
+            except urllib.error.HTTPError as error:
+                if error.code == 429:
+                    turn.refused(f"HTTP 429 for {url}")
+                raise
 
 
 def tried_instead(args: argparse.Namespace) -> str:
@@ -5084,6 +5122,16 @@ def write_page(target: Path, copy: PageCopy, runner: Runner | None = None) -> li
     return [*written, *files]
 
 
+def _browsable(args: argparse.Namespace) -> bool:
+    """Whether a browser may be the route. Never to YouTube: a browser asks it dozens of things at
+    its own pace."""
+    if not youtube_module().is_youtube(args.url):
+        return not args.no_render
+    if args.render:
+        raise LibraryError(f"{args.url}: YouTube is not read in a browser — `transcript` saves a video's words")
+    return False
+
+
 def page_copy(
     args: argparse.Namespace,
     fetch: PageFetcher,
@@ -5105,6 +5153,7 @@ def page_copy(
         return PageCopy("direct (wikitext as served)", text=got.text) if got else None
     if args.archive:
         return archive_copy(fetch, args.url, attempts)
+    browsable = _browsable(args)
     refused = True
     if not args.render:
         guess = wiki_guess(args.url)
@@ -5116,7 +5165,7 @@ def page_copy(
         copy, refused = direct_copy(fetch, args.url, attempts)
         if copy:
             return copy
-    if refused and not args.no_render:
+    if refused and browsable:
         copy = render_copy(render or live_renderer(args.channel, args.headed), args.url, attempts)
         if copy:
             return with_paper(fetch, copy, args.url, attempts)
@@ -5581,7 +5630,7 @@ def _refetch(entry: Path, fields: dict[str, str], fetch: Any, attempts: list[str
     }
     try:
         got = fetch_conditional(fetch, url, conditional)
-    except OSError as error:
+    except (OSError, YouTubeStopped) as error:
         return None, str(error)
     if got.status == 304:
         return None, "unchanged: 304 Not Modified"
@@ -5896,6 +5945,8 @@ def classify_citation(fetch: PageFetcher, url: str) -> tuple[str, str]:
             return "live", f"{status}, redirected to {got.url}" if moved else status
     except RobotsDisallowed as error:
         return "disallowed", f"{error}; not checked"
+    except YouTubeStopped as error:
+        return "refused", f"not asked again: {str(error).splitlines()[0]}"
     except OSError as error:
         status, refused = f"no answer ({error})", False
     attempts: list[str] = []
@@ -6155,6 +6206,39 @@ def _youtube_id(url: str) -> str:
     return ""
 
 
+# Every one of these runs for a YouTube video goes through the machine's one queue
+# (`polite_youtube.py`): one request at a time across sessions, a minute or more apart, capped for the
+# day, stopped for all of them by a refusal. yt-dlp is told to read no config file of the user's and
+# no cookie, and not to retry.
+YTDLP_POLITE = (
+    "--ignore-config",
+    "--no-cookies",
+    "--no-cookies-from-browser",
+    "--sleep-requests",
+    "1",
+    "--sleep-subtitles",
+    "5",
+    "--retries",
+    "0",
+    "--extractor-retries",
+    "0",
+)
+# One language, one request: `en.*` asked for every English variant, each a request of its own.
+LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*")
+NO_CAPTIONS = "yt-dlp found no captions in the language asked for"
+NO_CAPTIONS_HOLDS = 7 * 24 * 3600.0  # a young video gets its captions later
+CACHED_INFO = (
+    "title",
+    "channel",
+    "uploader",
+    "upload_date",
+    "duration_string",
+    "webpage_url",
+    "view_count",
+    "like_count",
+    "comment_count",
+)
+
 # The fallback, run as `uv run --with youtube-transcript-api python -c` so nothing is imported here.
 _TRANSCRIPT_API = (
     "import json, sys\n"
@@ -6164,10 +6248,12 @@ _TRANSCRIPT_API = (
 )
 
 
-def _ytdlp(runner: Runner, url: str, langs: str, work: Path) -> tuple[str, dict[str, Any], str]:
-    """`(vtt, info, kind)` from yt-dlp, or a LibraryError saying what it said."""
+def _ytdlp(runner: Runner, url: str, langs: str, work: Path, turn: Any = None) -> tuple[str, dict[str, Any], str]:
+    """`(vtt, info, kind)` from yt-dlp, or a LibraryError saying what it said. `turn` is the place in
+    the YouTube queue this runs in, told when yt-dlp says it was refused."""
     argv = [
         *YTDLP,
+        *YTDLP_POLITE,
         "--skip-download",
         "--write-subs",
         "--write-auto-subs",
@@ -6184,13 +6270,16 @@ def _ytdlp(runner: Runner, url: str, langs: str, work: Path) -> tuple[str, dict[
     ran = runner(argv)
     if ran.code == 127:
         raise LibraryError("yt-dlp runs through `uvx`, and uv is not on PATH — install uv (https://docs.astral.sh/uv/)")
+    # A refused caption download can be a warning on a run that exits 0.
+    if turn and (line := youtube_module().refusal_line(ran.err, prefixed=True)):
+        turn.refused(line)
     if not ran.ok:
         raise LibraryError(f"yt-dlp: {(ran.err.strip() or ran.out.strip()).splitlines()[-1:] or ran.code}")
     infos = sorted(work.glob("*.info.json"))
     info: dict[str, Any] = json.loads(infos[0].read_text(encoding="utf-8")) if infos else {}
     subtitles = sorted(work.glob("*.vtt"))
     if not subtitles:
-        raise LibraryError("yt-dlp found no captions in the languages asked for")
+        raise LibraryError(NO_CAPTIONS)
     # Several tracks can arrive (`en`, `en-orig`, `en-en`...). A track the uploader wrote beats any
     # automatic one, and among automatic ones `-orig` is the speech recognised as spoken rather than
     # machine-translated into the same language. The info JSON says which were written by hand.
@@ -6204,7 +6293,7 @@ def _ytdlp(runner: Runner, url: str, langs: str, work: Path) -> tuple[str, dict[
     return chosen.read_text(encoding="utf-8", errors="replace"), info, kind
 
 
-def _transcript_api(runner: Runner, video: str, language: str) -> str:
+def _transcript_api(runner: Runner, video: str, language: str, turn: Any = None) -> str:
     ran = runner(
         [
             "uv",
@@ -6219,6 +6308,8 @@ def _transcript_api(runner: Runner, video: str, language: str) -> str:
             language,
         ]
     )
+    if turn and not ran.ok and (line := youtube_module().refusal_line(ran.err, prefixed=False)):
+        turn.refused(line)
     if not ran.ok:
         raise LibraryError(f"youtube-transcript-api: {(ran.err.strip() or str(ran.code)).splitlines()[-1]}")
     lines: list[str] = []
@@ -6231,11 +6322,87 @@ def _transcript_api(runner: Runner, video: str, language: str) -> str:
     return "WEBVTT\n\n" + "\n".join(lines)
 
 
+def _youtube_place(gate: Any, what: str) -> Any:
+    """A turn in the YouTube queue, or nothing to wait for on another site."""
+    return gate.turn(what) if gate else contextlib.nullcontext()
+
+
+def _held_words(
+    gate: Any, key: str, url: str, video: str, language: str
+) -> tuple[str, dict[str, Any], str, str, list[str]] | None:
+    """What the video answered before, or None when it has to be asked."""
+    held = gate.cached(key)
+    if held and held.get("vtt"):
+        gate.log(f"transcript {video}", "cached")
+        return held["vtt"], held["info"], held["kind"], held["via"], []
+    if gate.cached(key, max_age=NO_CAPTIONS_HOLDS) == {"none": language}:
+        raise LibraryError(f"{url}: no transcript — {NO_CAPTIONS} (asked before; not asked again for a week)")
+    return None
+
+
+def _second_route(runner: Runner, gate: Any, video: str, language: str, attempts: list[str]) -> str:
+    """youtube-transcript-api's captions, in a turn of its own, or "" with why in `attempts`."""
+    try:
+        with _youtube_place(gate, f"transcript {video}, second route") as turn:
+            return _transcript_api(runner, video, language, turn)
+    except YouTubeStopped:
+        raise
+    except (LibraryError, ValueError) as error:
+        attempts.append(str(error))
+    return ""
+
+
+def _fetch_words(
+    runner: Runner, url: str, video: str, language: str
+) -> tuple[str, dict[str, Any], str, str, list[str]]:
+    """`(vtt, info, kind, via, attempts)`: from the cache, or asked for. A YouTube video waits its turn
+    for each request, and what it answered is kept, so that nothing is asked twice. youtube-transcript-api
+    is tried only when yt-dlp failed for a reason of its own: not after a refusal, and not after "no
+    captions", which is an answer."""
+    gate = youtube_gate() if video else None
+    key = f"transcript-{video}.{language}"
+    if gate and (held := _held_words(gate, key, url, video, language)):
+        return held
+    attempts: list[str] = []
+    info: dict[str, Any] = {}
+    vtt, kind, via, none = "", "", "", False
+    work = Path(tempfile.mkdtemp(prefix="research-transcript-"))
+    try:
+        with _youtube_place(gate, f"transcript {video}") as turn:
+            vtt, info, kind = _ytdlp(runner, url, language, work, turn)
+        via = "yt-dlp"
+    except YouTubeStopped:
+        raise
+    except LibraryError as error:
+        attempts.append(str(error))
+        none = str(error) == NO_CAPTIONS
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not vtt and video and not none and (vtt := _second_route(runner, gate, video, language, attempts)):
+        kind, via = "as listed", "youtube-transcript-api"
+    if gate and vtt:
+        kept = {name: info[name] for name in CACHED_INFO if info.get(name) is not None}
+        gate.store(key, {"vtt": vtt, "info": kept, "kind": kind, "via": via})
+    elif gate and none:
+        gate.store(key, {"none": language})
+    if not vtt:
+        raise LibraryError(f"{url}: no transcript — {'; '.join(attempts)}")
+    return vtt, info, kind, via, attempts
+
+
 def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     """A video's captions into `pages/<host>--<video id>/`: `transcript.vtt` as published,
     `page.txt` as readable text under a header, and the provenance."""
     root = store_root(args.root)
     video = _youtube_id(args.url)
+    if not video and youtube_module().is_youtube(args.url):
+        raise LibraryError(
+            f"{args.url}: not a video's address — a channel or a list here would fetch every video in it"
+        )
+    if video and not re.fullmatch(r"[A-Za-z0-9_-]+", video):
+        raise LibraryError(f"{args.url}: not a video's address")
+    if not LANGUAGE.fullmatch(args.lang):
+        raise LibraryError(f"--lang takes one language code, such as en or pt-BR, not {args.lang!r}")
     host = (urllib.parse.urlsplit(args.url).hostname or "").lower().removeprefix("www.").removeprefix("m.")
     name = (
         entry_dir_name(args.name)
@@ -6251,28 +6418,8 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
             print(f"would save the captions of {args.url} into {target}")
         return payload | {"dry_run": True}
 
-    attempts: list[str] = []
-    info: dict[str, Any] = {}
-    vtt, kind, via = "", "", ""
-    work = Path(tempfile.mkdtemp(prefix="research-transcript-"))
-    try:
-        vtt, info, kind = _ytdlp(runner, args.url, args.lang, work)
-        via = "yt-dlp"
-    except LibraryError as error:
-        attempts.append(str(error))
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    if not vtt and video:
-        try:
-            vtt, kind, via = (
-                _transcript_api(runner, video, args.lang.split(".")[0].split("-")[0] or "en"),
-                "as listed",
-                "youtube-transcript-api",
-            )
-        except (LibraryError, ValueError) as error:
-            attempts.append(str(error))
-    if not vtt:
-        raise LibraryError(f"{args.url}: no transcript — {'; '.join(attempts)}")
+    asked = f"https://www.youtube.com/watch?v={video}" if video else args.url
+    vtt, info, kind, via, attempts = _fetch_words(runner, asked, video, args.lang)
 
     header = [
         ("title", str(info.get("title", ""))),
@@ -6295,6 +6442,17 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
         for line in attempts:
             print(f"  tried {line}")
     return payload
+
+
+def cmd_youtube(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
+    """Where the machine's YouTube queue stands: today's count, and whether it was refused."""
+    status = youtube_gate().status()
+    if not args.json:
+        print(f"{status['used_today']} of {status['day_cap']} YouTube requests used in the last 24 hours")
+        if status["stopped_until"]:
+            print(f"REFUSED: nothing is asked before {status['stopped_until']}. It said: {status['why']}")
+        print(f"log: {status['log']}")
+    return status
 
 
 # --------------------------------------------------------------------------------------------
@@ -8530,7 +8688,7 @@ def build_parser() -> argparse.ArgumentParser:
         "transcript", parents=[common], help="a video's captions into pages/: transcript.vtt, page.txt, SOURCE.md"
     )
     transcript.add_argument("url", help="a YouTube URL, or any page yt-dlp supports")
-    transcript.add_argument("--lang", default="en.*", help="yt-dlp --sub-langs (default: en.*)")
+    transcript.add_argument("--lang", default="en", help="one caption language code (default: en)")
     transcript.add_argument("--name", help="the entry under pages/ (default: youtube.com--<video id>)")
     transcript.add_argument("--note")
     transcript.add_argument("--dry-run", action="store_true")
@@ -8722,6 +8880,8 @@ def build_parser() -> argparse.ArgumentParser:
     health.add_argument("--limit", type=int, metavar="N", help="stop after recording N entries")
     health.add_argument("--dry-run", action="store_true", help="say which entries would be asked about")
 
+    youtube = subparsers.add_parser("youtube", help="where the machine's YouTube queue stands")
+    youtube.add_argument("--json", action="store_true", help="machine-readable output")
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
     guide.add_argument("moment", nargs="?", help="one of the moments `guide` alone lists")
 
@@ -8802,6 +8962,7 @@ COMMAND_GUIDES = {
     "lens": "lens",
     "ask": "lens",
     "transcript": "add",
+    "youtube": "fetch",
     "screenshots": "assets",
     "api": "add",
     "asset": "assets",
@@ -8855,6 +9016,7 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "archive add ./pack.zip --args '--license CC0'",
     ),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
+    "youtube": ("youtube", "youtube --json"),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
     "map": ("map github.com--owner--repo",),
@@ -8918,6 +9080,7 @@ COMMANDS = {
     "lens": cmd_lens,
     "ask": cmd_ask,
     "transcript": cmd_transcript,
+    "youtube": cmd_youtube,
     "screenshots": cmd_screenshots,
     "api": cmd_api,
     "asset": cmd_asset,
@@ -8937,6 +9100,9 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     except RobotsClosed as error:
         print(f"closed to robots: {error.url}\n{ROBOTS_ADVICE}", file=sys.stderr)
         return ROBOTS_CLOSED
+    except YouTubeStopped as error:
+        print(f"error: {error}", file=sys.stderr)
+        return YOUTUBE_STOPPED
     except LibraryError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -45,12 +45,14 @@ This file is the part needed on every use. Each moment's full procedure is a ref
   `--to` (never inside the library), and `dossier.py` writes its dossier files under the folder you
   name, beside the registry by default. Outside them only its own config and records, the same on
   every OS: `roots.toml` and `backup.toml` in `~/.config/research-library/`, `backup-state.json` and
-  `catalog-cache/` in `~/.local/state/research-library/` (`$XDG_CONFIG_HOME` and `$XDG_STATE_HOME`
-  honoured). A Windows machine that still has the old `%APPDATA%\research-library\roots.toml` keeps
-  using that folder, with a notice, until `roots migrate` copies it over (it deletes nothing).
-  `name`, `check`, `size`, `map`, `wiki-info` and `guide` write nothing, and `--dry-run` prints what
-  would run. Never a symlink or a copy into a project repo, except an `export` the user asked for
-  into a folder that repo gitignores (it refuses any other).
+  `catalog-cache/` in `~/.local/state/research-library/`, and the YouTube queue's record and cache
+  in `youtube/` under that and `~/.cache/research-library/` (`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`
+  and `$XDG_CACHE_HOME` honoured). A Windows machine that still has the old
+  `%APPDATA%\research-library\roots.toml` keeps using that folder, with a notice, until
+  `roots migrate` copies it over (it deletes nothing). `name`, `check`, `size`, `map`, `wiki-info`
+  and `guide` write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a
+  project repo, except an `export` the user asked for into a folder that repo gitignores (it refuses
+  any other).
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
   `add <package>`, each host's `robots.txt` first; nothing is uploaded.
 
@@ -93,6 +95,20 @@ It exits 1 when a URL looks invented — dead and never archived. Find the real 
 claim. How each command treats robots.txt and what cite-check's verdicts mean:
 [`references/fetching.md`](references/fetching.md) (`guide fetch`).
 
+## YouTube: only through this script
+
+**Never call `yt-dlp`, `youtube-transcript-api`, a transcript site, a browser or your own HTTP
+client on YouTube.** Ask `library.py` (`transcript <video url>` for what a video says). One queue
+serves every session on this machine: one request at a time, 60 to 90 seconds apart, 150 in 24
+hours, everything answered kept, one language, no login and no cookie. So a fetch may wait minutes:
+run more than a few in the background, and put this rule in the prompt of any subagent that may want
+a video.
+
+**Exit 5 means stop.** YouTube refused this machine, or the day's cap is used. Do not fetch it
+another way: say so to the user, or your driver, and go on with what does not need YouTube.
+`library.py youtube` shows the count and any stop. A request some other tool made is not counted,
+which is why there are none. The reasons: `guide fetch`.
+
 ## Run the script, don't derive by hand
 
 Entry names (`<host>--<owner>--<repo>`, read from the clone's own `origin`) and provenance files are
@@ -113,6 +129,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | clone a repo (text-only; a lens can ask)  | `add <url>`, `add <url> --dry-run`                       |
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
+| may YouTube be asked? today's count       | `youtube`                                                |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
 | move holdings to a folder or a machine    | `export --to <dir> --glob …`, `import <dir>`             |

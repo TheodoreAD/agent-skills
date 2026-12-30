@@ -43,6 +43,27 @@ commented on is gone.
 - **Seen and left:** an answer to a _question_ that is changed before any session reads it keeps
   only the newest words in the record; the earlier ones stay in the desk's `done/` folder.
 
+- **2026-12-31, read, ask and link** (the user, 2026-12-30: "i'd like a mark as read or similar
+  button", "send prompts about them", "do some opeartions with the pages being linked to one
+  another"). A piece is unread until "Mark as read"; opening only counts it as started, so what the
+  old code had marked by opening shows as started and unread, its record untouched (one piece on
+  this computer). Every send is kept and shows sent, taken or done. Links are `[[./3|title]]` under
+  `## Links`, both ends shown. A link made on the page reaches a session like any send, and `take`
+  writes it: the page itself writes no file of a repo. Proven by `tests/unit/test_desk.py` and
+  `tests/browser/`.
+- **Choices a session made, for the user to change:** what is sent waits 10 minutes for a writer
+  that is at work but not listening, then goes to anybody who waits; the Reading tab keeps the last
+  piece and the scroll place in this browser; done means a follow-up (`--answers`) or
+  `say --state done`.
+- **For a move into the dev vault, not built:** files are bare numbers that collide across repos
+  (links are relative, `./3`, so they hold beside each other only); a piece in the store that links
+  to one in a repo does not resolve in Obsidian; pictures are `pic:` names that Obsidian cannot
+  show; read, opened and done state is outside the file, keyed by the document's path in its repo;
+  unknown frontmatter keys survive a save. **Stop here on numbered files** (the user's design
+  session, 2026-12-31): no more that needs a numeric id, no mover or copies of notes, no new link
+  kinds; the design of one knowledge system is not decided by the user yet.
+- **Not tried:** the links in Obsidian itself; two tabs sending at the same moment.
+
 ## Recommended direction
 
 A **Reading** part beside the questions.

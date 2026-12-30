@@ -55,8 +55,8 @@ harness-specific rules directory — does not belong in this repo even as a conv
   (above), so run it only in disposable WSL. Run a skill's tier after a change to what its SKILL.md
   or a reference tells an agent to do. Both share `tests/behaviour/agent_harness.py`, whose
   docstring has the knobs; a new skill's tier is a fixture and a dict of graded scenarios.
-- **`tests/browser/` presses its way through Crowley's page in Chrome or Edge and is never part of
-  the gate**, because Playwright is no dependency here:
+- **`tests/browser/` presses its way through Crowley's page in Chromium or Chrome, never Edge, and
+  is never part of the gate**, because Playwright is no dependency here:
   `uv run --with playwright pytest tests/browser` (about a minute). Run it after a change to
   `desk.js`, `desk_page.py` or `desk_listen.py`. Each flow in `test_flows.py` has the most presses
   it may take, so a change that costs the person one more fails.

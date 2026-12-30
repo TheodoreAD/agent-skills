@@ -1,6 +1,6 @@
 """A made-up project on a computer of its own, its page in a real browser, and a person who counts what they press.
 
-Not part of the gate: it needs Playwright and an installed Chrome or Edge. Run it with
+Not part of the gate: it needs Playwright, and its Chromium or an installed Chrome. Run it with
 
     uv run --with playwright pytest tests/browser
 """
@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from .at_the_page import EACH, SUBJECTS, Bakery, Person
+from .at_the_page import CHANNELS, EACH, SUBJECTS, Bakery, Person
 
 # Not a dependency of the repo, so nothing here is collected without it.
 collect_ignore_glob = [] if importlib.util.find_spec("playwright") else ["test_*.py"]
@@ -91,7 +91,7 @@ def bakery(tmp_path: Path) -> Generator[Bakery, None, None]:
 def browser() -> Generator[Any, None, None]:
     sync_api: Any = importlib.import_module("playwright.sync_api")
     with sync_api.sync_playwright() as playwright:
-        for channel in ("chrome", "msedge"):
+        for channel in CHANNELS:
             try:
                 opened = playwright.chromium.launch(channel=channel)
             except sync_api.Error:
@@ -99,7 +99,7 @@ def browser() -> Generator[Any, None, None]:
             yield opened
             opened.close()
             return
-        pytest.skip("neither Chrome nor Edge is installed")
+        pytest.skip("neither Playwright's Chromium nor Chrome is installed")
 
 
 @pytest.fixture

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 SCRIPTS = Path(__file__).parents[2] / "skills/plan-conveyor/scripts"
+# Agents drive Chrome or Chromium only. None is Playwright's own Chromium, signed in to nothing, so it comes first.
+CHANNELS = (None, "chrome")
 SUBJECTS = ("flour", "ovens")
 EACH = 5
 

@@ -1,19 +1,22 @@
 """The pieces of a project's Reading: one Markdown file each, `<number>.md`, in git beside the decisions.
 
-A piece is what somebody was shown or has to read, with all that was said on it. It is the lasting copy: the
-desk's state folder is on one computer only. Where it lies:
+A piece is something the person reads: a study in short, or a thing they were shown, with all that was said
+on it. It has a lasting name, "reading 12", for speech, commits, plans and decisions. The short version is in
+the file; a long page stays where the repo has it, named by `page:`, and is read from there. It is the lasting
+copy of what was said: the desk's state folder is on one computer only. Where the file lies:
 
 - `docs/reading/` in the repo, or `_reading/<repo>/` in the plans store where the repo's records live there;
-- a repo that anybody can read keeps them in the store too, since what was shown and what the person said are
-  not for everybody. Without a store the piece is in the repo, holding neither.
+- a shown thing of a repo that anybody can read goes to the store too, since what was shown and what the
+  person said are not for everybody. Without a store the piece is in the repo, holding neither.
 
-Pictures lie outside git, with those of the questions, and a piece names them `pic:<name>`.
+Pictures of a shown thing lie outside git, with those of the questions, and a piece names them `pic:<name>`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -23,11 +26,17 @@ import plans
 
 REPO_FOLDER = "reading"  # beside `decisions`, in a repo and in the store's unscoped area
 STORE_AREA = "_reading"
-KEYS = ("day", "labels", "asked-by", "shown")
+KEYS = ("day", "labels", "asked-by", "sure", "page", "decisions", "plans", "shown")
+SURE = ("sure", "leaning", "guess")
+# The short version is read in three minutes at most: a sentence, five points, two pictures.
+MOST_WORDS = {"title": 15, "sentence": 30, "point": 25}
+MOST_POINTS, MOST_PICTURES = 5, 2
 SAID_RE = re.compile(r"^## Said (\S+): (.+?)\s*$")
 GIVEN_RE = re.compile(r"^<!-- given (\S+) -->$")
 TEXT_HEADING = "## Text"  # all after it is the text, whatever it holds
 PICTURE_LINE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)$")
+# How a decision or a plan cites a piece.
+CITE_RE = re.compile(r"\breading (\d+)\b|\bdocs/reading/(\d+)\.md\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -47,7 +56,7 @@ class Piece:
     title: str
     path: Path | None = None
     front: dict[str, str] = field(default_factory=dict)
-    note: str = ""
+    note: str = ""  # the short version: a sentence, then its points
     pictures: tuple[tuple[str, str], ...] = ()  # what each shows, and its name
     said: tuple[Said, ...] = ()
     text: str = ""
@@ -117,6 +126,45 @@ def add_said(piece: Piece, said: Sequence[Said]) -> Piece:
     return replace(piece, said=(*piece.said, *(one for one in said if one.given not in known)))
 
 
+def listed(value: str) -> list[str]:
+    """`labels:`, `decisions:` and `plans:` hold several, with commas between."""
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def mark(piece: Piece) -> str:
+    """What there is to read. What was said on it does not make it new again."""
+    said = [piece.title, piece.note, *(name for _, name in piece.pictures), piece.text, piece.front.get("page", "")]
+    return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
+
+
+def sentence_and_points(note: str) -> tuple[str, list[str]]:
+    points = [decisions.one_line(line[2:]) for line in note.split("\n") if line.startswith(("- ", "* "))]
+    other = "\n".join(line for line in note.split("\n") if not line.startswith(("- ", "* ", "  ")))
+    return decisions.one_line(other), points
+
+
+def faults(piece: Piece) -> list[str]:
+    """Why the short version is not short. A thing that was shown is as it was shown."""
+    if piece.front.get("shown"):
+        return []
+    sentence, points = sentence_and_points(piece.note)
+    counted = [("title", piece.title), ("sentence", sentence), *(("point", point) for point in points)]
+    found = [
+        f"its {name} has {len(text.split())} words, at most {MOST_WORDS[name]}"
+        for name, text in counted
+        if len(text.split()) > MOST_WORDS[name]
+    ]
+    if not sentence:
+        found.append("it has no sentence that says what was found")
+    if len(points) > MOST_POINTS:
+        found.append(f"it has {len(points)} points, at most {MOST_POINTS}")
+    if len(piece.pictures) > MOST_PICTURES:
+        found.append(f"it has {len(piece.pictures)} pictures, at most {MOST_PICTURES}")
+    if (sure := piece.front.get("sure", "")) and sure not in SURE:
+        found.append(f"sure is {sure!r}, not one of {', '.join(SURE)}")
+    return found
+
+
 # ---------------------------------------------------------------- where
 
 
@@ -130,7 +178,7 @@ def folder_of(at: decisions.Place) -> Path:
 
 
 def store_folder(repo: Path) -> Path | None:
-    """Where the pieces of a published repo are kept: its place in the plans store, if there is a store."""
+    """Where the shown things of a published repo are kept: its place in the plans store, if there is a store."""
     routing = plans.Workspace(repo).require_routable()
     if routing.store is None or routing.writes_refused:
         return None
@@ -142,3 +190,43 @@ def next_number(folder: Path, others: Sequence[Path]) -> str:
     """Claimed like a decision's, so that no other session of this clone takes it too."""
     floor = max((int(p.stem) for other in others for p in other.glob("*.md") if p.stem.isdigit()), default=0)
     return decisions.claim_number(folder, "reading", area="refs/reading/id/", floor=floor)
+
+
+def load(folders: Iterable[Path]) -> list[Piece]:
+    """The pieces of these folders, by number; where two hold one number, the first folder's counts."""
+    found: dict[str, Piece] = {}
+    for folder in folders:
+        for path in sorted(folder.glob("*.md")) if folder.is_dir() else ():
+            if path.stem.isdigit() and path.stem not in found:
+                found[path.stem] = read(path)
+    return sorted(found.values(), key=lambda piece: int(piece.number))
+
+
+# ---------------------------------------------------------------- links, both ways
+
+
+def cited(text: str) -> set[str]:
+    return {m[1] or m[2] for m in CITE_RE.finditer(text)}
+
+
+def links(
+    pieces: Sequence[Piece], ledger: decisions.Ledger, plan_folders: Iterable[Path]
+) -> dict[str, tuple[list[str], list[str]]]:
+    """For each piece the decisions and the plans that rest on it: those it names, and those that cite it."""
+    found = {
+        piece.number: (
+            dict.fromkeys(listed(piece.front.get("decisions", ""))),
+            dict.fromkeys(listed(piece.front.get("plans", ""))),
+        )
+        for piece in pieces
+    }
+    if not found:
+        return {}
+    for record in ledger.records:
+        for number in cited(decisions.render(record)) & found.keys():
+            found[number][0][record.id] = None
+    for folder in plan_folders:
+        for path in sorted(folder.glob("*.md")) if folder.is_dir() else ():
+            for number in cited(path.read_text(encoding="utf-8", errors="replace")) & found.keys():
+                found[number][1][f"plans/{path.name}"] = None
+    return {number: (list(records), list(named)) for number, (records, named) in found.items()}

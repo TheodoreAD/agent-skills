@@ -1213,6 +1213,115 @@ def test_a_published_repo_keeps_what_was_shown_out_of_itself(
     assert "The shelf is straightened." in text
 
 
+def write_piece(repo: Path, *flags: str, title: str = "Three ovens compared") -> int:
+    """A piece about ovens, with a long page that shows a picture and a picture for the short version."""
+    (repo / "docs/studies").mkdir(exist_ok=True)
+    (repo / "docs/studies/oven.png").write_bytes(plain(30))
+    (repo / "docs/studies/ovens.md").write_text(
+        "# Ovens\n\nThe long story of the stone oven.\n\n![The stone oven](oven.png)\n", encoding="utf-8"
+    )
+    call = ["reading", title, "--sentence", "The stone oven bakes best.", "--point", "It holds its heat."]
+    call += ["--picture", str(repo / "docs/studies/oven.png"), "--page", "docs/studies/ovens.md"]
+    call += ["--sure", "leaning", "--label", "ovens", "--label", "heat", "--who", "baker-job"]
+    return desk.main([*call, *flags, "--path", str(repo)])
+
+
+def test_a_piece_of_reading_has_a_short_version_and_a_lasting_name(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    assert write_piece(bakery, "--decision", "1") == 0
+    assert "reading 1: " in capsys.readouterr().out
+    piece = desk_reading.read(bakery / "docs/reading/1.md")
+    assert piece.front["page"] == "docs/studies/ovens.md"
+    assert desk_reading.sentence_and_points(piece.note) == ("The stone oven bakes best.", ["It holds its heat."])
+
+    drawn, _ = on_desk(bakery)
+    found = drawn["reading"]["1"]
+    assert (found["labels"], found["unread"], found["faults"]) == (["ovens", "heat"], True, [])
+    assert found["decisions"] == [{"id": "1", "title": "The bread oven"}]
+    [item] = [item for item in listed_on(desk_page.project_page(drawn)) if item.get("piece")]
+    assert (item["sign"], item["labels"]["feature"], item["labels"]["session"]) == ("unread", "ovens", "baker-job")
+    assert all(word in item["find"] for word in ("reading 1", "heat", "stone oven", "bakery"))
+
+    page = desk_page.project_page(drawn)
+    screen = page[page.index("class='screen piece'") :].split("</section>")[0]
+    assert "Reading 1</b> Three ovens compared" in screen
+    assert "Fairly sure" in screen
+    assert "The long story" not in screen  # one press behind, and only the repo holds it
+    assert 'href="source?id=r-1"' in screen
+    question = page[page.index('id="q1"') : page.index("id=entry")]
+    assert "<a href='#qr-1'>1. Three ovens compared</a>" in question
+
+    assert desk.main(["readings", "OVEN", "stone", "--path", str(bakery)]) == 0
+    assert "reading 1" in capsys.readouterr().out
+    assert desk.main(["readings", "rye", "--path", str(bakery)]) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("flags", "why"),
+    [
+        (["--point", "a", "--point", "b", "--point", "c", "--point", "d", "--point", "e"], "6 points"),
+        (["--point", "word " * 26], "its point has 26 words"),
+        (["--page", "docs/none.md"], "no page"),
+    ],
+)
+def test_a_short_version_stays_short(bakery: Path, capsys: pytest.CaptureFixture[str], flags: list[str], why: str):
+    assert write_piece(bakery, *flags) == 1
+    assert why in capsys.readouterr().err
+    assert not (bakery / "docs/reading").exists()
+
+
+def test_a_piece_and_what_rests_on_it_link_both_ways(bakery: Path):
+    assert write_piece(bakery) == 0
+    record = (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+    (bakery / "docs/decisions/1.md").write_text(
+        record.replace("## Options", "Reading 1 has the figures.\n\n## Options"), encoding="utf-8"
+    )
+    (bakery / "plans").mkdir()
+    (bakery / "plans/2026-01-01-ovens.md").write_text("# Ovens\n\nSee docs/reading/1.md.\n", encoding="utf-8")
+    found = on_desk(bakery)[0]["reading"]["1"]
+    assert [one["id"] for one in found["decisions"]] == ["1"]
+    assert found["plans"] == ["plans/2026-01-01-ovens.md"]
+
+
+def test_what_is_said_on_a_piece_goes_into_it_and_it_stays(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    assert write_piece(bakery) == 0
+    assert give(bakery, "r-1", capsys, kind="option", option="A")[0] == 1
+    assert give(bakery, "r-2", capsys, kind="more")[0] == 1
+    assert give(bakery, "r-1", capsys, kind="words", words="and the steel one?")[0] == 0
+    drawn, _ = on_desk(bakery)
+    assert drawn["reading"]["1"]["said"][-1]["words"] == "and the steel one?"
+    assert take(bakery, number="r-1") == 1
+    assert take(bakery, "--understood", "Compare the steel one too.", number="r-1") == 0
+
+    [said] = desk_reading.read(bakery / "docs/reading/1.md").said
+    assert (said.words, said.understood) == ("and the steel one?", "Compare the steel one too.")
+    drawn, _ = on_desk(bakery)
+    assert [one["words"] for one in drawn["reading"]["1"]["said"]] == ["and the steel one?"]
+    assert drawn["reading"]["1"]["unread"] is False
+
+
+def test_an_opened_piece_is_new_again_only_when_its_text_changes(bakery: Path):
+    assert write_piece(bakery) == 0
+    drawn, _ = on_desk(bakery)
+    home = f"/{desk_screens.project_of(bakery).home.name}/"
+    with listening() as server:
+        assert ask(server, f"{home}read", {"id": "r-9"})[0] == 404
+        assert ask(server, f"{home}read", {"id": "r-1"})[0] == 204
+        status = json.loads(ask(server, f"{home}status")[1])
+        code, long, _ = ask(server, f"{home}source?id=r-1")
+        address = re.search(rb'<img src="([^"]+)"', long)
+        assert address is not None
+        picture = ask(server, html.unescape(address[1].decode()))
+    assert status["reading"] == {"r-1": drawn["reading"]["1"]["mark"]}
+    assert (code, b"The long story of the stone oven." in long) == (200, True)
+    assert (picture[0], picture[1]) == (200, plain(30))
+    assert on_desk(bakery)[0]["reading"]["1"]["unread"] is False
+
+    file = bakery / "docs/reading/1.md"
+    file.write_text(file.read_text(encoding="utf-8").replace("bakes best", "bakes well"), encoding="utf-8")
+    assert on_desk(bakery)[0]["reading"]["1"]["unread"] is True
+
+
 def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, capsys: pytest.CaptureFixture[str]):
     reply = bakery / "reply.md"
     show = ["show", "What the baker left", "--path", str(bakery)]

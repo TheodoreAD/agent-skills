@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-30
 source_repo: ~/plans
 source_session: 5f51a623-1d91-46b7-a6a5-44caa2621db9.jsonl
@@ -29,7 +29,17 @@ commented on is gone.
   (`skills/plan-conveyor/scripts/desk_reading.py`). A published repo keeps that file in the plans
   store (`_reading/<repo>/`), and without a store it holds neither text nor words. An answered thing
   can be opened from the Archive for 30 days; points 1 to 4 give these files a lasting list.
-- **Next:** points 1 to 4.
+- **2026-12-30, points 1 to 5 are built.** A Reading tab in Crowley; `crowley.py reading` writes a
+  piece and `readings` finds one; `take r-<n>` adds what was said, and the piece stays. Kept shown
+  things are pieces too. Unit tests in `tests/unit/test_desk.py`, three flows in
+  `tests/browser/test_flows.py`.
+- **Taste, taken the plainest way, for the user to change:** the name is "reading 12"; a fifth tab
+  rather than a list beside the questions; new pieces stand first under "New", newest first; the
+  labels are chosen with the existing Group box, plus Day; the search box is in that tab only; a
+  piece is answered with "More" or a few words; a press on the tab opens the newest piece, which
+  then counts as read.
+- **Left:** a piece's pictures are kept outside git, so another computer shows the piece without
+  them. No project's research is written as pieces yet; whoever studies next uses `reading`.
 - **Seen and left:** an answer to a _question_ that is changed before any session reads it keeps
   only the newest words in the record; the earlier ones stay in the desk's `done/` folder.
 

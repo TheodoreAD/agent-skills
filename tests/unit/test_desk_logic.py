@@ -41,7 +41,22 @@ def where(unsent: object, status: object) -> dict[str, list[str]]:
 @needs_node
 def test_each_thing_stands_in_one_place():
     """Question 4 is on the page and no longer known to the listener: a session took it."""
-    assert where({}, STATUS) == {"inbox": ["qb/1", "qb/s-1"], "outbox": ["ab/2"], "later": ["qb/3"], "archive": []}
+    found = where({}, STATUS)
+    assert found == {"inbox": ["qb/1", "qb/s-1"], "outbox": ["ab/2"], "later": ["qb/3"], "archive": [], "reading": []}
+
+
+@needs_node
+def test_a_piece_of_reading_stays_in_reading_whatever_was_said_on_it():
+    items = [{"id": "b/r-1", "piece": True}]
+    unsent = {"b/r-1": {"kind": "words"}}
+    assert ask(f"l.places({json.dumps(items)}, {json.dumps(unsent)}, {json.dumps(STATUS)}).reading") == ["qb/r-1"]
+
+
+@needs_node
+def test_what_is_new_to_read_stands_before_every_label():
+    rows = [{"key": "1", "labels": {"repo": "Mill"}}, {"key": "2", "labels": {}, "fresh": True}]
+    found = ask(f"l.grouped({json.dumps(rows)}, 'repo').map((g) => [g.title, g.rows.map((r) => r.key).join('')])")
+    assert found == [["unread", "2"], ["Mill", "1"]]
 
 
 @needs_node

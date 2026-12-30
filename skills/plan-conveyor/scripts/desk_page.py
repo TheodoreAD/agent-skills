@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePath
 from typing import Any
@@ -26,6 +26,7 @@ REPEATS = 0.7  # from this share of its words standing above, a line says nothin
 PICTURE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 Json = dict[str, Any]
+NO_PICTURES: Mapping[str, str] = {}
 
 
 def esc(text: str) -> str:
@@ -210,6 +211,9 @@ def _facts(drawn: Json, subject: Json, question: Json) -> str:
     # A whole sentence is no label: cut to one line it says nothing.
     marks = dict.fromkeys(text for text in named if text and len(text) <= MOST_OF_A_LABEL)
     out += f"<h2>{label('labels')}</h2><p class=marks>{''.join(_mark(text) for text in marks)}</p>"
+    if found := [(n, piece) for n, piece in drawn.get("reading", {}).items() if _rests_on(piece, question["id"])]:
+        links = "".join(f"<li><a href='#q{_piece_id(drawn, n)}'>{n}. {inline(p['title'])}</a></li>" for n, p in found)
+        out += f"<h2>{label('reading')}</h2><ul>{links}</ul>"
     # Only their own words recall something; the letter or the name of an option does not.
     if (last := subject["last"]) and last["own"]:
         said = f"\u201c{esc(last['said'])}\u201d"
@@ -447,8 +451,9 @@ def _cell(drawn: Json, row: Json, cell: str, switch: Sequence[str]) -> str:
 # ---------------------------------------------------------------- a page behind a question
 
 
-def document(text: str) -> str:
-    """A Markdown page to read: headings, lists, tables and code. All of it is text, never a part of our page."""
+def document(text: str, pictures: Mapping[str, str] = NO_PICTURES) -> str:
+    """A Markdown page to read: headings, lists, tables and code. All of it is text, never a part of our page.
+    `pictures`: the address of each picture that it may show, by the name the page gives it."""
     text = re.sub(r"\A---\n.*?\n---\n", "", text.replace("\r\n", "\n"), flags=re.DOTALL)
     out = ""
     for i, part in enumerate(re.split(r"^```[^\n]*\n(.*?)^```[^\S\n]*$", text, flags=re.DOTALL | re.MULTILINE)):
@@ -456,20 +461,109 @@ def document(text: str) -> str:
             out += f"<pre>{esc(part)}</pre>"
             continue
         for block in re.split(r"\n\s*\n|(?=^#{1,6} )|(?<=^)(?<=\n)(?=#{1,6} )", part, flags=re.MULTILINE):
-            out += _block(block.strip("\n"))
+            out += _block(block.strip("\n"), pictures)
     return out
 
 
-def _block(block: str) -> str:
+PICTURE_ALONE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)")
+
+
+def _block(block: str, pictures: Mapping[str, str] = NO_PICTURES) -> str:
     head, _, rest = block.partition("\n")
     if found := re.match(r"(#{1,6}) +(.*)", head):
         level = min(len(found[1]) + 1, 4)
-        return f"<h{level}>{inline(found[2])}</h{level}>{_block(rest) if rest.strip() else ''}"
+        return f"<h{level}>{inline(found[2])}</h{level}>{_block(rest, pictures) if rest.strip() else ''}"
     lines = block.split("\n")
+    if block and all(PICTURE_ALONE_RE.fullmatch(line.strip()) for line in lines):
+        shown = (PICTURE_ALONE_RE.fullmatch(line.strip()) for line in lines)
+        return "".join(
+            f'<figure><img src="{pictures[found[2]]}" alt="{esc(found[1])}"></figure>'
+            for found in shown
+            if found and found[2] in pictures
+        )
     if len(lines) > 1 and lines[0].lstrip().startswith("|") and re.fullmatch(r"[\s|:-]+", lines[1]):
         rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in (lines[0], *lines[2:])]
         return _table(rows[0], rows[1:])
     return paragraphs(block)
+
+
+# ---------------------------------------------------------------- a piece of reading
+
+SURE_WORDS = {"sure": "Sure", "leaning": "Fairly sure", "guess": "A guess"}
+
+
+def _piece_id(drawn: Json, number: str) -> str:
+    return esc(uid(drawn, f"r-{number}"))
+
+
+def _rests_on(piece: Json, decision: str) -> bool:
+    return any(one["id"] == decision for one in piece["decisions"])
+
+
+def _linked(drawn: Json, piece: Json) -> str:
+    """The decisions and plans that rest on a piece; a decision that is on the page is a way to it."""
+    out = []
+    for one in piece["decisions"]:
+        number, title = esc(one["id"]), inline(one["title"])
+        if found := drawn["questions"].get(one["id"]):
+            out.append(f"<a href='#q{esc(uid(drawn, one['id']))}'>{number}. {inline(found['short'])}</a>")
+        else:
+            out.append(f"Decision {number}{f': {title}' if title else ''}")
+    out += [f"<code>{esc(name)}</code>" for name in piece["plans"]]
+    return f"<h2>{label('related')}</h2><ul>{''.join(f'<li>{one}</li>' for one in out)}</ul>" if out else ""
+
+
+def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
+    pid = _piece_id(drawn, number)
+    facts = [drawn["title"], *piece["labels"], piece["day"], piece["asked_by"], SURE_WORDS.get(piece["sure"], "")]
+    marks = "".join(_mark(text) for text in dict.fromkeys(facts) if text)
+    pictures = "".join(picture(drawn, name, caption=False) for name in piece["pictures"])
+    desk = f"/{quote(drawn['desk'])}/" if drawn.get("desk") else ""
+    whole = (
+        f'<p><a class="source whole-page" target=_blank href="{desk}source?id=r-{esc(number)}" '
+        f'title="{esc(piece["page"]["ref"])}">{sign("page")} {LABELS["page"].word}</a></p>'
+        if piece["page"]
+        else ""
+    )
+    said = "".join(
+        f"<p><small>{esc(one['day'])}</small></p>{_spoken(one)}"
+        + (f"<p class=understood>{esc(one['understood'])}</p>" if one.get("understood") else "")
+        for one in piece["said"]
+    )
+    said = f"<div class=before><p>{label('before')}</p>{said}</div>" if said else ""
+    text = f"<div class=full>{document(piece['text'])}</div>" if piece["text"] else ""
+    return (
+        f"<section class='screen piece' id='q{pid}' data-id='{pid}' hidden><div class=body>"
+        f"<h1 tabindex=-1><b class=number>Reading {esc(number)}</b> {inline(piece['title'])}</h1>"
+        f"<p class=marks>{marks}</p>{paragraphs(piece['note'], ' class=about')}"
+        f"{f'<div class=today>{pictures}</div>' if pictures else ''}{whole}{_linked(drawn, piece)}"
+        f"<p class=now aria-live=polite></p>{said}"
+        f"<div class=answers>{button('more', 'choose', _ATTRIBUTES['more'])}"
+        f"<form class=own><label for='w{pid}'>{label('words')}</label>"
+        f"<textarea class=draft id='w{pid}' rows=1 placeholder=' '></textarea>"
+        f"{button('sendwords', 'answer').replace('type=button', 'type=submit')}</form></div>"
+        f"{text}</div></section>"
+    )
+
+
+def _piece_item(drawn: Json, repo: str, number: str, piece: Json) -> Json:
+    found = [f"reading {number}", piece["title"], piece["note"], repo, *piece["labels"]]
+    found += [piece["day"], piece["asked_by"], piece["text"]]
+    return {
+        "id": uid(drawn, f"r-{number}"),
+        "short": piece["title"],
+        "sign": "unread" if piece["unread"] else "reading",
+        "piece": True,
+        "unread": piece["unread"],
+        "mark": piece["mark"],
+        "find": " ".join(found).casefold(),
+        "labels": {
+            "repo": repo,
+            "feature": piece["labels"][0] if piece["labels"] else "",
+            "session": piece["asked_by"],
+            "day": piece["day"],
+        },
+    }
 
 
 # ---------------------------------------------------------------- the whole page
@@ -491,6 +585,7 @@ def items(drawn: Json) -> list[Json]:
                     "feature": question["topic"] if subject["topic"] == "singles" else subject["title"],
                     "request": question.get("request", ""),
                     "session": question["asked_by"],
+                    "day": question.get("asked", ""),
                 }
                 sure = {"leaning": "unsure", "taste": "taste"}.get(question["advice"]["sure"], "advised")
                 out.append(
@@ -508,10 +603,11 @@ def items(drawn: Json) -> list[Json]:
             "short": sight["title"],
             "sign": "look",
             "sight": True,
-            "labels": {"repo": repo, "feature": sight["topic"], "session": sight["by"]},
+            "labels": {"repo": repo, "feature": sight["topic"], "session": sight["by"], "day": sight["at"][:10]},
         }
         for sight in drawn["sights"]
     )
+    out += (_piece_item(drawn, repo, number, piece) for number, piece in drawn.get("reading", {}).items())
     return out
 
 
@@ -595,8 +691,8 @@ def _together_screen(drawn: Json, subject: Json) -> str:
     )
 
 
-PLACES = ("inbox", "outbox", "later", "archive")
-AXES = {"repo": "Repo", "feature": "Feature", "request": "Request", "session": "Session"}
+PLACES = ("inbox", "outbox", "later", "archive", "reading")
+AXES = {"repo": "Repo", "feature": "Feature", "request": "Request", "session": "Session", "day": "Day"}
 
 
 def _top() -> str:
@@ -663,6 +759,7 @@ def page(desks: Sequence[Json], here: str = "", status: Json | None = None) -> s
             numbers = [n for n in (*subject["questions"], *subject["later"]) if n in drawn["questions"]]
             screens += "".join(question_screen(drawn, subject, drawn["questions"][number]) for number in numbers)
         screens += "".join(_sight(drawn, sight) for sight in drawn["sights"])
+        screens += "".join(_piece_screen(drawn, n, piece) for n, piece in drawn.get("reading", {}).items())
         if drawn["not_shown"]:
             unready.append(f"{drawn['title']}: {drawn['not_shown']} not ready to be asked yet")
     data = _data("words", for_script()) + _data("voice", desk_voice.lines()) + _data("items", listed)
@@ -670,10 +767,12 @@ def page(desks: Sequence[Json], here: str = "", status: Json | None = None) -> s
     data += _data("repos", {drawn.get("desk", ""): _repo(drawn) for drawn in desks})
     foot = f"<p class=other>{esc('; '.join(unready))}</p>" if unready else ""
     greets = "<p class=voice id=greets hidden></p>"
+    find = LABELS["find"]
+    search = f"<input type=search id=find aria-label='{esc(find.full)}' placeholder='{find.word}' hidden>"
     return _document(
         "Crowley",
         f"{_top()}<div class=cols><nav id=list aria-label=Items>{greets}{button('new', 'fresh', 'hidden')}"
-        f"<div id=rows></div>{foot}</nav><main>{MAIN}{screens}{OTHERS}</main></div>"
+        f"{search}<div id=rows></div>{foot}</nav><main>{MAIN}{screens}{OTHERS}</main></div>"
         f"<dialog id=big>{button('close', 'close')}<img alt=''></dialog>"
         f"<dialog id=behind>{button('close', 'close')}<article></article></dialog>{data}",
     )

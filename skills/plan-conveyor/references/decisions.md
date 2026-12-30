@@ -151,6 +151,25 @@ two places to answer are worse than either.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
 
+**What is to be read** (research, a comparison, a report) goes in the page's Reading part. The long
+page stays a file in the repo, its only original, and the piece is the short version in front of it:
+
+```sh
+crowley.py reading "Three ovens compared" --sentence "<what was found>" --point "<one>" \
+  --label ovens --sure leaning --page docs/ovens.md --decision 6 --who <your session>
+```
+
+At most 15 words of title, one sentence of 30, five points of 25 each and two pictures. `--sure` is
+`sure`, `leaning` or `guess`, `--plan` names a plan that rests on it, and `--page` is Markdown or
+text in the repo. It is written to `docs/reading/<number>.md` (in the store for a store-routed
+project), which you commit. It is cited as "reading 12" or by that path, and a decision record or a
+plan that does so is linked both ways. New pieces stand first until opened, and again when their
+text changes. What the person says on one reaches `wait` as `r-<number>`;
+`take r-<number>
+--understood "…"` adds it to the file, and the piece stays.
+`crowley.py readings <word>…` finds them, so look there before you study the same thing again. In a
+published repo a piece's file is public: write it for that, and the person's words stay out of it.
+
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.
 

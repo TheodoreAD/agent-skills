@@ -95,6 +95,11 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   the pictures folder below. Before it writes the person's words into a record, `take` asks GitHub
   through `gh repo view` whether the repo is private: only then do the words go in. That sends the
   address of the repo's remote and nothing else. The other commands use no network.
+- **`scripts/crowley.py reading` and `readings`**: `reading` writes one piece to
+  `docs/reading/<number>.md` (the store's `_reading/` for a store-routed project), takes a git ref
+  for the number and copies the pictures you name to the pictures folder. `readings` only reads the
+  pieces. The page reads the long page a piece names, inside the repo and nothing hidden, with the
+  pictures it shows, and notes in `opened/` which pieces the person has opened.
 - **`scripts/crowley.py open`** starts `desk_listen.py`, a web server for this computer only
   (127.0.0.1, port 8790; a client's project one of its own between 8800 and 9699), and opens the
   browser. It gives out its own pages and the pictures that a question, a receipt or a thing to look

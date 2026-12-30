@@ -9,6 +9,7 @@
 - `receipts/<number>.json`: what an agent says about an answer.
 - `rests/<number>.json`: how the page's own record looked when its answer was taken.
 - `sights/<id>.json`: a finished thing to look at, with nothing asked.
+- `opened/<number>.json`: which text of a piece of reading the person has had open.
 
 Each file has one writer at a time and is replaced whole. Nothing here knows the ledger.
 """
@@ -39,7 +40,8 @@ KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, *AFTER)
 DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
-ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6})$")
+PIECE = "r-"  # how the id of a piece of reading begins, before its number
+ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6}|r-\d+)$")
 NEXT_LASTS = 24 * 3600.0  # seconds
 SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
 
@@ -226,6 +228,15 @@ class Store:
         for given in waits:
             _move(self.home / "given" / f"{given.key}.json", self.home / "withdrawn" / f"{given.key}.json")
         return bool(waits)
+
+    # ---- what has been read
+
+    def open_piece(self, number: str, mark: str) -> None:
+        write_json(self.home / "opened" / f"{number}.json", {"mark": mark, "at": _now()})
+
+    def opened(self, number: str) -> str:
+        """The mark of the text that they have had open, "" for never."""
+        return str(read_json(self.home / "opened" / f"{number}.json").get("mark", ""))
 
     # ---- what is typed and not given
 

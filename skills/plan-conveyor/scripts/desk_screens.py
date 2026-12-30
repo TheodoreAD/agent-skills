@@ -20,6 +20,7 @@ from typing import Any
 import decisions
 import desk_ground
 import desk_news
+import desk_reading
 from desk_questions import (
     BLOCKS,
     KEPT,
@@ -29,6 +30,7 @@ from desk_questions import (
     Picture,
     Question,
     checkouts,
+    day_of,
     days_since,
     gather,
     lay_out,
@@ -44,6 +46,7 @@ from desk_state import (
     MORE,
     NONE,
     OPTION,
+    PIECE,
     WORDS,
     Store,
     desks_home,
@@ -201,17 +204,131 @@ def _page_behind(record: decisions.Record, ref: str) -> str:
     "" for anything else. Nothing hidden, and nothing outside, however it is written."""
     if record.path is None:
         return ""
-    root = next((folder for folder in record.path.resolve().parents if (folder / ".git").exists()), None)
+    root = _root_of(record.path)
+    file = root and _inside(root, ref)
+    if not file or file.suffix.lower() not in READABLE or file.stat().st_size > MOST_OF_A_PAGE:
+        return ""
+    return str(file)
+
+
+def _root_of(path: Path) -> Path | None:
+    return next((folder for folder in path.resolve().parents if (folder / ".git").exists()), None)
+
+
+def _inside(root: Path, ref: str, beside: Path | None = None) -> Path | None:
+    """The file that `ref` names, when it is one of `root`'s that is not hidden, however it is written.
+    `beside` is a folder that a relative name may also count from."""
     name = ref.split("#", maxsplit=1)[0].strip()
-    if root is None or not name or "://" in name:
-        return ""
-    try:
-        file = (root / name).resolve()
-        inside = file.relative_to(root).parts
-        fits = file.is_file() and file.suffix.lower() in READABLE and file.stat().st_size <= MOST_OF_A_PAGE
-    except (OSError, ValueError):
-        return ""
-    return str(file) if fits and not any(part.startswith(".") for part in inside) else ""
+    if not name or "://" in name:
+        return None
+    for start in (root, beside) if beside else (root,):
+        try:
+            file = (start / name).resolve()
+            parts = file.relative_to(root.resolve()).parts
+        except (OSError, ValueError):
+            continue
+        if file.is_file() and not any(part.startswith(".") for part in parts):
+            return file
+    return None
+
+
+# ---------------------------------------------------------------- the pieces of reading
+
+
+PAGE_PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)")
+MOST_PICTURES_OF_A_PAGE = 60
+
+
+def reading_folders(repo: Path) -> list[Path]:
+    """Where this project's pieces are: in the checkout itself first, then in its worktrees, then the store."""
+    at = decisions.place(argparse.Namespace(dir=None, path=repo))
+    own = desk_reading.folder_of(at)
+    folders = [own]
+    if decisions.store_at(repo):
+        return folders
+    if at.root and own.is_relative_to(at.root):
+        folders += [other / own.relative_to(at.root) for other in checkouts(at.root)[1:]]
+    apart = desk_reading.store_folder(repo)
+    return [*folders, apart] if apart and apart != own else folders
+
+
+def _view(file: Path, alt: str) -> dict[str, object]:
+    return {
+        "alt": alt,
+        "caption": "",
+        "heading": "",
+        "crop": [],
+        "views": {"": {"file": str(file), **_size(file)}},
+    }
+
+
+def _piece_pictures(piece: desk_reading.Piece, root: Path, kept: Path) -> dict[str, dict[str, object]]:
+    found: dict[str, dict[str, object]] = {}
+    for i, (alt, name) in enumerate(piece.pictures):
+        file = kept / Path(name.removeprefix(KEPT)).name if name.startswith(KEPT) else _inside(root, name)
+        if file and file.is_file():
+            found[f"reading/{piece.number}/{i}"] = _view(file, alt)
+    return found
+
+
+def _long_page(piece: desk_reading.Piece, root: Path) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+    """The page behind the short version, read where the repo has it, and the pictures that it shows."""
+    ref = piece.front.get("page", "")
+    file = _inside(root, ref) if ref else None
+    if not file or file.suffix.lower() not in READABLE or file.stat().st_size > MOST_OF_A_PAGE:
+        return {}, {}
+    pictures, names = {}, {}
+    for alt, name in PAGE_PICTURE_RE.findall(file.read_text(encoding="utf-8", errors="replace")):
+        shown = _inside(root, name, file.parent)
+        if shown and name not in names and len(names) < MOST_PICTURES_OF_A_PAGE:
+            names[name] = f"reading/{piece.number}/page/{len(names)}"
+            pictures[names[name]] = _view(shown, alt)
+    return {"file": str(file), "ref": ref, "pictures": names}, pictures
+
+
+def reading(
+    project: Project, ledger: decisions.Ledger
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, object]]]:
+    """The pieces of this project ready to be drawn, by number, and their pictures."""
+    pieces = desk_reading.load(reading_folders(project.repo))
+    at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
+    linked = desk_reading.links(pieces, ledger, [at.plans] if at.plans else [])
+    kept = pictures_of(project.repo)
+    drawn: dict[str, dict[str, Any]] = {}
+    pictures: dict[str, dict[str, object]] = {}
+    for piece in pieces:
+        assert piece.path is not None
+        # A piece in the store names files of the project, not of the store.
+        root = _root_of(piece.path)
+        if root is None or desk_reading.STORE_AREA in piece.path.parts:
+            root = project.repo
+        own = _piece_pictures(piece, root, kept)
+        page, shown = _long_page(piece, root)
+        pictures |= own | shown
+        records, plan_names = linked[piece.number]
+        drawn[piece.number] = {
+            "number": piece.number,
+            "title": piece.title,
+            "note": piece.note,
+            "pictures": list(own),
+            "text": piece.text,
+            "day": piece.front.get("day", ""),
+            "labels": desk_reading.listed(piece.front.get("labels", "")),
+            "asked_by": piece.front.get("asked-by", ""),
+            "sure": piece.front.get("sure", ""),
+            "shown": piece.front.get("shown", ""),
+            "page": page,
+            "file": str(piece.path),
+            "decisions": [{"id": n, "title": ledger.by_id[n].title if n in ledger.by_id else ""} for n in records],
+            "plans": plan_names,
+            "faults": desk_reading.faults(piece),
+            "mark": desk_reading.mark(piece),
+            "in_file": [
+                {"day": one.day, "said": one.what, "words": one.words, "understood": one.understood, "given": one.given}
+                for one in piece.said
+            ],
+        }
+    return drawn, pictures
 
 
 def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
@@ -266,6 +383,7 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
             if link.ref in ledger.by_id
         ],
         "asked_by": record.front.get("asked-by", ""),
+        "asked": record.front.get("asked", ""),
         "seconds": question.seconds(),
     }
 
@@ -322,6 +440,7 @@ def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, obj
 
 def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Project, title: str) -> dict[str, Any]:
     """Everything the fronts draw, as `screens.json` holds it, but for what was given meanwhile."""
+    pieces, of_pieces = reading(project, ledger)
     later = [
         q for q in desk.later if not refusals(q, own_pictures(q.record, ledger.root, extras.kept) | extras.pictures)
     ]
@@ -356,7 +475,8 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
             for subject in desk.subjects
         ],
         "questions": questions,
-        "pictures": pictures,
+        "pictures": pictures | of_pieces,
+        "reading": pieces,
         "not_shown": len(desk.refused),
         "refused": {refused.question.id: list(refused.why) for refused in desk.refused},
         # Of what is decided: who had asked, and whether the record names what carried it out.
@@ -382,6 +502,18 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
     # Here, where it is known whether a question came back.
     for subject in drawn["subjects"]:
         subject["together"] = _alike(subject, drawn["questions"])
+    for number, piece in drawn["reading"].items():
+        of = f"{PIECE}{number}"
+        given, receipt = untaken.get(of), store.receipt(of)
+        written = {one["given"] for one in piece["in_file"]}
+        waiting = [one for one in store.all_given(of) if one.key not in written]
+        piece["said"] = [
+            *piece["in_file"],
+            *({"day": day_of(one.at), "said": one.you_said, "words": one.words} for one in waiting),
+        ]
+        piece["given"] = asdict(given) if given else None
+        piece["receipt"] = asdict(receipt) if receipt else None
+        piece["unread"] = not given and store.opened(number) != piece["mark"] and not store.taken(of)
     # Those they have answered stay, with what they said, so that they can be opened; only the unseen wait.
     unseen = {sight.id for sight in store.unseen()}
     drawn["sights"] = [

@@ -20,6 +20,8 @@ this file still answers to its old name.
     crowley.py loose                          # what a session took and left without a word of how it went
     crowley.py next "Three colours for the oven"        # what is being prepared, where nothing waits
     crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
+    crowley.py reading "Three ovens compared" --sentence "..." --page docs/ovens.md   # a piece to read
+    crowley.py readings oven                              # the pieces that hold the word
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
     crowley.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
 
@@ -56,6 +58,7 @@ from desk_questions import (
     ANSWERED,
     BLOCKS,
     EYE,
+    KEPT,
     MOST,
     YES,
     Desk,
@@ -76,6 +79,7 @@ from desk_screens import (
     pictures_of,
     project_of,
     publish,
+    reading_folders,
     refresh,
 )
 from desk_state import (
@@ -86,6 +90,7 @@ from desk_state import (
     MORE,
     NONE,
     OPTION,
+    PIECE,
     REPLY,
     SIGHT,
     STATES,
@@ -195,6 +200,8 @@ def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, s
     store = Store(home)
     if given.id.startswith(SIGHT):
         _check_sight(given, drawn)
+    elif given.id.startswith(PIECE):
+        _check_piece(given, drawn)
     elif given.kind in AFTER:
         if not (store.untaken().get(given.id) or store.taken(given.id)):
             raise decisions.DecisionError(f"nobody has answered {given.id} yet, so there is nothing to add to")
@@ -210,6 +217,7 @@ def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, s
 def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
     question = drawn.get("questions", {}).get(given.id, {})
     titles = {sight["id"]: sight["title"] for sight in drawn.get("sights", ())}
+    titles |= {f"{PIECE}{number}": piece["title"] for number, piece in drawn.get("reading", {}).items()}
     label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
     said = label if given.kind == OPTION else SAID[given.kind]
     return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
@@ -220,6 +228,13 @@ def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
         raise decisions.DecisionError(f"there is nothing to see called {given.id}")
     if given.kind not in (FINE, WRONG) or (given.kind == WRONG and not given.words):
         raise decisions.DecisionError("a thing to see is fine, or wrong with words that say what")
+
+
+def _check_piece(given: Given, drawn: dict[str, Any]) -> None:
+    if given.id.removeprefix(PIECE) not in drawn.get("reading", {}):
+        raise decisions.DecisionError(f"there is no piece called {given.id}")
+    if given.kind not in (WORDS, MORE) or (given.kind == WORDS and not given.words.strip()):
+        raise decisions.DecisionError("on a piece one says a word, or asks to be told more")
 
 
 def _check_answer(given: Given, drawn: dict[str, Any]) -> str:
@@ -264,6 +279,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
     began = f"{time.time_ns()}"
     reasons = {refused.question.id: refused.why for refused in desk.refused}
     on_desk = {question.id for question in (*desk.shown, *desk.later)} | {sight.id for sight in store.sights()}
+    on_desk |= {f"{PIECE}{piece.number}" for piece in desk_reading.load(reading_folders(project.repo))}
     for number in args.ids:
         if number in reasons:
             raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
@@ -355,6 +371,8 @@ def cmd_take(args: argparse.Namespace) -> int:
         raise decisions.DecisionError("--ask-again goes with --still-open: what is settled is not asked again")
     if args.id.startswith(SIGHT):
         return _take_sight(store, given, args)
+    if args.id.startswith(PIECE):
+        return _take_piece(store, given, args)
     at = decisions.place(args)
     ledger = decisions.load(at.folder, at.root)
     if args.id not in ledger.by_id:
@@ -472,14 +490,49 @@ def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
     return 0
 
 
+def _take_piece(store: Store, given: Given, args: argparse.Namespace) -> int:
+    """What they say on a piece goes into its file, and the piece stays."""
+    if given.words and not args.understood:
+        _tell([given], as_data=False)
+        raise decisions.DecisionError("read it, then give --understood: what it means for the work")
+    number = args.id.removeprefix(PIECE)
+    folders = reading_folders(project_of(args.path).repo)
+    at = decisions.place(args)
+    own = desk_reading.folder_of(at)
+    # The file of this checkout where it has one, so that what is added is committed with its work.
+    file = next((f / f"{number}.md" for f in [own, *folders] if (f / f"{number}.md").is_file()), None)
+    if file is None:
+        raise decisions.DecisionError(f"there is no reading {number} here: take it where it was written, or merge")
+    private = _in_store(file.parent) or not published(file.parent)
+    said = _said_on(store, given, args, words_stay=private)
+    desk_reading.save(desk_reading.add_said(desk_reading.read(file), said))
+    print(f"reading {number} written: {file}\n{_how_to_commit(file)}")
+    if not private:
+        print("the user's words stay out of the piece: this repo is public, or nobody could say that it is not")
+    store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+    store.finish(given)
+    refresh_if_any(args.path)
+    return 0
+
+
+def _how_to_commit(file: Path) -> str:
+    return f"plans.py commit {file} -m '<why>'" if _in_store(file.parent) else "commit it with your work"
+
+
+def _where_pieces_go(args: argparse.Namespace, at: decisions.Place, *, secret: bool) -> tuple[Path, bool]:
+    """The folder for a new piece, and whether it may hold what is not for everybody."""
+    folder = desk_reading.folder_of(at)
+    if decisions.store_at(args.path) or not published(at.folder):
+        return folder, True
+    apart = desk_reading.store_folder(args.path) if secret else None
+    return (apart, True) if apart else (folder, False)
+
+
 def _keep_piece(store: Store, sight: Sight, given: Given, args: argparse.Namespace) -> Path:
     """Writes what was shown and what was said on it where it lasts, and gives the file."""
     at = decisions.place(args)
     project = project_of(args.path)
-    folder, private = desk_reading.folder_of(at), True
-    if not decisions.store_at(args.path) and published(at.folder):
-        kept_apart = desk_reading.store_folder(args.path)
-        folder, private = (kept_apart, True) if kept_apart else (folder, False)
+    folder, private = _where_pieces_go(args, at, secret=True)
     said = _said_on(store, given, args, words_stay=private)
     before = Path(sight.piece)
     if sight.piece and before.parent == folder and before.is_file():
@@ -508,8 +561,7 @@ def _keep_piece(store: Store, sight: Sight, given: Given, args: argparse.Namespa
             sight.text if private else "",
         )
     desk_reading.save(piece)
-    how = f"plans.py commit {piece.path} -m '<why>'" if _in_store(folder) else "commit it with your work"
-    print(f"reading {piece.number} written: {piece.path}\n{how}")
+    print(f"reading {piece.number} written: {piece.path}\n{_how_to_commit(folder / f'{piece.number}.md')}")
     if not private:
         print("this repo is published and there is no plans store: the text and the person's words are not in it")
     return folder / f"{piece.number}.md"
@@ -652,6 +704,50 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reading(args: argparse.Namespace) -> int:
+    """Writes a new piece: the short version, and where the long page is."""
+    at = decisions.place(args)
+    project = project_of(args.path)
+    folder, _ = _where_pieces_go(args, at, secret=False)
+    root = at.root or project.repo
+    pictures = []
+    for name in args.picture or ():
+        file = _file(name)
+        shows = decisions.one_line(args.title).translate(str.maketrans("[]|", "()/"))
+        pictures.append((shows, keep_picture(pictures_of(project.repo), file)))
+    if args.page and not (root / args.page).resolve().is_file():
+        raise decisions.DecisionError(f"no page {args.page} in {root}")
+    note = "\n".join([decisions.one_line(args.sentence), ""] + [f"- {decisions.one_line(p)}" for p in args.point or ()])
+    front = {
+        "day": plans.today(),
+        "labels": ", ".join(args.label or ()),
+        "asked-by": args.who or "",
+        "sure": args.sure or "",
+        "page": args.page or "",
+        "decisions": ", ".join(args.decision or ()),
+        "plans": ", ".join(args.plan or ()),
+    }
+    draft = desk_reading.Piece("0", decisions.one_line(args.title), None, front, note.strip(), tuple(pictures))
+    if faults := desk_reading.faults(draft):
+        raise decisions.DecisionError("; ".join(faults))
+    number = desk_reading.next_number(folder, reading_folders(project.repo))
+    piece = replace(draft, number=number, path=folder / f"{number}.md")
+    desk_reading.save(piece)
+    refresh_if_any(args.path)
+    print(f"reading {number}: {piece.path}\n{_how_to_commit(folder / f'{number}.md')}")
+    return 0
+
+
+def cmd_readings(args: argparse.Namespace) -> int:
+    """The pieces of this project, or those that hold every word given."""
+    wanted = [word.casefold() for word in args.words]
+    for piece in desk_reading.load(reading_folders(project_of(args.path).repo)):
+        text = f"reading {piece.number} {desk_reading.render(piece)}".casefold()
+        if all(word in text for word in wanted):
+            print(f"reading {piece.number:<4} {piece.front.get('day', ''):<11} {piece.title}  ({piece.path})")
+    return 0
+
+
 def cmd_keep(args: argparse.Namespace) -> int:
     """Keeps pictures for a question and prints what its record holds of them."""
     if '"' in args.made_by or not args.shows.strip():
@@ -668,7 +764,9 @@ def cmd_clean(args: argparse.Namespace) -> int:
     project = project_of(args.path)
     ledger = gather(decisions.place(argparse.Namespace(dir=None, path=project.repo)))
     folder = pictures_of(project.repo)
-    going = [folder / name for name in sorted(not_chosen(ledger, plans.today())) if (folder / name).is_file()]
+    pieces = desk_reading.load(reading_folders(project.repo))
+    read = {name.removeprefix(KEPT) for piece in pieces for _, name in piece.pictures}
+    going = [folder / name for name in sorted(not_chosen(ledger, plans.today()) - read) if (folder / name).is_file()]
     size = sum(file.stat().st_size for file in going)
     for file in going:
         print(file)
@@ -687,6 +785,12 @@ def _read(args: argparse.Namespace, at: decisions.Place) -> Desk:
 
 def cmd_check(args: argparse.Namespace, at: decisions.Place) -> int:
     desk = _read(args, at)
+    long = [
+        f"reading {piece.number}: {why}"
+        for piece in desk_reading.load([desk_reading.folder_of(at)])
+        for why in desk_reading.faults(piece)
+    ]
+    desk = replace(desk, faults=(*desk.faults, *long))
     print(json.dumps(as_json(desk), ensure_ascii=False, indent=1) if args.json else "\n".join(_told(desk)))
     return 1 if desk.refused or desk.faults else 0
 
@@ -816,6 +920,22 @@ def _add_session_commands(commands: Any) -> None:
     show.add_argument("--note", help="what to know about it")
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")
+
+    piece = add("reading", "write a piece to read: the short version, and where the long page is", cmd_reading)
+    piece.add_argument("title")
+    piece.add_argument("--sentence", required=True, help="what was found, in one sentence")
+    piece.add_argument("--point", action="append", metavar="TEXT", help="up to five points")
+    piece.add_argument("--picture", action="append", metavar="FILE", help="up to two, on a dark ground")
+    piece.add_argument("--sure", choices=desk_reading.SURE, help="how sure it is")
+    piece.add_argument("--label", action="append", help="its subject; several times")
+    piece.add_argument("--page", metavar="PATH", help="the long page, by its path in the repo")
+    piece.add_argument("--decision", action="append", metavar="N", help="a decision that rests on it")
+    piece.add_argument("--plan", action="append", metavar="PATH", help="a plan that rests on it")
+    piece.add_argument("--who", help="the name of this session")
+    piece.set_defaults(dir=None)
+
+    pieces = add("readings", "the pieces of this project, or those that hold every word given", cmd_readings)
+    pieces.add_argument("words", nargs="*", metavar="word")
 
     keep = add("keep", "keep a picture of a question outside git, and print what its record says of it", cmd_keep)
     keep.add_argument("file")

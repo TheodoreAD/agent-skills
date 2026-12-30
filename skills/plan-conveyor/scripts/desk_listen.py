@@ -39,7 +39,7 @@ import desk_ground
 import desk_news
 import desk_page
 import desk_screens
-from desk_state import AFTER, DONE_WITH, ID_RE, LATER, Given, Receipt, StateError, Store, desks_home, read_json
+from desk_state import AFTER, DONE_WITH, ID_RE, LATER, PIECE, Given, Receipt, StateError, Store, desks_home, read_json
 
 import plans
 
@@ -281,6 +281,7 @@ class Listener(http.server.ThreadingHTTPServer):
                 n: {"kind": given.kind, "said": given.you_said, "words": given.words} for n, given in untaken.items()
             },
             "sights": [sight.id for sight in store.unseen()],
+            "reading": {f"{PIECE}{n}": piece["mark"] for n, piece in drawn.get("reading", {}).items()},
             "waiting": waiters,
             "away": round(now - self.waited[name]),
             "after": after(store, now, drawn.get("answered", {}), self.jobs()),
@@ -296,12 +297,13 @@ class Listener(http.server.ThreadingHTTPServer):
             "given": {},
             "later": [],
             "sights": [],
+            "reading": {},
             "after": [],
         }
         out |= {"waiting": {}, "away": {}, "next": []}
         for name, home in self.desks().items():
             one = cast("dict[str, Any]", self.status(name, home))
-            for key in ("questions", "shows", "given"):
+            for key in ("questions", "shows", "given", "reading"):
                 out[key] |= {f"{name}/{number}": found for number, found in one[key].items()}
             for key in ("later", "sights"):
                 out[key] += [f"{name}/{number}" for number in one[key]]
@@ -426,14 +428,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.NOT_FOUND)
 
     def _source(self, home: Path, asked: dict[str, str]) -> None:
-        """A page that a question names as what stands behind it, looked up by its place in the list."""
-        found = read_json(home / "screens.json").get("questions", {}).get(asked.get("id", ""), {}).get("evidence", [])
-        which = int(asked["n"]) if asked.get("n", "").isdigit() else len(found)
-        path = Path(found[which].get("file", "")) if which < len(found) else Path()
+        """A page that a question names as what stands behind it, looked up by its place in the list, or the
+        long page of a piece of reading, with the pictures that it shows."""
+        drawn, number = read_json(home / "screens.json"), asked.get("id", "")
+        pictures: dict[str, str] = {}
+        if number.startswith(PIECE):
+            page = drawn.get("reading", {}).get(number.removeprefix(PIECE), {}).get("page", {})
+            path = Path(page.get("file", ""))
+            drawn["desk"] = home.name
+            pictures = {ref: desk_page.address(drawn, name, "") for ref, name in page.get("pictures", {}).items()}
+        else:
+            found = drawn.get("questions", {}).get(number, {}).get("evidence", [])
+            which = int(asked["n"]) if asked.get("n", "").isdigit() else len(found)
+            path = Path(found[which].get("file", "")) if which < len(found) else Path()
         if not path.is_file():
             self._send(HTTPStatus.NOT_FOUND)
             return
-        page = desk_page.document(path.read_text(encoding="utf-8", errors="replace"))
+        page = desk_page.document(path.read_text(encoding="utf-8", errors="replace"), pictures)
         self._send(HTTPStatus.OK, desk_page.alone(path.name, page).encode("utf-8"), "text/html")
 
     def _picture(self, home: Path, what: str, asked: dict[str, str]) -> None:
@@ -502,6 +513,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
     def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
+        if what == "read":
+            self._opened(home, str(sent.get("id", "")))
+            return
         if what not in ("give", "draft", "withdraw"):
             self._send(HTTPStatus.NOT_FOUND)
             return
@@ -523,6 +537,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.ours.writing:
             kept, changed = desk.keep_answer(home, Given(number, front="page", **texts), drawn)
         self._json({"to": changed} if changed else {"kept": kept}, HTTPStatus.CONFLICT if changed else HTTPStatus.OK)
+
+    def _opened(self, home: Path, number: str) -> None:
+        """The person has a piece open: it is not new to them any more, until its text changes."""
+        drawn = read_json(home / "screens.json")
+        piece = drawn.get("reading", {}).get(number.removeprefix(PIECE))
+        if not number.startswith(PIECE) or piece is None:
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        with self.ours.writing:
+            Store(home).open_piece(number.removeprefix(PIECE), piece["mark"])
+            desk_screens.publish(home, drawn)
+        self._send(HTTPStatus.NO_CONTENT)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - so named where it comes from
         """Nothing: there is nobody to read it."""

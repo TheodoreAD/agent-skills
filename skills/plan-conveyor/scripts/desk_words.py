@@ -57,6 +57,8 @@ SIGNS = {
     "asker": "\U0001f3f7\ufe0f",
     "soon": "\U0001f331",
     "together": "\U0001f5c2\ufe0f",
+    "reading": "\U0001f4d6",
+    "page": "\U0001f4c4",
 }
 
 
@@ -79,6 +81,11 @@ LABELS = {
     "together": Label("together", "Together", "Similar questions of one subject, answered with one press"),
     "sendall": Label("send", "Send all", "Send the picked answer of every line, each as an answer of its own"),
     "whole": Label("read", "Open", "Open the whole question on a screen of its own"),
+    # what there is to read
+    "reading": Label("reading", "Reading", "What there is to read, from every project"),
+    "unread": Label("new", "New", "Not opened yet, or changed since"),
+    "page": Label("page", "Page", "The whole page, as the project keeps it"),
+    "find": Label("more", "Find", "Show the pieces that hold these words"),
     # to send and to take back
     "sendwords": Label("send", "Send", "Send these words (Ctrl+Enter)"),
     "undo": Label("undo", "Undo", "Take your last answer back, while no session has read it"),

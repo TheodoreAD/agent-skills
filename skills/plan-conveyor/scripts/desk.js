@@ -156,7 +156,10 @@ function run(drafts) {
   }
 
   const given = (id) => status?.given[id];
-  const gone = (id) => Boolean(status) && !(id in status.questions) && !itemOf.get(id)?.sight;
+  const gone = (id) => Boolean(status) && !(id in status.questions) && !itemOf.get(id)?.sight && !itemOf.get(id)?.piece;
+  // What was new when the page was made keeps its place at the top until the page is made again.
+  const opened = new Set();
+  const finding = () => $("#find").value.toLowerCase().split(/\s+/).filter(Boolean);
   const shortOf = (id) => itemOf.get(id)?.short ?? status?.after.find((entry) => entry.id === id)?.short ?? numberOf(id);
 
   // ---- the list ----------------------------------------------------------------------------------
@@ -174,6 +177,10 @@ function run(drafts) {
     const id = key.slice(1);
     const item = itemOf.get(id);
     const labels = item?.labels ?? { repo: REPOS[deskOf(id)] };
+    if (item?.piece) {
+      const sign = item.unread && !opened.has(id) ? "unread" : "reading";
+      return { key, id, short: item.short, sign, fresh: item.unread, labels };
+    }
     if (key[0] === "q") return { key, id, short: item.short, sign: item.sign, blocks: item.blocks && place === "inbox", labels };
     const entry = status.after.find((one) => one.id === id);
     // What was asked then: the question may read differently by now.
@@ -183,19 +190,29 @@ function run(drafts) {
   function listed() {
     const all = places(ITEMS, unsent, status);
     // The newest first among what is done; elsewhere the order in which it is best decided.
-    const keys = place === "inbox" ? gathered(all.inbox, [...ALIKE.values()], written) : all[place];
-    return { all, groups: grouped((place === "archive" ? keys.toReversed() : keys).map(rowOf), axis) };
+    const words = finding();
+    const keys =
+      place === "inbox"
+        ? gathered(all.inbox, [...ALIKE.values()], written)
+        : place === "reading"
+          ? all.reading.filter((key) => words.every((word) => itemOf.get(key.slice(1)).find.includes(word)))
+          : all[place];
+    const newest = place === "archive" || place === "reading";
+    return { all, groups: grouped((newest ? keys.toReversed() : keys).map(rowOf), axis) };
   }
   const orderOf = (groups) => groups.flatMap((group) => group.rows.map((row) => row.key));
 
   function drawList() {
     const { all, groups } = listed();
     for (const tab of $$("#top .place")) {
-      // What nobody is working on is listed, and not counted as if somebody were.
-      const count = all[tab.dataset.place].filter((key) => key[0] !== "a" || !rowOf(key).loose).length;
+      // What nobody is working on is listed, and not counted as if somebody were. Of the reading only what is new.
+      const count = all[tab.dataset.place].filter((key) =>
+        tab.dataset.place === "reading" ? rowOf(key).sign === "unread" : key[0] !== "a" || !rowOf(key).loose,
+      ).length;
       $("b", tab).textContent = tab.dataset.place === "archive" || !count ? "" : String(count);
       tab.setAttribute("aria-pressed", String(tab.dataset.place === place));
     }
+    $("#find").hidden = place !== "reading";
     const drawn = JSON.stringify([place, open, groups]);
     const box = $("#rows");
     if (box.dataset.drawn !== drawn) {
@@ -241,7 +258,8 @@ function run(drafts) {
     mark.append(element("span", "sr", word));
     const text = element("span", "what", row.short);
     // By its number the person and the agents speak of it. A thing to look at has none.
-    if (/^\d/.test(numberOf(row.id ?? ""))) text.prepend(element("b", "number", numberOf(row.id)), " ");
+    const number = numberOf(row.id ?? "").replace(/^r-/, "");
+    if (/^\d/.test(number)) text.prepend(element("b", "number", number), " ");
     const other = under(row);
     if (other && !said) text.append(element("small", "", other));
     link.append(mark, text);
@@ -275,8 +293,9 @@ function run(drafts) {
   function give(id, answer) {
     const order = orderOf(listed().groups);
     hold(id, answer);
-    let next = "";
-    if (place === "inbox") {
+    // A piece stays open: it is there to be read, whatever was said.
+    let next = itemOf.get(id)?.piece ? `q${id}` : "";
+    if (!next && place === "inbox") {
       const rows = orderOf(listed().groups);
       next = following(order.filter((key) => key[0] !== "g" || rows.includes(key)), `q${id}`);
       // A question that has a line beside others is answered there.
@@ -428,7 +447,7 @@ function run(drafts) {
     }
     last = [];
     trouble = read ? `${read} of ${ids.length} stay sent: a session has read them. The others are back.` : "";
-    place = "inbox";
+    place = itemOf.get(ids[0])?.piece ? "reading" : "inbox";
     go(ALIKE.has(from) ? from : `q${ids[0]}`);
     await poll();
   }
@@ -479,10 +498,14 @@ function run(drafts) {
     const shows = (id) => (screenOf(id)?.dataset.shows ?? "") === (status.shows?.[id] ?? "");
     const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to || !shows(id));
     const seen = (status?.sights ?? []).filter((id) => !screenOf(id));
+    const unread = Object.entries(status?.reading ?? {})
+      .filter(([id, mark]) => itemOf.get(id)?.mark !== mark)
+      .map(([id]) => id);
     const fresh = $("#list .fresh");
-    fresh.hidden = !added.length && !seen.length;
-    worded(fresh, "new", `(${added.length + seen.length})`);
-    fresh.dataset.go = added[0]?.[0] ?? seen[0] ?? "";
+    const count = added.length + seen.length + unread.length;
+    fresh.hidden = !count;
+    worded(fresh, "new", `(${count})`);
+    fresh.dataset.go = added[0]?.[0] ?? seen[0] ?? unread[0] ?? "";
     // Nothing is open while there is something to open: the first of the list opens by itself.
     if (!open && status && !NARROW.matches && groups.length) go(groups[0].rows[0].key, true);
     if (!open) {
@@ -692,6 +715,11 @@ function run(drafts) {
     for (const other of $$("main > section")) other.hidden = other !== shown;
     for (const sound of $$("audio")) if (!shown.contains(sound)) sound.pause();
     document.body.classList.toggle("opened", Boolean(open));
+    const piece = screen && itemOf.get(id)?.piece ? itemOf.get(id) : null;
+    if (piece && piece.unread && !opened.has(id)) {
+      opened.add(id);
+      post(id, "read", {}).catch(() => (online = false));
+    }
     if (screen) {
       loadPictures(screen);
       const order = orderOf(listed().groups);
@@ -865,6 +893,7 @@ function run(drafts) {
     box.scrollTop = 0;
   });
   $("#big img").addEventListener("click", () => $("#big").close());
+  $("#find").addEventListener("input", () => draw());
   $("#axis").value = axis;
   $("#axis").addEventListener("change", (event) => {
     axis = event.target.value;
@@ -897,7 +926,7 @@ function run(drafts) {
     const box = event.target;
     if (!box.matches("textarea")) return;
     grow(box);
-    const id = box.closest("section.question")?.dataset.id;
+    const id = box.closest("section.question, section.piece")?.dataset.id;
     if (!id) return;
     clearTimeout(resting.get(id));
     resting.set(id, setTimeout(() => post(id, "draft", { words: box.value }).catch(() => (online = false)), 700));
@@ -913,7 +942,7 @@ function run(drafts) {
     if (event.ctrlKey || event.metaKey || event.altKey || $("dialog[open]")) return;
     const screen = open[0] === "q" ? screenOf(open.slice(1)) : null;
     const asked = screen?.classList.contains("question");
-    if (event.target.matches("textarea, select")) {
+    if (event.target.matches("textarea, select, input")) {
       if (event.key !== "Escape") return;
       event.target.blur();
       if (asked) unask(screen);
@@ -953,7 +982,8 @@ function entry(first, add) {
   const li = element("li", "after");
   const link = element("a", "q");
   link.href = `#q${id}`;
-  link.append(element("b", "number", number), " ", document.createTextNode(first.short));
+  const called = number.startsWith("r-") ? `Reading ${number.slice(2)}` : number;
+  link.append(element("b", "number", called), " ", document.createTextNode(first.short));
   const line = element("p", "state");
   const understood = element("p", "understood");
   const doing = element("p", "doing");

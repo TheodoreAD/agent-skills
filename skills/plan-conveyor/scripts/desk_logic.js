@@ -24,21 +24,24 @@ function lineOf(lines, before, chance) {
   return fresh[Math.floor(chance * fresh.length)] ?? "";
 }
 
-// Where everything stands: the ids of the four places, each in the order of `items`. An answer that is
+// Where everything stands: the ids of the five places, each in the order of `items`. An answer that is
 // known by its receipt stands there as an entry, "a" before its id, because its question may be gone.
+// A piece of reading stands in Reading whatever was said on it: it stays.
 // `unsent` was pressed here and has not arrived yet; `status` is what the listener said last, or null.
 function places(items, unsent, status) {
   const inbox = [];
   const outbox = [];
   const later = [];
   const archive = [];
+  const reading = [];
   if (status?.news) (status.news.seen ? archive : inbox).push("news");
   for (const entry of status?.after ?? []) {
     const place = entry.state === "question" ? inbox : entry.state === "done" ? archive : outbox;
     place.push(`a${entry.id}`);
   }
-  for (const { id, sight } of items) {
-    if (unsent[id]) (unsent[id].kind === "later" ? later : outbox).push(`q${id}`);
+  for (const { id, sight, piece } of items) {
+    if (piece) reading.push(`q${id}`);
+    else if (unsent[id]) (unsent[id].kind === "later" ? later : outbox).push(`q${id}`);
     else if (!status) inbox.push(`q${id}`);
     else if (sight) {
       if (status.sights.includes(id)) inbox.push(`q${id}`);
@@ -47,7 +50,7 @@ function places(items, unsent, status) {
     } else if (status.later.includes(id)) later.push(`q${id}`);
     else if (id in status.questions) inbox.push(`q${id}`);
   }
-  return { inbox, outbox, later, archive };
+  return { inbox, outbox, later, archive, reading };
 }
 
 // Which questions of a screen for like ones can still be answered there: those that wait, and about which
@@ -68,15 +71,16 @@ function gathered(inbox, screens, written) {
 }
 
 // The rows of one place under their headings: what needs the person first, then by one label. A row without
-// that label stands last. `rows` is [{key, first, blocks, labels}].
+// that label stands last. `rows` is [{key, first, fresh, blocks, labels}].
 function grouped(rows, axis) {
   const heads = [
     { title: "", rows: rows.filter((row) => row.first) },
-    { title: "blocks", rows: rows.filter((row) => !row.first && row.blocks) },
+    { title: "unread", rows: rows.filter((row) => !row.first && row.fresh) },
+    { title: "blocks", rows: rows.filter((row) => !row.first && !row.fresh && row.blocks) },
   ];
   const named = new Map();
   for (const row of rows) {
-    if (row.first || row.blocks || row.loose) continue;
+    if (row.first || row.fresh || row.blocks || row.loose) continue;
     const title = row.labels[axis] || "";
     if (!named.has(title)) named.set(title, []);
     named.get(title).push(row);

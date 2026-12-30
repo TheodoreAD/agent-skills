@@ -178,6 +178,61 @@ def a_sound_is_played(person: Person, bakery: Bakery) -> None:
     assert person.page.locator(f"{shown} audio").evaluate("sound => !sound.paused")
 
 
+def a_piece(bakery: Bakery) -> None:
+    """A piece about ovens with a long page behind it, and one about flour."""
+    (bakery.repo / "docs/ovens.md").write_text(
+        "# Ovens\n\nThe long story of the stone oven.\n\n![The stone oven](oven.png)\n", encoding="utf-8"
+    )
+    Image.new("RGB", (320, 200), (70, 40, 30)).save(bakery.repo / "docs/oven.png")
+    bakery.crowley(
+        *("reading", "Three ovens compared", "--sentence", "The stone oven bakes best and costs the most."),
+        *("--point", "It holds its heat through a whole morning.", "--point", "The steel one is warm in ten minutes."),
+        *("--picture", str(bakery.repo / "docs/oven.png"), "--page", "docs/ovens.md"),
+        *("--sure", "leaning", "--label", "ovens", "--decision", "6", "--who", "oven-study"),
+    )
+    bakery.crowley("reading", "Where the rye comes from", "--sentence", "One mill sells it.", "--label", "flour")
+
+
+def rows(person: Person) -> str:
+    return person.page.inner_text("#rows")
+
+
+def a_piece_is_read_and_answered(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    person.page.reload()
+    person.sees("#top .place[data-place=reading] b:has-text('2')")
+    person.click("[data-place=reading]")
+    person.sees("section.piece h1:has-text('Reading 2')")  # the newest is open by itself
+    person.sees("#top .place[data-place=reading] b:has-text('1')")  # so only the other one is still new
+    person.click("#rows .row:has-text('Three ovens compared')")
+    person.sees("section.piece h1:has-text('Reading 1')")
+    person.until(lambda: person.page.inner_text("#top .place[data-place=reading] b") == "")
+    person.click("section.piece .choose[data-kind=more]")
+    person.until(lambda: "r-1" in bakery.sent)
+    assert bakery.sent["r-1"]["kind"] == "more"
+    person.sees("section.piece h1:has-text('Reading 1')")  # it stays
+
+
+def the_long_page_of_a_piece(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.click("#rows .row:has-text('Three ovens compared')")
+    person.click("section.piece a.source")
+    person.sees("#behind >> text=The long story of the stone oven.")
+    person.sees("#behind figure img")
+    person.until(lambda: person.page.locator("#behind figure img").evaluate("img => img.naturalWidth") == 320)
+
+
+def a_piece_is_found_by_a_word(person: Person, bakery: Bakery) -> None:
+    a_piece(bakery)
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.click("#find")
+    person.types("rye")
+    person.until(lambda: "rye" in rows(person) and "ovens compared" not in rows(person))
+
+
 class Flow(NamedTuple):
     does: Callable[[Person, Bakery], None]
     most: int
@@ -199,6 +254,9 @@ FLOWS = (
     Flow(all_taken_back_at_once, 2),
     Flow(a_whole_question_from_its_line, 3),
     Flow(a_sound_is_played, 1),
+    Flow(a_piece_is_read_and_answered, 3),
+    Flow(the_long_page_of_a_piece, 3),
+    Flow(a_piece_is_found_by_a_word, 2),
 )
 
 

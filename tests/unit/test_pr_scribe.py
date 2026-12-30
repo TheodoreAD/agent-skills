@@ -1007,6 +1007,17 @@ def test_an_empty_skip_group_is_told_to_say_nothing_to_skip_not_none(toy: Path, 
     assert any("`Safe to skip:` needs a bullet (write `- nothing to skip`" in e for e in errors), errors
 
 
+def test_nothing_to_skip_is_taken_without_its_dash(toy: Path, monkeypatch: pytest.MonkeyPatch):
+    """2026-12-30: the whole placeholder line, dash included, was replaced by the words, and refused."""
+    monkeypatch.chdir(toy)
+    text = fill(resolve_all(describe(toy), toy)).replace("- nothing to skip", "nothing to skip")
+    errors, _ = findings(toy, monkeypatch, sealed(toy, monkeypatch, text))
+    assert not any("Safe to skip" in e for e in errors), errors
+    review = scribe.parse_sections(text)["review"]
+    assert scribe.parse_groups(review, ("Safe to skip:",)) == {"Safe to skip:": ["nothing to skip"]}
+    assert scribe.hide_empty_halves(review).rstrip().endswith("<!-- prs:none Safe to skip -->")
+
+
 def test_from_commits_seeds_one_commit_with_its_body_and_not_its_subject(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     text = describe(toy, extra=["--from-commits"])

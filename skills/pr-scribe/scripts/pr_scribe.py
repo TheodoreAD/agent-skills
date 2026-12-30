@@ -723,7 +723,7 @@ AUTO_WHOLE_RE = re.compile(r"<!-- prs:auto ([\w-]+) -->\n(.*)\n<!-- /prs:auto \1
 
 
 EMPTY_HALF_RE = re.compile(
-    r"(?m)\n*^(Required|Recommended|Look at first|Safe to skip):\n+- (?:None|nothing to skip)\.?$(?!\n+- )"
+    r"(?m)\n*^(Required|Recommended|Look at first|Safe to skip):\n+(?:- None|(?:- )?nothing to skip)\.?$(?!\n+- )"
 )
 HIDDEN_HALF_RE = re.compile(r"<!-- prs:none ([\w ]+) -->")
 
@@ -899,6 +899,8 @@ def parse_groups(section: str, names: tuple[str, ...]) -> dict[str, list[str]]:
             current = stripped
         elif current and (m := BULLET_RE.match(stripped)):
             groups[current].append(m.group(1).strip())
+        elif current and stripped.lower().rstrip(".") == "nothing to skip":
+            groups[current].append(stripped)  # the placeholder's own words, put there without its dash
     return groups
 
 
@@ -2200,7 +2202,7 @@ def skeleton(
     review += [
         "",
         "Safe to skip:",
-        "- <TODO: what a reviewer can skip, with the command that regenerates it, or `nothing to skip`>",
+        "- <TODO: what a reviewer can skip, with the command that regenerates it, or `- nothing to skip`>",
     ]
     verification = ["Ran:", "- <TODO: command — result>", "", "Not run:", "- <TODO: what was not run — why, or None>"]
     sections = {

@@ -11,8 +11,13 @@ updated: 2026-12-30
 out, `absorb` not scanning, pr-scribe's "nothing to skip") are on `main` at `8481919`, with both CI
 runs green, and installed. These were seen on the way and not done.
 
-- **The browser tests may launch Edge.** `tests/browser/conftest.py` tries `chrome`, then `msedge`,
-  and `AGENTS.md` says "Chrome or Edge". Agents are to drive Chrome or Chromium only.
+- **A piece's pictures are kept outside git** (the Reading part, built 2026-12-30), so another
+  computer shows the piece without them. No project's research is written as pieces yet.
+- **An answer to a question changed before any session reads it** keeps only the newest words in the
+  record; the earlier ones stay in the desk's `done/` folder.
+- **`inv ai.update-skills` cannot be run from this repo** by name: its `inv` finds no `ai` tasks,
+  and pointed at the other repo with `-r` it fails to import them on an older Python. That repo's
+  own `.venv` `inv` with `-r` works.
 - **`test_a_film_plays_by_itself_unless_the_system_asks_for_rest` errored once in its setup**
   ("Response has been disposed", from the `**/status` route) in a run of the whole browser tier, and
   passed when run again with its neighbours.
@@ -26,5 +31,4 @@ runs green, and installed. These were seen on the way and not done.
 
 ## Recommended direction
 
-Drop `msedge` from the browser tests' channels and from `AGENTS.md`, and have the sweep compare only
-the files the source holds. The rest waits for it to happen again.
+Have the sweep compare only the files the source holds. The rest waits for it to happen again.

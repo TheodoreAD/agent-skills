@@ -4126,8 +4126,16 @@ def test_a_session_in_the_same_repository_is_given_one_whose_job_is_over(
 
 
 def did(tmp_path: Path, *rows: str) -> Path:
-    """A transcript of the named steps: `ask` of another session, `edit`, `harvest`, or a typed `command`."""
-    tool = {"edit": ("Edit", {}), "harvest": ("Skill", {"skill": "session-harvest"})}
+    """A transcript of the named steps: `ask` of another session, `edit`, `commit`, `harvest`, a typed
+    `command`, or a run of one of the harvest's scripts."""
+    tool = {
+        "edit": ("Edit", {}),
+        "harvest": ("Skill", {"skill": "session-harvest"}),
+        "commit": ("Bash", {"command": "git commit -m findings"}),
+        "checkpoint": ("Bash", {"command": "python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py"}),
+        "sweep": ("PowerShell", {"command": "$h='x/scripts/harvest.py'; python3 $h sweep"}),
+        "closing": ("Bash", {"command": 'C=x/scripts/closing.py; python3 $C answer "drop *: probes"'}),
+    }
     lines: list[dict[str, object]] = []
     for row in rows:
         if row == "ask":
@@ -4152,6 +4160,13 @@ def did(tmp_path: Path, *rows: str) -> Path:
         (("ask", "harvest", "ask"), True),  # asked afterwards, and changed nothing
         (("ask", "harvest", "ask", "edit"), False),
         (("edit", "command"), True),
+        # the skill was already loaded, so the harvest is its scripts and no second Skill call
+        (("harvest", "ask", "edit", "checkpoint", "commit", "closing"), True),
+        (("command", "ask", "edit", "sweep", "closing", "commit"), True),
+        (("harvest", "ask", "edit", "checkpoint"), False),  # a checkpoint in the middle of work
+        (("harvest", "ask", "edit", "closing"), False),  # only the scratch files were answered for
+        (("harvest", "ask", "checkpoint", "ask", "edit", "closing"), False),  # not for one request
+        (("ask", "edit", "checkpoint", "closing"), False),  # it never loaded the skill
     ],
 )
 def test_a_harvest_counts_until_the_session_changes_something_it_was_asked_for(

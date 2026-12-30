@@ -2527,24 +2527,42 @@ def unreviewed(record: Record) -> list[str]:
     ]
 
 
+def harvest_steps(command: str) -> set[str]:
+    """Which of the harvest's two steps a command runs: one that looks at the work, and the answer for the
+    files made outside the project."""
+    looked = {"looked"} if re.search(r"\b(checkpoint|harvest)\.py\b", command) else set()
+    answered = {"answered"} if "closing.py" in command and re.search(r"\banswer\b", command) else set()
+    return looked | answered
+
+
 def harvested(path: Path | None) -> bool:
     """Whether session-harvest ran since its last work: none was run, or it was asked for more afterwards and
-    changed a file or committed for that. The harvest's own edits come before anybody asks for more."""
-    done, asked = False, False
+    changed a file or committed for that. The harvest's own edits come before anybody asks for more.
+    A session that has loaded the skill does not load it again, so for it a run of the harvest's scripts
+    after the last request counts too: one that looks at the work, and `closing.py answer`."""
+    done, asked, loaded = False, False, False
+    ran: set[str] = set()  # which of the harvest's two steps ran since the last request
     for row in turns(path) if path else ():
         source = row.get("attachment") if row.get("type") == "attachment" else row
         content = (row.get("message") or {}).get("content")
         if isinstance(source, dict) and (source.get("origin") or {}).get("kind") in ("human", "peer"):
             asked = True
+            ran.clear()
         if isinstance(content, str) and "<command-name>/session-harvest</command-name>" in content:
-            done, asked = True, False
+            done, asked, loaded = True, False, True
         for block in content if isinstance(content, list) and row.get("type") == "assistant" else ():
             if not isinstance(block, dict) or block.get("type") != "tool_use":
                 continue
             name, given = block.get("name"), block.get("input") or {}
+            command = str(given.get("command", ""))
             if name == "Skill" and str(given.get("skill", "")).endswith("session-harvest"):
+                done, asked, loaded = True, False, True
+                continue
+            ran |= harvest_steps(command)
+            if loaded and ran == {"looked", "answered"}:
                 done, asked = True, False
-            elif asked and (name in FILE_EDITS or "git commit" in str(given.get("command", ""))):
+                ran.clear()
+            elif asked and (name in FILE_EDITS or "git commit" in command):
                 done = False
     return done
 

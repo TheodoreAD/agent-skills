@@ -317,11 +317,13 @@ itself, so don't call it.
 
    **Harvest before the close.** Where `session-harvest` is installed, `close` and `tidy` leave open
    a session that has not run it since its last work: send it
-   `Run /session-harvest, then answer again.` A session that cannot answer has its transcript
-   harvested by another first. `--unharvested '<why>'` is for one that only looked something up, or
-   whose transcript was harvested. A session the user opened is asked to harvest before anybody
-   proposes closing it. An Opus session is closed as soon as its hard part is settled and written
-   down, and a Sonnet session takes what remains.
+   `Run /session-harvest, then answer again.` For one that already loaded the skill, a run of its
+   scripts since the last request counts: `checkpoint.py` or `harvest.py`, and `closing.py answer`.
+   A session that cannot answer has its transcript harvested by another first.
+   `--unharvested '<why>'` is for one that only looked something up, or whose transcript was
+   harvested. A session the user opened is asked to harvest before anybody proposes closing it. An
+   Opus session is closed as soon as its hard part is settled and written down, and a Sonnet session
+   takes what remains.
 5. **`finish` before your last report.** It refuses while a session of this job is open. Close it,
    or `--leave <name>="<the user's words>"` when they asked to keep it, or `--later <name>` when
    they typed into it, have yet to see the answer and Crowley cannot show it. It prints everything

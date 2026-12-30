@@ -51,3 +51,40 @@ One command each, in research-library:
 
 A game research skill, made from the method of the game studies, is planned in the game's repo and
 calls this one.
+
+## Added the same day, from the user by way of the game's driver
+
+- "it's useful to keep all the metadata about the videos to see what other videos also posted": keep
+  everything that comes with each request (channel and id, title, day, length, description and its
+  links, chapters, tags, playlist, counts with the day read), a channel's video list once, a new
+  reading beside the old one and never over it, and a query by channel, word and day.
+- Comments matter too: how players talk about AI in games.
+- "also look for services online that get youtube transcripts and comments, or other tools": "if we
+  don't adopt it, we might learn from it". Paid services and an API key are the user's decision.
+
+## Progress
+
+1. **Polite fetching: built** (`skills/research-library/scripts/polite_youtube.py`): one queue for
+   the machine, 60 to 90 s apart, 150 in 24 h, a 429 stops every session (2 h, then 24 h),
+   transcripts cached, one language, no cookies, a log, exit 5.
+2. Facts, comments, the kept metadata and its query, frames, the counts table: not started.
+3. Pictures from itch.io and GOG: not started. Press kits have no common shape and stay with `page`
+   and `asset`.
+
+## Prior art, so far
+
+- MCP servers read: `kevinwatt/yt-dlp-mcp` (MIT) paces nothing and offers cookie settings;
+  `kirbah/mcp-youtube` (MIT) needs a Data API key, caches in MongoDB and takes captions through
+  `youtube-transcript-plus` with no pace. Neither has a queue shared between sessions, so neither is
+  adopted.
+- Data API: 10,000 units a day free, a comment page or a video lookup costs 1; `captions.download`
+  needs permission to edit the video, so it gives no words for other people's videos
+  (<https://developers.google.com/youtube/v3/docs/captions/download>). Words stay on our own queue.
+- Paid transcript services (Supadata, TranscriptAPI, ScrapeCreators, youtube-transcript.io, Apify)
+  have small free tiers; only Apify actors were seen to sell comments. Search-summary depth.
+
+## Open
+
+- Whether to use a Data API key (kept with `keyring`) for facts and comments, or a paid service: the
+  user's choice. Without it, `yt-dlp` through the queue.
+- A WSL distro has its own queue although it shares the address.

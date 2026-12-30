@@ -91,7 +91,8 @@ bytes apart, and where its README, licence, docs and tests are, so you open the 
    what prose cannot. One clone beats any number of page fetches into the same project.
 3. **A site's own structured source** — `api` for Hacker News, arXiv, the Internet Archive and
    Steam; `page` on a wiki URL, which goes through the wiki's API by itself; `screenshots` for a
-   game's own store screenshots, kept as an asset entry licensed study only (art research compares
+   game's own store screenshots (a Steam name or appid, or an itch.io or GOG page's address; a press
+   kit is `page` then `asset`), kept as an asset entry licensed study only (art research compares
    pictures, and these are the ones the game's makers chose to show).
 4. **`page`** for one article, post or PDF, and **`transcript`** for a video. One call per URL; past
    five pages on one question, stop and ask whether a clone or an `api` query would answer it.

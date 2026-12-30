@@ -25,7 +25,7 @@ uv run $S/scripts/library.py add <url> --dry-run   # the clone and the file it w
 uv run $S/scripts/library.py page <url>            # one web page: page.html, page.txt, SOURCE.md and more
 uv run $S/scripts/library.py transcript <url>      # a video's captions as text, never the video
 uv run $S/scripts/library.py api hn "<words>"      # a site's own API: hn, hn-item, arxiv, ia-search, ia-item, steam, steam-search
-uv run $S/scripts/library.py screenshots "<game>"  # a game's Steam store screenshots into assets/, study only
+uv run $S/scripts/library.py screenshots "<game>"  # a game's store screenshots into assets/, study only: a Steam name, or an itch.io or GOG page
 uv run $S/scripts/library.py check                 # every entry against these conventions, duplicates too
 uv run $S/scripts/library.py index                 # INDEX.md + catalog.jsonl; --grep/--kind print a subset
 ```

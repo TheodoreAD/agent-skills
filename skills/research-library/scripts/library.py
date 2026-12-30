@@ -6121,6 +6121,48 @@ def steam_appid(term: str, fetch: PageFetcher) -> tuple[str, str]:
     return str(chosen[0]["id"]), str(chosen[0]["name"])
 
 
+# itch.io and GOG, from the game's own page. GOG's product API is closed to robots (checked
+# 2026-12-30), and the page carries the same pictures. A press kit has no common shape: save its
+# page with `page` and its files with `asset`.
+_ITCH_SHOT = re.compile(r"<a\b[^>]*data-image_lightbox[^>]*>")
+_GOG_SHOT = re.compile(
+    r'<img class="mobile-slider__image" src="(https://images\.gog-statics\.com/[0-9a-f]+)_product_card[^"]*"'
+)
+
+
+def store_shots(url: str, html: str) -> list[str]:
+    """The screenshots an itch.io or GOG game page shows, in the page's order."""
+    if (urllib.parse.urlsplit(url).hostname or "").endswith(".itch.io"):
+        found = [m.group(1) for tag in _ITCH_SHOT.findall(html) if (m := re.search(r'href="([^"]+)"', tag))]
+    else:
+        found = [f"{base}.jpg" for base in _GOG_SHOT.findall(html)]
+    return list(dict.fromkeys(html_unescape(shot) for shot in found))
+
+
+def _page_screenshots(
+    args: argparse.Namespace, runner: Runner, root: Path, pages: PageFetcher, fetch_bytes: Fetcher | None
+) -> dict[str, Any]:
+    url = args.game
+    try:
+        got = fetch_page(pages, url)
+    except RobotsClosed:
+        raise
+    except OSError as error:
+        raise LibraryError(f"{url}: {error}") from error
+    shots = store_shots(url, got.text)[: args.count] if got.status < 400 else []
+    if not shots:
+        raise LibraryError(f"{url}: HTTP {got.status}, no screenshots found on the page")
+    parts = urllib.parse.urlsplit(url)
+    last = [s for s in parts.path.split("/") if s][-1:]
+    name = f"{parts.hostname}--{args.slug or (last[0] if last else 'game')}"
+    argv = ["asset", *shots, "--page", url, "--license", STUDY_ONLY, "--name", name, "--root", str(root), "--json"]
+    argv += [*(["--resume"] if args.resume else []), *(["--dry-run"] if args.dry_run else [])]
+    payload = cmd_asset(build_parser().parse_args(argv), runner, fetch=fetch_bytes)
+    if not args.json:
+        print(f"{len(shots)} screenshot(s) into {payload['path']}")
+    return payload
+
+
 def cmd_screenshots(
     args: argparse.Namespace,
     runner: Runner,
@@ -6130,6 +6172,9 @@ def cmd_screenshots(
     """A game's store screenshots into `assets/store.steampowered.com--<slug>/`, study only."""
     root = store_root(args.root)
     pages = fetch or polite_fetcher(batch=False).get
+    host = (urllib.parse.urlsplit(args.game).hostname or "") if is_web_url(args.game) else ""
+    if host.endswith(".itch.io") or host in ("www.gog.com", "gog.com"):
+        return _page_screenshots(args, runner, root, pages, fetch_bytes)
     appid, found = steam_appid(args.game, pages)
     details = f"store.steampowered.com--steam-{appid}"
     entry = held_entry(root, "pages", details, api_url("steam", appid))
@@ -8677,7 +8722,7 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--dry-run", action="store_true")
 
     shots = subparsers.add_parser(
-        "screenshots", parents=[common], help="a game's Steam store screenshots into assets/, study only"
+        "screenshots", parents=[common], help="a game's Steam, itch.io or GOG screenshots into assets/, study only"
     )
     shots.add_argument("game", help="the game's name as the store shows it, or its Steam appid")
     shots.add_argument("--count", type=int, default=6, help="how many, in the store's order (default: 6)")

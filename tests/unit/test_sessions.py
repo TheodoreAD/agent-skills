@@ -4171,3 +4171,29 @@ def test_a_session_is_not_closed_before_it_harvested_unless_the_reason_is_said(
 
     assert act(machine, *CLOSE, "--unharvested", "it only looked something up") == 0
     assert "closed job" in capsys.readouterr().out
+
+
+def test_a_transcript_is_read_on_from_where_it_was_left(machine: Machine, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sessions, "DIGEST_SAVE_BYTES", 1)
+    machine.say("s", "user", "aaaaaaaa", "go", origin={"kind": "human"})
+    machine.say("s", "assistant", "bbbbbbbb", "first")
+    path = machine.transcripts / "s.jsonl"
+    assert sessions.reading(path)[:3] == ("bbbbbbbb", "first", 1)
+    taken: list[int] = []
+    take = sessions.Digest.take
+    monkeypatch.setattr(
+        sessions.Digest, "take", lambda self, place, line: (taken.append(place), take(self, place, line))
+    )
+    machine.say("s", "assistant", "cccccccc", "second")
+    with path.open("a", encoding="utf-8") as lines:
+        lines.write('{"type": "assist')  # it is being written
+
+    sessions.DIGESTS.clear()  # as after a restart of `wait`
+    assert sessions.reading(path)[:3] == ("cccccccc", "second", 1)
+    assert sessions.typed_words(path, 0) == ["go"]
+    assert len(taken) == 1
+    assert "first" not in sessions.digest_file(path).read_text(encoding="utf-8")
+
+    path.write_text("", encoding="utf-8")  # another file under the name
+    machine.say("s", "assistant", "dddddddd", "anew")
+    assert sessions.reading(path)[:3] == ("dddddddd", "anew", 0)

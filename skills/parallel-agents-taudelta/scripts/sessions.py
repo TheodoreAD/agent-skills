@@ -118,6 +118,9 @@ an answer to a message is given two hours. `rest --for` says that it waits for s
 or `rest --over`, and so does its own line "RESTING: <why>, until <what>". `rest --until-merged` ends by itself
 once the remote's develop or default branch holds that branch, squashed or not.
 
+`wait` reads each transcript once and then only what was added, and keeps how far it got in digests/
+beside the records: places and ids, no words.
+
 `ask --here` is for a session that only the user's own typing in its tab can let go on, such as after the
 permission check refused a step. It works for a started session too, and the question is its own, not its
 driver's. It is settled by the first thing the user types there, once any command here looks: `settle` does it at
@@ -578,15 +581,16 @@ def typed(record: dict[str, Any]) -> bool:
     return isinstance(source, dict) and (source.get("origin") or {}).get("kind") == "human"
 
 
+def words_of(record: dict[str, Any]) -> str:
+    content = (record.get("attachment") or {}).get("prompt") or (record.get("message") or {}).get("content") or ""
+    blocks = content if isinstance(content, list) else [{"text": content}]
+    return "\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
+
+
 def typed_words(path: Path | None, after: int) -> list[str]:
     """What a person typed into a session, word for word, without the first so many prompts."""
-    said: list[str] = []
-    for row in turns(path) if path else ():
-        if typed(row):
-            content = (row.get("attachment") or {}).get("prompt") or (row.get("message") or {}).get("content") or ""
-            blocks = content if isinstance(content, list) else [{"text": content}]
-            said.append("\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip())
-    return [words for words in said[after:] if not words.startswith("<hc>")]  # those are notes of Herdr's own
+    said = [words_of(row_at(path, place)) for place in digest(path).typed[after:]] if path else []
+    return [words for words in said if not words.startswith("<hc>")]  # those are notes of Herdr's own
 
 
 def said_or_told(row: dict[str, Any]) -> bool:
@@ -610,22 +614,134 @@ def reading(path: Path | None) -> Reading:
 
     The task a session starts with counts as typed: it arrives as a prompt on its command line.
     """
-    mark, reply, prompts, when = "", "", 0, ""
-    for record in turns(path) if path else ():
-        prompts += typed(record)
-        if not said_or_told(record):
-            continue
-        mark, when = str(record.get("uuid") or "")[:8], str(record.get("timestamp") or "")
-        if record["type"] == "assistant":
-            content = (record.get("message") or {}).get("content")
-            blocks = content if isinstance(content, list) else []
-            text = "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
-            reply = text or reply
+    if path is None:
+        return Reading("", "", 0, 0.0)
+    known = digest(path)
+    reply = reply_of(row_at(path, known.reply_at)) if known.reply_at >= 0 else ""
     try:
-        at = datetime.fromisoformat(when).timestamp()
+        at = datetime.fromisoformat(known.when).timestamp()
     except ValueError:  # a line without a time: the file's own is the best there is
-        at = path.stat().st_mtime if path else 0.0
-    return Reading(mark, reply, prompts, at)
+        at = path.stat().st_mtime
+    return Reading(known.mark, reply, len(known.typed), at)
+
+
+def reply_of(record: dict[str, Any]) -> str:
+    content = (record.get("message") or {}).get("content")
+    blocks = content if isinstance(content, list) else []
+    return "\n".join(b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+
+
+# --- a transcript is read once, and after that only what was added to it ----------------------------------
+#
+# A driver's transcript is hundreds of megabytes, and `wait` looks every minute. Reading each one whole, several
+# times a look, took a third of a processor core for good on 2026-12-30.
+
+EDGE_BYTES = 256  # before the place read up to: a file that was replaced differs there
+DIGEST_SAVE_BYTES = 1024 * 1024  # this much read since it was last kept, and it is kept again
+DIGEST_FORM = 1
+
+
+class Digest:
+    """What has been learnt from a transcript up to a place. Words stay in the transcript: only places are kept."""
+
+    def __init__(self, kept: Record | None = None) -> None:
+        kept = kept or {}
+        self.offset: int = kept.get("offset", 0)
+        self.saved: int = self.offset
+        self.edge = bytes.fromhex(kept.get("edge", ""))
+        self.mark: str = kept.get("mark", "")
+        self.when: str = kept.get("when", "")
+        self.reply_at: int = kept.get("reply_at", -1)
+        self.typed: list[int] = kept.get("typed", [])
+        self.wrote: bool = kept.get("wrote", False)
+        self.tasks: set[str] = set(kept.get("tasks", ()))
+        self.ended: set[str] = set(kept.get("ended", ()))
+        self.own: set[str] = set(kept.get("own", ()))
+        self.own_calls: set[str] = set(kept.get("own_calls", ()))  # calls that ask for a wait on its own context
+
+    def kept(self) -> Record:
+        plain = ("offset", "mark", "when", "reply_at", "typed", "wrote")
+        sets = ("tasks", "ended", "own", "own_calls")
+        said = {name: getattr(self, name) for name in plain} | {name: sorted(getattr(self, name)) for name in sets}
+        return said | {"edge": self.edge.hex(), "form": DIGEST_FORM}
+
+    def take(self, place: int, line: str) -> None:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(row, dict) or row.get("isSidechain"):
+            return
+        if typed(row):
+            self.typed.append(place)
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if said_or_told(row):
+            self.mark, self.when = str(row.get("uuid") or "")[:8], str(row.get("timestamp") or "")
+            if row["type"] == "assistant" and reply_of(row):
+                self.reply_at = place
+        self.take_calls(row, blocks)
+        if "<task-id>" in line:  # a check-in on a running one has no status
+            self.ended |= set(TASK_ENDED.findall(line))
+
+    def take_calls(self, row: dict[str, Any], blocks: list[dict[str, Any]]) -> None:
+        """Whether it has written to a session since its last prompt, and what its background commands are."""
+        results = [b for b in blocks if b.get("type") == "tool_result"]
+        if row.get("type") == "user" and not results and said_or_told(row):
+            self.wrote = False
+        for call in (b for b in blocks if b.get("type") == "tool_use"):
+            self.wrote |= call.get("name") == "SendMessage"
+            if OWN_WAIT.search(str((call.get("input") or {}).get("command") or "")):
+                self.own_calls.add(str(call.get("id")))
+            if call.get("name") == "TaskStop":
+                self.ended.add(str((call.get("input") or {}).get("task_id")))
+        result = row.get("toolUseResult")
+        if isinstance(result, dict) and (task := result.get("backgroundTaskId")):
+            self.tasks.add(task)
+            if results and str(results[0].get("tool_use_id")) in self.own_calls:
+                self.own.add(task)
+
+
+DIGESTS: dict[Path, Digest] = {}
+
+
+def digest_file(path: Path) -> Path:
+    return state_folder("digests") / f"{path.stem}.json"
+
+
+def digest(path: Path) -> Digest:
+    """The digest of a transcript, brought up to its last whole line."""
+    known = DIGESTS.get(path)
+    if known is None:
+        with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            kept = json.loads(digest_file(path).read_text(encoding="utf-8"))
+            if kept["form"] == DIGEST_FORM and kept["path"] == str(path):
+                known = Digest(kept)
+        known = known or Digest()
+    with path.open("rb") as lines:
+        lines.seek(known.offset - len(known.edge))
+        if lines.read(len(known.edge)) != known.edge:  # another file under this name, or a shorter one
+            known = Digest()
+            lines.seek(0)
+        for raw in lines:
+            if not raw.endswith(b"\n"):
+                break  # the last line while it is being written
+            known.take(known.offset, raw.decode("utf-8", "replace"))
+            known.offset += len(raw)
+        lines.seek(max(0, known.offset - EDGE_BYTES))
+        known.edge = lines.read(min(EDGE_BYTES, known.offset))
+    DIGESTS[path] = known
+    if known.offset - known.saved >= DIGEST_SAVE_BYTES:
+        with suppress(OSError):  # it only saves time
+            write(digest_file(path), known.kept() | {"path": str(path)})
+            known.saved = known.offset
+    return known
+
+
+def row_at(path: Path, place: int) -> dict[str, Any]:
+    with path.open("rb") as lines:
+        lines.seek(place)
+        return json.loads(lines.readline().decode("utf-8", "replace"))
 
 
 ITEM_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+")
@@ -877,28 +993,8 @@ def asked_and_running(path: Path) -> tuple[bool, set[str]]:
 
 def commands_of(path: Path) -> tuple[bool, set[str], set[str]]:
     """As `asked_and_running`, with all background commands, and which of them are waits on its own context."""
-    wrote, tasks, ended = False, set[str](), set[str]()
-    asked, own = dict[str, str](), set[str]()
-    for row in turns(path):
-        content = (row.get("message") or {}).get("content")
-        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-        kinds = {block.get("type") for block in blocks}
-        if row.get("type") == "user" and "tool_result" not in kinds and said_or_told(row):
-            wrote = False
-        for call in (b for b in blocks if b.get("type") == "tool_use"):
-            wrote |= call.get("name") == "SendMessage"
-            asked[str(call.get("id"))] = str((call.get("input") or {}).get("command") or "")
-            if call.get("name") == "TaskStop":
-                ended.add(str((call.get("input") or {}).get("task_id")))
-        result = row.get("toolUseResult")
-        if isinstance(result, dict) and result.get("backgroundTaskId"):
-            tasks.add(result["backgroundTaskId"])
-            answered = next((str(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"), "")
-            if OWN_WAIT.search(asked.get(answered, "")):
-                own.add(result["backgroundTaskId"])
-        if "<task-id>" in (text := json.dumps(row)):  # a check-in on a running one has no status
-            ended |= set(TASK_ENDED.findall(text))
-    return wrote, tasks - ended, own - ended
+    known = digest(path)
+    return known.wrote, known.tasks - known.ended, known.own - known.ended
 
 
 class Stand(NamedTuple):

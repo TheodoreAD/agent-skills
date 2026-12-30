@@ -2849,7 +2849,7 @@ class LiveFetcher:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _open_youtube(self, request: urllib.request.Request, url: str) -> tuple[bytes, Any]:
-        """One try in the machine's queue: no retry and no other pace of its own, and a 429 stops
+        """One try in the machine's queue: no retry and no other pace of its own, and a 429 or 403 stops
         every session. robots.txt is asked inside the turn, so a stop asks nothing at all."""
         with youtube_gate().turn(f"GET {url}") as turn:
             if self.policy is not None:
@@ -2857,9 +2857,9 @@ class LiveFetcher:
             try:
                 return within_time(functools.partial(self._ask, request, url), url, FETCH_LIMIT)
             except urllib.error.HTTPError as error:
-                if error.code == 429:
+                if error.code in (403, 429):
                     error.close()  # it goes no further than here
-                    turn.refused(f"HTTP 429 for {url}")
+                    turn.refused(f"HTTP {error.code} for {url}")
                 raise
 
 
@@ -6220,6 +6220,9 @@ def cmd_screenshots(
 
 TRANSCRIPT_VTT = "transcript.vtt"
 YTDLP = ("uvx", "yt-dlp")
+# A download needs YouTube's JavaScript challenges solved: yt-dlp's own extras bring the solver and
+# the runtime it asks for. Without them it warns and offers fewer formats (its wiki, EJS).
+YTDLP_DOWNLOAD = ("uvx", "--from", "yt-dlp[default,deno]", "yt-dlp")
 _VTT_TIME = re.compile(r"^(\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->")
 _VTT_TAG = re.compile(r"<[^>]+>")
 
@@ -6760,11 +6763,15 @@ def _download(runner: Runner, entry: Path, video: str, kind: str, *options: str)
     if held():
         return held()[0]
     folder.mkdir(parents=True, exist_ok=True)
-    argv = [*YTDLP, *YTDLP_POLITE, "--no-playlist", *options, "--limit-rate", "2M"]
+    argv = [*YTDLP_DOWNLOAD, *YTDLP_POLITE, "--no-playlist", *options, "--limit-rate", "2M"]
     argv += ["--max-filesize", "300M", "--write-info-json", "-o", str(folder / "%(id)s.%(ext)s"), _watch(video)]
     with youtube_gate().turn(f"{kind} {video}") as turn:
         ran = runner(argv)
-        if line := youtube_module().refusal_line(ran.err, prefixed=True):
+        line = youtube_module().refusal_line(ran.err, prefixed=True)
+        if line or not ran.ok:  # all of what it said: the last line alone does not tell why
+            said = youtube_gate().state_dir / "last-download-error.txt"
+            said.write_text(ran.err, encoding="utf-8", newline="\n")
+        if line:
             turn.refused(line)
         if not ran.ok:
             raise LibraryError(f"yt-dlp: {(ran.err.strip().splitlines() or [str(ran.code)])[-1]}")

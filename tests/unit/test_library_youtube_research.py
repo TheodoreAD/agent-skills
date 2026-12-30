@@ -268,6 +268,27 @@ def test_frames_and_audio_share_one_record(tmp_path):
     assert "frames and sound" in (sound(tmp_path) / "SOURCE.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("_ffmpeg")
+@pytest.mark.parametrize("command", [["audio", VIDEO], ["frames", VIDEO, "--at", "1"]])
+def test_only_a_download_brings_the_challenge_solver_and_runtime(tmp_path, command):
+    fake = Fake()
+    assert cli(tmp_path, fake, *command) == 0
+    assert fake.calls[0][:4] == ["uvx", "--from", "yt-dlp[default,deno]", "yt-dlp"]
+    facts = Fake()
+    assert cli(tmp_path, facts, "facts", VIDEO, "--refresh") == 0
+    assert facts.calls[0][:2] == ["uvx", "yt-dlp"]
+
+
+def test_a_403_on_a_download_closes_the_queue_and_keeps_what_was_said(tmp_path):
+    said = "WARNING: something before\nERROR: unable to download video data: HTTP Error 403: Forbidden"
+    assert cli(tmp_path, Fake(err=said), "audio", VIDEO) == library.YOUTUBE_STOPPED
+    assert (tmp_path / "state" / "last-download-error.txt").read_text(encoding="utf-8") == said
+    other = Fake()
+    assert cli(tmp_path, other, "comments", VIDEO) == library.YOUTUBE_STOPPED
+    assert other.calls == []
+    assert not sound(tmp_path).exists()
+
+
 @pytest.mark.parametrize(
     "command", [["facts", VIDEO], ["comments", VIDEO], ["frames", VIDEO, "--at", "1"], ["audio", VIDEO]]
 )

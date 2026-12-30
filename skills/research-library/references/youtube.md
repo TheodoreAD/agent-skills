@@ -43,7 +43,9 @@ music): the transcript, facts and frames keep none of it.
 audio-only stream in the container YouTube served it in, not re-encoded. It is asked once.
 
 - **Cost**: one request in the queue for a whole video, and about 1 MB a minute (252 KB for a 19 s
-  video, 2026-12-31). Clips cost no request. A file over 300 MB is left.
+  video, 2026-12-31). The first download on a machine also fetches deno, about 45 MB from PyPI,
+  which yt-dlp needs to solve YouTube's JavaScript challenges. Clips cost no request. A file over
+  300 MB is left.
 - `--at` takes `from-to`, or one time, which gets 2 s before it to 10 s after. Clips are MP3, which
   every player and browser takes.
 - `--find "words"` cuts where the captions first say them and names the other places. It reads the
@@ -69,7 +71,7 @@ One for the whole machine (`scripts/polite_youtube.py`), because a refusal is ag
   so `transcript` also stops at 30 caption downloads in a batch, until 2 hours have passed without
   one, and at 60 in any 24 hours. Facts, lists and searches go on, and captions already kept are
   answered;
-- a 429 or a bot check stops every session for 2 hours, a second within a day for 24, and the
+- a 429, a 403 or a bot check stops every session for 2 hours, a second within a day for 24, and the
   command exits **5**;
 - nothing is retried, no browser is opened on YouTube, no second route follows a refusal, and no
   config file, login or cookie of the user's is read.

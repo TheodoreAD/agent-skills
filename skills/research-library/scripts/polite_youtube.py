@@ -14,7 +14,8 @@ constants, with no flag or variable to raise them: an agent in a hurry is who th
   one for each video it looks up.
 - Captions are refused sooner than the rest, so they have caps of their own on top: `CAPTION_BATCH`,
   then nothing for `CAPTION_PAUSE`, and `CAPTION_DAY_CAP` in any 24 hours.
-- A refusal stops every session: `FIRST_BACKOFF`, and for `DAY` when refused again within a day.
+- A refusal (429, 403, a bot check) stops every session: `FIRST_BACKOFF`, and for `DAY` when refused
+  again within a day.
 - Every turn and every stop is a line in `log.jsonl`.
 """
 
@@ -56,6 +57,7 @@ HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "ytimg.com", "google
 # What yt-dlp, youtube-transcript-api and YouTube itself say when they will not serve this address.
 REFUSAL = re.compile(
     r"HTTP Error 429|429 Client Error|Too Many Requests|IpBlocked|RequestBlocked"
+    r"|HTTP Error 403|403 Client Error"  # 2026-12-31: a sound download, after captions and comments passed
     r"|blocking requests from your IP|confirm you.re not a bot|rate.?limit|try again later",
     re.IGNORECASE,
 )

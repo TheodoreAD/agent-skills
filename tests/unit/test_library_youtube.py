@@ -290,5 +290,5 @@ def test_a_youtube_page_is_never_opened_in_a_browser(tmp_path):
     args = library.build_parser().parse_args(["page", VIDEO, "--no-archive", "--root", str(tmp_path)])
     attempts: list[str] = []
     fetch = library.LiveFetcher(opener=Opener(403))
-    assert library.page_copy(args, fetch.get, attempts, raw=False, render=render) is None
-    assert attempts == ["direct: HTTP 403"]
+    with pytest.raises(library.YouTubeStopped, match="HTTP 403"):  # a refusal, like a 429
+        library.page_copy(args, fetch.get, attempts, raw=False, render=render)

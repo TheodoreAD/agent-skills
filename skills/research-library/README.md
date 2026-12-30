@@ -46,6 +46,9 @@ Cursor, Copilot, Gemini CLI and others.
   `wiki --images --dry-run` counts and sizes what the filters would keep, and `wiki --images` takes
   the articles and the files through the wiki's own API, politely and resumably, with each file's
   hash and licence (`unknown` when the wiki says nothing) recorded and marked study-only.
+- YouTube, politely. A video's or channel's facts with the day read, what it says, its top comments
+  and pictures at chosen seconds. Every session on the machine waits in one queue, a minute or more
+  between requests, a refusal stops all of them, and what was answered once is read from disk.
 - Holdings that move. `export` copies chosen entries to another folder, project or disk with their
   licences and manifests, `--link` hard-links instead of copying, and `import` merges a tree back
   into a library without overwriting anything it disagrees with.

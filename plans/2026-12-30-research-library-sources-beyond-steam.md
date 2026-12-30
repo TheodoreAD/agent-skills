@@ -78,6 +78,16 @@ calls this one.
 Left out: the link between a video and its playlist is kept only where YouTube's answer carries it;
 a channel's list has no publication days or likes (ask `facts` for the videos that matter).
 
+Released 2026-12-30: main at `c58cac0`, CI green on Linux and Windows, installed with
+`inv ai.update-skills`.
+
+## Not done
+
+- A gentle pace for `page` across sessions: on 2026-12-30 web.archive.org's listing and
+  thegameswiki.com answered 429. `page` spaces requests to a host by 1 s within one run only, and
+  holds nothing between runs. The queue in `polite_youtube.py` is the shape to reuse, one record per
+  host, for a 429 first.
+
 ## Prior art, so far
 
 - MCP servers read: `kevinwatt/yt-dlp-mcp` (MIT) paces nothing and offers cookie settings;

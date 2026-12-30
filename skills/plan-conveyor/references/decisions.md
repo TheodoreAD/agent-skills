@@ -176,7 +176,7 @@ which may also hold the subject's title, `order: <number>` for its place among t
 is to be known about it once. Three or more subjects of a single question stand under "One question
 each" by themselves.
 
-**Like questions of a subject are answered with one press.** Three or more also get one screen
+**Similar questions of a subject are answered with one press.** Three or more also get one screen
 together, a line each with the advised option picked, and a line whose advice is `leaning` says
 "Unsure". A question is on it when it has an advised option (`taste` has none), is not hard to undo,
 has no picture and no table, no option of it needs words, and it has not come back after an answer.

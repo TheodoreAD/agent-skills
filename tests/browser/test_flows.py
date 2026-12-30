@@ -119,6 +119,7 @@ def alike(person: Person, bakery: Bakery, count: int = 9) -> None:
     person.page.goto(bakery.address)
     person.sees(f"section.together .sendall:has-text('Send all {count}')")
     person.sees("section.together li[data-line$='/4'] .label:has-text('Unsure')")
+    person.sees(f"#rows >> text={count} similar questions")  # the row that the person reads
 
 
 def nine_like_questions_with_one_press(person: Person, bakery: Bakery) -> None:

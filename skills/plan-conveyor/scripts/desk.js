@@ -169,7 +169,7 @@ function run(drafts) {
       // A label that all of its questions share is its own.
       const shared = (name) => (rows.every((row) => row.labels[name] === rows[0].labels[name]) ? rows[0].labels[name] : "");
       const labels = Object.fromEntries(["repo", "feature", "request", "session"].map((name) => [name, shared(name)]));
-      return { key, short: `${rows.length} like questions`, sign: "together", blocks: rows.some((row) => row.blocks), labels };
+      return { key, short: `${rows.length} similar questions`, sign: "together", blocks: rows.some((row) => row.blocks), labels };
     }
     const id = key.slice(1);
     const item = itemOf.get(id);

@@ -1,6 +1,6 @@
 ---
 name: research-library
-description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
+description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, reading a YouTube video, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
 compatibility: uv runs the scripts (Python 3.11+; dossier.py adds pyyaml, Pillow); optional extras (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones. Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research). Config in ~/.config/research-library, records in ~/.local/state/research-library, any OS.
 ---
 
@@ -97,17 +97,11 @@ claim. How each command treats robots.txt and what cite-check's verdicts mean:
 
 ## YouTube: only through this script
 
-**Never call `yt-dlp`, `youtube-transcript-api`, a transcript site, a browser or your own HTTP
-client on YouTube.** Ask `library.py` (`transcript <video url>` for what a video says). One queue
-serves every session on this machine: one request at a time, 60 to 90 seconds apart, 150 in 24
-hours, everything answered kept, one language, no login and no cookie. So a fetch may wait minutes:
-run more than a few in the background, and put this rule in the prompt of any subagent that may want
-a video.
-
-**Exit 5 means stop.** YouTube refused this machine, or the day's cap is used. Do not fetch it
-another way: say so to the user, or your driver, and go on with what does not need YouTube.
-`library.py youtube` shows the count and any stop. A request some other tool made is not counted,
-which is why there are none. The reasons: `guide fetch`.
+**Never call `yt-dlp`, a transcript library or site, a browser or your own HTTP client on YouTube.**
+Ask `library.py`: one queue serves every session on this machine, so a call may wait minutes, and
+whatever was answered once is read from disk. Put this rule in the prompt of any subagent that may
+want a video. **Exit 5 means stop**: do not fetch it another way, tell the user or your driver. The
+commands and limits: `guide youtube`.
 
 ## Run the script, don't derive by hand
 
@@ -129,6 +123,9 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | clone a repo (text-only; a lens can ask)  | `add <url>`, `add <url> --dry-run`                       |
 | a package's source, at a version          | `add pypi:httpx`, `add npm:zod@3.22.0`                   |
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
+| a video's or channel's facts, a search    | `facts <url>…`, `facts --search "words"`                 |
+| what is already known of videos           | `videos --channel x --grep word --since <day>`           |
+| a video's comments, pictures of it        | `comments <url>`, `frames <url> --at 0:05,42`            |
 | may YouTube be asked? today's count       | `youtube`                                                |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
@@ -184,6 +181,7 @@ Print the procedure for the moment you are in — `library.py guide <moment>` �
 | `guide`            | the moment                                                          | file                                                                       |
 | ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones  | [`references/adding-entries.md`](references/adding-entries.md)             |
+| `guide youtube`    | facts, words, comments and frames of videos; what is kept; limits   | [`references/youtube.md`](references/youtube.md)                           |
 | `guide assets`     | keeping art and other files for their bytes, licences, manifests    | [`references/assets.md`](references/assets.md)                             |
 | `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences      | [`references/wikis.md`](references/wikis.md)                               |
 | `guide backup`     | backing the roots up to a drive by label; the restore test          | [`references/backup.md`](references/backup.md)                             |

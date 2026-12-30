@@ -48,18 +48,7 @@ and then fails that URL alone; a list goes on to the next.
 **YouTube has one queue for the whole machine** (`scripts/polite_youtube.py`), because a refusal is
 against the address, not the session. On 2026-12-30 two sessions fetched at once, about 260 video
 lookups unpaced and about 40 transcripts 8 s apart, and drew a 429; 75 s apart afterwards did not.
-Every request to youtube.com, youtu.be, ytimg.com or googlevideo.com, by `transcript`, `page`,
-`asset` or `cite-check`, takes a turn:
-
-- one at a time across processes, 60 to 90 seconds apart, at most 150 in any 24 hours;
-- a 429, or a bot check, stops every session for 2 hours, and a second one within a day for 24;
-- nothing is retried, no browser is opened on YouTube, and no second route follows a refusal;
-- `transcript` keeps what it was told, "no captions" for a week, and asks one language;
-- the record is `state.json` and `log.jsonl` in `~/.local/state/research-library/youtube/`, the
-  answers in `~/.cache/research-library/youtube/` (`$XDG_STATE_HOME`, `$XDG_CACHE_HOME`).
-
-The limits are constants with no flag or variable: whoever is in a hurry is who they are for. They
-cover this machine's one operating system, so a WSL distro beside it has a queue of its own.
+Its limits, and what is kept, are in `references/youtube.md` (`guide youtube`).
 
 **Before handing over a note, plan or report that cites URLs, run `library.py cite-check <file>`.**
 It classifies every URL in it: `library` (with the entry's path; a URL below a cloned repo counts),

@@ -67,9 +67,16 @@ calls this one.
 1. **Polite fetching: built** (`skills/research-library/scripts/polite_youtube.py`): one queue for
    the machine, 60 to 90 s apart, 150 in 24 h, a 429 stops every session (2 h, then 24 h),
    transcripts cached, one language, no cookies, a log, exit 5.
-2. Facts, comments, the kept metadata and its query, frames, the counts table: not started.
-3. Pictures from itch.io and GOG: not started. Press kits have no common shape and stay with `page`
-   and `asset`.
+2. **Facts, comments, kept metadata, query, frames, counts: built** (`facts`, `comments`, `videos`,
+   `frames`, `skills/research-library/scripts/youtube_store.py`, `guide youtube`). Proven live on
+   one public video on 2026-12-30: a transcript, ten comments and two frames, four requests by the
+   queue's count.
+3. **itch.io and GOG screenshots: built** (`screenshots <game page>`), tested on the pages' markup
+   as read that day; GOG's product API is closed to robots, so the store page is read. Press kits
+   have no common shape and stay with `page` and `asset`.
+
+Left out: the link between a video and its playlist is kept only where YouTube's answer carries it;
+a channel's list has no publication days or likes (ask `facts` for the videos that matter).
 
 ## Prior art, so far
 

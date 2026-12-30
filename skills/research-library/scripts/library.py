@@ -461,6 +461,19 @@ def youtube_module() -> Any:
     return module
 
 
+@functools.cache
+def youtube_store() -> Any:
+    """`youtube_store.py`, the sibling that keeps what YouTube answered, loaded by path."""
+    path = Path(__file__).with_name("youtube_store.py")
+    spec = importlib.util.spec_from_file_location("research_library_youtube_store", path)
+    if spec is None or spec.loader is None:  # pragma: no cover — the file ships beside this one
+        raise LibraryError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def youtube_gate() -> Any:
     return youtube_module().Gate(error=YouTubeStopped)
 
@@ -6467,6 +6480,9 @@ def cmd_transcript(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     asked = f"https://www.youtube.com/watch?v={video}" if video else args.url
     vtt, info, kind, via, attempts = _fetch_words(runner, asked, video, args.lang)
 
+    if video and info.get("id"):  # asked just now: keep everything that came with the request
+        youtube_store().keep_video(youtube_entry(root), stamp(), info)
+
     header = [
         ("title", str(info.get("title", ""))),
         ("channel", str(info.get("channel") or info.get("uploader") or "")),
@@ -6499,6 +6515,286 @@ def cmd_youtube(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
             print(f"REFUSED: nothing is asked before {status['stopped_until']}. It said: {status['why']}")
         print(f"log: {status['log']}")
     return status
+
+
+# --------------------------------------------------------------------------------------------
+# facts, comments, frames: what else is known about a video, all of it kept
+#
+# Every answer is kept in `docs/youtube.com--videos/` (`youtube_store.py`) and read from there the
+# next time: YouTube is asked again only with `--refresh`, and the new reading goes beside the old.
+
+SEARCH_PAGE, LIST_PAGE, COMMENT_PAGE = 20, 30, 20  # about what one request answers, for the queue
+CHANNEL_TABS = ("videos", "shorts", "streams")
+FRAME_LICENSE = "unknown: frames of a copyrighted video, study only, not for use"
+FRAME_FORMAT = "bv*[height<=720]/b[height<=720]/bv*/b"
+
+
+def stamp() -> str:
+    return datetime.now().astimezone().isoformat(sep=" ", timespec="minutes")
+
+
+def youtube_entry(root: Path) -> Path:
+    entry = root / "docs" / youtube_store().ENTRY
+    if not (entry / PROVENANCE).is_file():
+        entry.mkdir(parents=True, exist_ok=True)
+        note = "facts, lists and comments as YouTube answered them, each reading dated"
+        record = render_provenance("https://www.youtube.com/", "site-mirror", today(), today(), note)
+        (entry / PROVENANCE).write_text(record, encoding="utf-8", newline="\n")
+    return entry
+
+
+def _video_id(url: str) -> str:
+    video = _youtube_id(url) if youtube_module().is_youtube(url) else ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", video):
+        raise LibraryError(f"{url}: not a YouTube video's address")
+    return video
+
+
+def _watch(video: str) -> str:
+    return f"https://www.youtube.com/watch?v={video}"
+
+
+def _ask_json(runner: Runner, what: str, cost: int, url: str, *extra: str) -> dict[str, Any]:
+    """One turn in the queue: what yt-dlp knows about `url`, nothing downloaded."""
+    argv = [*YTDLP, *YTDLP_POLITE, *extra, "--skip-download", "--dump-single-json", url]
+    with youtube_gate().turn(what, cost) as turn:
+        ran = runner(argv)
+        if ran.code == 127:
+            raise LibraryError("yt-dlp runs through `uvx`, and uv is not on PATH")
+        if line := youtube_module().refusal_line(ran.err, prefixed=True):
+            turn.refused(line)
+        if not ran.ok:
+            raise LibraryError(f"yt-dlp: {(ran.err.strip().splitlines() or [str(ran.code)])[-1]}")
+    return json.loads(ran.out)
+
+
+def _channel_of(url: str) -> tuple[str, str, tuple[str, ...]]:
+    """`(key, base address, tabs)` for a channel's or a playlist's address, else `("", "", ())`."""
+    parts = urllib.parse.urlsplit(url)
+    segments = [s for s in parts.path.split("/") if s]
+    listed = urllib.parse.parse_qs(parts.query).get("list", [""])[0]
+    if segments[:1] == ["playlist"] and listed:
+        return listed, f"https://www.youtube.com/playlist?list={listed}", ("",)
+    size = 1 if segments and segments[0].startswith("@") else 2
+    if not segments or (size == 2 and (segments[0] not in ("channel", "c", "user") or len(segments) < 2)):
+        return "", "", ()
+    tab = segments[size] if len(segments) > size and segments[size] in CHANNEL_TABS else ""
+    base = "https://www.youtube.com/" + "/".join(segments[:size])
+    return segments[size - 1], base, (tab,) if tab else ("videos", "shorts")
+
+
+def _list_facts(runner: Runner, entry: Path, kind: str, key: str, addresses: list[str], count: int) -> list[Any]:
+    """A channel's tabs or a search, flat: one request for each page, none for each video."""
+    videos: list[Any] = []
+    about: dict[str, Any] = {}
+    cost = -(-count // (SEARCH_PAGE if kind == "searches" else LIST_PAGE))
+    for address in addresses:
+        try:
+            info = _ask_json(runner, f"list {address}", cost, address, "--flat-playlist", "--playlist-end", str(count))
+        except LibraryError as error:
+            if isinstance(error, YouTubeStopped) or "does not have a" not in str(error):
+                raise
+            continue  # a channel with no shorts, or no videos
+        if channel := info.get("channel") or info.get("uploader"):
+            about = {"channel": channel, "channel_id": info.get("channel_id"), "handle": key}
+        videos.extend(youtube_store().trimmed(v) for v in info.get("entries") or [] if v and v.get("id"))
+    read = stamp()
+    videos = [v | {k: about[k] for k in ("channel",) if k in about and not v.get(k)} for v in videos]
+    youtube_store().add_reading(entry, kind, key, read, {"videos": videos}, **about)
+    youtube_store().add_counts(entry, read, videos)
+    return videos
+
+
+def _one_facts(runner: Runner, entry: Path, url: str, count: int, refresh: bool) -> dict[str, Any]:
+    store = youtube_store()
+    key, base, tabs = _channel_of(url)
+    if key:
+        held = store.latest(store.path_of(entry, "channels", key))
+        if held and not refresh:
+            return {"channel": key, "read": held["read"], "videos": held["videos"], "asked": False}
+        addresses = [f"{base}/{tab}" if tab else base for tab in tabs]
+        videos = _list_facts(runner, entry, "channels", key, addresses, count)
+        return {"channel": key, "read": stamp(), "videos": videos, "asked": True}
+    video = _video_id(url)
+    path = store.path_of(entry, "videos", video)
+    if (held := store.latest(path)) and not refresh:
+        return {"video": held, "asked": False}
+    info = _ask_json(runner, f"facts {video}", 1, _watch(video), "--no-playlist")
+    store.keep_video(entry, stamp(), info)
+    return {"video": store.latest(path), "asked": True}
+
+
+def _say_video(video: dict[str, Any]) -> None:
+    counts = ", ".join(
+        f"{video[key]:,} {name}"
+        for key, name in (("view_count", "views"), ("like_count", "likes"), ("comment_count", "comments"))
+        if isinstance(video.get(key), int)
+    )
+    day = video.get("upload_date") or "day unknown"
+    print(f"  {video.get('id')}  {day}  {video.get('title', '')}" + (f"  ({counts})" if counts else ""))
+
+
+def cmd_facts(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """What YouTube says of videos, channels, playlists or a search, with the day it was read."""
+    if not args.urls and not args.search:
+        raise LibraryError("name a video, channel or playlist address, or pass --search TERMS")
+    if not 0 < args.count <= 300:
+        raise LibraryError("--count is 1 to 300")
+    entry = youtube_entry(store_root(args.root))
+    results = [_one_facts(runner, entry, url, args.count, args.refresh) for url in args.urls]
+    if args.search:
+        key = youtube_store().slug(args.search.lower())
+        held = youtube_store().latest(youtube_store().path_of(entry, "searches", key))
+        if held and not args.refresh:
+            results.append({"search": args.search, "read": held["read"], "videos": held["videos"], "asked": False})
+        else:
+            address = f"ytsearch{args.count}:{args.search}"
+            videos = _list_facts(runner, entry, "searches", key, [address], args.count)
+            results.append({"search": args.search, "read": stamp(), "videos": videos, "asked": True})
+    if not args.json:
+        for result in results:
+            if "video" in result:
+                video = result["video"]
+                print(f"read {video['read']}" + ("" if result["asked"] else " (from disk; --refresh asks again)"))
+                _say_video(video)
+            else:
+                name = result.get("channel") or f"search {result.get('search')!r}"
+                old = "" if result["asked"] else " (from disk; --refresh asks again)"
+                print(f"{name}: {len(result['videos'])} video(s), read {result['read']}{old}")
+                for video in result["videos"]:
+                    _say_video(video)
+        print(f"kept in {entry}")
+    return {"path": str(entry), "results": results}
+
+
+def cmd_videos(args: argparse.Namespace, _runner: Runner) -> dict[str, Any]:
+    """The videos already known, from disk alone, with what their views gained between readings."""
+    entry = store_root(args.root) / "docs" / youtube_store().ENTRY
+    found = youtube_store().query(entry, channel=args.channel or "", word=args.grep or "", since=args.since or "")
+    if not args.json:
+        for video in found:
+            views = "" if video["views"] is None else f"  {video['views']:,} views"
+            gained = "" if video["gained"] is None else f" ({video['gained']:+,} since {video['since']})"
+            day = video["published"] or "day unknown"
+            print(f"{video['id']}  {day}  {video['channel']}: {video['title']}{views}{gained}")
+        print(f"{len(found)} video(s); the counts table: {entry / youtube_store().COUNTS}")
+    return {"videos": found, "counts": str(entry / youtube_store().COUNTS)}
+
+
+def cmd_comments(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """A video's top comments, kept with the day they were read."""
+    video = _video_id(args.url)
+    if not 0 < args.max <= 500:
+        raise LibraryError("--max is 1 to 500")
+    store = youtube_store()
+    entry = youtube_entry(store_root(args.root))
+    path = store.path_of(entry, "comments", video)
+    held = store.latest(path)
+    asked = not held or args.refresh
+    if asked:
+        info = _ask_json(
+            runner,
+            f"comments {video}",
+            1 + -(-args.max // COMMENT_PAGE),
+            _watch(video),
+            "--no-playlist",
+            "--write-comments",
+            "--extractor-args",
+            f"youtube:max_comments={args.max},all,0,0;comment_sort=top",
+            "--sleep-requests",
+            "2",
+        )
+        names = ("author", "text", "like_count", "timestamp", "id", "parent")
+        comments = [{k: c[k] for k in names if c.get(k) is not None} for c in info.get("comments") or []]
+        read = stamp()
+        store.add_reading(entry, "comments", video, read, {"comments": comments})
+        store.keep_video(entry, read, info)
+        held = store.latest(path)
+    if not args.json:
+        old = "" if asked else " (from disk; --refresh asks again)"
+        print(f"{len(held['comments'])} comment(s) of {video}, read {held['read']}{old}: {path}")
+    return {"video": video, "read": held["read"], "comments": len(held["comments"]), "path": str(path), "asked": asked}
+
+
+def _seconds(text: str) -> float:
+    parts = text.strip().split(":")
+    try:
+        numbers = [float(part) for part in parts]
+    except ValueError:
+        numbers = []
+    if not 0 < len(numbers) <= 3 or any(n < 0 for n in numbers):
+        raise LibraryError(f"--at takes seconds or m:ss, not {text!r}")
+    return sum(n * 60**i for i, n in enumerate(reversed(numbers)))
+
+
+def _ffmpeg(runner: Runner) -> str:
+    if found := shutil.which("ffmpeg"):
+        return found
+    code = "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+    ran = runner(["uv", "run", "--no-project", "--with", "imageio-ffmpeg", "python", "-c", code])
+    if not ran.ok or not ran.out.strip():
+        raise LibraryError("no ffmpeg on PATH, and `uv run --with imageio-ffmpeg` gave none")
+    return ran.out.strip().splitlines()[-1]
+
+
+def _video_file(runner: Runner, entry: Path, video: str) -> Path:
+    """The video itself, at 720 pixels high at most, from the queue's cache or downloaded once."""
+    folder = youtube_gate().cache_dir / "video"
+
+    def held() -> list[Path]:
+        return [p for p in folder.glob(f"{video}.*") if p.suffix not in (".json", ".part", ".ytdl")]
+
+    if held():
+        return held()[0]
+    folder.mkdir(parents=True, exist_ok=True)
+    argv = [*YTDLP, *YTDLP_POLITE, "--no-playlist", "-f", FRAME_FORMAT, "--limit-rate", "2M"]
+    argv += ["--max-filesize", "300M", "--write-info-json", "-o", str(folder / "%(id)s.%(ext)s"), _watch(video)]
+    with youtube_gate().turn(f"video {video}") as turn:
+        ran = runner(argv)
+        if line := youtube_module().refusal_line(ran.err, prefixed=True):
+            turn.refused(line)
+        if not ran.ok:
+            raise LibraryError(f"yt-dlp: {(ran.err.strip().splitlines() or [str(ran.code)])[-1]}")
+    info = folder / f"{video}.info.json"
+    if info.is_file():
+        youtube_store().keep_video(entry, stamp(), json.loads(info.read_text(encoding="utf-8")))
+        info.unlink()
+    if not held():
+        raise LibraryError(f"{video}: nothing was downloaded (a video over 300 MB is left)")
+    return held()[0]
+
+
+def cmd_frames(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """Pictures of a video at chosen seconds into `assets/youtube.com--<id>/`, study only."""
+    video = _video_id(args.url)
+    times = [_seconds(t) for t in args.at.split(",") if t.strip()]
+    if not times:
+        raise LibraryError("--at takes seconds or m:ss, comma separated")
+    root = store_root(args.root)
+    target = held_entry(root, "assets", f"youtube.com--{video}")
+    wanted = {f"t{seconds:08.2f}s.png": seconds for seconds in times}
+    missing = {name: s for name, s in wanted.items() if not (target / name).is_file()}
+    if missing:
+        source = _video_file(runner, youtube_entry(root), video)
+        ffmpeg = _ffmpeg(runner)
+        target.mkdir(parents=True, exist_ok=True)
+        for name, seconds in missing.items():
+            out = target / name
+            ran = runner(
+                [ffmpeg, "-v", "error", "-y", "-ss", f"{seconds}", "-i", str(source), "-frames:v", "1", str(out)]
+            )
+            if not ran.ok or not out.is_file():
+                raise LibraryError(f"no frame at {seconds} s (past the end?): {ran.err.strip()[-300:]}")
+        note = "frames taken by the library from the video"
+        record = render_provenance(
+            _watch(video), ASSET_KIND, today(), today(), note, licence=FRAME_LICENSE, downloads=[]
+        )
+        (target / PROVENANCE).write_text(record, encoding="utf-8", newline="\n")
+        write_manifest(target, {name: f"{_watch(video)} at {s} s" for name, s in missing.items()})
+    paths = [str(target / name) for name in wanted]
+    if not args.json:
+        print("\n".join(paths))
+    return {"path": str(target), "frames": paths}
 
 
 # --------------------------------------------------------------------------------------------
@@ -8926,6 +9222,24 @@ def build_parser() -> argparse.ArgumentParser:
     health.add_argument("--limit", type=int, metavar="N", help="stop after recording N entries")
     health.add_argument("--dry-run", action="store_true", help="say which entries would be asked about")
 
+    facts = subparsers.add_parser(
+        "facts", parents=[common], help="what YouTube says of videos, channels or a search, kept and dated"
+    )
+    facts.add_argument("urls", nargs="*", help="video, channel or playlist addresses")
+    facts.add_argument("--search", help="search YouTube for these words (a flat list, no video looked up)")
+    facts.add_argument("--count", type=int, default=30, help="videos of a channel or search (default: 30)")
+    facts.add_argument("--refresh", action="store_true", help="ask again; the old reading is kept")
+    videos = subparsers.add_parser("videos", parents=[common], help="the videos already known, from disk alone")
+    videos.add_argument("--channel", help="part of a channel's name, id or handle")
+    videos.add_argument("--grep", help="a word in the title, description or tags")
+    videos.add_argument("--since", help="published on or after YYYY-MM-DD")
+    comments = subparsers.add_parser("comments", parents=[common], help="a video's top comments, kept and dated")
+    comments.add_argument("url", help="a YouTube video")
+    comments.add_argument("--max", type=int, default=100, help="top comments to read (default: 100)")
+    comments.add_argument("--refresh", action="store_true", help="ask again; the old reading is kept")
+    frames = subparsers.add_parser("frames", parents=[common], help="pictures of a video at chosen seconds")
+    frames.add_argument("url", help="a YouTube video")
+    frames.add_argument("--at", required=True, help="seconds or m:ss, comma separated: 0:05,42")
     youtube = subparsers.add_parser("youtube", help="where the machine's YouTube queue stands")
     youtube.add_argument("--json", action="store_true", help="machine-readable output")
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
@@ -8962,6 +9276,7 @@ GUIDES: dict[str, tuple[str, str]] = {
     "assets": ("assets", "keeping art and other files for their bytes, licences, manifests"),
     "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
     "fetch": ("fetching", "robots.txt and politeness; the order of routes; cite-check's verdicts"),
+    "youtube": ("youtube", "a video's facts, words, comments and frames; what is kept; the queue"),
     "dependency": ("judging-a-dependency", "judging a package: which command, which report lines are traps"),
     "traps": ("dependency-health", "before writing a dependency recommendation: what the numbers hide"),
     "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
@@ -9009,6 +9324,10 @@ COMMAND_GUIDES = {
     "ask": "lens",
     "transcript": "add",
     "youtube": "fetch",
+    "facts": "youtube",
+    "videos": "youtube",
+    "comments": "youtube",
+    "frames": "youtube",
     "screenshots": "assets",
     "api": "add",
     "asset": "assets",
@@ -9063,6 +9382,14 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "transcript": ("transcript https://www.youtube.com/watch?v=abc",),
     "youtube": ("youtube", "youtube --json"),
+    "facts": (
+        "facts https://www.youtube.com/watch?v=abc",
+        "facts https://www.youtube.com/@someone",
+        "facts --search 'isometric devlog' --count 20",
+    ),
+    "videos": ("videos --channel someone", "videos --grep isometric --since 2026-01-01"),
+    "comments": ("comments https://youtu.be/abc --max 100",),
+    "frames": ("frames https://youtu.be/abc --at 0:05,0:42",),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
     "map": ("map github.com--owner--repo",),
@@ -9127,6 +9454,10 @@ COMMANDS = {
     "ask": cmd_ask,
     "transcript": cmd_transcript,
     "youtube": cmd_youtube,
+    "facts": cmd_facts,
+    "videos": cmd_videos,
+    "comments": cmd_comments,
+    "frames": cmd_frames,
     "screenshots": cmd_screenshots,
     "api": cmd_api,
     "asset": cmd_asset,

@@ -226,7 +226,7 @@ UNDECIDED_SOURCES = ("default", WORK_DEFAULT_SOURCE, WORK_OWN_SOURCE)
 
 MODES = ("repo", "store", "both")
 # The plan file standard: UTF-8 with no byte-order mark and LF line ends. See `decode_plan`.
-BOM = "﻿"
+BOM = "\ufeff"
 PLAN_ENCODING = "utf-8"
 TAG_NAMES = ("NEEDS CLARIFICATION", "DECISION", "PITFALL", "DEFERRED", "UNVERIFIED")
 # Anchored as SKILL.md specifies: a tag opens its own line, optionally after a blockquote, a list

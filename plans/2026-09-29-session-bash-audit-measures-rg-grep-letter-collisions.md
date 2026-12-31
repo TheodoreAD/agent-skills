@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-09-29
 ---
 
@@ -35,3 +35,8 @@ samples, the way `rg-replace` is.
 Add the rows to `audit.py`'s pattern table beside `rg-replace`, anchored the same way (command
 segment start, short flag group), with tests from real samples. Then run it over the corpus to give
 the power-user-linux-setup plan a rate before the rule's wording changes.
+
+## Migrated to
+
+- the `rg-L`, `rg-h` and `rg-I` rows in `skills/session-bash-audit/scripts/audit.py`. Not done: a
+  rate over the past transcripts, which any `audit.py` run now prints.

@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 ---
 
 # `harvest.py turns` refuses a session whose worktree is gone
@@ -13,3 +13,8 @@ explains"). It is this repo's own transcript, so the close-out could not reread 
 Likely direction, not checked against the code: classify a `--claude-worktrees-<name>` project
 folder by the repo it was made from, also when the folder on disk is gone. It must stay a refusal
 where that repo itself may not be quoted.
+
+## Migrated to
+
+- `Compartments._fold` in the three transcript readers, held together by
+  `tests/unit/test_compartments.py`.

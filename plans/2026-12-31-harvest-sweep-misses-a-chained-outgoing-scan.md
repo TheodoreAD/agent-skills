@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-31
 ---
 
@@ -19,3 +19,8 @@ naming the repo. Both printed 0 hits.
 
 Count a scan by the directory the call ran in, not only by the repo's name in the command. Not
 looked into in the code.
+
+## Migrated to
+
+- `SCAN_CALL_RE` in `skills/session-harvest/scripts/harvest.py`. The cause was the quoted script
+  path, not the chaining.

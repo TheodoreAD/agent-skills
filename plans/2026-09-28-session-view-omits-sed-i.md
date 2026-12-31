@@ -1,10 +1,6 @@
 ---
-status: idea
+status: landed
 updated: 2026-09-28
-source_repo: github.com-personal/power-user-linux-setup
-source_session: b73129dd-6136-41c3-a026-8e871581bc14.jsonl
-source_moment: 2026-09-27T22:09:00Z
-source_plan:
 ---
 
 # The per-session view omits `sed-i`, so a breach of the Edit rule reads as clean
@@ -39,3 +35,8 @@ Add `sed-i` to `SESSION_ROWS` beside `heredoc`, and decide deliberately for `env
 and `label-echo` — either in the view, or a comment saying why a defined row is kept out of it. A
 test that every row in the pattern table is either in `SESSION_ROWS` or named in an explicit
 exclusion list would stop the next one arriving the same way.
+
+## Migrated to
+
+- `SESSION_ROWS` and `NOT_IN_SESSION_VIEW` in `skills/session-bash-audit/scripts/audit.py`, with a
+  test.

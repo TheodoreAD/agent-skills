@@ -32,7 +32,16 @@ def _load(name: str):
 _load("plans")
 decisions = _load("decisions")
 # `new` and `reply` import these on use, which stand beside the script when it runs but not here.
-for _name in ("desk_state", "desk_ground", "desk_news", "desk_reading", "desk_questions", "desk_screens", "desk"):
+for _name in (
+    "desk_state",
+    "desk_ground",
+    "desk_news",
+    "desk_reading",
+    "desk_notes",
+    "desk_questions",
+    "desk_screens",
+    "desk",
+):
     _load(_name)
 
 FULL = """\

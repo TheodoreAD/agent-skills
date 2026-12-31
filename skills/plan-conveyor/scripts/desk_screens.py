@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import math
 import os
 import re
 import struct
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -20,6 +22,7 @@ from typing import Any
 import decisions
 import desk_ground
 import desk_news
+import desk_notes
 import desk_reading
 from desk_questions import (
     BLOCKS,
@@ -82,6 +85,7 @@ class Project:
     private: bool
     title: str
     first: bool = False  # stands before all others
+    notes_only: bool = False  # a listed place with notes, and no records: no rule says where they would go
 
 
 OFFICE = "Head office"  # the desk of the plans store: what belongs to no project, or to several
@@ -91,7 +95,13 @@ def project_of(path: Path) -> Project:
     if store := decisions.store_at(path):
         return Project(store.path, _home_of(store.path), store.tier != plans.SHAREABLE, OFFICE, first=True)
     space = plans.Workspace(path)
-    routing = space.require_routable()
+    try:
+        routing = space.require_routable()
+    except plans.NeedsDecision:
+        root = plans.repo_root_of(path)
+        if root and (place := desk_notes.place_of(space, checkouts(root)[0])).listed:
+            return Project(place.root, _home_of(place.root), False, place.name, notes_only=True)
+        raise
     if routing.repo_root is None:
         raise decisions.DecisionError(f"{path} is in no repo")
     main = checkouts(routing.repo_root)[0]
@@ -111,7 +121,10 @@ def pictures_of(path: Path) -> Path:
     pictures = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "plan-conveyor" / "pictures"
     if decisions.store_at(path):
         return pictures / plans.UNSCOPED_DIR
-    routing = plans.Workspace(path).require_routable()
+    try:
+        routing = plans.Workspace(path).require_routable()
+    except plans.NeedsDecision:
+        return pictures / project_of(path).repo.name
     return pictures / (routing.folder or routing.rel or (routing.repo_root or path).name)
 
 
@@ -244,6 +257,8 @@ MOST_PICTURES_OF_A_PAGE = 60
 
 def reading_folders(repo: Path) -> list[Path]:
     """Where this project's pieces are: in the checkout itself first, then in its worktrees, then the store."""
+    if project_of(repo).notes_only:
+        return []
     at = decisions.place(argparse.Namespace(dir=None, path=repo))
     own = desk_reading.folder_of(at)
     folders = [own]
@@ -299,8 +314,10 @@ def reading(
     project: Project, ledger: decisions.Ledger
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, object]]]:
     """The pieces of this project ready to be drawn, by number, and their pictures."""
-    pieces = desk_reading.load(reading_folders(project.repo))
-    at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
+    notes = _notes(project)
+    gone = {number for note in notes for number in note.replaces}
+    pieces = [one for one in desk_reading.load(reading_folders(project.repo)) if one.number not in gone]
+    at = _place(project)
     linked = desk_reading.links(pieces, ledger, [at.plans] if at.plans else [])
     kept = pictures_of(project.repo)
     drawn: dict[str, dict[str, Any]] = {}
@@ -339,7 +356,77 @@ def reading(
                 for one in piece.said
             ],
         }
+    place = desk_notes.place_of(plans.Workspace(project.repo), project.repo) if notes else None
+    for note in notes:
+        assert place is not None
+        names = {ref: f"reading/{note.slug}/{i}" for i, (_, ref, _) in enumerate(note.pictures)}
+        pictures |= {names[ref]: _view(file, alt) for alt, ref, file in note.pictures}
+        drawn[note.slug] = _note_json(place, note, names)
     return drawn, pictures
+
+
+def _note_json(place: desk_notes.Place, note: desk_notes.Note, pictures: dict[str, str]) -> dict[str, Any]:
+    """A note as a piece is drawn, with what only a note has."""
+    return {
+        "number": note.slug,
+        "name": f"{place.name}/{note.slug}",
+        "is_note": True,
+        "doc": note.path.relative_to(place.root).as_posix(),
+        "title": note.title,
+        "note": note.short,
+        "pictures": [],
+        "shown_pictures": pictures,
+        "text": note.rest,
+        "day": note.day,
+        "labels": [note.label] if note.label else [],
+        "asked_by": "",
+        "sure": "",
+        "shown": "",
+        "page": {},
+        "file": str(note.path),
+        "aliases": list(note.aliases),
+        "decisions": [],
+        "plans": [],
+        "faults": [],
+        "mark": note.mark,
+        "read_in_file": note.read,
+        "links": dict.fromkeys(note.links, "related"),
+        "in_file": [],
+    }
+
+
+def _place(project: Project) -> decisions.Place:
+    """Where the records of a project are; for a place with notes alone, where there are none."""
+    if project.notes_only:
+        return decisions.Place(project.repo / "docs" / "decisions", project.repo, None, "")
+    return decisions.place(argparse.Namespace(dir=None, path=project.repo))
+
+
+def _notes(project: Project) -> list[desk_notes.Note]:
+    """The notes of the place that this project is. One whose short view has changed since it was read loses
+    its `read:`, where its file may be written. Those that are there when a desk first looks count as read."""
+    if decisions.store_at(project.repo):
+        return []
+    place = desk_notes.place_of(plans.Workspace(project.repo), project.repo)
+    notes = desk_notes.load(place, _inside)
+    for i, note in enumerate(notes):
+        stale = note.read and note.read != note.mark
+        if stale and desk_notes.set_read(note.path, "", f"{place.name}/{note.slug}", published):
+            notes[i] = replace(note, read="")
+    Store(project.home).first_notes({note.path.relative_to(place.root).as_posix(): note.mark for note in notes})
+    return notes
+
+
+def draw_places(path: Path) -> None:
+    """A desk for each listed place that has none yet, so that its notes stand on the page."""
+    space = plans.Workspace(path)
+    for place in desk_notes.listed_places(space):
+        if (_home_of(place.root) / "desk.json").is_file():
+            continue
+        try:
+            look(place.root)
+        except (plans.PlanError, plans.NeedsDecision, OSError) as exc:
+            logging.getLogger(__name__).warning("the notes of %s are not listed: %s", place.name, exc)
 
 
 def _you_said(given: Given) -> str:
@@ -390,7 +477,7 @@ def piece_states(drawn: dict[str, Any], store: Store) -> dict[str, dict[str, Any
     found: dict[str, dict[str, Any]] = {}
     for number, piece in pieces.items():
         found[number] = {
-            "read": store.read_mark(piece["doc"]) == piece["mark"],
+            "read": _is_read(store, piece),
             "opened": store.opened(piece["doc"]) == piece["mark"],
             "opened_at": store.opened_at(piece["doc"]),
             "prompts": _prompts(piece, store, number),
@@ -400,6 +487,30 @@ def piece_states(drawn: dict[str, Any], store: Store) -> dict[str, dict[str, Any
             ],
         }
     return found
+
+
+def published(folder: Path) -> bool:
+    """Whether anybody can read what is written in `folder`. What cannot be found out counts as yes."""
+    root = plans.repo_root_of(folder)
+    remotes = plans.remote_urls(root) if root else {}
+    for url in remotes.values():
+        command = ["gh", "repo", "view", url, "--json", "visibility", "--jq", ".visibility"]
+        try:
+            asked = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+        if asked.returncode or asked.stdout.strip() != "PRIVATE":
+            return True
+    return False
+
+
+def _is_read(store: Store, piece: dict[str, Any]) -> bool:
+    """By what the desk holds of the person's press; else, for a note, by the note or the first day."""
+    if (marked := store.read_mark(piece["doc"])) or not piece.get("is_note"):
+        return marked == piece["mark"]
+    return piece["mark"] in (piece["read_in_file"], store.known(piece["doc"]))
 
 
 def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
@@ -692,7 +803,7 @@ def _asked_before(ledger: decisions.Ledger, store: Store) -> set[str]:
 def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
     """Reads the project at `path` anew and writes its three files."""
     project = project_of(path)
-    at = decisions.place(argparse.Namespace(dir=None, path=project.repo))
+    at = _place(project)
     before = read_json(project.home / "desk.json")
     # Remembered, so that whoever refreshes later counts the questions whose pictures it names.
     file = str(Path(extras).resolve()) if extras else before.get("extras")

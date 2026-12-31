@@ -78,8 +78,8 @@ def bakery(tmp_path: Path) -> Generator[Bakery, None, None]:
         "PLAN_CONVEYOR_DESK_PORT": str(port),
         "PYTHONUTF8": "1",
     }
-    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
-    for call in (["init", "-q", "-b", "main"], ["add", "."], [*who, "commit", "-qm", "start"]):
+    who = [["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"]]
+    for call in (["init", "-q", "-b", "main"], *who, ["add", "."], ["commit", "-qm", "start"]):
         subprocess.run(["git", *call], cwd=repo, env=env, check=True, capture_output=True)
     made = Bakery(repo, env)
     made.address = made.crowley("open", "--no-browser")

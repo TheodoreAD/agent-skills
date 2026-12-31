@@ -184,13 +184,20 @@ def a_piece(bakery: Bakery) -> None:
         "# Ovens\n\nThe long story of the stone oven.\n\n![The stone oven](oven.png)\n", encoding="utf-8"
     )
     Image.new("RGB", (320, 200), (70, 40, 30)).save(bakery.repo / "docs/oven.png")
-    bakery.crowley(
-        *("reading", "Three ovens compared", "--sentence", "The stone oven bakes best and costs the most."),
-        *("--point", "It holds its heat through a whole morning.", "--point", "The steel one is warm in ten minutes."),
-        *("--picture", str(bakery.repo / "docs/oven.png"), "--page", "docs/ovens.md"),
-        *("--sure", "leaning", "--label", "ovens", "--decision", "6", "--who", "oven-study"),
+    bakery.piece(
+        "Three ovens compared",
+        "The stone oven bakes best and costs the most.\n\n- It holds its heat through a whole morning.\n"
+        "- The steel one is warm in ten minutes.",
+        picture="docs/oven.png",
+        front={
+            "page": "docs/ovens.md",
+            "sure": "leaning",
+            "labels": "ovens",
+            "decisions": "6",
+            "asked-by": "oven-study",
+        },
     )
-    bakery.crowley("reading", "Where the rye comes from", "--sentence", "One mill sells it.", "--label", "flour")
+    bakery.piece("Where the rye comes from", "One mill sells it.", front={"labels": "flour"})
 
 
 def rows(person: Person) -> str:
@@ -234,7 +241,8 @@ def two_things_are_asked_on_a_piece_and_one_is_done(person: Person, bakery: Bake
     assert "And compare what they cost." in person.page.locator(sent).nth(1).inner_text()
     bakery.crowley("take", "r-1", "--understood", "The clay oven and the prices.")
     person.until(lambda: person.page.locator(f"{sent} [data-worded^=state-taken]").count() == 2)
-    bakery.crowley("reading", "The clay oven", "--sentence", "It bakes well and cracks.", "--answers", "1")
+    bakery.piece("The clay oven", "It bakes well and cracks.", answers="1")
+    bakery.crowley("say", "r-1", "--state", "done")
     person.until(lambda: person.page.locator(f"{sent} [data-worded^=state-done]").count() == 2)
     person.sees("#list .fresh")
     person.click("#list .fresh")
@@ -266,7 +274,7 @@ def a_link_is_added_from_the_page(person: Person, bakery: Bakery) -> None:
 def the_reading_tab_leads_back_to_where_they_were(person: Person, bakery: Bakery) -> None:
     a_piece(bakery)
     long = "\n\n".join(f"Paragraph {i} of a study that takes a while." for i in range(80))
-    bakery.crowley("reading", "A long one", "--sentence", "It takes time.", "--label", "flour")
+    bakery.piece("A long one", "It takes time.", front={"labels": "flour"})
     file = bakery.repo / "docs/reading/3.md"
     file.write_text(f"{file.read_text(encoding='utf-8')}\n## Text\n\n{long}\n", encoding="utf-8")
     bakery.crowley("subjects")
@@ -305,6 +313,27 @@ def a_piece_is_found_by_a_word(person: Person, bakery: Bakery) -> None:
     person.click("#find")
     person.types("rye")
     person.until(lambda: "rye" in rows(person) and "ovens compared" not in rows(person))
+
+
+def a_note_is_read_to_its_end_and_marked(person: Person, bakery: Bakery) -> None:
+    note = bakery.repo / "docs/ovens.md"
+    note.write_text(
+        "---\ndescription: ovens\n---\n\n# How ovens differ\n\n## In short\n\nThe stone oven bakes best.\n\n"
+        "## Figures\n\nThe long story of the figures.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    bakery.git("add", "docs/ovens.md")
+    bakery.git("commit", "-qm", "a note")
+    bakery.crowley("subjects")
+    person.page.reload()
+    person.click("[data-place=reading]")
+    person.sees("section.note h1:has-text('How ovens differ')")
+    assert not person.page.locator("text=The long story of the figures.").is_visible()
+    person.click("section.note .rest summary")
+    person.sees("section.note .full >> text=The long story of the figures.")
+    person.click("section.note .rest .markread")
+    person.until(lambda: "read: " in note.read_text(encoding="utf-8"))
 
 
 SIGHT = "section.sight:not([hidden])"
@@ -412,6 +441,7 @@ FLOWS = (
     Flow(a_link_is_added_from_the_page, 6),
     Flow(the_reading_tab_leads_back_to_where_they_were, 4),
     Flow(a_piece_is_found_by_a_word, 2),
+    Flow(a_note_is_read_to_its_end_and_marked, 3),
 )
 
 

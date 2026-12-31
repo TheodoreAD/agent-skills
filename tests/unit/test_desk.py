@@ -43,6 +43,7 @@ state = _load("desk_state")
 desk_ground = _load("desk_ground")
 desk_news = _load("desk_news")
 desk_reading = _load("desk_reading")
+_load("desk_notes")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
 desk = _load("desk")
@@ -1133,7 +1134,7 @@ def test_a_repo_whose_host_says_nothing_counts_as_public(bakery: Path, monkeypat
     root = bakery
     monkeypatch.setattr(desk.plans, "repo_root_of", lambda _folder: root)
     monkeypatch.setattr(desk.plans, "remote_urls", lambda _root: {"origin": "https://example.invalid/a/b.git"})
-    monkeypatch.setattr(desk.subprocess, "run", no_answer)
+    monkeypatch.setattr(desk_screens.subprocess, "run", no_answer)
     assert desk.published(bakery)
 
 
@@ -1335,22 +1336,28 @@ def test_a_published_repo_keeps_what_was_shown_out_of_itself(
     assert "The shelf is straightened." in text
 
 
-def write_piece(repo: Path, *flags: str, title: str = "Three ovens compared") -> int:
-    """A piece about ovens, with a long page that shows a picture and a picture for the short version."""
+def write_piece(repo: Path, *, title: str = "Three ovens compared", decision: str = "") -> int:
+    """A piece about ovens, with a long page that shows a picture and a picture for the short version. No command
+    writes one any more: these are the files that are there from before."""
     (repo / "docs/studies").mkdir(exist_ok=True)
     (repo / "docs/studies/oven.png").write_bytes(plain(30))
     (repo / "docs/studies/ovens.md").write_text(
         "# Ovens\n\nThe long story of the stone oven.\n\n![The stone oven](oven.png)\n", encoding="utf-8"
     )
-    call = ["reading", title, "--sentence", "The stone oven bakes best.", "--point", "It holds its heat."]
-    call += ["--picture", str(repo / "docs/studies/oven.png"), "--page", "docs/studies/ovens.md"]
-    call += ["--sure", "leaning", "--label", "ovens", "--label", "heat", "--who", "baker-job"]
-    return desk.main([*call, *flags, "--path", str(repo)])
+    picture = desk_screens.keep_picture(desk_screens.pictures_of(repo), repo / "docs/studies/oven.png")
+    front = {"day": TODAY, "labels": "ovens, heat", "asked-by": "baker-job", "sure": "leaning"}
+    front |= {"page": "docs/studies/ovens.md", "decisions": decision}
+    folder = repo / "docs/reading"
+    folder.mkdir(exist_ok=True)
+    number = desk_reading.next_number(folder, [])
+    note = "The stone oven bakes best.\n\n- It holds its heat."
+    path = folder / f"{number}.md"
+    desk_reading.save(desk_reading.Piece(number, title, path, front, note, ((title, picture),)))
+    return 0
 
 
 def test_a_piece_of_reading_has_a_short_version_and_a_lasting_name(bakery: Path, capsys: pytest.CaptureFixture[str]):
-    assert write_piece(bakery, "--decision", "1") == 0
-    assert "reading 1: " in capsys.readouterr().out
+    assert write_piece(bakery, decision="1") == 0
     piece = desk_reading.read(bakery / "docs/reading/1.md")
     assert piece.front["page"] == "docs/studies/ovens.md"
     assert desk_reading.sentence_and_points(piece.note) == ("The stone oven bakes best.", ["It holds its heat."])
@@ -1378,18 +1385,10 @@ def test_a_piece_of_reading_has_a_short_version_and_a_lasting_name(bakery: Path,
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize(
-    ("flags", "why"),
-    [
-        (["--point", "a", "--point", "b", "--point", "c", "--point", "d", "--point", "e"], "6 points"),
-        (["--point", "word " * 26], "its point has 26 words"),
-        (["--page", "docs/none.md"], "no page"),
-    ],
-)
-def test_a_short_version_stays_short(bakery: Path, capsys: pytest.CaptureFixture[str], flags: list[str], why: str):
-    assert write_piece(bakery, *flags) == 1
-    assert why in capsys.readouterr().err
-    assert not (bakery / "docs/reading").exists()
+def test_a_long_short_version_is_reported(bakery: Path):
+    points = "\n".join(f"- {one}" for one in "abcdef")
+    piece = desk_reading.Piece("1", "Ovens", None, {}, f"Stone.\n\n{points}")
+    assert desk_reading.faults(piece) == ["it has 6 points, at most 5"]
 
 
 def test_a_piece_and_what_rests_on_it_link_both_ways(bakery: Path):
@@ -1490,8 +1489,11 @@ def test_what_is_sent_on_a_piece_is_never_overwritten_and_says_how_it_stands(
     assert take(bakery, "--understood", "Two more ovens.", number="r-1") == 0
     assert [one["state"] for one in on_piece(bakery)["prompts"]] == ["taken", "taken"]
     assert give(bakery, "r-1", capsys, kind="words", words="and a third thing")[0] == 0
-    assert write_piece(bakery, "--answers", "1", title="Steel and clay ovens") == 0
-    assert "not read yet" in capsys.readouterr().out
+    assert write_piece(bakery, title="Steel and clay ovens") == 0
+    follow_up = bakery / "docs/reading/2.md"
+    linked = desk_reading.add_link(desk_reading.read(follow_up), "1", "Three ovens compared", answers=True)
+    desk_reading.save(linked)
+    assert desk.main(["say", "r-1", "--state", "done", "--path", str(bakery)]) == 0
     assert [one["state"] for one in on_piece(bakery)["prompts"]] == ["done", "done", "sent"]
     assert [(one["number"], one["how"]) for one in on_piece(bakery)["back"]] == [("2", "answers")]
     assert [(one["number"], one["how"]) for one in on_piece(bakery, "2")["links"]] == [("1", "answers")]
@@ -2716,3 +2718,224 @@ def test_crowley_is_turned_off_with_one_setting(bakery: Path):
     config = Path(os.environ["PLAN_CONVEYOR_CONFIG"])
     config.write_text(config.read_text(encoding="utf-8") + "\n[crowley]\nvoice = false\n", encoding="utf-8")
     assert line not in desk_page.project_page(on_desk(bakery)[0])
+
+
+# ---------------------------------------------------------------- notes to read
+
+
+def a_note(short: str = "The stone oven bakes best.", front: str = "description: ovens\n", body: str = "") -> str:
+    return f"---\n{front}---\n\n# How ovens differ\n\n## In short\n\n{short}\n\n## Figures\n\nThe long story. {body}\n"
+
+
+def said(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+def committed(repo: Path, name: str, text: str) -> Path:
+    for key, value in (("user.name", "t"), ("user.email", "t@example.invalid")):
+        git(repo, "config", key, value)
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+    git(repo, "add", "--", name)
+    git(repo, "commit", "-q", "-m", name, "--", name)
+    return path
+
+
+def listed(tmp_path: Path, *roots: Path) -> None:
+    """A list of places in the config, as a person keeps it beside another tool."""
+    places = tmp_path / "places.toml"
+    places.write_text("".join(f"[[root]]\npath = '{root}'\n" for root in roots), encoding="utf-8")
+    config = Path(os.environ["PLAN_CONVEYOR_CONFIG"])
+    with config.open("a", encoding="utf-8") as file:
+        file.write(f"\n[notes]\nplaces_file = '{places}'\nroot_file = 'notes.toml'\n")
+
+
+def a_vault(tmp_path: Path, name: str = "shelf", audience: str = "open") -> Path:
+    """Notes under no projects root and with no remote, as a vault is."""
+    vault = tmp_path / name
+    vault.mkdir()
+    git(vault, "init", "-q", "-b", "main")
+    for key, value in (("user.name", "t"), ("user.email", "t@example.invalid")):
+        git(vault, "config", key, value)
+    said = f'name = "{name}"\naudience = "{audience}"\n[notes]\ninclude = ["**/*.md"]\n'
+    committed(vault, "notes.toml", said)
+    return vault
+
+
+def noted(repo: Path) -> dict[str, dict[str, object]]:
+    return on_desk(repo)[0]["reading"]
+
+
+def is_read(repo: Path, slug: str) -> bool:
+    drawn, store = on_desk(repo)
+    return desk_screens.piece_states(drawn, store)[slug]["read"]
+
+
+def press(repo: Path, slug: str, *, read: bool) -> None:
+    on_desk(repo)
+    home = f"/{desk_screens.project_of(repo).home.name}/"
+    with listening() as server:
+        assert ask(server, f"{home}mark", {"id": f"r-{slug}", "read": read})[0] == 204
+
+
+def test_a_note_with_a_short_view_is_listed_and_the_first_ones_count_as_read(bakery: Path):
+    committed(bakery, "docs/ovens/how-ovens-differ.md", a_note())
+    committed(bakery, "docs/no-short-view.md", "# Only long\n\nText.\n")
+    found = noted(bakery)
+    assert list(found) == ["how-ovens-differ"]
+    note = found["how-ovens-differ"]
+    assert (note["name"], note["title"], note["note"]) == (
+        "bakery/how-ovens-differ",
+        "How ovens differ",
+        "The stone oven bakes best.",
+    )
+    assert str(note["text"]).startswith("## Figures")
+    assert note["labels"] == ["ovens"]
+    assert is_read(bakery, "how-ovens-differ")
+
+    committed(bakery, "docs/rye.md", a_note("One mill sells the rye."))
+    assert not is_read(bakery, "rye")
+
+
+def test_read_is_written_into_the_note_and_committed_alone(bakery: Path):
+    on_desk(bakery)  # the desk is there before the note
+    path = committed(bakery, "docs/ovens.md", a_note())
+    (bakery / "other.txt").write_text("somebody's work", encoding="utf-8")
+    git(bakery, "add", "other.txt")
+
+    press(bakery, "ovens", read=True)
+    mark = noted(bakery)["ovens"]["mark"]
+    assert f"read: {desk.plans.today()} {mark}" in path.read_text(encoding="utf-8")
+    assert said(bakery, "show", "--name-only", "--format=%s", "HEAD").split()[-1] == "docs/ovens.md"
+    assert "other.txt" in said(bakery, "status", "--porcelain")
+    assert is_read(bakery, "ovens")
+
+    press(bakery, "ovens", read=False)
+    assert "read:" not in path.read_text(encoding="utf-8")
+    assert not is_read(bakery, "ovens")
+
+
+def test_a_changed_short_view_takes_read_out_again(bakery: Path):
+    path = committed(bakery, "docs/ovens.md", a_note())
+    press(bakery, "ovens", read=True)
+
+    mended = path.read_text(encoding="utf-8").replace("long story", "longer story")
+    committed(bakery, "docs/ovens.md", mended)
+    assert is_read(bakery, "ovens")
+    assert "read:" in path.read_text(encoding="utf-8")
+
+    committed(bakery, "docs/ovens.md", path.read_text(encoding="utf-8").replace("bakes best", "bakes well"))
+    assert not is_read(bakery, "ovens")
+    assert "read:" not in path.read_text(encoding="utf-8")
+    assert said(bakery, "status", "--porcelain").strip() == ""
+
+
+@pytest.mark.parametrize("why", ["changed", "untracked", "published"])
+def test_a_note_that_may_not_be_written_keeps_its_state_on_the_desk(
+    bakery: Path, monkeypatch: pytest.MonkeyPatch, why: str
+):
+    on_desk(bakery)
+    path = bakery / "docs/ovens.md"
+    if why == "untracked":
+        path.write_text(a_note(), encoding="utf-8")
+    else:
+        committed(bakery, "docs/ovens.md", a_note())
+    if why == "changed":
+        with path.open("a", encoding="utf-8") as file:
+            file.write("Half a sentence of somebody's.\n")
+    if why == "published":
+        monkeypatch.setattr(desk_screens, "published", lambda _folder: True)
+    before = path.read_bytes()
+    press(bakery, "ovens", read=True)
+    assert path.read_bytes() == before
+    assert is_read(bakery, "ovens")
+
+
+def test_listed_places_are_open_ones_and_never_a_clients(bakery: Path, tmp_path: Path):
+    open_vault = a_vault(tmp_path)
+    committed(open_vault, "kitchen/proofing.md", a_note("Dough rises faster when warm."))
+    closed = a_vault(tmp_path, "diary", audience="private")
+    committed(closed, "secret.md", a_note("Nobody's business."))
+    client = _new_repo(bakery.parents[1] / "client" / "shop")
+    committed(client, "notes.toml", 'audience = "open"\n')
+    committed(client, "docs/theirs.md", a_note("A client's."))
+    listed(tmp_path, open_vault, closed, client)
+
+    assert [place.name for place in desk_screens.desk_notes.listed_places(desk.plans.Workspace(bakery))] == ["shelf"]
+    desk_screens.draw_places(bakery)
+    titles = [json.loads(file.read_text(encoding="utf-8"))["title"] for file in state.desks_home().glob("*/desk.json")]
+    assert titles == ["shelf"]
+    assert list(noted(open_vault)) == ["proofing"]
+    assert noted(open_vault)["proofing"]["name"] == "shelf/proofing"
+
+
+def test_a_vault_needs_no_route_to_be_read(bakery: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    vault = a_vault(tmp_path)
+    committed(vault, "proofing.md", a_note("Dough rises faster when warm.", "aliases:\n  - reading-4\n"))
+    listed(tmp_path, vault)
+    assert desk.main(["readings", "reading-4", "--path", str(vault)]) == 0
+    assert "shelf/proofing" in capsys.readouterr().out
+
+
+def test_links_go_out_and_come_back_whichever_way_they_are_written(bakery: Path):
+    committed(bakery, "docs/ovens.md", a_note(body="See [[rye|the rye]] and [the salt](salt.md)."))
+    committed(bakery, "docs/rye.md", a_note("One mill."))
+    committed(bakery, "docs/salt.md", a_note("Sea salt.", body="As [[ovens]] says."))
+    drawn, store = on_desk(bakery)
+    states = desk_screens.piece_states(drawn, store)
+    assert [one["number"] for one in states["ovens"]["links"]] == ["salt", "rye"]
+    assert [one["number"] for one in states["rye"]["back"]] == ["ovens"]
+    assert [one["number"] for one in states["ovens"]["back"]] == ["salt"]
+    page = desk_page.project_page(drawn)
+    assert "href='#qr-rye'>the rye</a>" in page
+
+
+def test_a_note_takes_the_place_of_the_pieces_it_names(bakery: Path):
+    committed(bakery, "docs/reading/1.md", "---\nday: 2026-12-30\n---\n\n# Ovens in short\n\nStone.\n")
+    assert list(noted(bakery)) == ["1"]
+    committed(bakery, "docs/ovens.md", a_note(front="aliases: [reading-1]\n"))
+    assert list(noted(bakery)) == ["ovens"]
+
+
+def test_the_page_shows_the_short_view_and_the_rest_below(bakery: Path):
+    (bakery / "docs").mkdir(exist_ok=True)
+    (bakery / "docs/oven.png").write_bytes(plain(30))
+    committed(bakery, "docs/ovens.md", a_note("Stone wins.\n\n![[oven.png]]"))
+    drawn, _ = on_desk(bakery)
+    page = desk_page.project_page(drawn)
+    screen = page[page.index("class='screen piece note'") :].split("</section>")[0]
+    short, rest = screen.split("<details")
+    assert "Stone wins." in short
+    assert "<img" in short
+    assert "The long story" in rest
+    assert "data-kind=dolink" not in screen
+    assert "bakery/ovens" in screen
+
+
+def test_what_is_asked_on_a_note_reaches_a_session_and_the_note_stays(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    path = committed(bakery, "docs/ovens.md", a_note())
+    assert give(bakery, "r-ovens", capsys, kind="link", option="ovens")[0] == 1
+    assert give(bakery, "r-ovens", capsys, kind="words", words="and the steel one?")[0] == 0
+    before = path.read_bytes()
+    assert take(bakery, number="r-ovens") == 1
+    capsys.readouterr()
+    assert take(bakery, "--understood", "Compare the steel one.", number="r-ovens") == 0
+    said = capsys.readouterr().out
+    assert "and the steel one?" in said
+    assert "note bakery/ovens" in said
+    assert path.read_bytes() == before
+    assert desk.main(["say", "r-ovens", "--state", "done", "--path", str(bakery)]) == 0
+
+
+def test_one_notes_name_may_end_like_anothers(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    committed(bakery, "docs/rye.md", a_note("Rye."))
+    committed(bakery, "docs/wild-r-rye.md", a_note("Wild rye."))
+    assert give(bakery, "r-wild-r-rye", capsys, kind="more")[0] == 0
+    assert on_desk(bakery)[1].all_given("r-rye") == []
+
+
+def test_no_study_is_written_as_a_piece_any_more(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    assert desk.main(["reading", "Ovens", "--sentence", "x", "--path", str(bakery)]) == 1
+    assert "## In short" in capsys.readouterr().err
+    assert not (bakery / "docs/reading").exists()

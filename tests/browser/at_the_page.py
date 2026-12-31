@@ -43,6 +43,24 @@ class Bakery:
         assert done.returncode == 0, done.stderr
         return done.stdout.strip()
 
+    def git(self, *call: str) -> None:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(["git", *who, *call], cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def piece(
+        self, title: str, short: str, *, picture: str = "", answers: str = "", front: dict[str, str] | None = None
+    ) -> None:
+        """A piece of reading, as its file: no command writes one any more."""
+        folder = self.repo / "docs/reading"
+        folder.mkdir(parents=True, exist_ok=True)
+        keys = "".join(f"{key}: {value}\n" for key, value in (front or {}).items())
+        out = [f"---\n{keys}---\n\n# {title}\n\n{short}\n"]
+        out += [f"\n![{title}]({picture})\n"] if picture else []
+        out += [f"\n## Links\n\n- Answers [[./{answers}]]\n"] if answers else []
+        number = len(list(folder.glob("*.md"))) + 1
+        (folder / f"{number}.md").write_text("".join(out), encoding="utf-8", newline="\n")
+        self.crowley("subjects")
+
     @property
     def sent(self) -> dict[str, dict[str, Any]]:
         """The newest answer to each question that no session has taken yet."""

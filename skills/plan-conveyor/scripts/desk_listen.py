@@ -37,6 +37,7 @@ import decisions
 import desk
 import desk_ground
 import desk_news
+import desk_notes
 import desk_page
 import desk_screens
 from desk_state import AFTER, DONE_WITH, ID_RE, LATER, PIECE, Given, Receipt, StateError, Store, desks_home, read_json
@@ -88,6 +89,7 @@ def who(only: str) -> str:
         "desk_page.py",
         "desk_news.py",
         "desk_reading.py",
+        "desk_notes.py",
         "desk_words.py",
         "desk_voice.py",
         "desk_state.py",
@@ -552,6 +554,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.ours.writing:
             if read is None:
                 Store(home).open_document(piece["doc"], piece["mark"])
+            elif piece.get("is_note"):
+                _mark_note(Store(home), piece, read=bool(read))
             else:
                 Store(home).mark_read(piece["doc"], piece["mark"] if read else "")
             desk_screens.publish(home, drawn)
@@ -559,6 +563,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - so named where it comes from
         """Nothing: there is nobody to read it."""
+
+
+def _mark_note(store: Store, piece: dict[str, Any], *, read: bool) -> None:
+    """Into the note's own frontmatter where that may be written, else into the desk's folder."""
+    value = f"{plans.today()} {piece['mark']}" if read else ""
+    if desk_notes.set_read(Path(piece["file"]), value, piece["name"], desk_screens.published):
+        store.mark_read(piece["doc"], "")  # the note says it now
+        if not read:
+            store.forget_known(piece["doc"])
+        piece["read_in_file"] = piece["mark"] if read else ""
+    else:
+        store.mark_read(piece["doc"], piece["mark"] if read else "-")
 
 
 # ---------------------------------------------------------------- starting and ending it

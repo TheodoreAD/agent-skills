@@ -1064,6 +1064,19 @@ article pre {
 .piece .sent .words {
   white-space: pre-wrap;
 }
+/* a note: its short view, and the rest one press below */
+.note .short {
+  max-width: 46em;
+}
+.note .short img,
+.note .full img {
+  max-width: 100%;
+  max-height: 60vh;
+  height: auto;
+}
+.note .rest summary {
+  font-weight: 600;
+}
 #find {
   width: 100%;
   margin: 0.2rem 0 0.4rem;

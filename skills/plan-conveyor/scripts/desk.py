@@ -20,8 +20,7 @@ this file still answers to its old name.
     crowley.py loose                          # what a session took and left without a word of how it went
     crowley.py next "Three colours for the oven"        # what is being prepared, where nothing waits
     crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
-    crowley.py reading "Three ovens compared" --sentence "..." --page docs/ovens.md   # a piece to read
-    crowley.py readings oven                              # the pieces that hold the word
+    crowley.py readings oven                              # the notes and pieces that hold the word
     crowley.py link 1 3                                   # reading 1 links to reading 3, in its file
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
     crowley.py give 427 --from answer.json    # for a page: keeps an answer; it is safe when this returns
@@ -43,7 +42,6 @@ import io
 import json
 import math
 import re
-import subprocess
 import sys
 import time
 import webbrowser
@@ -76,12 +74,14 @@ from desk_questions import (
     words,
 )
 from desk_screens import (
+    draw_places,
     keep_picture,
     look,
     not_chosen,
     pictures_of,
     project_of,
     publish,
+    published,
     reading_folders,
     refresh,
 )
@@ -150,6 +150,7 @@ def _tell_what_is_not_shown(home: Path) -> None:
 
 def cmd_subjects(args: argparse.Namespace) -> int:
     if args.all:
+        draw_places(args.path)
         found = [Path(str(read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
         listed = sorted(
             (refresh(repo) for repo in found if repo.is_dir()),
@@ -269,6 +270,8 @@ def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
 def _check_piece(given: Given, drawn: dict[str, Any]) -> None:
     if given.id.removeprefix(PIECE) not in drawn.get("reading", {}):
         raise decisions.DecisionError(f"there is no piece called {given.id}")
+    if given.kind == LINK and drawn["reading"][given.id.removeprefix(PIECE)].get("is_note"):
+        raise decisions.DecisionError("a note names what it links to: ask for the link in words")
     if given.kind == LINK:
         if given.option == given.id.removeprefix(PIECE) or given.option not in drawn.get("reading", {}):
             raise decisions.DecisionError(f"{given.id} cannot be linked to reading {given.option!r}")
@@ -303,6 +306,7 @@ def cmd_open(args: argparse.Namespace) -> int:
         print(f"ended on port {at}" if desk_listen.stop(at) else f"no listener on port {at}")
         return 0
     refresh(args.path, args.extras)
+    draw_places(args.path)
     desk_listen.ensure(only, at)
     address = f"http://127.0.0.1:{at}/{project.home.name}/{f'#q{args.id}' if args.id else ''}"
     print(address)
@@ -327,8 +331,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
     reasons = {refused.question.id: refused.why for refused in desk.refused}
     on_desk = {question.id for question in (*desk.shown, *desk.later)} | {sight.id for sight in store.sights()}
     who = args.who or ""
-    pieces = desk_reading.load(reading_folders(project.repo))
-    on_desk |= {f"{PIECE}{piece.number}" for piece in pieces}
+    on_desk |= {f"{PIECE}{n}" for n in read_json(project.home / "screens.json").get("reading", {})}
 
     def waiting_news() -> list[Given]:
         found = _news(store, args.ids, who, project.repo)
@@ -451,26 +454,9 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
     )
     if any(given.id.startswith(PIECE) for given in news):
         print(
-            "On a reading (r-N): take writes a link into its file by itself. Then do what they asked, and end it with"
-            ' a follow-up, crowley.py reading "..." --answers N, or with crowley.py say r-N --state done.'
+            "On a note or a piece (r-<name>): do what they asked, in a note that has a `## In short` where it is"
+            " more to read, and end it with crowley.py say r-<name> --state done."
         )
-
-
-def published(folder: Path) -> bool:
-    """Whether anybody can read what is written in `folder`. What cannot be found out counts as yes."""
-    root = plans.repo_root_of(folder)
-    remotes = plans.remote_urls(root) if root else {}
-    for url in remotes.values():
-        command = ["gh", "repo", "view", url, "--json", "visibility", "--jq", ".visibility"]
-        try:
-            asked = subprocess.run(
-                command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return True
-        if asked.returncode or asked.stdout.strip() != "PRIVATE":
-            return True
-    return False
 
 
 def cmd_take(args: argparse.Namespace) -> int:
@@ -650,6 +636,15 @@ def _take_piece(store: Store, given: Given, args: argparse.Namespace) -> int:
         _tell(waiting, as_data=False)
         raise decisions.DecisionError("read it, then give --understood: what it means for the work")
     number = args.id.removeprefix(PIECE)
+    note = read_json(store.home / "screens.json").get("reading", {}).get(number, {})
+    if note.get("is_note"):
+        # Their words are for the session: a note is not written to by a press.
+        _tell(waiting, as_data=False)
+        print(f"note {note['name']}: {note['file']}")
+        store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+        store.finish(given)
+        refresh_if_any(args.path)
+        return 0
     file = _piece_file(args, number)
     private = _in_store(file.parent) or not published(file.parent)
     said = _said_on(store, given, args, words_stay=private)
@@ -929,64 +924,25 @@ def cmd_unshow(args: argparse.Namespace) -> int:
 
 
 def cmd_reading(args: argparse.Namespace) -> int:
-    """Writes a new piece: the short version, and where the long page is."""
-    at = decisions.place(args)
-    project = project_of(args.path)
-    folder, _ = _where_pieces_go(args, at, secret=False)
-    root = at.root or project.repo
-    pictures = []
-    for name in args.picture or ():
-        file = _file(name)
-        shows = decisions.one_line(args.title).translate(str.maketrans("[]|", "()/"))
-        pictures.append((shows, keep_picture(pictures_of(project.repo), file)))
-    if args.page and not (root / args.page).resolve().is_file():
-        raise decisions.DecisionError(f"no page {args.page} in {root}")
-    note = "\n".join([decisions.one_line(args.sentence), ""] + [f"- {decisions.one_line(p)}" for p in args.point or ()])
-    front = {
-        "day": plans.today(),
-        "labels": ", ".join(args.label or ()),
-        "asked-by": args.who or "",
-        "sure": args.sure or "",
-        "page": args.page or "",
-        "decisions": ", ".join(args.decision or ()),
-        "plans": ", ".join(args.plan or ()),
-    }
-    draft = desk_reading.Piece("0", decisions.one_line(args.title), None, front, note.strip(), tuple(pictures))
-    if faults := desk_reading.faults(draft):
-        raise decisions.DecisionError("; ".join(faults))
-    for other in (*(args.link or ()), *(args.answers or ())):
-        _piece_file(args, other)  # before a number is claimed
-    number = desk_reading.next_number(folder, reading_folders(project.repo))
-    piece = replace(draft, number=number, path=folder / f"{number}.md")
-    for other in args.answers or ():
-        piece = _with_link(args, piece, other, answers=True)
-    for other in args.link or ():
-        piece = _with_link(args, piece, other)
-    desk_reading.save(piece)
-    for other in args.answers or ():
-        _answered(Store(project.home), other)
-    refresh_if_any(args.path)
-    print(f"reading {number}: {piece.path}\n{_how_to_commit(folder / f'{number}.md')}")
-    return 0
-
-
-def _answered(store: Store, number: str) -> None:
-    """A follow-up is there: what was read of their words on that piece is done."""
-    of = f"{PIECE}{number}"
-    if taken := store.taken(of):
-        store.finish_prompts(taken.doc, taken.key)
-        store.say(of, taken.key, {"state": "done"})
-    if store.all_given(of):
-        print(f"what they sent on reading {number} since is not read yet: crowley.py take {of}")
+    """No study is written as a piece any more: a note is what is read."""
+    raise decisions.DecisionError(
+        "write a note: a Markdown file with a `## In short` section in the project's docs/, or in a listed place."
+        " Crowley lists it under Reading by itself (references/questions-on-screen.md)"
+    )
 
 
 def cmd_readings(args: argparse.Namespace) -> int:
-    """The pieces of this project, or those that hold every word given."""
+    """The notes and pieces of this project, or those that hold every word given."""
     wanted = [word.casefold() for word in args.words]
-    for piece in desk_reading.load(reading_folders(project_of(args.path).repo)):
-        text = f"reading {piece.number} {desk_reading.render(piece)}".casefold()
+    project = project_of(args.path)
+    look(project.repo)
+    for number, piece in read_json(project.home / "screens.json").get("reading", {}).items():
+        name = piece["name"] if piece.get("is_note") else f"reading {number}"
+        said = [name, *piece.get("aliases", ()), piece["title"], piece["note"], piece["text"], *piece["labels"]]
+        said += [piece["day"], piece["asked_by"], *(one["words"] for one in piece["in_file"])]
+        text = " ".join(said).casefold()
         if all(word in text for word in wanted):
-            print(f"reading {piece.number:<4} {piece.front.get('day', ''):<11} {piece.title}  ({piece.path})")
+            print(f"{name:<12} {piece['day']:<11} {piece['title']}  ({piece['file']})")
     return 0
 
 
@@ -1180,30 +1136,15 @@ def _add_session_commands(commands: Any) -> None:
     unshow.add_argument("id", metavar="number")
     unshow.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
 
-    piece = add("reading", "write a piece to read: the short version, and where the long page is", cmd_reading)
-    most = desk_reading.MOST_WORDS
-    piece.add_argument("title", help=f"at most {most['title']} words")
-    piece.add_argument("--sentence", required=True, help=f"what was found, in one of at most {most['sentence']} words")
-    points = f"one point of at most {most['point']} words; at most {desk_reading.MOST_POINTS} of them"
-    piece.add_argument("--point", action="append", metavar="TEXT", help=points)
-    pictures = f"on a dark ground; at most {desk_reading.MOST_PICTURES}"
-    piece.add_argument("--picture", action="append", metavar="FILE", help=pictures)
-    piece.add_argument("--sure", choices=desk_reading.SURE, help="how sure it is")
-    piece.add_argument("--label", action="append", help="its subject; several times")
-    piece.add_argument("--page", metavar="PATH", help="the long page, by its path in the repo")
-    piece.add_argument("--decision", action="append", metavar="N", help="a decision that rests on it")
-    piece.add_argument("--plan", action="append", metavar="PATH", help="a plan that rests on it")
-    piece.add_argument("--who", help="the name of this session")
-    piece.add_argument("--link", action="append", metavar="N", help="another piece that has to do with it")
-    piece.add_argument("--answers", action="append", metavar="N", help="the piece on which this was asked for")
-    piece.set_defaults(dir=None)
+    old = add("reading", "gone: write a note with a `## In short` section", cmd_reading)
+    old.add_argument("anything", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     link = add("link", "link a piece to others, in its file", cmd_link)
     link.add_argument("number")
     link.add_argument("to", nargs="+", metavar="other")
     link.set_defaults(dir=None)
 
-    pieces = add("readings", "the pieces of this project, or those that hold every word given", cmd_readings)
+    pieces = add("readings", "the notes and pieces of this project, or those that hold the words", cmd_readings)
     pieces.add_argument("words", nargs="*", metavar="word")
 
     keep = add("keep", "keep a picture of a question outside git, and print what its record says of it", cmd_keep)

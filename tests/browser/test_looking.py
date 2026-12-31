@@ -20,7 +20,7 @@ from .at_the_page import Bakery, as_a_person
 def test_only_the_person_starts_a_piece_and_opening_reads_none(
     browser: Any, bakery: Bakery, persons_own: bool, query: str, marked: bool
 ) -> None:
-    bakery.crowley("reading", "Two ways compared", "--sentence", "The second one has a bench.")
+    bakery.piece("Two ways compared", "The second one has a bench.")
     bakery.crowley("open", "--no-browser")
     page = as_a_person(browser) if persons_own else browser.new_page()
     page.goto(f"{bakery.address}{query}#qr-1")

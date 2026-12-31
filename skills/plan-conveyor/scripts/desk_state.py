@@ -12,6 +12,7 @@
 - `opened/<document>.json`: which text of a document the person has had open.
 - `read/<document>.json`: which text of it they have marked as read. Only their press writes it.
 - `finished/<document>.json`: up to which of their words on it a session has said it is done.
+- `known/<document>.json`, `notes-since.json`: the notes that were there when the desk first looked.
 
 A document is named by its path in its repo (`docs/reading/3.md`), so that any Markdown note can carry these
 later. `opened/<number>.json` is how a piece's was named at first, and is still read.
@@ -48,7 +49,7 @@ DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
 PIECE = "r-"  # how the id of a piece of reading begins, before its number
-ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6}|r-\d+)$")
+ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6}|r-[\w.-]+)$")
 NEXT_LASTS = 24 * 3600.0  # seconds
 SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
 
@@ -206,7 +207,9 @@ class Store:
 
     def _in(self, folder: str, number: str = "") -> list[Given]:
         paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
-        return [Given(**_known(Given, data)) for path in paths if (data := read_json(path))]
+        found = [Given(**_known(Given, data)) for path in paths if (data := read_json(path))]
+        # A note's name may end like another's, and the pattern alone would take both.
+        return [given for given in found if not number or given.id == number]
 
     def since(self, day: float) -> list[Given]:
         """Every answer given after that moment, the oldest first, whether a record has it or not."""
@@ -287,6 +290,21 @@ class Store:
 
     def read_mark(self, doc: str) -> str:
         return str(read_json(self._about("read", doc)).get("mark", ""))
+
+    def first_notes(self, marks: dict[str, str]) -> None:
+        """What is there the first time that a desk looks counts as read, or the list starts with dozens."""
+        since = self.home / "notes-since.json"
+        if since.is_file():
+            return
+        for doc, mark in marks.items():
+            write_json(self._about("known", doc), {"doc": doc, "mark": mark})
+        write_json(since, {"at": _now()})
+
+    def known(self, doc: str) -> str:
+        return str(read_json(self._about("known", doc)).get("mark", ""))
+
+    def forget_known(self, doc: str) -> None:
+        _remove(self._about("known", doc))
 
     def finish_prompts(self, doc: str, key: str) -> None:
         """What they sent on a document up to `key` is done."""

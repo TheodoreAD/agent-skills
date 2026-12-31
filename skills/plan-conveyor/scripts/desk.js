@@ -278,7 +278,7 @@ function run(drafts) {
     const text = element("span", "what", row.short);
     // By its number the person and the agents speak of it. A thing to look at has none.
     const number = numberOf(row.id ?? "").replace(/^r-/, "");
-    if (/^\d/.test(number)) text.prepend(element("b", "number", number), " ");
+    if (/^\d+[a-z]?$/.test(number)) text.prepend(element("b", "number", number), " ");
     const other = under(row);
     if (other && !said) text.append(element("small", "", other));
     link.append(mark, text);
@@ -599,7 +599,7 @@ function run(drafts) {
   // A piece by its number on the same desk: a way to it where it is on this page.
   function pieceLink(id, one) {
     const other = `${id.slice(0, id.lastIndexOf("/") + 1)}r-${one.number}`;
-    const link = element(itemOf.has(other) ? "a" : "span", "wiki", `${one.number}. ${one.title}`);
+    const link = element(itemOf.has(other) ? "a" : "span", "wiki", /^\d+$/.test(one.number) ? `${one.number}. ${one.title}` : one.title);
     if (itemOf.has(other)) link.href = `#q${other}`;
     const li = element("li");
     li.append(link);

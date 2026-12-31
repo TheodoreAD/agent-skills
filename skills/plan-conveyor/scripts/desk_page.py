@@ -38,6 +38,7 @@ def inline(text: str) -> str:
     """**Bold**, `code`, and a link shown as its words. Everything else is text."""
     out = esc(PICTURE_RE.sub("", text))
     out = WIKI_RE.sub(lambda m: f"<a class=wiki data-piece={m[1]}>{m[2] or f'reading {m[1]}'}</a>", out)
+    out = re.sub(r"\[\[note:([\w.-]+)\|([^\[\]]*)\]\]", r"<a class=wiki data-note=\1>\2</a>", out)
     out = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", out)
     out = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", out)
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
@@ -528,6 +529,8 @@ def _linked(drawn: Json, piece: Json) -> str:
 
 
 def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
+    if piece.get("is_note"):
+        return _note_screen(drawn, number, piece)
     pid = _piece_id(drawn, number)
     facts = [drawn["title"], *piece["labels"], piece["day"], piece["asked_by"], SURE_WORDS.get(piece["sure"], "")]
     marks = "".join(_mark(text) for text in dict.fromkeys(facts) if text)
@@ -558,10 +561,7 @@ def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
         f"<p class=marks>{marks}</p>{about}"
         f"{f'<div class=today>{pictures}</div>' if pictures else ''}{whole}{mark}{_linked(drawn, piece)}"
         f"<div class=links></div>{linking}<div class=prompts></div>"
-        f"<div class=answers>{button('more', 'choose', _ATTRIBUTES['more'])}"
-        f"<form class=own><label for='w{pid}'>{label('prompt')}</label>"
-        f"<textarea class=draft id='w{pid}' rows=2 placeholder=' '></textarea>"
-        f"{button('sendwords', 'answer').replace('type=button', 'type=submit')}</form></div>"
+        f"{_ask(pid)}"
         f"{text}{mark if text else ''}</div></section>"
     )
     # A wikilink to a piece that is on the page is a way to it.
@@ -572,8 +572,43 @@ def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
     )
 
 
+def _ask(pid: str) -> str:
+    """What can be sent on something to read: "tell me more", or words."""
+    return (
+        f"<div class=answers>{button('more', 'choose', _ATTRIBUTES['more'])}"
+        f"<form class=own><label for='w{pid}'>{label('prompt')}</label>"
+        f"<textarea class=draft id='w{pid}' rows=2 placeholder=' '></textarea>"
+        f"{button('sendwords', 'answer').replace('type=button', 'type=submit')}</form></div>"
+    )
+
+
+def _note_screen(drawn: Json, number: str, piece: Json) -> str:
+    """A note: its `## In short` is what is read, and the rest of it opens below."""
+    pid = _piece_id(drawn, number)
+    shown = {ref: address(drawn, name, "") for ref, name in piece["shown_pictures"].items()}
+    facts = [piece["name"], *piece["labels"], piece["day"]]
+    marks = "".join(_mark(text) for text in dict.fromkeys(facts) if text)
+    mark = f"<p class=acts>{button('markread', 'markread')}</p>"
+    rest = piece["text"] and (
+        f"<details class=rest><summary>The whole note</summary>"
+        f"<div class=full>{document(piece['text'], shown)}</div>{mark}</details>"
+    )
+    out = (
+        f"<section class='screen piece note' id='q{pid}' data-id='{pid}' hidden><div class=body>"
+        f"<h1 tabindex=-1>{inline(piece['title'])}</h1><p class=marks>{marks}</p>"
+        f"<div class=short>{document(piece['note'], shown)}</div>{mark}"
+        f"<div class=links></div><div class=prompts></div>{_ask(pid)}{rest}</div></section>"
+    )
+    return re.sub(
+        r"<a class=wiki data-note=([\w.-]+)>",
+        lambda m: f"<a class=wiki href='#q{_piece_id(drawn, m[1])}'>",
+        out,
+    )
+
+
 def _piece_item(drawn: Json, repo: str, number: str, piece: Json) -> Json:
-    found = [f"reading {number}", piece["title"], piece["note"], repo, *piece["labels"]]
+    name = piece.get("name") or f"reading {number}"
+    found = [name, *piece.get("aliases", ()), piece["title"], piece["note"], repo, *piece["labels"]]
     found += [piece["day"], piece["asked_by"], piece["text"]]
     return {
         "id": uid(drawn, f"r-{number}"),

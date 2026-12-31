@@ -5,7 +5,7 @@ updated: 2026-12-31
 
 # Working through the plans a few at a time
 
-A design, nothing built. It says how a pile of open plans and issues gets worked off by one person
+A design; step 1 is built. It says how a pile of open plans and issues gets worked off by one person
 on Crowley: what agents settle alone, how the rest comes in small groups, and what each answer sets
 going.
 
@@ -202,7 +202,13 @@ The plans in them are real and from public repos. What came of them, and the num
 
 ## Steps
 
-1. [ ] **The page for a few plans, and one real group on it.** One session.
+1. [x] **The page for a few plans, and one real group on it.** Built 2026-12-31, on one page (64's
+       stated default). The group is decisions 17 to 21, "Five old open points of agent-skills".
+       **Left:** the user's answering of it without asking in chat what an item means, which is the
+       proof still owed; whoever drives takes the answers (`crowley.py wait 17 18 19 20 21`, then
+       `take`). Not tried: Linux, and a browser other than Chromium. The list shows the group's row
+       and also each of its five, as for similar questions; whether five rows are wanted there is
+       the user's to say. A question with pictures or tables says to open it, and draws none.
    - `desk_screens.py`: questions with the same `round:` in their record get one screen, whatever
      `unlike` says of them; more than five is refused.
    - `desk_page.py`, `desk.js`: each item with its text, choices, Later, More and a field for words;

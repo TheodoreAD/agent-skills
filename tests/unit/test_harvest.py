@@ -972,6 +972,18 @@ def test_a_clean_scan_with_no_scan_before_it_still_says_so(capsys):
     assert "no scan ran before these commits went out" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("quote", ['"', "'"], ids=["double", "single"])
+def test_a_scan_whose_script_path_is_quoted_is_counted(quote: str):
+    """2026-12-31: two scans ran before two pushes, both `python3 "$HOME/…/plans.py" scan` inside a
+    longer call, and the sweep said none had."""
+    command = f"git commit -m x; python3 {quote}$HOME/skills/plans.py{quote} scan --mode outgoing && git push"
+    runner = _scan_runner(0, "0 hit(s) over history, against 3 private term(s)\n")
+    row = harvest.public_repo_scan(
+        runner, Path("/plans.py"), Path("/repo"), "own/repo", ["aaa"], [command], Path("/repo")
+    )
+    assert row["scans_named"] == 1
+
+
 def test_a_scan_that_printed_no_count_is_a_failure_not_a_clean_result(capsys):
     row = harvest.public_repo_scan(_scan_runner(2, ""), Path("/plans.py"), Path("/repo"), "own/repo", ["aaa"], [])
     assert row["hits"] is None

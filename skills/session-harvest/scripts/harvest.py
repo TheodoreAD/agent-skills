@@ -1585,7 +1585,8 @@ def cmd_sweep(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
 
 
 SCAN_HITS_RE = re.compile(r"^(\d+) hit\(s\) over ", re.MULTILINE)
-SCAN_CALL_RE = re.compile(r"\bplans\.py\s+scan\b")
+# The path is quoted as often as not: `python3 "$HOME/…/plans.py" scan`.
+SCAN_CALL_RE = re.compile(r"""\bplans\.py["']?\s+scan\b""")
 
 
 def _plans_json(runner: Runner, plans_py: Path, *args: str) -> Any:

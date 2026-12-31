@@ -208,6 +208,37 @@ def test_a_heredoc_script_counts_as_a_miss_only_when_no_diff_was_read_before_the
         assert row not in audit.EXPECTATIONS, "reported, not judged — not decided"
 
 
+def test_every_row_is_in_the_session_view_or_left_out_by_name():
+    """`sed-i` was counted and never shown, so a session that broke the Edit rule read as clean."""
+    shown, left_out = set(audit.SESSION_ROWS), set(audit.NOT_IN_SESSION_VIEW)
+    assert set(audit.PATTERNS) - shown - left_out == set()
+    assert shown & left_out == set()
+    assert left_out <= set(audit.PATTERNS)
+    assert "sed-i" in shown
+
+
+@pytest.mark.parametrize(
+    ("cmd", "rows"),
+    [
+        ('rg -L "pip install" snippets', {"rg-L"}),
+        ("cd repo && rg -nL TODO", {"rg-L"}),
+        ("rg -h 'def main' src", {"rg-h"}),
+        ("git ls-files | rg -oh 'v[0-9]+' notes", {"rg-h"}),
+        ("rg -I TODO src", {"rg-I"}),
+        ("rg -h", set()),
+        ("rg -h | head -5", set()),
+        ("rg -l TODO src", set()),
+        ("rg -i todo -tsh", set()),
+        ("rg -ghtml -n title .", set()),
+        ("ls -lhL", set()),
+        ("du -sh . | rg total", set()),
+        ("git commit -m 'rg -L lists the wrong set'", set()),
+    ],
+)
+def test_the_letters_rg_reads_differently_from_grep(cmd: str, rows: set[str]):
+    assert {tag for tag in _transcript_calls(cmd)[0].tags if tag in ("rg-L", "rg-h", "rg-I")} == rows
+
+
 def test_a_here_string_is_not_a_heredoc():
     """`<<<` feeds one line to stdin and has no terminator, so reading it as a heredoc cut the
     command there and tagged `heredoc`. The only instance in the 7 days to 2026-09-06 was a `<<<`

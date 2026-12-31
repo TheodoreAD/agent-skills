@@ -717,6 +717,24 @@ PATTERNS: dict[str, tuple[Predicate, str]] = {
         "rewritten matches and no line numbers, `rg -ril` searches case-sensitively for lines where "
         "you asked for a case-insensitive file list. Spell --replace in full when you mean it",
     ),
+    # Three more letters that `rg` reads differently from `grep`. The letters before each are rg's
+    # switches only, so a flag's attached value (`-tsh`, `-ghtml`) is not read as one.
+    "rg-L": (
+        _rx_unquoted(r"(?:^|&&|;|\||\n)\s*rg\b[^|;&\n]*?\s-[acFhHiIlnNoPpqsSuUvwxz.0]*L[A-Za-z0]*(?=\s|$)"),
+        "rg's -L follows symlinks, where grep's lists the files without a match: `rg -L pat` prints "
+        "the matching lines, the opposite set. Spell it --files-without-match",
+    ),
+    "rg-h": (
+        # Something has to follow it: a lone `rg -h` asks for help on purpose.
+        _rx_unquoted(r"(?:^|&&|;|\||\n)\s*rg\b[^|;&\n]*?\s-[acFHiIlLnNoPpqsSuUvwxz.0]*h[A-Za-z0]*(?=\s+[^\s|;&>])"),
+        "rg's -h is --help, where grep's drops the file names: the search does not run, the help "
+        "prints and the call exits 0. Spell it -I",
+    ),
+    "rg-I": (
+        _rx_unquoted(r"(?:^|&&|;|\||\n)\s*rg\b[^|;&\n]*?\s-[acFhHilLnNoPpqsSuUvwxz.0]*I[A-Za-z0]*(?=\s|$)"),
+        "rg's -I drops the file names, where grep's skips binary files (which rg does anyway): "
+        "deliberate in places, so read the samples",
+    ),
     "git-add-all": (
         _rx_unquoted(
             r"(?:^|&&|;|\||\n)\s*git\s+(?:-C\s+\S+\s+)?add\b[^|;&\n]*?(?:\s-A\b|\s--all\b|\s-u\b|\s--update\b|\s\.(?=\s|$))"
@@ -1042,6 +1060,10 @@ SESSION_ROWS = [
     "find-exempt",
     "rg-replace",
     "rg-replace-bundle",
+    "rg-L",
+    "rg-h",
+    "rg-I",
+    "sed-i",
     "git-add-all",
     "git-undo-relative",
     "store-write-by-git",
@@ -1051,6 +1073,19 @@ SESSION_ROWS = [
     "heredoc-rewrite",
     "heredoc-rewrite-unread",
 ]
+
+# The `PATTERNS` rows the session view leaves to the corpus table and its samples, each with its
+# reason. A row that is in neither list fails a test: `sed-i` was counted and never shown, so a
+# session that broke the rule read as clean (2026-09-28).
+NOT_IN_SESSION_VIEW = {
+    "grep/find": "shown in its parts: search|head, grep-r-not-rg, find-not-fd",
+    "env-prefix": "costs a permission prompt, which is weighed over the corpus",
+    "python-c": "one-off scripts are skill-fitness's `absorbable` to measure",
+    "label-echo": "a shape of `chain`, which the view shows",
+    "git-mutating": "a lone commit is correct; the view shows git-mutating-in-chain",
+    "pgrep-f": "a rare trap rather than a standing rule",
+    "shell-background": "a rare trap rather than a standing rule",
+}
 
 # What a re-measurement after the 2026-08-24 changes (acceptEdits default, rewritten ~/.agents/AGENTS.md
 # Bash cluster) should show, per model, relative to the stored baseline. "down": lower share;
@@ -1072,6 +1107,8 @@ EXPECTATIONS: dict[str, str] = {
     # `zero` there would demand that correct usage stop. Added 2026-09-06, once the split existed to
     # key on. `rg-replace` itself stays unjudged for the same reason `grep-r-not-rg` does.
     "rg-replace-bundle": "zero",
+    # The help flag ignores the pattern, so no search means it. `rg-L` and `rg-I` have real uses.
+    "rg-h": "zero",
     # The parallel-session four, added 2026-09-10. Three are `zero` because each has an exact
     # alternative that costs nothing — name the paths, read the SHA, call `plans.py commit` — so
     # there is no correct usage for the verdict to demand the end of. `cut-message` is `zero` on the
@@ -1555,6 +1592,10 @@ SAMPLE_TAGS = (
     "cut-message",
     "bash-c",
     "heredoc-rewrite-unread",
+    "rg-L",
+    "rg-h",
+    "rg-I",
+    "sed-i",
 )
 
 

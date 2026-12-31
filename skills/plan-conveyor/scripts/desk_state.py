@@ -104,6 +104,13 @@ def read_json(path: Path) -> dict[str, Any]:
     return cast("dict[str, Any]", data) if isinstance(data, dict) else {}
 
 
+def _known(cls: type[Given] | type[Sight] | type[Receipt], data: dict[str, Any]) -> dict[str, Any]:
+    """What `cls` has a place for. A newer version writes keys that a process of an older one does not know,
+    and that process still runs."""
+    names = {field.name for field in fields(cls)}
+    return {name: value for name, value in data.items() if name in names}
+
+
 @dataclass(frozen=True)
 class Given:
     """One answer as the person gave it. `to` marks the text they saw, `front` where they gave it."""
@@ -197,7 +204,7 @@ class Store:
 
     def _in(self, folder: str, number: str = "") -> list[Given]:
         paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
-        return [Given(**data) for path in paths if (data := read_json(path))]
+        return [Given(**_known(Given, data)) for path in paths if (data := read_json(path))]
 
     def since(self, day: float) -> list[Given]:
         """Every answer given after that moment, the oldest first, whether a record has it or not."""
@@ -205,7 +212,7 @@ class Store:
         names = sorted({path.name for folder in ("done", "given") for path in (self.home / folder).glob("*.json")})
         found = [name for name in names if name.split("-")[0] >= after]
         read = (read_json(self.home / "given" / name) or read_json(self.home / "done" / name) for name in found)
-        return [Given(**data) for data in read if data]
+        return [Given(**_known(Given, data)) for data in read if data]
 
     def all_given(self, number: str) -> list[Given]:
         """Every answer to it that no session has taken, the oldest first."""
@@ -334,8 +341,7 @@ class Store:
         if not data:
             return None
         data["choices"] = tuple(data.get("choices", ()))
-        known = {field.name for field in fields(Receipt)}
-        return Receipt(**{name: value for name, value in data.items() if name in known})
+        return Receipt(**_known(Receipt, data))
 
     def say(self, number: str, of: str, changes: dict[str, Any]) -> Receipt:
         """Adds to what is said about an answer. A new answer begins a new receipt, and a question back
@@ -396,7 +402,7 @@ class Store:
             if data := read_json(path):
                 data["files"] = tuple(data["files"])
                 data["parts"] = tuple(data.get("parts", ()))
-                made.append(Sight(**data))
+                made.append(Sight(**_known(Sight, data)))
         return sorted(made, key=lambda sight: (sight.at, sight.id))
 
     def unshow(self, number: str) -> bool:

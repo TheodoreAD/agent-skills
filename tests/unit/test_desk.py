@@ -901,6 +901,60 @@ def in_the_inbox(repo: Path) -> object:
     return subjects_of(repo)[0]["questions"]
 
 
+def test_an_answer_to_what_it_rests_on_does_not_ask_again_what_waits_for_more(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Both asked in side worktrees, neither in the main checkout, and the first of those worktrees has them as
+    they were asked."""
+    first, taker = bakery / ".claude/worktrees/aaa", bakery / ".claude/worktrees/voices"
+    git(bakery, "worktree", "add", "-q", str(taker))
+    ask = ["--topic", "flour", "--anyway", "--path", str(taker)]
+    assert decisions.main(["new", "The flour", "--ask", "Which flour?", *ask]) == 0
+    assert decisions.main(["new", "The water", "--ask", "Which water?", *ask]) == 0
+    folder = taker / "docs/decisions"
+    ground, rests_on_it = sorted(folder.glob("*.md"), key=lambda file: int(file.stem))[-2:]
+    for file in (ground, rests_on_it):
+        file.write_text(about("flour"), encoding="utf-8")
+    text = rests_on_it.read_text(encoding="utf-8").replace("---\n", f"---\ndepends-on: {ground.stem}\n", 1)
+    rests_on_it.write_text(text, encoding="utf-8")
+    git(taker, "add", ".")
+    git(taker, "commit", "-qm", "asked")
+    git(bakery, "worktree", "add", "-q", "-b", "aaa", str(first), "voices")
+    number = rests_on_it.stem
+
+    desk_screens.refresh(bakery)
+    give(bakery, number, capsys, kind="words", words="are there larger ones")
+    assert take(taker, "--understood", "Larger ones are looked for.", "--still-open", number=number) == 0
+    assert number not in [n for subject in on_desk(bakery)[0]["subjects"] for n in subject["questions"]]
+    git(taker, "commit", "-aqm", "taken")
+    git(first, "merge", "-q", "voices")  # the first worktree now has what was taken
+    answered = ["answer", ground.stem, "--by", "user", "--option", "A", "--effect", "so", "--path", str(taker)]
+    assert decisions.main(answered) == 0
+
+    drawn, _ = on_desk(bakery)
+    assert number not in [n for subject in drawn["subjects"] for n in subject["questions"]]
+
+
+def test_a_wait_ends_when_crowley_is_updated_under_it(
+    bakery: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    marks = iter(["old", "", "new"])
+    monkeypatch.setattr(desk, "_code", lambda: next(marks))
+    monkeypatch.setattr(desk, "CODE_LOOK", 0.0)
+    assert desk.main(["wait", "--every", "0.01", "--seconds", "30", "--path", str(bakery)]) == 4
+    assert "start the same wait again" in capsys.readouterr().err
+
+
+def test_what_a_newer_version_wrote_is_read_without_its_new_keys(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("words", "yes"))
+    home = desk_screens.project_of(bakery).home
+    for file in (*(home / "given").glob("*.json"), home / "sights" / f"{number}.json"):
+        file.write_text(json.dumps({**json.loads(file.read_text(encoding="utf-8")), "later_key": 1}), encoding="utf-8")
+    store = state.Store(home)
+    assert [one.words for one in store.all_given(number)] == ["yes"]
+    assert [one.id for one in store.sights()] == [number]
+
+
 @pytest.mark.parametrize("mended", [False, True], ids=["as it was", "mended there"])
 def test_an_answer_taken_in_a_worktree_is_not_asked_for_again_before_the_merge(
     bakery: Path, capsys: pytest.CaptureFixture[str], *, mended: bool

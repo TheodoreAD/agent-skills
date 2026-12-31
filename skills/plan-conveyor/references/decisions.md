@@ -151,6 +151,11 @@ two places to answer are worse than either.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
 
+**An answer that settles nothing changes the question or ends it, never only parks it.** With
+`--still-open`, mend what the card says (the advice, `will`, what is awaited) or withdraw it. A
+question put off this way comes back only when its own card changes, not when a decision it rests on
+is answered.
+
 **What is to be read** (research, a comparison, a report) goes in the page's Reading part. The long
 page stays a file in the repo, its only original, and the piece is the short version in front of it:
 

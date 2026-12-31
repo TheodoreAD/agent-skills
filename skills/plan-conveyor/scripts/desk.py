@@ -47,7 +47,7 @@ import subprocess
 import sys
 import time
 import webbrowser
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
@@ -309,6 +309,14 @@ def cmd_open(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_waited_for(numbers: Sequence[str], refused: Mapping[str, Sequence[str]], there: set[str]) -> None:
+    for number in numbers:
+        if number in refused:
+            raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(refused[number])}")
+        if number not in there:
+            raise decisions.DecisionError(f"{number} is no open question here")
+
+
 def cmd_wait(args: argparse.Namespace) -> int:
     """Until the person answers. Without numbers: anything that no other session waits for by number."""
     project, _, desk, _ = look(args.path)
@@ -326,15 +334,12 @@ def cmd_wait(args: argparse.Namespace) -> int:
         every = (PIECE, SIGHT)
         return [one for new in found for one in (store.all_given(new.id) if new.id.startswith(every) else [new])]
 
-    for number in args.ids:
-        if number in reasons:
-            raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
-        if number not in on_desk and number not in store.untaken():
-            raise decisions.DecisionError(f"{number} is no open question here")
+    _check_waited_for(args.ids, reasons, on_desk | set(store.untaken()))
     for question in desk.later:
         if question.id in args.ids and question.record.front.get("put-off") == ANSWERED:
             print(f"{question.id} is not asked now: {ANSWERED} ({question.record.path})", file=sys.stderr)
     until = time.monotonic() + args.seconds if args.seconds else math.inf
+    updated = _watch_the_code()
     with store.waiting(args.ids, args.who or "") as sign:
         while time.monotonic() < until:
             if news := waiting_news():
@@ -344,10 +349,40 @@ def cmd_wait(args: argparse.Namespace) -> int:
             if gone := [n for n in args.ids if (t := store.taken(n)) and t.key > began]:
                 print(f"{', '.join(gone)}: answered, and another session has taken it: read the record")
                 return 0
+            if updated():
+                print("Crowley was updated while this waited: start the same wait again", file=sys.stderr)
+                return LOOK_AGAIN
             time.sleep(args.every)
             sign.touch()
     print("nobody answered in that time", file=sys.stderr)
     return LOOK_AGAIN
+
+
+CODE_LOOK = 10.0  # seconds between two looks at whether the installed code is still the one that runs
+
+
+def _code() -> str:
+    """A mark of the code on the disk, "" while an update is replacing it."""
+    import desk_listen  # noqa: PLC0415 - it imports this module, so not at the top
+
+    try:
+        return desk_listen.who("")
+    except OSError:
+        return ""
+
+
+def _watch_the_code() -> Callable[[], bool]:
+    """Says whether the installed code has changed since now; it looks every CODE_LOOK seconds."""
+    code, looked = _code(), time.monotonic()
+
+    def updated() -> bool:
+        nonlocal looked
+        if time.monotonic() - looked < CODE_LOOK:
+            return False
+        looked = time.monotonic()
+        return _code() not in (code, "")
+
+    return updated
 
 
 # How long what is sent on a piece waits for the session that wrote it, while that one is at work and not waiting.

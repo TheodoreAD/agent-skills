@@ -504,7 +504,7 @@ def text_mark(record: Record) -> str:
     return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
 
 
-def fingerprint(ledger: Ledger, record: Record) -> str:
+def fingerprint(ledger: Ledger, record: Record, *, rests_on: bool = True) -> str:
     """What the question is to whoever answers it. A context mended or a link added does not change it;
     other words, another advice, other work held up, or an answer to what it rests on does."""
     said = [
@@ -515,7 +515,7 @@ def fingerprint(ledger: Ledger, record: Record) -> str:
         *(
             f"{link.ref}|{ledger.state(ledger.by_id[link.ref])}"
             for link in record.links("depends-on")
-            if link.ref in ledger.by_id
+            if rests_on and link.ref in ledger.by_id
         ),
     ]
     return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
@@ -530,7 +530,9 @@ def looks(record: Record) -> str:
 def until_it_changes(ledger: Ledger, record: Record, *, or_looks: bool = False) -> str:
     """What `put-off` holds for that. `or_looks`: somebody asked for more, so a new picture or row in the
     table is the change they wait for. After a plain "not now" it is none."""
-    return f"{UNCHANGED} {fingerprint(ledger, record)}{f'+{looks(record)}' if or_looks else ''}"
+    if or_looks:
+        return f"{UNCHANGED} {fingerprint(ledger, record, rests_on=False)}+{looks(record)}"
+    return f"{UNCHANGED} {fingerprint(ledger, record)}"
 
 
 def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
@@ -538,7 +540,12 @@ def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
     until = record.front.get("put-off", "").strip()
     if until.startswith(f"{UNCHANGED} "):
         mark, _, seen = until.split()[1].rstrip(":").partition("+")
-        return mark == fingerprint(ledger, record) and seen in ("", looks(record))
+        if not seen:
+            return mark == fingerprint(ledger, record)
+        # They asked for more, so an answer to what it rests on brings nothing new to choose. A mark written
+        # before that was so has the states of those in it.
+        marks = (fingerprint(ledger, record, rests_on=False), fingerprint(ledger, record))
+        return mark in marks and seen == looks(record)
     return bool(until) and not (DAY_RE.fullmatch(until) and until <= today)
 
 

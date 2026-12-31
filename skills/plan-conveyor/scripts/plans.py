@@ -317,6 +317,7 @@ CONFIG_TABLES = (
     "activity",
     "answered",
     "private_terms",
+    "notes",
 )
 
 # The gates SKILL.md states in prose, as data. Everything else is a free transition.
@@ -12594,6 +12595,14 @@ def table_span(lines: list[str], table: str) -> LineSpan | None:
     return LineSpan(start + 1, end)
 
 
+def _without_flat_key(lines: list[str], key: str) -> list[str]:
+    """lines without a top-level "table.name" = ...: what a version wrote that did not know the table yet.
+    It is a key of its own to TOML, so nothing reads it."""
+    end = table_span(lines, "")
+    stop = len(lines) if end is None else end.end
+    return [line for i, line in enumerate(lines) if i >= stop or not line.startswith(json.dumps(key))]
+
+
 def set_config_value(path: Path, key: str, value: str) -> str:
     """Write one key, preserving every comment in the file.
 
@@ -12607,6 +12616,8 @@ def set_config_value(path: Path, key: str, value: str) -> str:
     table, name = split_config_key(key)
     entry = f"{render_toml_key(name)} = {render_toml_value(value)}"
     lines = path.read_text(encoding="utf-8").splitlines()
+    if table:
+        lines = _without_flat_key(lines, f"{table}.{name}")
 
     span = table_span(lines, table)
     if span is None:

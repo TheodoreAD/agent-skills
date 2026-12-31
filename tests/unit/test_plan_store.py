@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -966,6 +967,15 @@ def test_config_set_keeps_every_comment_and_fills_in_the_commented_example(ws, c
     assert 'default = "store"' in after
     assert example not in after  # the example became the value, in its own place
     assert plans.load_config().default.write == "store"
+
+
+def test_config_set_writes_a_notes_key_in_its_table_and_takes_the_flat_one_out(ws, capsys):
+    plans.main(["config", "init"])
+    ws.config.write_text(f'"notes.root_file" = "old.toml"\n{ws.config.read_text(encoding="utf-8")}', encoding="utf-8")
+    assert plans.main(["config", "set", "notes.root_file", "notes.toml"]) == 0
+    said = tomllib.loads(ws.config.read_text(encoding="utf-8"))
+    assert said["notes"] == {"root_file": "notes.toml"}
+    assert "notes.root_file" not in said
 
 
 @pytest.mark.parametrize(

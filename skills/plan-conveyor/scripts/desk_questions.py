@@ -45,6 +45,7 @@ MOST = {
 FEWEST_OPTIONS, MOST_OPTIONS = 2, 4
 MANY_OPTIONS = 4  # allowed, and `check` says so
 MOST_PARTS = 2  # things to understand first: with more, it is more than one question
+MOST_IN_A_ROUND = 5  # questions on one screen: with more, they are hard to answer all
 # What an answer says that is no option: an option named so could not be told from it.
 RESERVED = ("yes", "none of these", "not now", "show me more", "in my words")
 # A picture in a record: what it shows, an id or a file, and how to make it again.
@@ -379,6 +380,11 @@ class Question:
         if self.record.links("blocks"):
             return BLOCKS
         return EYE if self.record.sure == "taste" or self.only_look else YES
+
+
+def round_key(name: str) -> str:
+    """One round however its name is written: "Skills that others use" and "skills that others use"."""
+    return re.sub(r"[^\w]+", "-", name.casefold()).strip("-")
 
 
 def words(text: str) -> int:
@@ -723,6 +729,22 @@ def own_pictures(record: decisions.Record, root: Path | None, kept: Path | None)
 NOTHING_NEW = 'they answered this before, and it does not say what is new: decisions.py set <number> --new "<one line>"'
 
 
+def _over_a_round(shown: list[Question]) -> list[Refused]:
+    """Those beyond the fifth of a round, by number: written by hand, or in two checkouts at once."""
+    seen: Counter[str] = Counter()
+    over: list[Refused] = []
+    for question in sorted(shown, key=lambda q: decisions.sort_key(q.record)):
+        if not (name := question.record.front.get("round", "")):
+            continue
+        seen[round_key(name)] += 1
+        if seen[round_key(name)] > MOST_IN_A_ROUND:
+            why = (
+                f"the round {name!r} has more than {MOST_IN_A_ROUND}: decisions.py set {question.id} --round <another>"
+            )
+            over.append(Refused(question, [why]))
+    return over
+
+
 def lay_out(ledger: decisions.Ledger, extras: Extras, today: str, again: Collection[str] = ()) -> Desk:
     """`again`: the questions that the person has answered before, and that the answer did not settle."""
     shown: list[Question] = []
@@ -743,6 +765,9 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str, again: Collect
             refused.append(Refused(question, why))
         else:
             shown.append(question)
+    over = _over_a_round(shown)
+    refused += over
+    shown = [question for question in shown if question.id not in {one.question.id for one in over}]
     unknown = (f"the extras name {n}, which has no record" for n in extras.questions if n not in ledger.by_id)
     still_open = [*shown, *(r.question for r in refused)]
     return Desk(

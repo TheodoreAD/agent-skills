@@ -55,6 +55,7 @@ KEYS = (
     "asked-by",
     "short",
     "topic",
+    "round",
     "also",
     "other-words",
     "waiting-for",
@@ -895,6 +896,8 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
         option, _, rest = acting.partition(" since ")
         on, _, by = rest.partition(" by ")
         out["acting_on"] = {"option": option, "on": on, "by": by or "agent"}
+    if group := front.get("round"):
+        out["round"] = group
     if undo := front.get("undo"):
         how, _, why = undo.partition(": ")
         out["undo"] = {"how": how, "why": why}
@@ -1115,6 +1118,26 @@ def _not_to_be_shown(ledger: Ledger, record: Record) -> list[str]:
     return desk_questions.word_faults(record)
 
 
+def _room_in_round(ledger: Ledger, front: dict[str, str], number: str = "") -> None:
+    """Refuses a question that may not join its round: one too many, or one that holds work up."""
+    if not (name := front.get("round", "")):
+        return
+    import desk_questions  # noqa: PLC0415 - it imports this module, so not at the top
+
+    if front.get("blocks"):
+        raise DecisionError("what holds work up is asked by itself: leave --round or --blocks out")
+    key, most = desk_questions.round_key(name), desk_questions.MOST_IN_A_ROUND
+    there = [
+        record.id
+        for record in ledger.records
+        if record.id != number
+        and ledger.state(record) in (OPEN, WAITING)
+        and desk_questions.round_key(record.front.get("round", "")) == key
+    ]
+    if len(there) >= most:
+        raise DecisionError(f"the round {name!r} is full, {most} at most: {', '.join(there)}. Name another round")
+
+
 def cmd_new(args: argparse.Namespace, at: Place) -> int:
     ledger = load(at.folder, at.root)
     options = tuple(_option(value) for value in args.options or ())
@@ -1124,8 +1147,10 @@ def cmd_new(args: argparse.Namespace, at: Place) -> int:
     if answer is None and not args.ask:
         raise DecisionError("say what is asked with --ask, or what was decided with --words or --effect")
     similar = [] if args.anyway else rank([record_entry(r) for r in ledger.records], args.title)[:3]
-    number = claim_number(at.folder, at.namespace)
     front = _front_from(args, {"asked": args.on or plans.today()})
+    if answer is None:
+        _room_in_round(ledger, front)
+    number = claim_number(at.folder, at.namespace)
     record = Record(
         number,
         one_line(args.title),
@@ -1311,6 +1336,8 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
         raise DecisionError(f"{record.id} is answered, and an answer is to what was asked: write a new one")
     if args.ask is not None and not one_line(args.ask):
         raise DecisionError("--ask is empty: a question asks something")
+    if (args.round or args.blocks) and not record.answers:
+        _room_in_round(ledger, front, record.id)
     changed = replace(
         record,
         front=front,
@@ -1455,6 +1482,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
         "asked-by": data.get("asked_by"),
         "short": data.get("short"),
         "topic": data.get("topic"),
+        "round": data.get("round"),
         "also": ", ".join(data.get("aliases") or ()),
         "other-words": data.get("other_words"),
         "waiting-for": data.get("waiting_for"),
@@ -1594,6 +1622,7 @@ def _add_answer_flags(parser: argparse.ArgumentParser) -> None:
 def _add_front_flags(parser: argparse.ArgumentParser) -> None:
     link = "ID"
     parser.add_argument("--topic", help="a kebab-case word that groups records")
+    parser.add_argument("--round", help="plain words: up to 5 questions of one round are asked on one screen")
     parser.add_argument("--replaces", action="append", metavar=link, help="'60', or '60 (only the soups)' for a part")
     parser.add_argument("--depends-on", action="append", metavar=link, help="a decision this one rests on")
     parser.add_argument("--related", action="append", metavar=link, help="'93 (the same oven)'")

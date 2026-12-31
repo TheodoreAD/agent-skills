@@ -36,6 +36,7 @@ This file is the part needed on every use. Each moment's full procedure is a ref
 
 - **Reads**: `$RESEARCH_HOME`, the other roots in `roots.toml` and their entries, a repo's
   `AGENTS.md` for pointers and its `.research/lens-*.toml`, and a file you name to `cite-check`.
+  `backup.py register-transcripts` reads agents' conversation files.
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `ffmpeg`, `pypdf`, `defuddle` or `trafilatura` through
   `uv`/`npx` only when needed; `apt-cache` for the apt source; `audio --play`, a player.
@@ -133,7 +134,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
 | move holdings to a folder or a machine    | `export --to <dir> --glob …`, `import <dir>`             |
 | several drives: roots, bulk, move, prune  | `roots`, `archive add <url>`, `move`, `prune --dry-run`  |
-| back the roots up to a drive by its label | `backup.py register-roots`, `backup.py run`              |
+| back up the roots, or agent transcripts   | `backup.py register-roots`, `backup.py run`              |
 | does the library hold X for my project    | `ask --lens <name> "words"`, `lens init`, `lens report`  |
 | gather what is known about a subject      | `dossier.py gather --registry <file> --slug <s>`         |
 | a source with no git repo                 | `unpack <archive> --name …`, `svn <url>`, `api <site> …` |
@@ -171,10 +172,10 @@ project do X", the cheap decisive check is whether X appears in the code at all.
 ## Never symlink the library into a project
 
 Never symlink `$RESEARCH_HOME` or any entry in it into a project's working tree. That would put this
-content back in the ambient read path of anything scoped to that repo — the entire reason it lives
-outside every repo. Reach it by its `$RESEARCH_HOME` path directly, only when a task calls for it.
-Which entries matter to a project is that project's `AGENTS.md`'s to say ("for GNOME Shell extension
-behaviour, check `$RESEARCH_HOME/repos/gitlab.gnome.org--GNOME--gnome-shell` first").
+content back in that repo's ambient read path. Reach it by its `$RESEARCH_HOME` path directly, only
+when a task calls for it. Which entries matter to a project is that project's `AGENTS.md`'s to say
+("for GNOME Shell extension behaviour, check
+`$RESEARCH_HOME/repos/gitlab.gnome.org--GNOME--gnome-shell` first").
 
 ## When you need more
 

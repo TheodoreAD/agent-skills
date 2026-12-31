@@ -48,15 +48,17 @@ Every command, by what it touches. SKILL.md carries the summary.
   each root; `ask`, `lens report` and `lens members` write nothing. `backup.py` writes `backup.toml`
   beside `roots.toml` (config directory) and `backup-state.json` in the state directory, and copies
   files only under the backup folder of a destination you added (named by volume label), reading
-  each source and deleting nothing but history folders beyond `--keep`. `dossier.py` writes one
-  `<slug>.md` per subject and a `README.md` table under `--out` (default: the registry's folder),
-  edits only the `steam:` line of the registry on `resolve`, and otherwise saves through the
-  commands above, inside the library. `mode` rewrites a clone's sparse list and its record, and
-  `api` writes one entry under `pages/`, as `cite-check --save` does per live URL. `name`, `check`,
-  `size`, `wiki-info` and `cite-check` without `--save` write nothing, `discover` writes only the
-  list file `--out` names, and `--dry-run` prints what would run. Never a symlink or a copy into a
-  project repo, and nothing outside the store is ever touched except the tool's own files in the
-  next item.
+  each source and deleting nothing but history folders beyond `--keep` (none for an archive source).
+  `register-transcripts` makes sources of the conversation files that `transcripts.py` lists in each
+  agent harness's folder under a home directory, never its credentials or settings; a run also
+  writes `backup-last-run.json` in the state directory. `dossier.py` writes one `<slug>.md` per
+  subject and a `README.md` table under `--out` (default: the registry's folder), edits only the
+  `steam:` line of the registry on `resolve`, and otherwise saves through the commands above, inside
+  the library. `mode` rewrites a clone's sparse list and its record, and `api` writes one entry
+  under `pages/`, as `cite-check --save` does per live URL. `name`, `check`, `size`, `wiki-info` and
+  `cite-check` without `--save` write nothing, `discover` writes only the list file `--out` names,
+  and `--dry-run` prints what would run. Never a symlink or a copy into a project repo, and nothing
+  outside the store is ever touched except the tool's own files in the next item.
 - **Outside the roots**, the tool's own files, the same places on every OS: `roots.toml` and
   `backup.toml` in `$XDG_CONFIG_HOME/research-library/` (`~/.config/research-library/`), which
   `roots add`, `remove`, `kind` and `first` and `backup.py` write; `backup-state.json` and

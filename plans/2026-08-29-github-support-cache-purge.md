@@ -1,6 +1,6 @@
 ---
-status: planned
-updated: 2026-08-29
+status: abandoned
+updated: 2027-01-01
 depends_on: [power-user-linux-setup]
 ---
 
@@ -118,3 +118,10 @@ purge actually happened — a successful force-push proves nothing about it, as 
 
 [UNVERIFIED: neither request has been sent. Until they are, both old commits are live — confirmed
 live 2026-08-29, hours after both force-pushes.]
+
+## Migrated to
+
+- `docs/decisions/17.md`: the user chose to drop the two support requests, so the old commits stay
+  readable by their ID. They can still be sent on any later day.
+- Not migrated: the request texts and commit lists (git history holds this file), and the Software
+  Heritage lookup, which was to follow the requests and is dropped with them.

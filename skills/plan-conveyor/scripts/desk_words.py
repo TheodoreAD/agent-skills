@@ -34,6 +34,8 @@ SIGNS = {
     "office": "\U0001f3e2",
     "look": "\U0001f5bc\ufe0f",
     "fine": "\U0001f44c",
+    "like": "\U0001f44d",
+    "no": "\U0001f44e",
     "close": "\u2716\ufe0f",
     "play": "\u25b6\ufe0f",
     "stop": "\u23f9\ufe0f",
@@ -122,6 +124,9 @@ LABELS = {
     "hush": Label("stop", "Stop", "Stop the sound"),
     "fine": Label("fine", "Fine", "I looked at it, and it is fine"),
     "bad": Label("wrong", "Wrong", "Something is wrong with it: say what"),
+    "reply": Label("write", "Words", "Your own words: send them alone, or with Fine or Wrong"),
+    "like": Label("like", "Like", "I like this one"),
+    "no": Label("no", "No", "I do not like this one"),
     "misread": Label("wrong", "Wrong", "That is not what I meant: say it again"),
     # what stands before something
     "group": Label("labels", "Group", "Put the list together by this label"),

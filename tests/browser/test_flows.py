@@ -307,6 +307,80 @@ def a_piece_is_found_by_a_word(person: Person, bakery: Bakery) -> None:
     person.until(lambda: "rye" in rows(person) and "ovens compared" not in rows(person))
 
 
+SIGHT = "section.sight:not([hidden])"
+
+
+def shown(person: Person, bakery: Bakery, *names: str) -> str:
+    """A thing to look at with a picture for each name, opened from the list. Gives its number."""
+    files: list[str] = []
+    for i, name in enumerate(names):
+        Image.new("RGB", (120, 60), (40, 40 + 30 * i, 60)).save(bakery.repo / f"{name}.png")
+        files += ["--file", str(bakery.repo / f"{name}.png"), "--part", name]
+    number = bakery.crowley("show", "Which animal", *files).split(":")[0]
+    person.page.reload()
+    person.click("#rows .row:has-text('Which animal')")
+    person.sees(f"{SIGHT} textarea")
+    return number
+
+
+def a_shown_thing_is_answered_in_words_alone(person: Person, bakery: Bakery):
+    number = shown(person, bakery, "Cat", "Owl")
+    person.presses = 0
+    person.click(f"{SIGHT} textarea")
+    person.types("The second one.")
+    person.click(f"{SIGHT} [type=submit]")
+    person.until(lambda: number in bakery.sent)
+    assert (bakery.sent[number]["kind"], bakery.sent[number]["words"]) == ("words", "The second one.")
+
+
+def fine_carries_what_is_typed_and_marked(person: Person, bakery: Bakery):
+    number = shown(person, bakery, "Cat", "Owl")
+    person.presses = 0
+    person.click(f"{SIGHT} [data-part='1'] [data-mark='+']")
+    person.click(f"{SIGHT} [data-part='2'] [data-mark='-']")
+    person.click(f"{SIGHT} textarea")
+    person.types("More cats.")
+    person.page.wait_for_timeout(1200)  # the draft is kept
+    person.page.reload()
+    person.sees(f"{SIGHT} [data-part='2'] [data-mark='-'][aria-pressed=true]")
+    assert person.page.locator(f"{SIGHT} textarea").input_value() == "More cats."
+    person.click(f"{SIGHT} .fine")
+    person.until(lambda: number in bakery.sent)
+    sent = bakery.sent[number]
+    assert (sent["kind"], sent["about"], sent["words"]) == ("fine", "Like: Cat\nNo: Owl", "More cats.")
+
+
+def wrong_waits_for_what_is_wrong(person: Person, bakery: Bakery):
+    number = shown(person, bakery, "Cat")
+    person.presses = 0
+    person.click(f"{SIGHT} .bad")
+    person.sees(f"{SIGHT} .prompt")
+    assert bakery.sent == {}
+    person.types("It barks.")
+    person.click(f"{SIGHT} [type=submit]")
+    person.until(lambda: number in bakery.sent)
+    assert (bakery.sent[number]["kind"], bakery.sent[number]["words"]) == ("wrong", "It barks.")
+    person.click("#went .undo")
+    person.until(lambda: bakery.sent == {})
+    person.until(lambda: person.page.locator(f"{SIGHT} textarea").input_value() == "It barks.")
+
+
+def two_replies_sent_while_nobody_listens_both_arrive(person: Person, bakery: Bakery):
+    number = shown(person, bakery, "Cat")
+    bakery.crowley("open", "--stop")
+    for words in ("First thought.", "Second thought."):
+        person.page.locator(f"{SIGHT} textarea").fill(words)
+        person.click(f"{SIGHT} [type=submit]")
+        person.page.evaluate("number => location.hash = `#q${number}`", full(person, number))
+    bakery.crowley("open", "--no-browser")
+    person.until(lambda: number in bakery.sent)
+    assert bakery.sent[number]["words"] == "First thought.\n\nSecond thought."
+
+
+def full(person: Person, number: str) -> str:
+    return person.page.locator(f"section.sight[data-id$='/{number}']").get_attribute("data-id")
+
+
 class Flow(NamedTuple):
     does: Callable[[Person, Bakery], None]
     most: int
@@ -328,6 +402,10 @@ FLOWS = (
     Flow(all_taken_back_at_once, 2),
     Flow(a_whole_question_from_its_line, 3),
     Flow(a_sound_is_played, 1),
+    Flow(a_shown_thing_is_answered_in_words_alone, 2),
+    Flow(fine_carries_what_is_typed_and_marked, 4),
+    Flow(wrong_waits_for_what_is_wrong, 3),
+    Flow(two_replies_sent_while_nobody_listens_both_arrive, 3),
     Flow(a_piece_is_read_and_answered, 4),
     Flow(the_long_page_of_a_piece, 3),
     Flow(two_things_are_asked_on_a_piece_and_one_is_done, 9),

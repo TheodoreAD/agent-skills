@@ -628,25 +628,36 @@ def items(drawn: Json) -> list[Json]:
 def _sight(drawn: Json, sight: Json) -> str:
     sid = esc(uid(drawn, sight["id"]))
     source = f"{'/' + quote(drawn['desk']) + '/' if drawn.get('desk') else ''}sight?id={esc(sight['id'])}"
-    pictures = "".join(
-        f'<div class=sound>{button("hear", "hear")}<audio controls preload=metadata src="{source}&amp;n={i}" '
-        f'aria-label="{esc(sight["title"])}"></audio></div>{_paths([file])}'
-        if is_sound(file)
-        else '<figure><button type=button class=zoom aria-label="Enlarge">'
-        f'<img loading=lazy src="{source}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'
-        for i, file in enumerate(sight["files"])
-    )
+    parts = sight.get("parts") or ()
+    pictures = ""
+    for i, file in enumerate(sight["files"]):
+        shown = (
+            f'<div class=sound>{button("hear", "hear")}<audio controls preload=metadata src="{source}&amp;n={i}" '
+            f'aria-label="{esc(sight["title"])}"></audio></div>{_paths([file])}'
+            if is_sound(file)
+            else '<figure><button type=button class=zoom aria-label="Enlarge">'
+            f'<img loading=lazy src="{source}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'
+        )
+        pictures += f"<div>{shown}{_marks(i + 1, parts[i])}</div>" if parts else shown
     return (
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
         f"<h1 tabindex=-1>{label('look')} {inline(sight['title'])}</h1>{paragraphs(sight['note'])}"
         f"{pictures and f'<div class=pic>{pictures}</div>'}{document(sight.get('text') or '')}"
         f"{_said_on(sight)}"
-        f"<p class=acts>{button('fine', 'fine')}"
-        f"{button('bad', 'bad', 'aria-expanded=false')}</p>"
-        f"<form class='tell bad-words' hidden><label for='w{sid}'>{label('words')}</label>"
-        f"<textarea class=draft id='w{sid}' rows=4></textarea>"
-        f"{button('sendwords', 'submit').replace('type=button', 'type=submit')}</form></div></section>"
+        f"<form class=tell><label for='w{sid}'>{label('reply')}</label>"
+        f"<textarea class=draft id='w{sid}' rows=3></textarea><p class=prompt hidden></p>"
+        f"<p class=acts>{button('sendwords', 'submit').replace('type=button', 'type=submit')}"
+        f"{button('fine', 'fine')}{button('bad', 'bad')}</p></form></div></section>"
     )
+
+
+def _marks(number: int, name: str) -> str:
+    """One part of a shown thing by its name, to like or not."""
+    marks = "".join(
+        button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
+        for word, mark in (("like", "+"), ("no", "-"))
+    )
+    return f"<p class=part data-part={number}><b>{inline(name)}</b> {marks}</p>"
 
 
 def _said_on(sight: Json) -> str:

@@ -993,6 +993,13 @@ article pre {
   }
 }
 /* things to look at, with nothing asked */
+.part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0.8rem;
+}
 .sight .pic {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));

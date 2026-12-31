@@ -123,6 +123,16 @@ class Given:
     doc: str = ""  # on a piece: the path of the document; with a link, `about` holds the other one's
 
     @property
+    def marks(self) -> str:
+        """On a shown thing with named parts: which of them they like, and which not."""
+        return self.about if self.id.startswith(SIGHT) and self.option else ""
+
+    @property
+    def all_words(self) -> str:
+        """What they marked and what they typed: everything a reader has to see."""
+        return "\n".join(part for part in (self.marks, self.words) if part)
+
+    @property
     def you_said(self) -> str:
         return YOU_SAID.get(self.kind, self.said)
 
@@ -154,6 +164,7 @@ class Sight:
     at: str = ""
     text: str = ""  # Markdown, such as the last reply of a session that was closed
     piece: str = ""  # the file in git that keeps it, once a session has read what was said on it
+    parts: tuple[str, ...] = ()  # a name for each file, where each can be liked or not by itself
 
 
 def _now() -> str:
@@ -232,7 +243,7 @@ class Store:
     def withdraw(self, number: str) -> bool:
         """The person takes an answer back that nobody has taken yet. False when it is too late for that."""
         waits = self._in("given", number)
-        if number.startswith(PIECE):
+        if number.startswith((PIECE, SIGHT)):
             waits = waits[-1:]  # what they sent before stays sent
         if waits:
             (self.home / "withdrawn").mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -358,24 +369,44 @@ class Store:
         return str(target)
 
     def add_sight(
-        self, title: str, files: Iterable[Path], note: str = "", topic: str = "", by: str = "", text: str = ""
+        self,
+        title: str,
+        files: Iterable[Path],
+        note: str = "",
+        topic: str = "",
+        by: str = "",
+        text: str = "",
+        parts: Sequence[str] = (),
     ) -> Sight:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
-        sight = Sight(number, title, note, topic, by, kept, _now(), text)
+        sight = Sight(number, title, note, topic, by, kept, _now(), text, parts=tuple(parts))
         self.keep_sight(sight)
         return sight
 
     def keep_sight(self, sight: Sight) -> None:
-        write_json(self.home / "sights" / f"{sight.id}.json", asdict(sight))
+        data = asdict(sight)
+        if not sight.parts:  # a listener of an older version knows no such key
+            del data["parts"]
+        write_json(self.home / "sights" / f"{sight.id}.json", data)
 
     def sights(self) -> list[Sight]:
         made: list[Sight] = []
         for path in (self.home / "sights").glob("*.json"):
             if data := read_json(path):
                 data["files"] = tuple(data["files"])
+                data["parts"] = tuple(data.get("parts", ()))
                 made.append(Sight(**data))
         return sorted(made, key=lambda sight: (sight.at, sight.id))
+
+    def unshow(self, number: str) -> bool:
+        """Off the desk. Its file is moved aside, and what was said or typed on it stays where it is."""
+        source = self.home / "sights" / f"{number}.json"
+        if not source.is_file():
+            return False
+        (self.home / "unshown").mkdir(mode=0o700, parents=True, exist_ok=True)
+        _move(source, self.home / "unshown" / source.name)
+        return True
 
     def unseen(self) -> list[Sight]:
         """Those that the person has said nothing on: what they have answered waits for nobody."""

@@ -1190,6 +1190,58 @@ def test_nothing_of_a_shown_thing_is_lost_on_take(bakery: Path, capsys: pytest.C
     assert not (bakery / "docs/reading/2.md").exists()
 
 
+def test_a_shown_thing_is_answered_in_words_alone_or_with_a_verdict(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("words", "the second one"), ("fine", "and soon"))
+    assert give(bakery, number, capsys, kind="words")[0] == 1
+
+    assert desk.main(["wait", number, "--seconds", "20", "--gather", "0", "--path", str(bakery)]) == 0
+    heard = capsys.readouterr().out
+    assert f"THE USER on {number}: in their own words\n  | the second one\n" in heard
+    assert f"THE USER on {number}: looked at it: fine\n  | and soon\n" in heard
+    assert take(bakery, number=number) == 1  # there are words to read
+    assert take(bakery, "--understood", "The second shelf.", number=number) == 0
+    assert [(one.what, one.words) for one in desk_reading.read(bakery / "docs/reading/1.md").said] == [
+        ("in their own words", "the second one"),
+        ("looked at it: fine", "and soon"),
+    ]
+    # What the session then says it understood can be put right.
+    assert give(bakery, number, capsys, kind="correction", words="the third")[0] == 0
+
+
+def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    for name in ("cat.png", "owl.png"):
+        (bakery / name).write_bytes(plain(30))
+    call = ["show", "Two animals", "--file", str(bakery / "cat.png"), "--file", str(bakery / "owl.png")]
+    assert desk.main([*call, "--part", "Cat", "--path", str(bakery)]) == 1  # a name for each, or none
+    assert desk.main([*call, "--part", "Cat", "--part", "Owl", "--path", str(bakery)]) == 0
+    drawn, store = on_desk(bakery)
+    [sight] = drawn["sights"]
+    number = sight["id"]
+    page = desk_page.project_page(drawn)
+    assert "data-part=2><b>Owl</b>" in page
+
+    assert give(bakery, number, capsys, kind="words", option="3+")[0] == 1
+    assert give(bakery, number, capsys, kind="words", option="1+,2-", words="more cats")[0] == 0
+    assert store.untaken()[number].all_words == "Like: Cat\nNo: Owl\nmore cats"
+    assert take(bakery, "--understood", "Cats it is.", number=number) == 0
+    [said] = desk_reading.read(bakery / "docs/reading/1.md").said
+    assert [line for line in said.words.split("\n") if line] == ["Like: Cat", "No: Owl", "more cats"]
+
+
+def test_a_shown_thing_leaves_the_page_and_what_was_said_stays(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("words", "not this"))
+    unshow = ["unshow", number, "--path", str(bakery)]
+    assert desk.main(unshow) == 1  # nobody has read it yet
+    assert take(bakery, "--understood", "Something else.", number=number) == 0
+    assert desk.main(unshow) == 0
+
+    drawn, store = on_desk(bakery)
+    assert drawn["sights"] == []
+    assert [one.words for one in store.all_taken(number)] == ["not this"]
+    assert (bakery / "docs/reading/1.md").is_file()
+    assert desk.main(unshow) == 1
+
+
 @pytest.mark.parametrize("store_there", [True, False], ids=["a store", "no store"])
 def test_a_published_repo_keeps_what_was_shown_out_of_itself(
     bakery: Path,

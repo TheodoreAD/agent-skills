@@ -587,7 +587,7 @@ def _with_what_was_given(drawn: dict[str, Any], store: Store) -> dict[str, Any]:
             **asdict(sight),
             "answered": sight.id not in unseen,
             "said": [
-                {**asdict(one), "said": one.you_said}
+                {**asdict(one), "said": one.you_said, "words": one.all_words}
                 for one in (*store.all_taken(sight.id), *store.all_given(sight.id))
             ],
         }

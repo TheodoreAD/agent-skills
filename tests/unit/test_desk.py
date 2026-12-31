@@ -2230,6 +2230,45 @@ def test_what_is_no_whole_film_has_no_first_frame_to_stop_at(content: bytes):
     assert desk_ground.first_frame(content) is None
 
 
+def still_gif(*points: int, clear: int | None = None) -> bytes:
+    """A GIF of one row, black and white, with a clear code before each point so that every code has 3 bits."""
+    codes = [code for point in points for code in (4, point)] + [5]
+    packed = sum(code << 3 * at for at, code in enumerate(codes))
+    data = packed.to_bytes((3 * len(codes) + 7) // 8, "little")
+    head = b"GIF89a" + struct.pack("<HHBBB", len(points), 1, 0x80, 0, 0) + bytes([0, 0, 0, 255, 255, 255])
+    if clear is not None:
+        head += bytes([0x21, 0xF9, 4, 1, 0, 0, clear, 0])
+    frame = b"\x2c" + struct.pack("<HHHHB", 0, 0, len(points), 1, 0)
+    return head + frame + bytes([2, len(data)]) + data + b"\x00\x3b"
+
+
+@pytest.mark.parametrize(
+    ("content", "light"),
+    [
+        (still_gif(0, 0, 0, 0), 0.0),
+        (still_gif(1, 0, 0, 0), 0.25),
+        (still_gif(1, 1, 1, 1), 1.0),
+        (still_gif(1, 1, 0, 0, clear=1), 0.0),
+    ],
+    ids=["dark", "a quarter light", "light", "see-through"],
+)
+def test_the_ground_of_a_gif_is_that_of_its_first_frame(tmp_path: Path, content: bytes, light: float):
+    file = tmp_path / "x.gif"
+    file.write_bytes(content)
+    assert desk_ground.light_share(file) == light
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "why"),
+    [("x.webp", b"RIFF", "as an animated PNG"), ("x.gif", still_gif(0, 0)[:-8], "is a broken GIF")],
+    ids=["webp", "cut off"],
+)
+def test_what_cannot_be_looked_into_names_the_way_out(tmp_path: Path, name: str, content: bytes, why: str):
+    file = tmp_path / name
+    file.write_bytes(content)
+    assert why in desk_ground.why_not(file)
+
+
 def test_a_light_picture_of_the_repo_keeps_its_question_from_being_shown(bakery: Path):
     (bakery / "docs/decisions/1.md").write_text(LOOK, encoding="utf-8")
     picture = bakery / "stone.png"

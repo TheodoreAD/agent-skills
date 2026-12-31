@@ -84,6 +84,8 @@ LABELS = {
     # similar questions on one screen
     "sendall": Label("send", "Send all", "Send the picked answer of every line, each as an answer of its own"),
     "whole": Label("page", "Open", "Open the whole question on a screen of its own"),
+    # the questions of one round on one screen
+    "sendround": Label("send", "Send", "Send what you have answered, each as an answer of its own; the rest stays"),
     # what there is to read
     "reading": Label("reading", "Reading", "What there is to read, from every project"),
     "unread": Label("new", "Unread", "Not marked as read, and not opened since it last changed"),

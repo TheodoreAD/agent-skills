@@ -32,6 +32,7 @@ from desk_questions import (
     Extras,
     Picture,
     Question,
+    Subject,
     card_mark,
     checkouts,
     day_of,
@@ -42,6 +43,7 @@ from desk_questions import (
     page_mark,
     read_extras,
     refusals,
+    round_key,
     with_theirs,
     words,
 )
@@ -524,6 +526,7 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
         "to": decisions.text_mark(record),
         "title": record.title,
         "short": record.front.get("short", ""),
+        "round": record.front.get("round", ""),
         "about": record.ask,
         "context": "\n\n".join(text for text in (question.context, extra.context) if text),
         "explains": [part._asdict() for part in question.explains],
@@ -594,8 +597,23 @@ def _alike(subject: dict[str, Any], questions: dict[str, Any]) -> list[str]:
     """Which questions of a subject are of one kind. "One question each" and "No subject" are no subject."""
     if subject["topic"] in ("", SINGLES):
         return []
-    fit = [number for number in subject["questions"] if not unlike(questions[number])]
+    fit = [n for n in subject["questions"] if not questions[n].get("round") and not unlike(questions[n])]
     return fit if len(fit) >= FEWEST_ALIKE else []
+
+
+def _rounds(subjects: Sequence[Subject], questions: dict[str, Any]) -> list[dict[str, object]]:
+    """The questions that are asked on one screen, whatever `unlike` says of them. One that holds work up is a
+    question of its own, and so is one that came back with something new."""
+    found: dict[str, list[decisions.Record]] = {}
+    for question in (question for subject in subjects for question in subject.questions):
+        drawn = questions[question.id]
+        if (name := drawn["round"]) and not drawn["new"] and not drawn["holds_up"]:
+            found.setdefault(round_key(name), []).append(question.record)
+    ordered = {key: sorted(records, key=decisions.sort_key) for key, records in found.items() if len(records) > 1}
+    return [  # named as its first question writes it
+        {"key": f"round-{key}", "title": records[0].front["round"], "questions": [record.id for record in records]}
+        for key, records in ordered.items()
+    ]
 
 
 def _last_said(ledger: decisions.Ledger, topics: Sequence[str]) -> dict[str, object]:
@@ -659,6 +677,7 @@ def screens(desk: Desk, ledger: decisions.Ledger, extras: Extras, project: Proje
             for subject in desk.subjects
         ],
         "questions": questions,
+        "rounds": _rounds(desk.subjects, questions),
         "pictures": pictures | of_pieces,
         "reading": pieces,
         "not_shown": len(desk.refused),

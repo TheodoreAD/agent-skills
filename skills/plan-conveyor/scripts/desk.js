@@ -94,7 +94,7 @@ function run(drafts) {
   const screenOf = (id) => byId.get(id);
   const fieldOf = (id) => $("textarea", screenOf(id));
   const numberOf = (id) => id.slice(id.lastIndexOf("/") + 1);
-  // The screens for like questions, by their keys: g<desk>/<topic>.
+  // The screens for several questions, of like ones and of rounds, by their keys: g<desk>/<name>.
   const ALIKE = new Map(fromPage("together").map((one) => [one.key, one]));
   const written = (id) => Boolean(fieldOf(id).value.trim());
   // What is marked on the parts of a shown thing: "1+,3-", a part's number and whether it is liked.
@@ -110,7 +110,12 @@ function run(drafts) {
     for (const one of markButtons(id)) one.setAttribute("aria-pressed", String(set.includes(markOf(one))));
   };
   const likeScreen = (key) => $$("main > section.together").find((one) => one.dataset.group === key);
-  const leftOn = (key) => members(places(ITEMS, unsent, status).inbox, ALIKE.get(key).ids, written);
+  const ROUNDS = [...ALIKE.values()].filter((one) => one.round);
+  const inRound = (id) => ROUNDS.some((one) => one.ids.includes(id));
+  const leftOn = (key) => {
+    const { ids, round } = ALIKE.get(key);
+    return members(places(ITEMS, unsent, status).inbox, ids, round ? () => false : written);
+  };
 
   const remembered = (key, other) => {
     try {
@@ -144,6 +149,8 @@ function run(drafts) {
   let from = ""; // what was open when they were sent
   let trouble = "";
   const picks = remembered("crowley:picks", {}); // what was changed on a screen for like questions, by id
+  // What is pressed on a round and not sent: {to, kind, option}, by id. `to`: of the question as it read then.
+  const chosen = remembered("crowley:round", {});
 
   // The page before this one gathered answers until Finish was pressed. What it still holds goes out now.
   function fromTheOldPage() {
@@ -192,7 +199,8 @@ function run(drafts) {
       const labels = Object.fromEntries(["repo", "feature", "request", "session"].map((name) => [name, shared(name)]));
       const stop = leftOn(key).some(stopped);
       const kind = place === "inbox" ? (stop ? "stopped" : "start") : "";
-      return { key, short: `${rows.length} similar questions`, sign: stop ? "row-stopped" : "row-start", kind, blocks: stop && place === "inbox", labels };
+      const { round, title } = ALIKE.get(key);
+      return { key, short: round ? `${title} (${rows.length})` : `${rows.length} similar questions`, sign: stop ? "row-stopped" : "row-start", kind, blocks: stop && place === "inbox", labels };
     }
     const id = key.slice(1);
     const item = itemOf.get(id);
@@ -400,6 +408,7 @@ function run(drafts) {
   const picked = (line) => picks[line.dataset.line] ?? line.dataset.advised;
 
   function drawAlike(screen) {
+    if (screen.classList.contains("round")) return drawRound(screen);
     const ids = leftOn(screen.dataset.group);
     let differs = 0;
     for (const line of $$("li[data-line]", screen)) {
@@ -435,6 +444,81 @@ function run(drafts) {
       hold(id, { kind: "option", option: one.dataset.option, said: one.dataset.said, why: "", words: "" });
     }
     send(ids, place === "inbox" ? following(order, key) : "", "option");
+  }
+
+  // ---- a round: a few questions on one screen -----------------------------------------------------
+
+  const linesOf = (screen) => $$("li[data-line]", screen);
+  const chosenOf = (line) => {
+    const one = chosen[line.dataset.line];
+    return one && one.to === line.dataset.to ? one : null;
+  };
+  const answered = (line) => Boolean(chosenOf(line)) || written(line.dataset.line);
+  const choose = (id, to, kind, option) => {
+    if (kind) chosen[id] = { to, kind, option };
+    else delete chosen[id];
+    remember("crowley:round", chosen);
+  };
+
+  function drawRound(screen) {
+    const ids = leftOn(screen.dataset.group);
+    let count = 0;
+    for (const line of linesOf(screen)) {
+      const id = line.dataset.line;
+      line.hidden = !ids.includes(id);
+      if (!line.hidden && answered(line)) count += 1;
+      // The words live in the field of the question's own screen, so drafts and Undo hold here as there.
+      const box = $("textarea", line);
+      if (document.activeElement !== box && box.value !== fieldOf(id).value) box.value = fieldOf(id).value;
+      const one = chosenOf(line);
+      for (const way of $$(".give", line)) {
+        way.setAttribute("aria-pressed", String(way.dataset.kind === one?.kind && (way.dataset.option ?? "") === one.option));
+      }
+    }
+    write($(".count", screen), ids.length ? `${ids.length} ${ids.length === 1 ? "question" : "questions"}.` : "Nothing is left here.");
+    write($(".differs", screen), count && count < ids.length ? `${ids.length - count} stay` : "");
+    const send = $(".sendround", screen);
+    send.hidden = !ids.length;
+    send.disabled = !count;
+    worded(send, "sendround", count ? String(count) : "");
+  }
+
+  // A second press takes the choice back.
+  function toggle(way, screen) {
+    const line = way.closest("li");
+    const set = way.getAttribute("aria-pressed") !== "true";
+    choose(line.dataset.line, line.dataset.to, set ? way.dataset.kind : "", way.dataset.option ?? "");
+    $(".prompt", line).hidden = true;
+    drawRound(screen);
+  }
+
+  function sendRound(screen) {
+    const key = screen.dataset.group;
+    const lines = linesOf(screen).filter((line) => leftOn(key).includes(line.dataset.line) && answered(line));
+    if (!lines.length) return;
+    const answers = lines.map((line) => {
+      const id = line.dataset.line;
+      const one = chosenOf(line);
+      const way = one && $$(".give", line).find((b) => b.dataset.kind === one.kind && (b.dataset.option ?? "") === one.option);
+      const words = fieldOf(id).value.trim();
+      const { kind = "words", option = "", said = "in my words" } = way?.dataset ?? {};
+      return { line, id, way, answer: { kind, option, said, why: "", words } };
+    });
+    // An option that needs words is not sent without them, and then nothing is.
+    const bare = answers.find(({ way, answer }) => way?.dataset.say && !answer.words);
+    if (bare) {
+      write($(".prompt", bare.line), `${bare.way.dataset.said}: ${bare.way.dataset.say}`);
+      $("textarea", bare.line).focus();
+      return;
+    }
+    const ids = answers.map(({ id }) => id);
+    const order = orderOf(listed().groups).filter((row) => row === key || !ids.includes(row.slice(1)));
+    for (const { id, answer } of answers) {
+      hold(id, answer);
+      choose(id);
+    }
+    const later = answers.every(({ answer }) => answer.kind === "later");
+    send(ids, place === "inbox" ? following(order, key) : "", later ? "later" : "option");
   }
 
   const resting = new Map(); // the drafts about to be kept, by question
@@ -496,6 +580,11 @@ function run(drafts) {
   // False where a session has read it, which leaves it sent.
   async function takeBack(id) {
     const was = given(id);
+    const pressed = unsent[id] ?? was;
+    const again = () => {
+      // The choice stands on its round again, as before Send.
+      if (inRound(id) && pressed && pressed.kind !== "words") choose(id, screenOf(id).dataset.to, pressed.kind, pressed.option ?? "");
+    };
     const at = queue.findLastIndex((one) => one.id === id);
     if (at >= 0) {
       giveBack(id, queue.splice(at, 1)[0].words);
@@ -505,6 +594,7 @@ function run(drafts) {
     if (unsent[id]) {
       delete unsent[id];
       remember(KEY, unsent);
+      again();
       return true;
     }
     const got = await post(id, "withdraw", {});
@@ -519,6 +609,7 @@ function run(drafts) {
     changes += 1;
     delete status.given[id];
     status.after = status.after.filter((one) => one.id !== id);
+    again();
     return true;
   }
 
@@ -1072,6 +1163,8 @@ function run(drafts) {
     close: (one) => one.closest("dialog").close(),
     pick: (one, screen) => pick(one, screen),
     sendall: (_one, screen) => sendAll(screen),
+    give: (one, screen) => toggle(one, screen),
+    sendround: (_one, screen) => sendRound(screen),
     fine: (_one, screen) => sendSight(screen, "fine"),
     bad: (one, screen) => wrong(one, screen),
     mark: (one, screen) => mark(one, screen),
@@ -1158,6 +1251,15 @@ function run(drafts) {
     const box = event.target;
     if (!box.matches("textarea")) return;
     grow(box);
+    const line = box.closest("section.round li[data-line]");
+    if (line) {
+      const own = fieldOf(line.dataset.line);
+      own.value = box.value;
+      own.dispatchEvent(new Event("input", { bubbles: true }));
+      $(".prompt", line).hidden = true;
+      drawRound(box.closest("section"));
+      return;
+    }
     const id = box.closest("section.question, section.piece, section.sight")?.dataset.id;
     if (!id) return;
     clearTimeout(resting.get(id));
@@ -1169,7 +1271,9 @@ function run(drafts) {
     // Enter is a new paragraph in a field; with Ctrl it sends.
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && event.target.matches("textarea")) {
       event.preventDefault();
-      event.target.form?.requestSubmit();
+      const round = event.target.closest("section.round");
+      if (round) sendRound(round);
+      else event.target.form?.requestSubmit();
       return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey || $("dialog[open]")) return;

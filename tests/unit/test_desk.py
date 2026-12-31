@@ -444,6 +444,61 @@ def test_like_questions_of_one_subject_go_together(bakery: Path, count: int, tog
         assert 'data-option="A" data-said="Stone" aria-pressed="true"' in lines[1]
 
 
+def screens_of(repo: Path):
+    assert desk.main(["subjects", "--path", str(repo)]) == 0
+    home = desk_screens.project_of(repo).home
+    return json.loads((home / "screens.json").read_text(encoding="utf-8"))
+
+
+def test_the_questions_of_a_round_share_one_screen_whatever_they_are(bakery: Path):
+    """Over two subjects, one of them hard to undo and one a matter of taste; nothing is picked on it."""
+    hard = about("ovens", round="This week").replace("'easy: Both ovens stay.'", "'hard: The oven is sold.'")
+    hard = hard.replace("Recommended: A (sure).", "Recommended: none (taste).")
+    for number, text in enumerate((about("ovens", round="This week"), hard, about("flour", round="this week")), 1):
+        (bakery / f"docs/decisions/{number}.md").write_text(text, encoding="utf-8")
+    drawn = screens_of(bakery)
+    assert drawn["rounds"] == [{"key": "round-this-week", "title": "This week", "questions": ["1", "2", "3"]}]
+    assert [subject["together"] for subject in drawn["subjects"]] == [[]] * len(drawn["subjects"])
+    [screen] = desk_page.together(drawn)
+    assert (screen["title"], screen["round"], len(screen["ids"])) == ("This week", True, 3)
+    page = desk_page._round_screen(drawn, drawn["rounds"][0])
+    assert page.count("<li ") == 3
+    assert "aria-pressed=true" not in page
+    assert "The oven is sold." in page
+
+
+@pytest.mark.parametrize(
+    "front",
+    [{"blocks": "work (No bread is baked until then.)"}, {"new": "The oven has cracked."}],
+    ids=["holds work up", "came back"],
+)
+def test_what_is_asked_by_itself_is_in_no_round(bakery: Path, front: dict[str, str]):
+    for number, extra in enumerate(({}, {}, front), 1):
+        text = about("ovens", round="This week", **extra)
+        (bakery / f"docs/decisions/{number}.md").write_text(text, encoding="utf-8")
+    assert screens_of(bakery)["rounds"][0]["questions"] == ["1", "2"]
+
+
+def test_a_sixth_question_of_a_round_is_not_shown(bakery: Path):
+    for number in range(1, 7):
+        (bakery / f"docs/decisions/{number}.md").write_text(about("ovens", round="This week"), encoding="utf-8")
+    drawn = screens_of(bakery)
+    assert drawn["rounds"][0]["questions"] == ["1", "2", "3", "4", "5"]
+    assert list(drawn["refused"]) == ["6"]
+
+
+def test_new_refuses_the_sixth_question_of_a_round(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    ask = ["new", "Which oven?", "--ask", "Which one?", "--round", "This week", "--anyway", "--path", str(bakery)]
+    for _ in range(5):
+        decisions.main(ask)
+    capsys.readouterr()
+    assert decisions.main(ask) != 0
+    assert "is full, 5 at most: 2, 3, 4, 5, 6" in capsys.readouterr().err
+    assert not (bakery / "docs/decisions/7.md").exists()
+    assert decisions.main(["set", "1", "--round", "this week", "--path", str(bakery)]) != 0
+    assert decisions.main(["set", "2", "--blocks", "work", "--path", str(bakery)]) != 0
+
+
 def test_a_long_title_is_cut_at_a_word():
     assert desk_screens._shorter("Ovens") == "Ovens"
     assert desk_screens._shorter("Which ovens the new bakery gets") == "Which ovens the new…"

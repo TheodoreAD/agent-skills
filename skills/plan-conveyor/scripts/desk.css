@@ -494,6 +494,63 @@ summary {
 .differs {
   color: var(--quiet);
 }
+/* a round: a few questions on one page, each with its own answers, and nothing picked */
+.round-items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.round-items li {
+  border-top: 2px solid var(--line);
+  padding: 0.8rem 0;
+}
+.round-items h2 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+.round-items p {
+  max-width: 60em;
+  margin: 0.3rem 0;
+}
+.round-items .holds {
+  color: var(--hold);
+}
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem 1rem;
+  margin: 0.6rem 0;
+}
+.way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  max-width: 17rem;
+}
+.way small,
+.round-items .marks {
+  color: var(--quiet);
+}
+.give[aria-pressed="true"] {
+  background: #17273a;
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.round-items textarea {
+  min-height: calc(1lh + 1.5rem);
+}
+.round-items .marks {
+  font-size: 0.86rem;
+}
+.sendround {
+  background: #17273a;
+  border-color: var(--accent);
+  font-weight: 600;
+}
 @media (max-width: 75rem) {
   .alike li {
     grid-template-columns: 2.5rem minmax(0, 1fr) auto;

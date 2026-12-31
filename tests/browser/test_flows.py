@@ -161,6 +161,67 @@ def a_whole_question_from_its_line(person: Person, bakery: Bakery) -> None:
     assert bakery.sent["2"]["option"] == "B"
 
 
+def a_round(person: Person, bakery: Bakery) -> None:
+    """Gives the first five questions one round, which then has a screen of its own with nothing picked."""
+    for number in range(1, 6):
+        record = bakery.repo / f"docs/decisions/{number}.md"
+        text = record.read_text(encoding="utf-8")
+        record.write_text(
+            text.replace("asked: 2026-12-27", "asked: 2026-12-27\nround: Ways to the mill"), encoding="utf-8"
+        )
+    bakery.crowley("subjects")
+    person.page.goto(bakery.address)
+    person.sees("section.round h1:has-text('Ways to the mill')")  # it is open by itself
+    person.sees("#rows >> text=Ways to the mill (5)")
+    assert person.page.locator("section.round .give[aria-pressed=true]").count() == 0
+    assert person.page.locator("section.round .sendround").is_disabled()
+
+
+def line(number: str, what: str) -> str:
+    return f"section.round li[data-line$='/{number}'] {what}"
+
+
+def four_of_a_round_of_five_with_one_send(person: Person, bakery: Bakery) -> None:
+    a_round(person, bakery)
+    person.click(line("1", ".give[data-option=A]"))
+    person.click(line("1", "textarea"))
+    person.types("Yes, but before noon.")
+    person.click(line("2", ".give[data-option=B]"))
+    person.click(line("3", ".give[data-kind=later]"))
+    person.click(line("4", ".give[data-kind=more]"))
+    person.click(line("4", "textarea"))
+    person.types("How long is the second way?")
+    person.click("section.round .sendround:has-text('Send 4')")
+    person.until(lambda: len(bakery.sent) == 4)
+    sent = {number: (one["kind"], one.get("option", ""), one["words"]) for number, one in bakery.sent.items()}
+    assert sent == {
+        "1": ("option", "A", "Yes, but before noon."),
+        "2": ("option", "B", ""),
+        "3": ("later", "", ""),
+        "4": ("more", "", "How long is the second way?"),
+    }
+    person.reads("5")  # the one that was left is next, and still in the Inbox
+    person.sees("#rows .row[href$='/5']")
+    assert person.page.locator("#rows .row[href$='/1']").count() == 0
+    waited = bakery.crowley("wait", "1", "2", "3", "4", "--seconds", "20")
+    assert "Yes, but before noon." in waited
+    assert "How long is the second way?" in waited
+
+
+def a_round_is_taken_back_at_once(person: Person, bakery: Bakery) -> None:
+    a_round(person, bakery)
+    person.click(line("1", ".give[data-option=A]"))
+    person.click(line("2", "textarea"))
+    person.types("Neither of them.")
+    person.click("section.round .sendround:has-text('Send 2')")
+    person.until(lambda: len(bakery.sent) == 2)
+    person.click("#went .undo")
+    person.until(lambda: bakery.sent == {})
+    person.sees(line("1", ".give[data-option=A][aria-pressed=true]"))
+    assert person.page.locator(line("2", "textarea")).input_value() == "Neither of them."
+    person.sees("section.round .sendround:has-text('Send 2')")
+
+
 def a_sound_is_played(person: Person, bakery: Bakery) -> None:
     with wave.open(str(bakery.repo / "bell.wav"), "wb") as bell:
         bell.setnchannels(1)
@@ -445,6 +506,8 @@ FLOWS = (
     Flow(one_line_changed_before_all_are_sent, 2),
     Flow(all_taken_back_at_once, 2),
     Flow(a_whole_question_from_its_line, 3),
+    Flow(four_of_a_round_of_five_with_one_send, 7),
+    Flow(a_round_is_taken_back_at_once, 4),
     Flow(a_sound_is_played, 1),
     Flow(a_shown_thing_is_answered_in_words_alone, 2),
     Flow(fine_carries_what_is_typed_and_marked, 4),

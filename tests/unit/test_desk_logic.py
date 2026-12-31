@@ -162,6 +162,13 @@ def test_the_screen_for_like_questions_stands_before_them(inbox: list[str], writ
 
 
 @needs_node
+def test_a_round_keeps_a_question_that_has_words():
+    screens = [{"key": "g", "ids": ["1", "2"], "round": True}]
+    expression = f"l.gathered(['q1', 'q2'], {json.dumps(screens)}, () => true)"
+    assert ask(expression) == ["g", "q1", "q2"]
+
+
+@needs_node
 def test_after_the_last_one_nothing_opens():
     assert ask("l.following(['a'], 'a')") == ""
 

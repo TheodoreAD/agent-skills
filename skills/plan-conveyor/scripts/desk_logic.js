@@ -66,13 +66,14 @@ function members(inbox, ids, written) {
   return ids.filter((id) => inbox.includes(`q${id}`) && !written(id));
 }
 
-// The inbox with each screen for like questions before the first of its own, while two or more are left.
-// `screens` is [{key, ids}].
+// The inbox with each screen for several questions before the first of its own, while two or more are left.
+// `screens` is [{key, ids, round}]. A round keeps a question that has words: its field is on that screen.
 function gathered(inbox, screens, written) {
   const out = [...inbox];
-  for (const { key, ids } of screens) {
-    const left = members(inbox, ids, written);
-    if (left.length > 1) out.splice(out.indexOf(`q${left[0]}`), 0, key);
+  for (const { key, ids, round } of screens) {
+    const left = members(inbox, ids, round ? () => false : written);
+    // Before whichever of them the list has first, which need not be the lowest number.
+    if (left.length > 1) out.splice(Math.min(...left.map((id) => out.indexOf(`q${id}`))), 0, key);
   }
   return out;
 }

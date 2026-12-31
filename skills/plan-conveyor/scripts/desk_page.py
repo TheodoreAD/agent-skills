@@ -754,8 +754,9 @@ def _said_on(sight: Json) -> str:
 
 
 def together(drawn: Json) -> list[Json]:
-    """The screens of like questions that one desk has: the key of each, and what stands on it."""
-    return [
+    """The screens of several questions that one desk has, of like ones and of rounds: the key of each, and
+    what stands on it."""
+    like = [
         {
             "key": f"g{uid(drawn, subject['topic'])}",
             "title": subject["title"],
@@ -764,6 +765,79 @@ def together(drawn: Json) -> list[Json]:
         for subject in drawn["subjects"]
         if subject.get("together")  # not in a file that was written before there were such screens
     ]
+    rounds = [
+        {
+            "key": f"g{uid(drawn, one['key'])}",
+            "title": one["title"],
+            "ids": [uid(drawn, number) for number in one["questions"]],
+            "round": True,
+        }
+        for one in drawn.get("rounds", ())
+    ]
+    return like + rounds
+
+
+def _way(attributes: str, text: str, then: str) -> str:
+    """One answer to a line of a round, with what a press on it sets going under it."""
+    pressed = f"<button type=button class=give aria-pressed=false {attributes}>{text}</button>"
+    return f"<div class=way>{pressed}<small>{then}</small></div>"
+
+
+def _round_line(drawn: Json, number: str) -> str:
+    """One question of a round: all that it takes to answer it, and nothing picked."""
+    question = drawn["questions"][number]
+    line, advice = esc(uid(drawn, number)), question["advice"]
+    chosen = next((option for option in question["options"] if option["key"] == advice["option"]), None)
+    if chosen:
+        advised = f"{_advised(advice)} <b>{inline(chosen['label'])}.</b> {sentence(advice['why'])}"
+    else:
+        advised = f"{label('taste')} {sentence(advice['why'])}"
+    ways = "".join(
+        _way(
+            f'data-kind=option data-option="{esc(option["key"])}" data-said="{esc(option["label"])}"{_needs(option)}',
+            inline(option["label"]),
+            sentence(option["differs"]),
+        )
+        for option in question["options"]
+    )
+    ways += _way(_ATTRIBUTES["later"], f"{sign('later')} {LABELS['later'].word}", "It comes back when it has changed.")
+    ways += _way(_ATTRIBUTES["more"], f"{sign('more')} {LABELS['more'].word}", "An agent finds out more first.")
+    looks = ("show", "compare", "figures", "explains", "switch", "rows", "tables")
+    more = any(question[name] for name in looks) or any(option["picture"] for option in question["options"])
+    seen = f"<p><a class=whole href='#q{line}'>There is more to look at: open it.</a></p>" if more else ""
+    how, why = question["undo"]["how"], question["undo"]["why"]
+    hard = f"<p class=holds>{label('undone')} {sentence(UNDO_WORDS.get(how, how))} {sentence(why)}</p>"
+    marks = [esc(text) for text in (drawn["title"], question["topic"]) if text]
+    marks += [f"Page: {_source(drawn, question, i)}" for i in range(len(question["evidence"]))]
+    marks.append(
+        f"<a class=whole href='#q{line}' title='{esc(LABELS['whole'].full)}'>{LABELS['whole'].word} by itself</a>"
+        " (also: an option is missing, or it is put wrong)"
+    )
+    return (
+        f'<li data-line="{line}" data-to="{esc(question["to"])}">'
+        f"<h2><b class=number>{esc(number)}</b> {inline(question['short'])}</h2>"
+        f"{paragraphs(question['about'])}{paragraphs(question['context'])}{seen}"
+        f"<p class=advice>{advised}</p>{hard if how == 'hard' else ''}"
+        f"<div class=ways role=group aria-label='Answer to {esc(number)}'>{ways}</div>"
+        f"<textarea class=draft rows=1 aria-label='Your words on {esc(number)}' "
+        f"placeholder='{LABELS['words'].word}: alone, or with a choice'></textarea>"
+        "<p class=prompt role=status hidden></p>"
+        f"<p class=stakes>{label('otherwise')} {sentence(question['otherwise'])}</p>"
+        f"<p class=marks>{' &middot; '.join(marks)}</p></li>"
+    )
+
+
+def _round_screen(drawn: Json, one: Json) -> str:
+    """A few questions on one page, and one Send for those that are answered."""
+    key = esc(f"g{uid(drawn, one['key'])}")
+    lines = "".join(_round_line(drawn, number) for number in one["questions"])
+    return (
+        f'<section class="screen together round" id="{key}" data-group="{key}" hidden><div class=body>'
+        f"<h1 tabindex=-1>{inline(one['title'])}</h1>"
+        "<p class=about><span class=count></span> Nothing is picked for you. Send takes what you have answered, "
+        f"and the rest stays.</p><ul class=round-items>{lines}</ul>"
+        f"<p class=acts>{button('sendround', 'sendround')}<span class=differs></span></p></div></section>"
+    )
 
 
 def _together_screen(drawn: Json, subject: Json) -> str:
@@ -866,6 +940,7 @@ def page(desks: Sequence[Json], here: str = "", status: Json | None = None) -> s
             screens += _together_screen(drawn, subject) if subject.get("together") else ""
             numbers = [n for n in (*subject["questions"], *subject["later"]) if n in drawn["questions"]]
             screens += "".join(question_screen(drawn, subject, drawn["questions"][number]) for number in numbers)
+        screens += "".join(_round_screen(drawn, one) for one in drawn.get("rounds", ()))
         screens += "".join(_sight(drawn, sight) for sight in drawn["sights"])
         screens += "".join(_piece_screen(drawn, n, piece) for n, piece in drawn.get("reading", {}).items())
         if drawn["not_shown"]:

@@ -128,20 +128,18 @@ def opts(number):
     return "".join(yes_no[number])
 
 
-ROW = ("⛔", "Skills that others use", "5 plans, about 3 minutes")
+ROW = ("🚦", "Skills that others use", "5 plans, about 3 minutes")
 
 LIST = [
     ("🌅", "Since you left", "", 0),
-    ("", "⛔ Decide: work stopped", "", 0),
+    ("", "⛔ Decide: stopped", "", 0),
     ("⛔", "61 May an added machine type here?", "", 0),
-    ("", "⛔ Decide: your answer", "", 0),
+    ("", "🚦 Decide: start it?", "", 0),
     (*ROW, 0),
-    ("", "🆗 Decide: keep or change?", "", 0),
+    ("", "🆗 Decide: keep it?", "", 0),
     ("🆗", "4 plans cleared away", "already done by something else", 0),
     ("🆗", "Releases from a second checkout", "repo-tasks", 0),
     ("🆗", "A needless warning is gone", "pr-scribe", 0),
-    ("", "📖 Only to read", "", 0),
-    ("📖", "Three ways to keep old sessions", "", 0),
 ]
 
 
@@ -164,15 +162,15 @@ sitting = frame(
     + line(
         "kind-state-done", "✅ Answer", "Should new work in repo-tasks aim at develop?", "Yes. It does now.", "📄 Look"
     )
-    + "</ul><h2>⛔ Decide: your answer</h2><ul class=lines>"
+    + "</ul><h2>🚦 Decide: start it?</h2><ul class=lines>"
     + line(
         "kind-waits",
-        "⛔ Decide",
+        "🚦 Start?",
         "Skills that others use: 5 plans, about 3 minutes",
-        "Nothing happens to them until you say. No others come until you ask for more.",
+        "They begin once you answer. No others come until you ask for more.",
         "📄 Open",
     )
-    + "</ul><h2>🆗 Decide: keep or change?</h2><ul class=lines>"
+    + "</ul><h2>🆗 Decide: keep it?</h2><ul class=lines>"
     + line(
         "kind-carried",
         "🆗 Keep?",
@@ -188,7 +186,7 @@ sitting = frame(
         "📄 Open",
     )
     + "</ul></div></section>",
-    7,
+    5,
     4,
     6,
 )
@@ -209,13 +207,13 @@ keep = frame(
         for i, (t, x, c) in enumerate(GONE, 1)
     )
     + "<div class=item><span></span><div class=field>✏️ Your own words</div><div class=can><button class=on>👍 Keep all 4</button></div></div></section>",
-    7,
+    5,
     4,
     6,
 )
 
 HEAD = (
-    "<h1>⛔ Skills that others use</h1><p class=about>5 plans. Answer those you like, in any order; "
+    "<h1>🚦 Skills that others use</h1><p class=about>5 plans. Answer those you like, in any order; "
     "the others stay here.</p>"
 )
 few = frame(
@@ -233,7 +231,7 @@ few = frame(
         back="<div class=back>Comes back: <b>alone</b> &nbsp;·&nbsp; with others</div>",
     )
     + "<p class=end><button class=sendall>✉️ Send 4</button><span class=differs>74 stays here, unanswered</span></p></section>",
-    3,
+    5,
     4,
     6,
 )
@@ -241,14 +239,14 @@ few = frame(
 one = frame(
     [
         ("🌅", "Since you left", "", False),
-        ("⛔", "Skills that others use", "1 of 5", False),
+        ("🚦", "Skills that others use", "1 of 5", False),
         ("👉", "71 Group the steps of one feature", "", True),
-        ("⛔", "72 Drop more kinds of pull request", "", False),
-        ("⛔", "73 Ask Socket about the rating", "", False),
-        ("⛔", "74 A skill for type stubs", "", False),
-        ("⛔", "75 How shall Copilot do a job", "", False),
+        ("🚦", "72 Drop more kinds of pull request", "", False),
+        ("🚦", "73 Ask Socket about the rating", "", False),
+        ("🚦", "74 A skill for type stubs", "", False),
+        ("🚦", "75 How shall Copilot do a job", "", False),
     ],
-    "<section class=one><p class=about>⛔ Skills that others use, 1 of 5</p><h1><span class=number>71</span> Group the steps of one feature in release notes?</h1>"
+    "<section class=one><p class=about>🚦 Skills that others use, 1 of 5</p><h1><span class=number>71</span> Group the steps of one feature in release notes?</h1>"
     f"<p>{NOTES[2]}</p><p class=advice>{NOTES[3]}</p><div class=options style='--n:2'>"
     "<article><h2>⭐ Yes</h2><p>It is built in release-herald</p><button>👉 Choose</button></article>"
     "<article><h2>No</h2><p>The plan is dropped</p><button>👉 Choose</button></article></div>"
@@ -256,7 +254,7 @@ one = frame(
     "<div class='field typed' style='min-height:6rem'>yes, but keep the full list under a fold</div>"
     "<p><button>✉️ Send</button></p><p class=about>Sending opens the next one.</p>"
     f"<p class=chips>{''.join(f'<span class=chip>{c}</span>' for c in NOTES[4])} <a>📄 Page</a></p></section>",
-    3,
+    5,
     4,
     6,
 )
@@ -288,7 +286,7 @@ after = frame(
     "<button><b>One of each</b><small>5 plans that share nothing</small></button></div>"
     "<p><button>✏️ Something else: name it</button></p>"
     "<p class=about>677 plans are open: 40 can be done without you, 60 look finished, 25 need a word of yours. The rest wait for something, and say for what.</p></section>",
-    1,
+    5,
     7,
     7,
 )
@@ -297,8 +295,8 @@ more = frame(
     [
         LIST[0],
         LIST[3],
-        ("⛔", "75 How shall Copilot do a job", "back with more details", True),
-        ("⛔", "Skills that others use", "1 left", False),
+        ("🚦", "75 How shall Copilot do a job", "back with more details", True),
+        ("🚦", "Skills that others use", "1 left", False),
         *LIST[5:],
     ],
     "<section class=few><h1><span class=number>75</span> How shall Copilot do a whole job here?</h1>"
@@ -312,7 +310,7 @@ more = frame(
     f"<p class=advice>{COPILOT[3]}</p>"
     "<div class=answers><button>⭐ Linux</button><button>This PC</button><button>Leave it</button><button>🕒 Later</button><button>➕ More</button></div>"
     "<div class=field>✏️ Your own words</div><p><button>✉️ Send</button></p></section>",
-    2,
+    5,
     4,
     7,
 )

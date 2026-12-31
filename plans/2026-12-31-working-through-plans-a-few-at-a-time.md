@@ -48,10 +48,10 @@ come in. Agents have to clear what they can, and the screen is for the small res
 ## The flow
 
 ```
-made (labels) -> sorted by an agent -> ready ---------------> done ---------> 🆗 keep or change?
-                                    -> done elsewhere ------> cleared away -> 🆗 keep or change?
+made (labels) -> sorted by an agent -> ready ---------------> done ---------> 🆗 keep it?
+                                    -> done elsewhere ------> cleared away -> 🆗 keep it?
                                     -> waits for something -> left alone, says for what
-                                    -> needs the user ------> ⛔ a group of at most 5
+                                    -> needs the user ------> 🚦 a group of at most 5
                                                                Yes / an option -> ready
                                                                No              -> dropped
                                                                Later           -> comes back when it changed
@@ -60,18 +60,19 @@ made (labels) -> sorted by an agent -> ready ---------------> done ---------> �
 
 ### The kinds, as Crowley shows them
 
-The branch `worktree-look-cards` builds these, their signs and their headings. This design uses them
-and adds none.
+Built in `9b5e7cb`; the user's words on them are in `plans/2026-12-31-crowley-kinds-of-card.md`.
+This design uses them and adds none.
 
-- **⛔ Decide: your answer** (above it "work stopped", where work waits) — nothing happens until the
-  user says. A plan that needs their word is this.
-- **🆗 Decide: keep or change?** — done on an agent's own judgement; silence keeps it. A plan
-  carried out because nothing waited is this, and so are the plans that were cleared away: one card
-  for all of a day, with a line, Keep and Change for each, and Keep all.
-- **📖 Only to read** — nothing to decide.
+- **⛔ Stopped**: work in hand waits for the answer. Never in a group: a question of its own, first.
+- **🚦 Start?**: nothing is under way, it begins with the answer. A plan that needs the user's word
+  is this, and so is every group of plans.
+- **🆗 Keep it?**: done on an agent's own judgement; silence keeps it. A plan carried out because
+  nothing waited is this, and so are the plans that were cleared away: one card for all of a day,
+  with a line, Keep and Change for each, and Keep all.
+- **📖 Read**: nothing to decide. In the Reading tab, not in the Inbox.
 
-Both of the first two are decisions and say so. **A group holds one kind only**, so that nobody has
-to ask of each line whether silence is safe.
+The first three are decisions and say so. **A group holds one kind only**, so that nobody has to ask
+of each line whether silence is safe.
 
 ### 1. Made: an item gets its labels
 
@@ -115,8 +116,7 @@ No plan ends because it is old (decision 14). This is when ideas get checked, wh
 
 - **At most five, and one group open at a time.** The next comes only when the user presses for it.
   While the Inbox is long, no group is offered at all.
-- **What holds work up stays outside**, as a question of its own under "work stopped", first in the
-  list.
+- **What holds work up stays outside**, as a question of its own under Stopped, first in the list.
 - **Grouped by what they share**, in this order: a label, else the repo, else "One of each". The
   group is named in plain words ("Skills that others use").
 - **At the end three groups are offered**, and a field to name another subject. So the user steers
@@ -165,7 +165,8 @@ this way is not ready to be asked.
   never names one.
 - **How they see it got done**: the Outbox shows each answer as Sent, Read, Doing, Done. "Since you
   left" tells what was answered and carried out, and points to the 🆗 cards. An unanswered 🆗 card
-  may leave for the Archive after a week, since silence keeps it; a ⛔ one never leaves by itself.
+  may leave for the Archive after a week, since silence keeps it; a 🚦 or ⛔ one never leaves by
+  itself.
 
 An answer is recorded as a decision, in the ledger that exists. Waiting, taking, Undo and the Outbox
 then work unchanged, and nobody asks the same thing again.
@@ -183,8 +184,9 @@ then work unchanged, and nobody asks the same thing again.
 
 ## Sketches
 
-Five screens and a variant, drawn with Crowley's own style and look-cards' signs, on Crowley's head
-office desk as `s-b26b0e` since 2026-12-31. `mock.py`, attached, draws them again:
+Five screens and a variant, drawn with Crowley's own style and the signs of `9b5e7cb`. An earlier
+drawing, with the plans under ⛔, is on Crowley's head office desk as `s-b26b0e` since 2026-12-31.
+`mock.py`, attached, draws them again:
 
 ```sh
 uv run --with playwright python mock.py skills/plan-conveyor/scripts/desk.css <folder>
@@ -200,8 +202,7 @@ The plans in them are real and from public repos. What came of them, and the num
 
 ## Steps
 
-1. [ ] **The page for a few plans, and one real group on it.** One session, after look-cards has
-       merged, since both change `desk_page.py`, `desk.js` and `desk_words.py`.
+1. [ ] **The page for a few plans, and one real group on it.** One session.
    - `desk_screens.py`: questions with the same `round:` in their record get one screen, whatever
      `unlike` says of them; more than five is refused.
    - `desk_page.py`, `desk.js`: each item with its text, choices, Later, More and a field for words;

@@ -104,6 +104,13 @@ def read_json(path: Path) -> dict[str, Any]:
     return cast("dict[str, Any]", data) if isinstance(data, dict) else {}
 
 
+def _known(cls: type[Given] | type[Sight] | type[Receipt], data: dict[str, Any]) -> dict[str, Any]:
+    """What `cls` has a place for. A newer version writes keys that a process of an older one does not know,
+    and that process still runs."""
+    names = {field.name for field in fields(cls)}
+    return {name: value for name, value in data.items() if name in names}
+
+
 @dataclass(frozen=True)
 class Given:
     """One answer as the person gave it. `to` marks the text they saw, `front` where they gave it."""
@@ -121,6 +128,16 @@ class Given:
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
     doc: str = ""  # on a piece: the path of the document; with a link, `about` holds the other one's
+
+    @property
+    def marks(self) -> str:
+        """On a shown thing with named parts: which of them they like, and which not."""
+        return self.about if self.id.startswith(SIGHT) and self.option else ""
+
+    @property
+    def all_words(self) -> str:
+        """What they marked and what they typed: everything a reader has to see."""
+        return "\n".join(part for part in (self.marks, self.words) if part)
 
     @property
     def you_said(self) -> str:
@@ -154,6 +171,7 @@ class Sight:
     at: str = ""
     text: str = ""  # Markdown, such as the last reply of a session that was closed
     piece: str = ""  # the file in git that keeps it, once a session has read what was said on it
+    parts: tuple[str, ...] = ()  # a name for each file, where each can be liked or not by itself
 
 
 def _now() -> str:
@@ -186,7 +204,7 @@ class Store:
 
     def _in(self, folder: str, number: str = "") -> list[Given]:
         paths = sorted((self.home / folder).glob(f"*-{number}.json" if number else "*.json"))
-        return [Given(**data) for path in paths if (data := read_json(path))]
+        return [Given(**_known(Given, data)) for path in paths if (data := read_json(path))]
 
     def since(self, day: float) -> list[Given]:
         """Every answer given after that moment, the oldest first, whether a record has it or not."""
@@ -194,7 +212,7 @@ class Store:
         names = sorted({path.name for folder in ("done", "given") for path in (self.home / folder).glob("*.json")})
         found = [name for name in names if name.split("-")[0] >= after]
         read = (read_json(self.home / "given" / name) or read_json(self.home / "done" / name) for name in found)
-        return [Given(**data) for data in read if data]
+        return [Given(**_known(Given, data)) for data in read if data]
 
     def all_given(self, number: str) -> list[Given]:
         """Every answer to it that no session has taken, the oldest first."""
@@ -232,7 +250,7 @@ class Store:
     def withdraw(self, number: str) -> bool:
         """The person takes an answer back that nobody has taken yet. False when it is too late for that."""
         waits = self._in("given", number)
-        if number.startswith(PIECE):
+        if number.startswith((PIECE, SIGHT)):
             waits = waits[-1:]  # what they sent before stays sent
         if waits:
             (self.home / "withdrawn").mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -323,8 +341,7 @@ class Store:
         if not data:
             return None
         data["choices"] = tuple(data.get("choices", ()))
-        known = {field.name for field in fields(Receipt)}
-        return Receipt(**{name: value for name, value in data.items() if name in known})
+        return Receipt(**_known(Receipt, data))
 
     def say(self, number: str, of: str, changes: dict[str, Any]) -> Receipt:
         """Adds to what is said about an answer. A new answer begins a new receipt, and a question back
@@ -358,24 +375,44 @@ class Store:
         return str(target)
 
     def add_sight(
-        self, title: str, files: Iterable[Path], note: str = "", topic: str = "", by: str = "", text: str = ""
+        self,
+        title: str,
+        files: Iterable[Path],
+        note: str = "",
+        topic: str = "",
+        by: str = "",
+        text: str = "",
+        parts: Sequence[str] = (),
     ) -> Sight:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
-        sight = Sight(number, title, note, topic, by, kept, _now(), text)
+        sight = Sight(number, title, note, topic, by, kept, _now(), text, parts=tuple(parts))
         self.keep_sight(sight)
         return sight
 
     def keep_sight(self, sight: Sight) -> None:
-        write_json(self.home / "sights" / f"{sight.id}.json", asdict(sight))
+        data = asdict(sight)
+        if not sight.parts:  # a listener of an older version knows no such key
+            del data["parts"]
+        write_json(self.home / "sights" / f"{sight.id}.json", data)
 
     def sights(self) -> list[Sight]:
         made: list[Sight] = []
         for path in (self.home / "sights").glob("*.json"):
             if data := read_json(path):
                 data["files"] = tuple(data["files"])
-                made.append(Sight(**data))
+                data["parts"] = tuple(data.get("parts", ()))
+                made.append(Sight(**_known(Sight, data)))
         return sorted(made, key=lambda sight: (sight.at, sight.id))
+
+    def unshow(self, number: str) -> bool:
+        """Off the desk. Its file is moved aside, and what was said or typed on it stays where it is."""
+        source = self.home / "sights" / f"{number}.json"
+        if not source.is_file():
+            return False
+        (self.home / "unshown").mkdir(mode=0o700, parents=True, exist_ok=True)
+        _move(source, self.home / "unshown" / source.name)
+        return True
 
     def unseen(self) -> list[Sight]:
         """Those that the person has said nothing on: what they have answered waits for nobody."""

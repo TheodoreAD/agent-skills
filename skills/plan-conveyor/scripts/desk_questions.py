@@ -829,12 +829,14 @@ def gather(at: decisions.Place, rests: Callable[[decisions.Record], bool] = _nev
     main, *others = checkouts(at.root)
     ledger = decisions.load(main / rel, main)
     others = [checkout / rel for checkout in others if (checkout / rel).is_dir()]
-    records = [_as_taken_elsewhere(ledger, record, others, rests) for record in ledger.records]
+    found = list(ledger.records)
     for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
         paths = (folder / f"{number}.md" for folder in others)
-        found = [_parsed(path) for path in paths if path.is_file()][:1]
-        # Several worktrees may have it, and only one of them the answer.
-        records += [_as_taken_elsewhere(decisions.Ledger((r,), main / rel, main), r, others, rests) for r in found]
+        found += [_parsed(path) for path in paths if path.is_file()][:1]
+    # All of them, since a question may rest on one that the main checkout does not have either. Several
+    # worktrees may have a record, and only one of them the answer.
+    whole = decisions.Ledger(tuple(found), ledger.folder, main)
+    records = [_as_taken_elsewhere(whole, record, others, rests) for record in found]
     return decisions.Ledger(tuple(sorted(records, key=decisions.sort_key)), ledger.folder, main)
 
 

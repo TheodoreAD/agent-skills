@@ -42,11 +42,12 @@ import argparse
 import io
 import json
 import math
+import re
 import subprocess
 import sys
 import time
 import webbrowser
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
@@ -87,6 +88,7 @@ from desk_state import (
     AFTER,
     CORRECTION,
     FINE,
+    ID_RE,
     LATER,
     LINK,
     MORE,
@@ -190,7 +192,8 @@ def cmd_give(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"{args.file} holds no answer: {exc}") from exc
     given = Given(args.id, **texts)
     if args.draft:
-        Store(home).draft(args.id, {name: texts[name] for name in ("option", "words")} if given.words else None)
+        typed = {name: texts[name] for name in ("option", "words")}
+        Store(home).draft(args.id, typed if given.words or given.option else None)
         return 0
     kept, changed = keep_answer(home, given, drawn)
     print(json.dumps({"changed": True, "to": changed} if changed else {"kept": kept}))
@@ -200,7 +203,7 @@ def cmd_give(args: argparse.Namespace) -> int:
 def keep_answer(home: Path, given: Given, drawn: dict[str, Any]) -> tuple[str, str]:
     """Checks an answer and keeps it: its key, or else the mark of the text as it reads now."""
     store = Store(home)
-    if given.id.startswith(SIGHT):
+    if given.id.startswith(SIGHT) and given.kind not in AFTER:
         _check_sight(given, drawn)
     elif given.id.startswith(PIECE):
         _check_piece(given, drawn)
@@ -229,14 +232,36 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
     said = label if given.kind == OPTION else SAID[given.kind]
     if given.kind == LINK:
         said = f"{said} {given.option}"
+    if given.id.startswith(SIGHT) and given.kind not in AFTER:
+        given = replace(given, about=_marked(given.option, _parts(drawn, given.id)))
     return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
+
+
+MARK_RE = re.compile(r"([1-9]\d*)([+-])")  # one mark of a part: its number, liked or not
+MARKS = (("+", "Like"), ("-", "No"))
+
+
+def _parts(drawn: dict[str, Any], number: str) -> Sequence[str]:
+    return next((sight.get("parts", ()) for sight in drawn.get("sights", ()) if sight["id"] == number), ())
+
+
+def _marked(option: str, parts: Sequence[str]) -> str:
+    """The marks in words, a line for those liked and one for those not."""
+    found = [m for one in option.split(",") if (m := MARK_RE.fullmatch(one))]
+    lines = ((word, [parts[int(m[1]) - 1] for m in found if m[2] == mark]) for mark, word in MARKS)
+    return "\n".join(f"{word}: {', '.join(names)}" for word, names in lines if names)
 
 
 def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
     if given.id not in {sight["id"] for sight in drawn.get("sights", ())}:
         raise decisions.DecisionError(f"there is nothing to see called {given.id}")
-    if given.kind not in (FINE, WRONG) or (given.kind == WRONG and not given.words):
-        raise decisions.DecisionError("a thing to see is fine, or wrong with words that say what")
+    count = len(_parts(drawn, given.id))
+    for one in filter(None, given.option.split(",")):
+        if not (found := MARK_RE.fullmatch(one)) or int(found[1]) > count:
+            raise decisions.DecisionError(f"{given.id} has no part to mark as {one!r}")
+    said = given.words.strip() or given.option
+    if given.kind not in (FINE, WRONG, WORDS) or (given.kind != FINE and not said):
+        raise decisions.DecisionError("a thing to see is fine, wrong with words that say what, or answered in words")
 
 
 def _check_piece(given: Given, drawn: dict[str, Any]) -> None:
@@ -284,6 +309,14 @@ def cmd_open(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_waited_for(numbers: Sequence[str], refused: Mapping[str, Sequence[str]], there: set[str]) -> None:
+    for number in numbers:
+        if number in refused:
+            raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(refused[number])}")
+        if number not in there:
+            raise decisions.DecisionError(f"{number} is no open question here")
+
+
 def cmd_wait(args: argparse.Namespace) -> int:
     """Until the person answers. Without numbers: anything that no other session waits for by number."""
     project, _, desk, _ = look(args.path)
@@ -297,18 +330,16 @@ def cmd_wait(args: argparse.Namespace) -> int:
 
     def waiting_news() -> list[Given]:
         found = _news(store, args.ids, who, project.repo)
-        # On a piece every send counts, not only the newest.
-        return [one for new in found for one in (store.all_given(new.id) if new.id.startswith(PIECE) else [new])]
+        # On a piece or a shown thing every send counts, not only the newest.
+        every = (PIECE, SIGHT)
+        return [one for new in found for one in (store.all_given(new.id) if new.id.startswith(every) else [new])]
 
-    for number in args.ids:
-        if number in reasons:
-            raise decisions.DecisionError(f"{number} cannot be shown to anybody: {'; '.join(reasons[number])}")
-        if number not in on_desk and number not in store.untaken():
-            raise decisions.DecisionError(f"{number} is no open question here")
+    _check_waited_for(args.ids, reasons, on_desk | set(store.untaken()))
     for question in desk.later:
         if question.id in args.ids and question.record.front.get("put-off") == ANSWERED:
             print(f"{question.id} is not asked now: {ANSWERED} ({question.record.path})", file=sys.stderr)
     until = time.monotonic() + args.seconds if args.seconds else math.inf
+    updated = _watch_the_code()
     with store.waiting(args.ids, args.who or "") as sign:
         while time.monotonic() < until:
             if news := waiting_news():
@@ -318,10 +349,40 @@ def cmd_wait(args: argparse.Namespace) -> int:
             if gone := [n for n in args.ids if (t := store.taken(n)) and t.key > began]:
                 print(f"{', '.join(gone)}: answered, and another session has taken it: read the record")
                 return 0
+            if updated():
+                print("Crowley was updated while this waited: start the same wait again", file=sys.stderr)
+                return LOOK_AGAIN
             time.sleep(args.every)
             sign.touch()
     print("nobody answered in that time", file=sys.stderr)
     return LOOK_AGAIN
+
+
+CODE_LOOK = 10.0  # seconds between two looks at whether the installed code is still the one that runs
+
+
+def _code() -> str:
+    """A mark of the code on the disk, "" while an update is replacing it."""
+    import desk_listen  # noqa: PLC0415 - it imports this module, so not at the top
+
+    try:
+        return desk_listen.who("")
+    except OSError:
+        return ""
+
+
+def _watch_the_code() -> Callable[[], bool]:
+    """Says whether the installed code has changed since now; it looks every CODE_LOOK seconds."""
+    code, looked = _code(), time.monotonic()
+
+    def updated() -> bool:
+        nonlocal looked
+        if time.monotonic() - looked < CODE_LOOK:
+            return False
+        looked = time.monotonic()
+        return _code() not in (code, "")
+
+    return updated
 
 
 # How long what is sent on a piece waits for the session that wrote it, while that one is at work and not waiting.
@@ -379,9 +440,9 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
     for given in news:
         said = f"option {given.option}" if given.kind == OPTION else SAID[given.kind]
         said += f" {given.option}" if given.kind == LINK else ""
-        about = f' "{given.about}"' if given.about and given.kind != LINK else ""
+        about = f' "{given.about}"' if given.about and given.kind != LINK and not given.marks else ""
         print(f"THE USER on {given.id}: {said}{about}{f', because: {given.why}' if given.why else ''}")
-        print("".join(f"  | {line}\n" for line in given.words.splitlines()), end="")
+        print("".join(f"  | {line}\n" for line in given.all_words.splitlines()), end="")
     print(
         "Now, for each: crowley.py take <number>."
         " With words, read them first: --understood says what you took them to mean."
@@ -529,9 +590,10 @@ def _with_answer(
 
 def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
     """The thing stays on the desk, and it goes into git as a piece of reading, with all that was said."""
-    if given.kind == WRONG and not args.understood:
-        _tell([given], as_data=False)
-        raise decisions.DecisionError("read it, then give --understood: what is wrong, and what you do about it")
+    waiting = [one for one in store.all_given(given.id) if one.key <= given.key]
+    if any(one.kind == WRONG or one.all_words for one in waiting) and not args.understood:
+        _tell(waiting, as_data=False)
+        raise decisions.DecisionError("read it, then give --understood: what they say, and what you do about it")
     sight = next((one for one in store.sights() if one.id == args.id), None)
     if sight is None:
         raise decisions.DecisionError(f"there is nothing to see called {args.id}")
@@ -663,7 +725,7 @@ def _said_on(store: Store, given: Given, args: argparse.Namespace, *, words_stay
         desk_reading.Said(
             day_of(one.at),
             SAID[one.kind],
-            decisions.spoken(one.words) if words_stay else "",
+            decisions.spoken(one.all_words) if words_stay else "",
             (args.understood or "").strip() if one.key == given.key else "",
             one.key,
         )
@@ -795,11 +857,35 @@ def cmd_show(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"{args.text} cannot be read: {error}") from error
     if args.text and not text:
         raise decisions.DecisionError(f"{args.text} is empty")
+    parts = [decisions.one_line(name) for name in args.part or ()]
+    if parts and (len(parts) != len(args.file) or not all(parts)):
+        raise decisions.DecisionError("--part names each --file, in the same order, or is left out")
     store = Store(project_of(args.path).home)
     files = [_file(name) for name in args.file]
-    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "", text)
+    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "", text, parts)
     refresh(args.path)
     print(f"{sight.id}: on the page; crowley.py wait {sight.id} tells you what they say")
+    return 0
+
+
+def cmd_unshow(args: argparse.Namespace) -> int:
+    """Takes a shown thing off the page, for one that is asked another way now or no longer true."""
+    home = _home(args)
+    store = Store(home)
+    if not (args.id.startswith(SIGHT) and ID_RE.match(args.id)):
+        raise decisions.DecisionError(f"{args.id} is no shown thing: its number begins with {SIGHT}")
+    if store.all_given(args.id):
+        raise decisions.DecisionError(f"they have said something on {args.id}: crowley.py take {args.id} first")
+    typed = store.read_draft(args.id).get("words")
+    if not store.unshow(args.id):
+        raise decisions.DecisionError(f"there is nothing shown called {args.id}")
+    drawn = read_json(home / "screens.json")
+    if "sights" in drawn:
+        drawn["sights"] = [sight for sight in drawn["sights"] if sight["id"] != args.id]
+        publish(home, drawn)
+    print(f"{args.id}: off the page")
+    if typed:
+        print(f"they had typed something and not sent it, kept in {home / 'drafts' / f'{args.id}.json'}")
     return 0
 
 
@@ -1035,12 +1121,23 @@ def _add_session_commands(commands: Any) -> None:
     coming.add_argument("text", help='in a few words; "" takes it away')
 
     show = add("show", "put a finished thing on the desk to look at; nothing is asked", cmd_show)
+    show.description = (
+        "For what needs no answer. Under it the person has a text box, Fine and Wrong, and nothing else to choose"
+        " from. Where you want to know which one, or want to be told anything, ask a question with its choices"
+        " instead (decisions.py new ... --choice); with --part they can like or not like each file, unasked."
+    )
     show.add_argument("title")
     show.add_argument("--file", action="append", default=[], help="a picture; several times")
     show.add_argument("--text", type=Path, metavar="FILE", help="a Markdown file to read there, beside or without one")
     show.add_argument("--note", help="what to know about it")
+    part = "a name for one --file, in their order; each then gets a Like and a No of its own. All of them or none"
+    show.add_argument("--part", action="append", metavar="NAME", help=part)
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")
+
+    unshow = add("unshow", "take a shown thing off the page; what was said on it is kept", cmd_unshow)
+    unshow.add_argument("id", metavar="number")
+    unshow.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
 
     piece = add("reading", "write a piece to read: the short version, and where the long page is", cmd_reading)
     most = desk_reading.MOST_WORDS

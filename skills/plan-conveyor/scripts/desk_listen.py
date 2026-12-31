@@ -143,7 +143,7 @@ def after(
         state = receipt.state if receipt and heard else "sent"
         if receipt and heard:
             state = "question" if receipt.ask else _standing(state, receipt, records.get(number, {}), jobs)
-        words = [given.words for given in answers if given.words]
+        words = [given.all_words for given in answers if given.all_words]
         out.append(
             {
                 "id": number,
@@ -278,7 +278,8 @@ class Listener(http.server.ThreadingHTTPServer):
             "shows": {number: q.get("shows", "") for number, q in drawn.get("questions", {}).items()},
             "later": [n for subject in drawn.get("subjects", ()) for n in subject["later"]],
             "given": {
-                n: {"kind": given.kind, "said": given.you_said, "words": given.words} for n, given in untaken.items()
+                n: {"kind": given.kind, "option": given.option, "said": given.you_said, "words": given.words}
+                for n, given in untaken.items()
             },
             "sights": [sight.id for sight in store.unseen()],
             "reading": {f"{PIECE}{n}": piece["mark"] for n, piece in drawn.get("reading", {}).items()},
@@ -533,7 +534,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.NO_CONTENT)
             return
         if what == "draft":
-            Store(home).draft(number, {n: texts[n] for n in ("option", "words")} if texts["words"] else None)
+            typed = {n: texts[n] for n in ("option", "words")}
+            Store(home).draft(number, typed if texts["words"] or texts["option"] else None)
             self._send(HTTPStatus.NO_CONTENT)
             return
         with self.ours.writing:

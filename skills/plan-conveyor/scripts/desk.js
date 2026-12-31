@@ -97,6 +97,18 @@ function run(drafts) {
   // The screens for like questions, by their keys: g<desk>/<topic>.
   const ALIKE = new Map(fromPage("together").map((one) => [one.key, one]));
   const written = (id) => Boolean(fieldOf(id).value.trim());
+  // What is marked on the parts of a shown thing: "1+,3-", a part's number and whether it is liked.
+  const markButtons = (id) => $$(".mark", screenOf(id));
+  const markOf = (one) => `${one.closest("[data-part]").dataset.part}${one.dataset.mark}`;
+  const marksOf = (id) =>
+    markButtons(id)
+      .filter((one) => one.getAttribute("aria-pressed") === "true")
+      .map(markOf)
+      .join(",");
+  const setMarks = (id, marks = "") => {
+    const set = marks.split(",");
+    for (const one of markButtons(id)) one.setAttribute("aria-pressed", String(set.includes(markOf(one))));
+  };
   const likeScreen = (key) => $$("main > section.together").find((one) => one.dataset.group === key);
   const leftOn = (key) => members(places(ITEMS, unsent, status).inbox, ALIKE.get(key).ids, written);
 
@@ -327,7 +339,7 @@ function run(drafts) {
   }
 
   const giveBack = (id, words) => {
-    if (words && screenOf(id)) fieldOf(id).value = [words, fieldOf(id).value].filter(Boolean).join("\n\n");
+    if (words && screenOf(id) && !fieldOf(id).value.includes(words)) fieldOf(id).value = [words, fieldOf(id).value].filter(Boolean).join("\n\n");
   };
 
   async function flushQueue() {
@@ -345,7 +357,10 @@ function run(drafts) {
   }
 
   function hold(id, answer) {
-    unsent[id] = { ...answer, to: screenOf(id).dataset.to ?? "" };
+    // On a shown thing what has not arrived yet goes along with the next press, so that nothing is replaced.
+    const waits = screenOf(id).classList.contains("sight") ? unsent[id]?.words : "";
+    const words = waits && !answer.words.includes(waits) ? `${waits}\n\n${answer.words}`.trim() : answer.words;
+    unsent[id] = { ...answer, words, to: screenOf(id).dataset.to ?? "" };
     clearTimeout(resting.get(id)); // else what was just sent would be kept as a draft again
   }
 
@@ -411,7 +426,8 @@ function run(drafts) {
       try {
         for (let ids = Object.keys(unsent); ids.length || queue.length; ids = Object.keys(unsent)) {
           for (const id of ids) {
-            const { to, kind, option, words, why, about, said } = unsent[id];
+            const sent = unsent[id];
+            const { to, kind, option, words, why, about, said } = sent;
             const got = await post(id, "give", { to, kind, option, words, why, about });
             // Whatever the listener says to it, it has been heard: it is not sent a second time.
             if (got.status !== 200) {
@@ -420,10 +436,10 @@ function run(drafts) {
               if (words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = words;
               else if (words) trouble += `. You wrote: ${words}`;
             } else {
-              if (screenOf(id)) fieldOf(id).value = "";
-              arrived(id, { kind, said, words });
+              if (screenOf(id)) clear(id, sent);
+              arrived(id, { kind, option, said, words });
             }
-            delete unsent[id];
+            if (unsent[id] === sent) delete unsent[id]; // else another press came meanwhile, and goes next
             remember(KEY, unsent);
           }
           await flushQueue();
@@ -438,12 +454,20 @@ function run(drafts) {
     return running;
   }
 
+  // Empties what has arrived, and nothing that was typed or marked since.
+  function clear(id, { words, option }) {
+    const field = fieldOf(id);
+    if ((words ?? "").endsWith(field.value.trim())) field.value = "";
+    if (marksOf(id) === (option ?? "")) setMarks(id);
+    if (field.value) field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   // What the listener would say of it now. Until it does, the question must not look open again.
   let changes = 0; // so that a status that was asked for before the last change is not believed
-  function arrived(id, { kind, said, words }) {
+  function arrived(id, { kind, option, said, words }) {
     changes += 1;
     if (!status) return;
-    status.given[id] = { kind, said, words };
+    status.given[id] = { kind, option, said, words };
     status.sights = status.sights.filter((one) => one !== id);
     if (kind === "later") return;
     const short = itemOf.get(id)?.short ?? "";
@@ -468,7 +492,11 @@ function run(drafts) {
     const got = await post(id, "withdraw", {});
     if (got.status !== 204) return false;
     if (itemOf.get(id)?.piece) giveBack(id, was?.words);
-    else if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
+    else if (itemOf.get(id)?.sight) {
+      giveBack(id, was?.words);
+      if (!marksOf(id)) setMarks(id, was?.option);
+      fieldOf(id).dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
     // Seen at once; the listener says the same a moment later.
     changes += 1;
     delete status.given[id];
@@ -957,10 +985,34 @@ function run(drafts) {
     $("#big").showModal();
   }
 
+  // Words alone, or Fine or Wrong with what is typed and marked. Wrong says what, and so does a bare Send.
   function sendSight(screen, kind) {
-    const words = fieldOf(screen.dataset.id).value.trim();
-    if (kind === "wrong" && !words) return;
-    give(screen.dataset.id, { kind, option: "", said: kind, why: "", words });
+    const id = screen.dataset.id;
+    const words = fieldOf(id).value.trim();
+    const option = marksOf(id);
+    if (kind !== "fine" && !words && !option) {
+      fieldOf(id).focus();
+      return;
+    }
+    unask(screen);
+    give(id, { kind, option, said: kind === "words" ? "in your own words" : kind, why: "", words });
+  }
+
+  // Wrong with nothing said yet: it waits for the words, and Send then sends them as Wrong.
+  function wrong(one, screen) {
+    const id = screen.dataset.id;
+    if (fieldOf(id).value.trim() || marksOf(id)) return sendSight(screen, "wrong");
+    screen.dataset.pending = "wrong";
+    one.classList.add("pending");
+    write($(".prompt", screen), `${plain("bad")}: say what is wrong, then Send`);
+    fieldOf(id).focus();
+  }
+
+  // A second press on a mark takes it back, and the other one of the same part with it.
+  function mark(one, screen) {
+    const set = one.getAttribute("aria-pressed") !== "true";
+    for (const other of $$(".mark", one.parentElement)) other.setAttribute("aria-pressed", String(set && other === one));
+    fieldOf(screen.dataset.id).dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   const presses = {
@@ -995,12 +1047,8 @@ function run(drafts) {
     pick: (one, screen) => pick(one, screen),
     sendall: (_one, screen) => sendAll(screen),
     fine: (_one, screen) => sendSight(screen, "fine"),
-    bad: (one, screen) => {
-      const form = $("form", screen);
-      form.hidden = !form.hidden;
-      one.setAttribute("aria-expanded", String(!form.hidden));
-      if (!form.hidden) $("textarea", form).focus();
-    },
+    bad: (one, screen) => wrong(one, screen),
+    mark: (one, screen) => mark(one, screen),
   };
   document.addEventListener("click", (event) => {
     const one = event.target.closest("button");
@@ -1062,11 +1110,11 @@ function run(drafts) {
       list.value = "";
       return;
     }
-    if (!screen || !fieldOf(screen.dataset.id).value.trim()) return;
-    if (screen.classList.contains("sight")) {
-      sendSight(screen, "wrong");
+    if (screen?.classList.contains("sight")) {
+      sendSight(screen, screen.dataset.pending ?? "words");
       return;
     }
+    if (!screen || !fieldOf(screen.dataset.id).value.trim()) return;
     const waits = screen.dataset.pending;
     answer(screen, waits ? $(`.choose[data-option="${CSS.escape(waits)}"]`, screen) : null);
   });
@@ -1084,10 +1132,11 @@ function run(drafts) {
     const box = event.target;
     if (!box.matches("textarea")) return;
     grow(box);
-    const id = box.closest("section.question, section.piece")?.dataset.id;
+    const id = box.closest("section.question, section.piece, section.sight")?.dataset.id;
     if (!id) return;
     clearTimeout(resting.get(id));
-    resting.set(id, setTimeout(() => post(id, "draft", { words: box.value }).catch(() => (online = false)), 700));
+    const keep = () => post(id, "draft", { words: box.value, option: marksOf(id) }).catch(() => (online = false));
+    resting.set(id, setTimeout(keep, 700));
   });
 
   document.addEventListener("keydown", (event) => {
@@ -1122,6 +1171,7 @@ function run(drafts) {
 
   for (const [id, draft] of Object.entries(drafts)) {
     if (screenOf(id) && !fieldOf(id).value) fieldOf(id).value = draft.words ?? "";
+    if (screenOf(id)) setMarks(id, draft.option);
   }
   document.addEventListener("visibilitychange", () => !document.hidden && poll());
   window.addEventListener("hashchange", show);

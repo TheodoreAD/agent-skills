@@ -84,3 +84,8 @@ None.
    `files-and-processes.md`, the rest in `api-facts.md`.
 3. Raise the first in SKILL.md's list of failures that say nothing: an end mark in a file is not for
    good, and may never come.
+
+## Migrated to
+
+- rule 5 of `skills/herdr-mods-taudelta/references/files-and-processes.md`, corrected; the reading facts and where `unlink` works there
+- `skills/herdr-mods-taudelta/references/claude-code-transcripts.md`, `api-facts.md`, `probing-the-live-app.md`; failure 11 of SKILL.md

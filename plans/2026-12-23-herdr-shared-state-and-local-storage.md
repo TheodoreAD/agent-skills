@@ -26,3 +26,7 @@ running app on 2026-12-23, with every test green, while a second view was added 
 
 Add both to `references/api-facts.md`, and the first to "The failures that say nothing" in
 `SKILL.md`, with the date.
+
+## Migrated to
+
+- `skills/herdr-mods-taudelta/references/api-facts.md` and failure 12 of `skills/herdr-mods-taudelta/SKILL.md`

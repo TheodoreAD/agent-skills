@@ -71,3 +71,9 @@ is needed.
   something up by folder needs a second sign, such as the terminal's title.
 - **`window()?.visible` is false for a minimized window.** A separate test window started minimized
   shows nothing of a mod that pauses then; take that line out of the test copy.
+
+## Migrated to
+
+- `skills/herdr-mods-taudelta/references/api-facts.md` (handles, module state, hidden blocks, minimized windows, the terminal's folder; `herdr-app do` was checked and does answer `unknown command`, so point 5 of SKILL.md stands)
+- `skills/herdr-mods-taudelta/references/engine-and-limits.md`, `deploying-and-verifying.md`, `probing-the-live-app.md`
+- `skills/herdr-mods-taudelta/references/structure-and-testing.md` (the PNG test fact, kept beside the mods it came from)

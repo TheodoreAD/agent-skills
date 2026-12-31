@@ -19,7 +19,9 @@ this file still answers to its old name.
     crowley.py say 427 --doing "..."          # what the person reads about their answer
     crowley.py loose                          # what a session took and left without a word of how it went
     crowley.py next "Three colours for the oven"        # what is being prepared, where nothing waits
-    crowley.py show "The new shelf" --file shelf.png      # a finished thing to look at, nothing asked
+    crowley.py show "The new shelf" --file shelf.png --in-use "in the shop"   # to look at; or
+    #     --not-in-use "what puts it there", or --to-read
+    crowley.py stands s1a2b3c --to-read                   # where one stands that was shown without it
     crowley.py readings oven                              # the notes and pieces that hold the word
     crowley.py link 1 3                                   # reading 1 links to reading 3, in its file
     crowley.py keep oven.png --shows "..."     # a picture for a question, outside git
@@ -109,13 +111,14 @@ from desk_state import (
     read_json,
     write_json,
 )
+from desk_words import STANDS
 
 import plans
 
 HEAP_TITLES = {BLOCKS: "work stands still", EYE: "for the eye", YES: "probably yes"}
 LOOK_AGAIN = 4
 # Words of an agent's receipt, which the person has to read too.
-MOST_SAID = {"understood": 30, "doing": 25, "ask": 25, "explain": 90, "choice": 6, "next": 15}
+MOST_SAID = {"understood": 30, "doing": 25, "ask": 25, "explain": 90, "choice": 6, "next": 15, "where": 12}
 MOST_CHOICES = 4
 
 
@@ -232,6 +235,10 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
             given = replace(given, about=pieces[given.option]["doc"])
     label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
     said = label if given.kind == OPTION else SAID[given.kind]
+    # What may be kept or changed has buttons of those names, and the person reads back what they pressed.
+    decided = {one["id"] for one in drawn.get("sights", ()) if one.get("stands") != "to-read"}
+    if given.id in decided:
+        said = {FINE: "keep it", WRONG: "change it"}.get(given.kind, said)
     if given.kind == LINK:
         said = f"{said} {given.option}"
     if given.id.startswith(SIGHT) and given.kind not in AFTER:
@@ -891,14 +898,72 @@ def cmd_show(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"{args.text} cannot be read: {error}") from error
     if args.text and not text:
         raise decisions.DecisionError(f"{args.text} is empty")
+    if args.to_read and args.part:
+        raise decisions.DecisionError(
+            "what they are to like or not is no reading: give --in-use or --not-in-use, or ask a question"
+        )
     parts = [decisions.one_line(name) for name in args.part or ()]
     if parts and (len(parts) != len(args.file) or not all(parts)):
         raise decisions.DecisionError("--part names each --file, in the same order, or is left out")
+    stands, where = _standing(args)
     store = Store(project_of(args.path).home)
     files = [_file(name) for name in args.file]
-    sight = store.add_sight(args.title, files, args.note or "", args.topic or "", args.who or "", text, parts)
+    sight = store.add_sight(
+        args.title, files, args.note or "", args.topic or "", args.who or "", text, parts, stands, where
+    )
     refresh(args.path)
     print(f"{sight.id}: on the page; crowley.py wait {sight.id} tells you what they say")
+    return 0
+
+
+ASK_INSTEAD = (
+    "Where it waits for their yes before it is used, that is a question and no shown thing:"
+    ' decisions.py new ... --choice "..."'
+)
+# Words that make "what would put it there" the person's own leave.
+LEAVE_RE = re.compile(r"\b(yes|ok|okay|approv\w*|your (word|go-ahead|say))\b", re.IGNORECASE)
+
+
+def _standing(args: argparse.Namespace) -> tuple[str, str]:
+    """Where the thing is, from the one of the three flags that was given: its state, and the words with it."""
+    given = [
+        (state, value)
+        for state, value in (("in-use", args.in_use), ("not-yet", args.not_in_use), ("to-read", args.to_read or None))
+        if value is not None
+    ]
+    if len(given) != 1:
+        raise decisions.DecisionError(
+            "say where it stands, with one of: --in-use WHERE (in the game, the repo, the setup),"
+            f' --not-in-use "what puts it there", --to-read. {ASK_INSTEAD}'
+        )
+    state, value = given[0]
+    if state == "to-read":
+        return state, ""
+    where = decisions.one_line(value)
+    if not where or words(where) > MOST_SAID["where"]:
+        flag = "--in-use" if state == "in-use" else "--not-in-use"
+        raise decisions.DecisionError(f"{flag} takes from 1 to {MOST_SAID['where']} words")
+    if state == "not-yet" and LEAVE_RE.search(where):
+        raise decisions.DecisionError(ASK_INSTEAD)
+    return state, where
+
+
+def cmd_stands(args: argparse.Namespace) -> int:
+    """Sets where a thing stands that is on the desk already. Nothing else of it changes, read or unread."""
+    home = _home(args)
+    store = Store(home)
+    sight = next((one for one in store.sights() if one.id == args.id), None)
+    if sight is None:
+        raise decisions.DecisionError(f"there is nothing shown called {args.id}")
+    stands, where = _standing(args)
+    store.keep_sight(replace(sight, stands=stands, where=where))
+    drawn = read_json(home / "screens.json")
+    if "sights" in drawn:
+        for one in drawn["sights"]:
+            if one["id"] == args.id:
+                one.update(stands=stands, where=where)
+        publish(home, drawn)
+    print(f"{args.id}: {STANDS[stands].state.format(where=where.rstrip('. '))}")
     return 0
 
 
@@ -1052,6 +1117,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_stands(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--in-use", metavar="WHERE", help='it is in use already, e.g. "in the game"')
+    parser.add_argument(
+        "--not-in-use", metavar="WHAT", help='made, not in use yet: what puts it there, e.g. "the next release"'
+    )
+    parser.add_argument("--to-read", action="store_true", help="only to read, nothing to judge: it goes to Reading")
+
+
 def _add_session_commands(commands: Any) -> None:
     def add(name: str, summary: str, run: Callable[[argparse.Namespace], int]) -> argparse.ArgumentParser:
         parser = cast(
@@ -1117,12 +1190,15 @@ def _add_session_commands(commands: Any) -> None:
     coming = add("next", "what the person will be asked next, shown for a day where nothing waits", cmd_next)
     coming.add_argument("text", help='in a few words; "" takes it away')
 
-    show = add("show", "put a finished thing on the desk to look at; nothing is asked", cmd_show)
+    show = add("show", "put a finished thing on the desk, to look at when the person likes", cmd_show)
     show.description = (
-        "For what needs no answer. Under it the person has a text box, Fine and Wrong, and nothing else to choose"
-        " from. Where you want to know which one, or want to be told anything, ask a question with its choices"
-        " instead (decisions.py new ... --choice); with --part they can like or not like each file, unasked."
+        "For what needs no answer. Say where it stands: --in-use, --not-in-use or --to-read; the card says it, and"
+        " what silence and each button do. Under it the person has a text box and two buttons: Keep and Change, or"
+        " on --to-read Fine and Wrong. Keep and Fine reach you as fine, Change and Wrong as wrong. Where you want"
+        " to know which one, or want to be told anything, ask a question with its choices instead"
+        f" (decisions.py new ... --choice); with --part they can like or not like each file, unasked. {ASK_INSTEAD}"
     )
+    _add_stands(show)
     show.add_argument("title")
     show.add_argument("--file", action="append", default=[], help="a picture; several times")
     show.add_argument("--text", type=Path, metavar="FILE", help="a Markdown file to read there, beside or without one")
@@ -1131,6 +1207,11 @@ def _add_session_commands(commands: Any) -> None:
     show.add_argument("--part", action="append", metavar="NAME", help=part)
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")
+
+    stands = add("stands", "say where a shown thing stands, for one that is on the desk already", cmd_stands)
+    stands.add_argument("id", metavar="number")
+    stands.add_argument("--desk", metavar="NAME", help="the desk's folder name, instead of --path")
+    _add_stands(stands)
 
     unshow = add("unshow", "take a shown thing off the page; what was said on it is kept", cmd_unshow)
     unshow.add_argument("id", metavar="number")

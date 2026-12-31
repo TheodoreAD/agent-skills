@@ -345,11 +345,26 @@ def shown(person: Person, bakery: Bakery, *names: str) -> str:
     for i, name in enumerate(names):
         Image.new("RGB", (120, 60), (40, 40 + 30 * i, 60)).save(bakery.repo / f"{name}.png")
         files += ["--file", str(bakery.repo / f"{name}.png"), "--part", name]
-    number = bakery.crowley("show", "Which animal", *files).split(":")[0]
+    number = bakery.crowley("show", "Which animal", *files, "--in-use", "in the game").split(":")[0]
     person.page.reload()
     person.click("#rows .row:has-text('Which animal')")
     person.sees(f"{SIGHT} textarea")
+    person.sees(f"{SIGHT} .stands >> text=Already in use")
     return number
+
+
+def a_thing_to_read_is_found_in_reading_and_marked_fine(person: Person, bakery: Bakery):
+    note = bakery.repo / "reply.md"
+    note.write_text("The shelf stands.", encoding="utf-8")
+    number = bakery.crowley("show", "What the joiner left", "--text", str(note), "--to-read").split(":")[0]
+    person.page.reload()
+    assert "What the joiner left" not in rows(person)
+    person.presses = 0
+    person.click("[data-place=reading]")
+    person.click("#rows .row:has-text('What the joiner left')")
+    person.click(f"{SIGHT} .fine")
+    person.until(lambda: number in bakery.sent)
+    person.sees(f"{SIGHT} h1:has-text('What the joiner left')")
 
 
 def a_shown_thing_is_answered_in_words_alone(person: Person, bakery: Bakery):
@@ -434,6 +449,7 @@ FLOWS = (
     Flow(a_shown_thing_is_answered_in_words_alone, 2),
     Flow(fine_carries_what_is_typed_and_marked, 4),
     Flow(wrong_waits_for_what_is_wrong, 3),
+    Flow(a_thing_to_read_is_found_in_reading_and_marked_fine, 3),
     Flow(two_replies_sent_while_nobody_listens_both_arrive, 3),
     Flow(a_piece_is_read_and_answered, 4),
     Flow(the_long_page_of_a_piece, 3),

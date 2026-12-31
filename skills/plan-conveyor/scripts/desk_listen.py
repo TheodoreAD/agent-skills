@@ -160,6 +160,18 @@ def after(
     return out
 
 
+def _stopped(drawn: Mapping[str, Any], store: Store, jobs: Mapping[str, desk_news.Job]) -> list[str]:
+    """The questions that hold work in hand up: their sender says what, and the session that asked has not
+    ended, or another one waits for the answer now."""
+    waited = store.waited_for()
+    return [
+        number
+        for number, question in drawn.get("questions", {}).items()
+        if question.get("holds_up")
+        and (number in waited or not ((job := jobs.get(question["asked_by"])) and job.closed))
+    ]
+
+
 def _drafts(home: Path) -> dict[str, dict[str, Any]]:
     found = {path.stem: read_json(path) for path in (home / "drafts").glob("*.json")}
     return {number: draft for number, draft in found.items() if draft}
@@ -287,6 +299,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "reading": {f"{PIECE}{n}": piece["mark"] for n, piece in drawn.get("reading", {}).items()},
             "pieces": {f"{PIECE}{n}": state for n, state in desk_screens.piece_states(drawn, store).items()},
             "waiting": waiters,
+            "stopped": _stopped(drawn, store, self.jobs()),
             "away": round(now - self.waited[name]),
             "after": after(store, now, drawn.get("answered", {}), self.jobs()),
             "next": store.next_note(),
@@ -301,6 +314,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "given": {},
             "later": [],
             "sights": [],
+            "stopped": [],
             "reading": {},
             "pieces": {},
             "after": [],
@@ -310,7 +324,7 @@ class Listener(http.server.ThreadingHTTPServer):
             one = cast("dict[str, Any]", self.status(name, home))
             for key in ("questions", "shows", "given", "reading", "pieces"):
                 out[key] |= {f"{name}/{number}": found for number, found in one[key].items()}
-            for key in ("later", "sights"):
+            for key in ("later", "sights", "stopped"):
                 out[key] += [f"{name}/{number}" for number in one[key]]
             out["after"] += [{**entry, "id": f"{name}/{entry['id']}"} for entry in one["after"]]
             out["waiting"][name], out["away"][name] = one["waiting"], one["away"]

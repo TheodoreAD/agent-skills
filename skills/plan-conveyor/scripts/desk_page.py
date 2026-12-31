@@ -17,7 +17,7 @@ from urllib.parse import quote
 import desk_voice
 from decisions import ELSEWHERE_RE
 from desk_reading import WIKI_RE
-from desk_words import LABELS, SIGNS, button, for_script, label, sign
+from desk_words import LABELS, SIGNS, STANDS, Stands, button, for_script, label, sign
 
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
 # What is wrong with all the options: its button, and as the agent reads it.
@@ -148,7 +148,8 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     advice = question["advice"]
     options = question["options"]
     chosen = next((option for option in options if option["key"] == advice["option"]), None)
-    holds = "".join(f"<p class=holds>{label('blocks')} {sentence(held)}</p>" for held in question["holds_up"])
+    holds = f"<p class=kind>{sign(f'row-{_held(question)}')} {LABELS[f'row-{_held(question)}'].full}</p>"
+    holds += "".join(f"<p class=holds>{label('blocks')} {sentence(held)}</p>" for held in question["holds_up"])
     stakes = f"{label('otherwise')} {sentence(question['otherwise'])}"
     if question["undo"]["how"]:
         how = UNDO_WORDS.get(question["undo"]["how"], question["undo"]["how"])
@@ -648,12 +649,12 @@ def items(drawn: Json) -> list[Json]:
                     "session": question["asked_by"],
                     "day": question.get("asked", ""),
                 }
-                sure = {"leaning": "unsure", "taste": "taste"}.get(question["advice"]["sure"], "advised")
                 out.append(
                     {
                         "id": uid(drawn, number),
                         "short": question["short"],
-                        "sign": sure if question["options"] else "words",
+                        "sign": f"row-{_held(question)}",
+                        "kind": _held(question),
                         "blocks": bool(question["holds_up"]),
                         "labels": labels,
                     }
@@ -662,20 +663,40 @@ def items(drawn: Json) -> list[Json]:
         {
             "id": uid(drawn, sight["id"]),
             "short": sight["title"],
-            "sign": "look",
+            "sign": f"row-{_kind(sight)}",
+            "kind": _kind(sight),
+            "find": " ".join([sight["title"], sight["note"], sight.get("text") or "", repo]).casefold(),
             "sight": True,
             "labels": {"repo": repo, "feature": sight["topic"], "session": sight["by"], "day": sight["at"][:10]},
         }
         for sight in drawn["sights"]
+        if not _kept_as_a_piece(drawn, sight)
     )
     out += (_piece_item(drawn, repo, number, piece) for number, piece in drawn.get("reading", {}).items())
     return out
+
+
+def _held(question: Json) -> str:
+    """As its sender says it. The page moves it to "start" where the session that asked has ended."""
+    return "stopped" if question["holds_up"] else "start"
+
+
+def _kept_as_a_piece(drawn: Json, sight: Json) -> bool:
+    """What was only to read and is on the page as a piece of reading now is listed once."""
+    piece = sight.get("piece")
+    return bool(piece) and _kind(sight) == "read" and PurePath(piece).stem in drawn.get("reading", {})
+
+
+def _kind(sight: Json) -> str:
+    """What a shown thing asks of them: to keep or change it, or only to read it."""
+    return "read" if sight.get("stands") == "to-read" else "keep"
 
 
 def _sight(drawn: Json, sight: Json) -> str:
     sid = esc(uid(drawn, sight["id"]))
     source = f"{'/' + quote(drawn['desk']) + '/' if drawn.get('desk') else ''}sight?id={esc(sight['id'])}"
     parts = sight.get("parts") or ()
+    yes, no = _stands_of(sight).buttons
     pictures = ""
     for i, file in enumerate(sight["files"]):
         shown = (
@@ -688,14 +709,29 @@ def _sight(drawn: Json, sight: Json) -> str:
         pictures += f"<div>{shown}{_marks(i + 1, parts[i])}</div>" if parts else shown
     return (
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
-        f"<h1 tabindex=-1>{label('look')} {inline(sight['title'])}</h1>{paragraphs(sight['note'])}"
+        f"<h1 tabindex=-1>{label('reading' if _kind(sight) == 'read' else 'row-keep')} {inline(sight['title'])}</h1>"
+        f"{_stands(sight)}{paragraphs(sight['note'])}"
         f"{pictures and f'<div class=pic>{pictures}</div>'}{document(sight.get('text') or '')}"
         f"{_said_on(sight)}"
         f"<form class=tell><label for='w{sid}'>{label('reply')}</label>"
         f"<textarea class=draft id='w{sid}' rows=3></textarea><p class=prompt hidden></p>"
         f"<p class=acts>{button('sendwords', 'submit').replace('type=button', 'type=submit')}"
-        f"{button('fine', 'fine')}{button('bad', 'bad')}</p></form></div></section>"
+        f"{button(yes, 'fine')}{button(no, 'bad')}</p></form></div></section>"
     )
+
+
+def _stands_of(sight: Json) -> Stands:
+    return STANDS.get(sight.get("stands", ""), STANDS[""])
+
+
+def _stands(sight: Json) -> str:
+    """Where the shown thing is, and what silence and each answer do, before anything else of it."""
+    found = _stands_of(sight)
+    state = found.state.format(where=(sight.get("where") or "").rstrip(". "))
+    yes, no = (LABELS[name].word for name in found.buttons)
+    answers = (("No answer", found.silence), (yes, found.yes), (no, found.no))
+    then = " ".join(f"<b>{name}:</b> {esc(what)}" for name, what in answers)
+    return f"<div class=stands><p><b>{inline(state)}</b></p><p>{then}</p></div>"
 
 
 def _marks(number: int, name: str) -> str:

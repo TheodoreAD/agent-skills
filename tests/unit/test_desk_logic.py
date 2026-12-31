@@ -62,6 +62,14 @@ def test_each_thing_stands_in_one_place():
 
 
 @needs_node
+def test_a_shown_thing_that_is_only_read_stands_in_reading():
+    items = [{"id": "b/s-1", "sight": True, "kind": "read"}, {"id": "b/s-2", "sight": True, "kind": "keep"}]
+    status = {**STATUS, "sights": ["b/s-1", "b/s-2"]}
+    found = ask(f"l.places({json.dumps(items)}, {{}}, {json.dumps(status)})")
+    assert (found["reading"], found["inbox"]) == (["qb/s-1"], ["qb/s-2"])
+
+
+@needs_node
 def test_a_piece_of_reading_stays_in_reading_whatever_was_said_on_it():
     items = [{"id": "b/r-1", "piece": True}]
     unsent = {"b/r-1": {"kind": "words"}}
@@ -116,7 +124,14 @@ def test_what_holds_work_up_stands_before_every_label():
         {"key": "7", "labels": {"repo": "Mill"}, "loose": True},
     ]
     found = ask(f"l.grouped({json.dumps(rows)}, 'repo').map((g) => [g.title, g.rows.map((r) => r.key).join('')])")
-    assert found == [["", "6"], ["blocks", "3"], ["Bakery", "15"], ["Mill", "4"], ["none", "2"], ["state-loose", "7"]]
+    assert found == [
+        ["", "6"],
+        ["head-stopped", "3"],
+        ["Bakery", "15"],
+        ["Mill", "4"],
+        ["none", "2"],
+        ["state-loose", "7"],
+    ]
 
 
 @needs_node
@@ -176,3 +191,14 @@ def test_a_line_is_never_said_twice_in_a_row():
 def test_the_logic_touches_no_page():
     code = re.sub(r"//.*", "", LOGIC.read_text(encoding="utf-8"))
     assert not re.search(r"\b(document|window|fetch|location|localStorage|Date|setTimeout)\b", code)
+
+
+@needs_node
+def test_the_inbox_goes_by_kind_and_keeps_the_rows_of_one_label_together():
+    kinds = ["keep", "keep", "start", "keep", "stopped", "keep"]
+    repos = ["Mill", "Bakery", "Mill", "Mill", "Mill", "Bakery"]
+    rows = [
+        {"key": str(n), "kind": k, "labels": {"repo": r}} for n, (k, r) in enumerate(zip(kinds, repos, strict=True), 1)
+    ]
+    found = ask(f"l.grouped({json.dumps(rows)}, 'repo').map((g) => [g.title, g.rows.map((r) => r.key).join('')])")
+    assert found == [["head-stopped", "5"], ["head-start", "3"], ["head-keep", "1426"]]

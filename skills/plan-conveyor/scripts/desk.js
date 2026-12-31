@@ -176,6 +176,7 @@ function run(drafts) {
   const given = (id) => status?.given[id];
   const gone = (id) => Boolean(status) && !(id in status.questions) && !itemOf.get(id)?.sight && !itemOf.get(id)?.piece;
   const stateOf = (id) => status?.pieces?.[id];
+  const stopped = (id) => status?.stopped?.includes(id) ?? Boolean(itemOf.get(id)?.blocks);
   const finding = () => $("#find").value.toLowerCase().split(/\s+/).filter(Boolean);
   const shortOf = (id) => itemOf.get(id)?.short ?? status?.after.find((entry) => entry.id === id)?.short ?? numberOf(id);
 
@@ -189,7 +190,9 @@ function run(drafts) {
       // A label that all of its questions share is its own.
       const shared = (name) => (rows.every((row) => row.labels[name] === rows[0].labels[name]) ? rows[0].labels[name] : "");
       const labels = Object.fromEntries(["repo", "feature", "request", "session"].map((name) => [name, shared(name)]));
-      return { key, short: `${rows.length} similar questions`, sign: "together", blocks: rows.some((row) => row.blocks), labels };
+      const stop = leftOn(key).some(stopped);
+      const kind = place === "inbox" ? (stop ? "stopped" : "start") : "";
+      return { key, short: `${rows.length} similar questions`, sign: stop ? "row-stopped" : "row-start", kind, blocks: stop && place === "inbox", labels };
     }
     const id = key.slice(1);
     const item = itemOf.get(id);
@@ -200,10 +203,18 @@ function run(drafts) {
       const sign = read ? "readit" : now?.opened ? "started" : "unread";
       return { key, id, short: item.short, sign, fresh: !read, labels };
     }
-    if (key[0] === "q") return { key, id, short: item.short, sign: item.sign, blocks: item.blocks && place === "inbox", labels };
+    if (item?.kind === "read" && key[0] === "q") {
+      const fresh = !unsent[id] && (status?.sights.includes(id) ?? true);
+      return { key, id, short: item.short, sign: fresh ? "unread" : "readit", fresh, labels };
+    }
+    if (key[0] === "q") {
+      // A question goes by whether work is held now, a shown thing by what it says of itself.
+      const kind = item.sight ? item.kind : stopped(id) ? "stopped" : "start";
+      return { key, id, short: item.short, sign: `row-${kind}`, kind: place === "inbox" ? kind : "", blocks: kind === "stopped" && place === "inbox", labels };
+    }
     const entry = status.after.find((one) => one.id === id);
     // What was asked then: the question may read differently by now.
-    return { key, id, short: entry.short || shortOf(id), sign: `state-${entry.state}`, blocks: entry.state === "question", loose: entry.state === "loose", labels };
+    return { key, id, short: entry.short || shortOf(id), sign: `state-${entry.state}`, kind: entry.state === "question" ? "stopped" : "", blocks: entry.state === "question", loose: entry.state === "loose", labels };
   }
 
   function listed() {
@@ -248,7 +259,7 @@ function run(drafts) {
           });
           if (!title) return [list];
           const text = label ? title : title === "none" ? "Without this label" : plain(title);
-          const head = element("h2", title === "blocks" && !label ? "holds" : "", text);
+          const head = element("h2", label ? "" : (HEADS[title] ?? ""), text);
           head.append(element("small", "", String(rows.length)));
           return [head, list];
         }),
@@ -263,11 +274,17 @@ function run(drafts) {
     return groups;
   }
 
-  const under = (row) => (axis === "repo" ? row.labels.feature : row.labels.repo);
+  // Under the headings of the Inbox, which go by kind, a row says both where it is from and its label.
+  const under = (row) => {
+    const other = axis === "repo" ? row.labels.feature : row.labels.repo;
+    if (!row.kind) return other;
+    return [...new Set([row.labels.repo, row.labels[axis === "repo" ? "feature" : axis]])].filter(Boolean).join(" \u00b7 ");
+  };
+  const HEADS = { "head-stopped": "holds", "head-start": "decide", "head-keep": "decide" };
 
   function rowNode(row, said = false) {
     const li = element("li");
-    const link = element("a", "row");
+    const link = element("a", row.blocks ? "row holds" : "row");
     link.href = row.key === "news" ? "#news" : `#${row.key}`;
     if (row.key === open) link.setAttribute("aria-current", "true");
     const [sign, word, full] = WORDS[row.sign];
@@ -314,7 +331,8 @@ function run(drafts) {
     if (itemOf.get(id)?.piece) return tell(id, answer);
     const order = orderOf(listed().groups);
     hold(id, answer);
-    let next = "";
+    // What is only read stays open, as a piece does.
+    let next = place === "reading" ? `q${id}` : "";
     if (place === "inbox") {
       const rows = orderOf(listed().groups);
       next = following(order.filter((key) => key[0] !== "g" || rows.includes(key)), `q${id}`);
@@ -563,6 +581,7 @@ function run(drafts) {
       const sent = unsent[id] ?? given(id);
       const line = $(".now", screen);
       if (itemOf.get(id)?.piece) drawPiece(screen, id);
+      else if (screen.classList.contains("question")) drawHeld(screen, id);
       if (line) line.textContent = sent ? `${plain("given")}: ${sent.words || sent.said}` : gone(id) ? "This is decided, or it was withdrawn." : "";
       for (const one of $$(".choose", screen)) one.disabled = gone(id);
       const hears = $(".hears", screen);
@@ -592,6 +611,13 @@ function run(drafts) {
       write($("#coming"), soon && `${plain("soon")}: ${soon}`);
       $("#empty h1").textContent = !status ? "" : place === "inbox" ? "No more questions for now. New ones appear here." : "Nothing here.";
     }
+  }
+
+  function drawHeld(screen, id) {
+    const stop = stopped(id);
+    screen.classList.toggle("start", !stop);
+    const [sign, , full] = WORDS[stop ? "row-stopped" : "row-start"];
+    write($(".kind", screen), `${sign} ${full}`);
   }
 
   // ---- a piece of reading -------------------------------------------------------------------------
@@ -1004,7 +1030,7 @@ function run(drafts) {
     if (fieldOf(id).value.trim() || marksOf(id)) return sendSight(screen, "wrong");
     screen.dataset.pending = "wrong";
     one.classList.add("pending");
-    write($(".prompt", screen), `${plain("bad")}: say what is wrong, then Send`);
+    write($(".prompt", screen), `${one.textContent.trim()}: say what, then Send`);
     fieldOf(id).focus();
   }
 

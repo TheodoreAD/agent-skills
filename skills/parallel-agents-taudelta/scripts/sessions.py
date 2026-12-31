@@ -3271,7 +3271,17 @@ def bring_to_crowley(runner: Runner, record: Record, running: dict[str, dict[str
     text.write_text(words, encoding="utf-8", newline="\n")
     called = str(record.get("title") or in_words(record["name"]))
     title = f"{called[:1].upper()}{called[1:]}: closed, its last reply"
-    command = [sys.executable, str(CROWLEY), "show", title, "--text", str(text), "--topic", "Closed sessions"]
+    command = [
+        sys.executable,
+        str(CROWLEY),
+        "show",
+        title,
+        "--text",
+        str(text),
+        "--topic",
+        "Closed sessions",
+        "--to-read",
+    ]
     command += ["--path", record["folder"]]
     if name := running.get(this_session() or "", {}).get("name"):
         command += ["--who", name]

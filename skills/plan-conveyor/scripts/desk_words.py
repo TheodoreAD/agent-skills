@@ -10,12 +10,15 @@ from __future__ import annotations
 import html
 from typing import NamedTuple
 
-# One meaning, one sign. No creatures: those stand for sessions elsewhere.
+# One meaning, one sign. No creatures: those stand for sessions elsewhere. In the list the signs differ in
+# colour and shape, and rank by urgency: a red bar holds work up, a traffic light waits to begin, a blue OK
+# stays unless they say, an open book is only read.
 SIGNS = {
     "later": "\U0001f552",
     "missing": "\U0001f9e9",
     "wrong": "\u274c",
-    "more": "\U0001f50d",
+    "more": "\u2795",
+    "find": "\U0001f50d",
     "choose": "\U0001f449",
     "write": "\u270f\ufe0f",
     "send": "\u2709\ufe0f",
@@ -23,24 +26,23 @@ SIGNS = {
     "inbox": "\U0001f4e5",
     "outbox": "\U0001f4e4",
     "archive": "\U0001f4e6",
-    "back": "\u2b05\ufe0f",
-    "again": "\u261d\ufe0f",
+    "back": "\U0001f4cb",
+    "again": "\u270b",
     "news": "\U0001f305",
     "idle": "\U0001f4a4",
-    "carried": "\u2611\ufe0f",
     "trouble": "\u26a0\ufe0f",
-    "new": "\U0001f195",
+    "new": "\U0001f535",
     "labels": "\U0001f516",
     "office": "\U0001f3e2",
-    "look": "\U0001f5bc\ufe0f",
-    "fine": "\U0001f44c",
+    "start": "\U0001f6a6",
+    "keep": "\U0001f197",
+    "change": "\U0001f501",
     "like": "\U0001f44d",
     "no": "\U0001f44e",
-    "close": "\u2716\ufe0f",
+    "close": "\U0001f6aa",
     "play": "\u25b6\ufe0f",
     "stop": "\u23f9\ufe0f",
-    "result": "\U0001f381",
-    "question": "\u2753",
+    "result": "\U0001f3c1",
     "read": "\U0001f440",
     "understood": "\U0001f9e0",
     "doing": "\U0001f528",
@@ -53,13 +55,13 @@ SIGNS = {
     "otherwise": "\U0001f507",
     "undone": "\U0001f513",
     "before": "\U0001f4ac",
-    "details": "\U0001f5d2\ufe0f",
+    "details": "\U0001f5c3\ufe0f",
     "sources": "\U0001f4da",
     "related": "\U0001f517",
-    "asker": "\U0001f3f7\ufe0f",
+    "asker": "\U0001f4e3",
     "soon": "\U0001f331",
-    "together": "\U0001f5c2\ufe0f",
     "reading": "\U0001f4d6",
+    "started": "\u23f3",
     "page": "\U0001f4c4",
 }
 
@@ -80,13 +82,12 @@ LABELS = {
     "words": Label("write", "Words", "Your own words; they go with the option you choose"),
     "answer": Label("send", "Send", "Answer with these words alone (Ctrl+Enter)"),
     # similar questions on one screen
-    "together": Label("together", "Together", "Similar questions of one subject, answered with one press"),
     "sendall": Label("send", "Send all", "Send the picked answer of every line, each as an answer of its own"),
-    "whole": Label("read", "Open", "Open the whole question on a screen of its own"),
+    "whole": Label("page", "Open", "Open the whole question on a screen of its own"),
     # what there is to read
     "reading": Label("reading", "Reading", "What there is to read, from every project"),
     "unread": Label("new", "Unread", "Not marked as read, and not opened since it last changed"),
-    "started": Label("reading", "Started", "Opened, and not marked as read"),
+    "started": Label("started", "Started", "Opened, and not marked as read"),
     "readit": Label("done", "Read", "You marked it as read"),
     "markread": Label("done", "Mark as read", "I have read this"),
     "markunread": Label("undo", "Mark as unread", "Put it back among the unread ones"),
@@ -98,7 +99,7 @@ LABELS = {
     "state-unsent": Label("later", "Unsent", "Kept in this browser until Crowley is running again"),
     "state-taken": Label("read", "Taken", "A session has taken it up"),
     "page": Label("page", "Page", "The whole page, as the project keeps it"),
-    "find": Label("more", "Find", "Show the pieces that hold these words"),
+    "find": Label("find", "Find", "Show the pieces that hold these words"),
     # to send and to take back
     "sendwords": Label("send", "Send", "Send these words (Ctrl+Enter)"),
     "undo": Label("undo", "Undo", "Take your last answer back, while no session has read it"),
@@ -108,12 +109,12 @@ LABELS = {
     "outbox": Label("outbox", "Outbox", "What you sent, until it is done"),
     "archive": Label("archive", "Archive", "What is done"),
     "news": Label("news", "News", "What happened since you left"),
-    "carried": Label("carried", "Answer", "What you answered has been carried out"),
+    "carried": Label("done", "Answer", "What you answered has been carried out"),
     "trouble": Label("trouble", "Trouble", "It stands still, and not because of you"),
-    "waits": Label("question", "You", "It waits for an answer of yours"),
+    "waits": Label("blocks", "You", "It waits for an answer of yours"),
     "seen": Label("done", "Seen", "I have read this: put it into the Archive"),
     "idle": Label("idle", "Waiting", "Its turn has not come yet"),
-    "open": Label("read", "Look", "Open what came of it"),
+    "open": Label("page", "Look", "Open what came of it"),
     "back": Label("back", "List", "Back to the list"),
     "new": Label("new", "New", "Questions that are new or have changed: show them"),
     "result": Label("result", "Result", "Open the result"),
@@ -122,9 +123,18 @@ LABELS = {
     "stop": Label("stop", "Stop", "Stop the moving picture"),
     "hear": Label("play", "Play", "Play the sound"),
     "hush": Label("stop", "Stop", "Stop the sound"),
-    "fine": Label("fine", "Fine", "I looked at it, and it is fine"),
+    # the three kinds of item in the list, and the headings they stand under in the Inbox
+    "row-stopped": Label("blocks", "Stopped", "Work in hand waits for your answer"),
+    "row-start": Label("start", "Start?", "Nothing is under way: it begins once you answer"),
+    "row-keep": Label("keep", "Keep?", "Done on a session's own judgement: it stays if you say nothing"),
+    "head-stopped": Label("blocks", "Decide: stopped", "Work in hand waits for your answer"),
+    "head-start": Label("start", "Decide: start it?", "Nothing is under way: these begin once you answer"),
+    "head-keep": Label("keep", "Decide: keep it?", "These stay as they are if you say nothing"),
+    "keep": Label("like", "Keep", "Keep it as it is"),
+    "change": Label("change", "Change", "I want it changed: say what"),
+    "fine": Label("like", "Fine", "I looked at it, and it is fine"),
     "bad": Label("wrong", "Wrong", "Something is wrong with it: say what"),
-    "reply": Label("write", "Words", "Your own words: send them alone, or with Fine or Wrong"),
+    "reply": Label("write", "Words", "Your own words: send them alone, or with a button below"),
     "like": Label("like", "Like", "I like this one"),
     "no": Label("no", "No", "I do not like this one"),
     "misread": Label("wrong", "Wrong", "That is not what I meant: say it again"),
@@ -145,16 +155,55 @@ LABELS = {
     "sources": Label("sources", "Sources", "What stands behind this question"),
     "related": Label("related", "Related", "Other questions that have to do with this one"),
     "asker": Label("asker", "From", "The session that asks"),
-    "look": Label("look", "Look", "Things to look at, when you like; nothing is asked"),
     "understood": Label("understood", "Understood", "What the session took your answer to mean"),
     "soon": Label("soon", "Soon", "What is being prepared for you"),
     # what became of an answer
-    "state-question": Label("question", "Question", "A session asks you something back"),
+    "state-question": Label("blocks", "Question", "A session asks you something back"),
     "state-sent": Label("send", "Sent", "Sent, and no session has read it yet"),
     "state-read": Label("read", "Read", "A session has read it"),
     "state-doing": Label("doing", "Doing", "It is being worked on"),
     "state-loose": Label("loose", "Loose", "The session that asked has ended, and nobody has said how it went"),
     "state-done": Label("done", "Done", "It is done"),
+}
+
+
+class Stands(NamedTuple):
+    """Where a shown thing is, and what silence and each of its two buttons do to it."""
+
+    state: str  # `{where}` is what the sender said: where it is in use, or what would put it there
+    silence: str
+    yes: str
+    no: str
+    buttons: tuple[str, str] = ("keep", "change")  # names in LABELS
+
+
+# "" is a thing whose sender did not say: shown before this was asked for.
+STANDS = {
+    "in-use": Stands(
+        "Already in use: {where}.",
+        "it stays as it is.",
+        "it stays, and leaves your Inbox.",
+        "say what, and it gets changed.",
+    ),
+    "not-yet": Stands(
+        "Made, not in use yet. What puts it there: {where}.",
+        "nothing waits for you, and that still puts it there.",
+        "it leaves your Inbox.",
+        "say what, and it gets changed.",
+    ),
+    "to-read": Stands(
+        "Only to read: there is nothing here to put to use.",
+        "it stays unread.",
+        "it counts as read.",
+        "say what, and a session looks again.",
+        ("fine", "bad"),
+    ),
+    "": Stands(
+        "Not said whether this is in use.",
+        "nothing changes.",
+        "it leaves your Inbox.",
+        "say what, and a session looks into it.",
+    ),
 }
 
 

@@ -8,7 +8,7 @@
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
 - `rests/<number>.json`: how the page's own record looked when its answer was taken.
-- `sights/<id>.json`: a finished thing to look at, with nothing asked.
+- `sights/<id>.json`: a finished thing that was shown, to keep or change, or only to read.
 - `opened/<document>.json`: which text of a document the person has had open.
 - `read/<document>.json`: which text of it they have marked as read. Only their press writes it.
 - `finished/<document>.json`: up to which of their words on it a session has said it is done.
@@ -175,6 +175,8 @@ class Sight:
     text: str = ""  # Markdown, such as the last reply of a session that was closed
     piece: str = ""  # the file in git that keeps it, once a session has read what was said on it
     parts: tuple[str, ...] = ()  # a name for each file, where each can be liked or not by itself
+    stands: str = ""  # where the thing is: a key of `desk_words.STANDS`, "" where its sender did not say
+    where: str = ""  # where it is in use, or what would put it there
 
 
 def _now() -> str:
@@ -403,10 +405,12 @@ class Store:
         by: str = "",
         text: str = "",
         parts: Sequence[str] = (),
+        stands: str = "",
+        where: str = "",
     ) -> Sight:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
-        sight = Sight(number, title, note, topic, by, kept, _now(), text, parts=tuple(parts))
+        sight = Sight(number, title, note, topic, by, kept, _now(), text, "", tuple(parts), stands, where)
         self.keep_sight(sight)
         return sight
 

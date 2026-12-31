@@ -259,16 +259,33 @@ has no picture and no table, no option of it needs words, and it has not come ba
 So keep what has to be weighed for the question that needs it: each answer still comes by itself, to
 `wait` and `take` as ever.
 
-**Show what needs no answer, and ask what does.** A shown thing offers a text box, Fine and Wrong,
+**Show what needs no answer, and ask what does.** A shown thing offers a text box and two buttons,
 and nothing to choose from. "Which one do you like?" or "tell me …" is a question with its choices
 (`decisions.py new … --choice`), never a note on a shown thing.
 
-`crowley.py show "<title>" --file <picture>` puts a finished thing there to look at, with nothing
-asked; `--text <file.md>` a text to read, beside a picture or alone. `--part "<name>"`, one for each
-`--file`, puts a Like and a No under each, for clips or pictures that they may want to tell apart
-without being asked to. The person replies in words alone, or with Fine or Wrong, which carry what
-they typed; `wait` says which. `crowley.py unshow <id>` takes a thing off the page again, for one
-that is now asked as a question or no longer true. It refuses while words on it wait to be taken.
+`crowley.py show "<title>" --file <picture>` puts a finished thing there to look at when they like;
+`--text <file.md>` a text to read, beside a picture or alone. **Say where it stands**, with exactly
+one of these, and the card says it, with what silence and each button do:
+
+- **`--in-use "in the game"`** — it is used already; Change gets it changed.
+- **`--not-in-use "the next release"`** — made, and this is what puts it to use, whether they answer
+  or not.
+- **`--to-read`** — there is nothing to put to use or to judge. It stands in Reading, not in the
+  Inbox, and takes no `--part`.
+
+**The Inbox holds only decisions, by kind.** A question is ⛔ Stopped where its record says what it
+holds up (`--blocks`) and the session that asked has not ended, else 🚦 Start?: give `--blocks` only
+for work in hand. A shown thing that is used or will be is 🆗 Keep?, with the buttons Keep and
+Change, which reach you as fine and wrong.
+
+**What waits for their yes before it is used is a question, not a shown thing**: `decisions.py new`
+with its choices. A thing that was shown without a state says so on its card;
+`crowley.py stands <id>` with one of the three sets it, and leaves read and unread as they were.
+`--part "<name>"`, one for each `--file`, puts a Like and a No under each, for clips or pictures
+that they may want to tell apart without being asked to. The person replies in words alone, or with
+a button, which carries what they typed; `wait` says which. `crowley.py unshow <id>` takes a thing
+off the page again, for one that is now asked as a question or no longer true. It refuses while
+words on it wait to be taken.
 
 When the person has said something on it, `crowley.py take <id>`, with `--understood` wherever there
 are words or marks, writes the thing and their words to `docs/reading/<number>.md`; commit that file

@@ -40,6 +40,7 @@ for _name in (
     "desk_notes",
     "desk_questions",
     "desk_screens",
+    "desk_words",
     "desk",
 ):
     _load(_name)

@@ -32,7 +32,8 @@ function lineOf(lines, before, chance) {
 
 // Where everything stands: the ids of the five places, each in the order of `items`. An answer that is
 // known by its receipt stands there as an entry, "a" before its id, because its question may be gone.
-// A piece of reading stands in Reading whatever was said on it: it stays.
+// A piece of reading stands in Reading whatever was said on it: it stays. So does a shown thing that is only
+// to read, so that the Inbox holds what has to be decided.
 // `unsent` was pressed here and has not arrived yet; `status` is what the listener said last, or null.
 function places(items, unsent, status) {
   const inbox = [];
@@ -45,8 +46,8 @@ function places(items, unsent, status) {
     const place = entry.state === "question" ? inbox : entry.state === "done" ? archive : outbox;
     place.push(`a${entry.id}`);
   }
-  for (const { id, sight, piece } of items) {
-    if (piece) reading.push(`q${id}`);
+  for (const { id, sight, piece, kind } of items) {
+    if (piece || kind === "read") reading.push(`q${id}`);
     else if (unsent[id]) (unsent[id].kind === "later" ? later : outbox).push(`q${id}`);
     else if (!status) inbox.push(`q${id}`);
     else if (sight) {
@@ -77,16 +78,24 @@ function gathered(inbox, screens, written) {
 }
 
 // The rows of one place under their headings: what needs the person first, then by one label. A row without
-// that label stands last. `rows` is [{key, first, fresh, blocks, labels}].
+// that label stands last. In the Inbox a row has a kind, which goes before any label: what holds work up,
+// what begins once they answer, what is kept unless they say otherwise; within a kind, the rows of one label
+// stay together. `rows` is [{key, first, fresh, blocks, kind, labels}].
 function grouped(rows, axis) {
   const heads = [
     { title: "", rows: rows.filter((row) => row.first) },
     { title: "unread", rows: rows.filter((row) => !row.first && row.fresh) },
-    { title: "blocks", rows: rows.filter((row) => !row.first && !row.fresh && row.blocks) },
+    ...["stopped", "start", "keep"].map((kind) => {
+      const of = (row) => (row.blocks ? "stopped" : row.kind);
+      const own = rows.filter((row) => !row.first && !row.fresh && of(row) === kind);
+      const seen = [...new Set(own.map((row) => row.labels[axis] || ""))];
+      const at = (row) => seen.indexOf(row.labels[axis] || "");
+      return { title: `head-${kind}`, rows: own.sort((a, b) => at(a) - at(b)) };
+    }),
   ];
   const named = new Map();
   for (const row of rows) {
-    if (row.first || row.fresh || row.blocks || row.loose) continue;
+    if (row.first || row.fresh || row.blocks || row.kind || row.loose) continue;
     const title = row.labels[axis] || "";
     if (!named.has(title)) named.set(title, []);
     named.get(title).push(row);

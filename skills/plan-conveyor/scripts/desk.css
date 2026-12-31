@@ -111,6 +111,25 @@ body {
 #list h2.holds {
   color: var(--hold);
 }
+#list h2.decide {
+  color: var(--ink);
+}
+/* in the list the sign is read before the words */
+.row .sign {
+  font-size: 1.2em;
+}
+/* work that stands still until they answer: the strongest of what waits for them */
+.row.holds {
+  box-shadow: inset 4px 0 0 var(--hold);
+}
+/* which of the two a question is; nothing is held by one that waits to begin */
+.question .kind {
+  color: var(--quiet);
+  margin: -0.3rem 0 0.5rem;
+}
+.question.start .body > .holds {
+  display: none;
+}
 #list .voice {
   margin: 0.2rem 0.6rem 0.4rem;
 }
@@ -1007,7 +1026,15 @@ article pre {
     justify-self: start;
   }
 }
-/* things to look at, with nothing asked */
+/* shown things: looked at when the person likes */
+.sight .stands {
+  max-width: 46em;
+  border-left: 3px solid var(--quiet);
+  padding-left: 0.7rem;
+}
+.sight .stands p {
+  margin: 0.2rem 0;
+}
 .part {
   display: flex;
   flex-wrap: wrap;

@@ -80,7 +80,7 @@ to follow it.
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries   |
 | a question for the user that work waits for          | `scripts/crowley.py` — `guide decisions`, "On the page"             |
 | research or a report for the user to read            | a note with `## In short` — `guide decisions`, "On the page"        |
-| a finished thing to look at, with nothing asked      | `scripts/crowley.py show`. "Which?" or "tell me" is a question      |
+| a finished thing to look at, when they like          | `scripts/crowley.py show`. "Which?", "may I?" is a question         |
 | the user decided something, or what did they decide? | `scripts/decisions.py find`, `new`, `list` — `guide decisions`      |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first  |
 | a batch landed: retire plans, carve out their tails  | `guide retire` first, then `refs <file>`, `--to <page>` to redirect |

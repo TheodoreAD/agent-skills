@@ -46,8 +46,8 @@ desk_reading = _load("desk_reading")
 _load("desk_notes")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
-desk = _load("desk")
 desk_words = _load("desk_words")
+desk = _load("desk")
 desk_voice = _load("desk_voice")
 desk_page = _load("desk_page")
 desk_listen = _load("desk_listen")
@@ -1195,7 +1195,7 @@ def test_a_draft_is_shared_and_gone_once_the_answer_is_given(bakery: Path, capsy
 def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path, capsys: pytest.CaptureFixture[str]):
     picture = bakery / "shelf.png"
     picture.write_bytes(plain(30))
-    assert desk.main(["show", "The new shelf", "--file", str(picture), "--path", str(bakery)]) == 0
+    assert desk.main(["show", "The new shelf", "--file", str(picture), "--to-read", "--path", str(bakery)]) == 0
     picture.unlink()
     drawn, store = on_desk(bakery)
     [sight] = drawn["sights"]
@@ -1215,7 +1215,7 @@ def shown_and_said(repo: Path, capsys: pytest.CaptureFixture[str], *said: tuple[
     picture, reply = repo / "shelf.png", repo / "reply.md"
     picture.write_bytes(plain(30))
     reply.write_text("## Done\n\nThe shelf stands.\n\n## Said 2026: not a section of ours\n", encoding="utf-8")
-    call = ["show", "The new shelf", "--file", str(picture), "--text", str(reply), "--topic", "ovens"]
+    call = ["show", "The new shelf", "--file", str(picture), "--text", str(reply), "--topic", "ovens", "--to-read"]
     assert desk.main([*call, "--note", "Look at the left end.", "--who", "joiner", "--path", str(repo)]) == 0
     picture.unlink()
     reply.unlink()
@@ -1282,7 +1282,16 @@ def test_a_shown_thing_is_answered_in_words_alone_or_with_a_verdict(bakery: Path
 def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: pytest.CaptureFixture[str]):
     for name in ("cat.png", "owl.png"):
         (bakery / name).write_bytes(plain(30))
-    call = ["show", "Two animals", "--file", str(bakery / "cat.png"), "--file", str(bakery / "owl.png")]
+    call = [
+        "show",
+        "Two animals",
+        "--file",
+        str(bakery / "cat.png"),
+        "--file",
+        str(bakery / "owl.png"),
+        "--in-use",
+        "in the shop",
+    ]
     assert desk.main([*call, "--part", "Cat", "--path", str(bakery)]) == 1  # a name for each, or none
     assert desk.main([*call, "--part", "Cat", "--part", "Owl", "--path", str(bakery)]) == 0
     drawn, store = on_desk(bakery)
@@ -1311,6 +1320,96 @@ def test_a_shown_thing_leaves_the_page_and_what_was_said_stays(bakery: Path, cap
     assert [one.words for one in store.all_taken(number)] == ["not this"]
     assert (bakery / "docs/reading/1.md").is_file()
     assert desk.main(unshow) == 1
+
+
+@pytest.mark.parametrize(
+    ("holds", "closed", "waits", "stopped"),
+    [
+        (["the sign"], 0.0, False, True),
+        ([], 0.0, True, False),
+        (["the sign"], 5.0, False, False),
+        (["the sign"], 5.0, True, True),
+    ],
+    ids=["work held", "nothing held, though one waits", "the asker has ended", "another waits for it"],
+)
+def test_a_question_holds_work_up_while_somebody_is_there_to_be_held(
+    tmp_path: Path, holds: list[str], closed: float, waits: bool, stopped: bool
+):
+    store = state.Store(tmp_path)
+    jobs = {"joiner": desk_news.Job(closed, 0)}
+    drawn = {"questions": {"1": {"holds_up": holds, "asked_by": "joiner"}}}
+    with store.waiting(["1"] if waits else ["2"], "joiner"):
+        assert desk_listen._stopped(drawn, store, jobs) == (["1"] if stopped else [])
+
+
+def shelf_call(repo: Path, *stands: str) -> list[str]:
+    reply = repo / "reply.md"
+    reply.write_text("The shelf stands.", encoding="utf-8")
+    return ["show", "The new shelf", "--text", str(reply), *stands, "--path", str(repo)]
+
+
+@pytest.mark.parametrize(
+    ("stands", "card"),
+    [
+        (
+            ["--in-use", "in the shop."],
+            ["Already in use: in the shop.", "it stays as it is.", "<b>Keep:</b>", "<b>Change:</b>"],
+        ),
+        (
+            ["--not-in-use", "the next opening"],
+            [
+                "Made, not in use yet. What puts it there: the next opening.",
+                "still puts it there",
+                "<b>Keep:</b>",
+                "<b>Change:</b>",
+            ],
+        ),
+        (["--to-read"], ["Only to read", "it stays unread.", "<b>Fine:</b>", "<b>Wrong:</b>"]),
+    ],
+    ids=["in use", "not yet", "to read"],
+)
+def test_a_shown_thing_says_where_it_stands_and_what_an_answer_does(bakery: Path, stands: list[str], card: list[str]):
+    assert desk.main(shelf_call(bakery, *stands)) == 0
+    page = desk_page.project_page(on_desk(bakery)[0])
+    for words in (*card, "<b>No answer:</b>"):
+        assert words in page
+    assert "nothing is asked" not in page
+
+
+@pytest.mark.parametrize(
+    ("stands", "error"),
+    [
+        ([], "say where it stands"),
+        (["--to-read", "--part", "Shelf"], "is no reading"),
+        (["--to-read", "--in-use", "in the shop"], "say where it stands"),
+        (["--in-use", " "], "--in-use takes from 1 to"),
+        (["--not-in-use", "your yes"], "decisions.py new"),
+    ],
+    ids=["none", "parts to read", "two", "empty", "waits for their yes"],
+)
+def test_a_thing_is_not_shown_without_saying_where_it_stands(
+    bakery: Path, capsys: pytest.CaptureFixture[str], stands: list[str], error: str
+):
+    assert desk.main(shelf_call(bakery, *stands)) == 1
+    assert error in capsys.readouterr().err
+    assert on_desk(bakery)[0]["sights"] == []
+
+
+def test_where_a_shown_thing_stands_is_set_later_and_its_answers_stay(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("words", "the second one"))
+    drawn, store = on_desk(bakery)
+    file = store.home / "sights" / f"{number}.json"
+    old = json.loads(file.read_text(encoding="utf-8"))
+    del old["stands"], old["where"]  # as it was kept before this was asked for
+    file.write_text(json.dumps(old), encoding="utf-8")
+    assert "Not said whether this is in use." in desk_page.project_page(on_desk(bakery)[0])
+
+    waiting = store.untaken()[number]
+    assert desk.main(["stands", number, "--desk", store.home.name, "--in-use", "in the shop"]) == 0
+    drawn = json.loads((store.home / "screens.json").read_text(encoding="utf-8"))
+    assert "Already in use: in the shop." in desk_page.project_page(drawn)
+    assert store.untaken() == {number: waiting}
+    assert desk.main(["stands", "s000000", "--to-read", "--path", str(bakery)]) == 1
 
 
 @pytest.mark.parametrize("store_there", [True, False], ids=["a store", "no store"])
@@ -1594,7 +1693,7 @@ def test_a_writer_that_stays_away_does_not_keep_what_is_sent(
 
 def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, capsys: pytest.CaptureFixture[str]):
     reply = bakery / "reply.md"
-    show = ["show", "What the baker left", "--path", str(bakery)]
+    show = ["show", "What the baker left", "--to-read", "--path", str(bakery)]
     assert desk.main(show) == 1
     assert desk.main([*show, "--text", str(reply)]) == 1
     reply.write_text("", encoding="utf-8")
@@ -2205,7 +2304,7 @@ def test_no_light_picture_gets_onto_the_desk(bakery: Path, capsys: pytest.Captur
     where = ["--path", str(bakery)]
     for command in (
         ["keep", str(file), "--shows", "An oven"],
-        ["show", "The new oven", "--file", str(file)],
+        ["show", "The new oven", "--file", str(file), "--to-read"],
         ["say", "1", "--state", "done", "--show", str(file)],
     ):
         assert desk.main([*command, *where]) != 0
@@ -2553,6 +2652,9 @@ MORE_THAN_ONE_WORD = {  # a label's name: why one word would not do
     "sendall": "the person approved the sketch that says it, and Send alone does not say that every line goes",
     "markread": 'the person asked for a "mark as read" button; Read alone says how it stands, not what a press does',
     "markunread": "the way back from the one above",
+    "head-stopped": "a heading of the Inbox says that it is a decision, and how urgent",
+    "head-start": "as above",
+    "head-keep": "as above, in the person's own words: keep or change",
 }
 
 
@@ -2694,7 +2796,7 @@ def test_the_advice_is_a_label_beside_the_text(bakery: Path):
     (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
     page = desk_page.project_page(on_desk(bakery)[0])
     [row] = listed_on(page)
-    assert (row["short"], row["sign"]) == ("Which oven bakes the bread?", "unsure")
+    assert (row["short"], row["sign"]) == ("Which oven bakes the bread?", "row-start")
     assert "Unsure" not in page[page.index("<h1") : page.index("</h1>")]
 
 

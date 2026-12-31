@@ -82,12 +82,12 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   call the script. How light a PNG of the repo is, which its questions show, is noted in `grounds/`
   beside the projects. Once they are there, each `decisions.py` command that changes a record brings
   them up to date.
-- **`scripts/crowley.py wait`, `take`, `say`, `next`, `show`, `unshow` and `give`** read and write
-  in that same folder: answers as the person gave them, **in their own words** (`given/`, then
-  `done/`, which nothing empties), unfinished ones (`drafts/`), what agents say about them and which
-  session said it (`receipts/`, by the id in `CLAUDE_CODE_SESSION_ID`), a mark of the record that
-  was answered (`rests/`), what is being prepared (`next.json`), which questions cannot be shown
-  (`refused.json`), who waits (`waits/`), and copies of the files put on the desk to look at
+- **`scripts/crowley.py wait`, `take`, `say`, `next`, `show`, `stands`, `unshow` and `give`** read
+  and write in that same folder: answers as the person gave them, **in their own words** (`given/`,
+  then `done/`, which nothing empties), unfinished ones (`drafts/`), what agents say about them and
+  which session said it (`receipts/`, by the id in `CLAUDE_CODE_SESSION_ID`), a mark of the record
+  that was answered (`rests/`), what is being prepared (`next.json`), which questions cannot be
+  shown (`refused.json`), who waits (`waits/`), and copies of the files put on the desk to look at
   (`files/`). `take` writes the answer into its record in the checkout it is called in, and
   `say --point` changes that record; neither commits. `take` on a thing to look at writes it, with
   the person's words and its text, to `docs/reading/<number>.md` there (for a published repo to

@@ -615,6 +615,11 @@ def find_candidates(
             # A private package has no consumer holding its name, so renaming it breaks no one.
             gone.pop("name", None)
             came.pop("name", None)
+        if gone and "\n+++ /dev/null" in diff:
+            # One question for the file, not one for each of its names: a deleted config made 35.
+            whole = change.path.rsplit("/", 1)[-1]
+            listed = f"the whole file, {len(gone)} name(s): {', '.join(gone)}"
+            gone = {whole: (1, listed)}
         for name, (lineno, text) in gone.items():
             kind = "changed" if name in came else "removed"
             cid = hashlib.sha1(f"{kind}:{change.path}:{name}".encode()).hexdigest()[:6]

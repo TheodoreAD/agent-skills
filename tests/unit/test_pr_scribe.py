@@ -271,6 +271,19 @@ def test_an_object_in_a_json_list_is_one_name_and_not_its_fields(toy: Path, monk
     assert [c["name"] for c in found] == ["title"], "a key outside the list is still a key"
 
 
+def test_a_surface_file_deleted_whole_is_one_candidate(toy: Path):
+    """2026-12-28: one deleted config of 35 keys asked 35 questions."""
+    write(toy / "keys.json", '{\n "alpha": 1,\n "beta": 2,\n "gamma": 3\n}\n')
+    base = commit(toy, "keys")
+    (toy / "keys.json").unlink()
+    head = commit(toy, "drop them")
+
+    found, _ = scribe.find_candidates(base, head, scribe.numstat(base, head, toy), scribe.Settings(), toy)
+
+    assert [(c["kind"], c["path"], c["name"]) for c in found] == [("removed", "keys.json", "keys.json")]
+    assert found[0]["text"] == "the whole file, 3 name(s): alpha, beta, gamma"
+
+
 def test_a_stub_among_the_tests_is_no_public_surface(toy: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(toy)
     write(toy / "tests" / "stubs" / "index.js", "export function exec() {}\n")

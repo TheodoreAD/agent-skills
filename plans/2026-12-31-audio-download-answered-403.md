@@ -19,6 +19,11 @@ s video's sound at 00:38.
 
 ## Steps
 
-- [ ] 403 is a refusal; downloads run with the extras; gate, push, CI, install
-- [ ] one live download of a short video, not before 2026-12-31 03:40. A second 403 ends it: report
-      `audio` as not available, and no other client, cookie, token or proxy is tried
+- [x] 403 is a refusal; downloads run with the extras; pushed (`6c51ff8`), CI green, installed
+- [ ] one live download of a short video, not before 2027-01-01 01:36: at 01:36 on 12-31 a caption
+      download got a 429, the second refusal in a day, so the queue is closed until then. A second
+      403 ends it: report `audio` as not available, and no other client, cookie, token or proxy is
+      tried. If it works, retire this plan; `frames` uses the same download
+
+The 429 came five minutes after the 403, so the address being refused at that hour is as likely a
+cause as the missing runtime.

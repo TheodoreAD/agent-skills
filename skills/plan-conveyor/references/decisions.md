@@ -259,6 +259,15 @@ has no picture and no table, no option of it needs words, and it has not come ba
 So keep what has to be weighed for the question that needs it: each answer still comes by itself, to
 `wait` and `take` as ever.
 
+**A round asks a few questions on one screen.** Give up to five the same `--round "<plain words>"`:
+the words are the screen's title, and the person answers each there by an option, Later or More,
+with words beside it or alone, and one Send takes what is answered. Nothing is picked beforehand,
+and questions of different subjects may share a round. **Each question has to be answerable from
+that screen**, so give it `--ask` that says what it is and what has happened since, options whose
+second part says what a press sets going, and the plan as `--evidence plans/<file>.md`. A sixth is
+refused, and so is one with `--blocks`: what holds work up is asked by itself. One that comes back
+with `--new` stands alone too.
+
 **Show what needs no answer, and ask what does.** A shown thing offers a text box and two buttons,
 and nothing to choose from. "Which one do you like?" or "tell me …" is a question with its choices
 (`decisions.py new … --choice`), never a note on a shown thing.

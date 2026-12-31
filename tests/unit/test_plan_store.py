@@ -4565,8 +4565,10 @@ def test_a_scan_that_cannot_read_git_refuses_rather_than_reporting_clean(ws, cap
     stage(ws.personal, "anything\n")
     real_git = plans.git
 
-    def diff_fails(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
-        return None if "diff" in args else real_git(args, cwd, env, timeout)
+    def diff_fails(
+        args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15, silence_stops: bool = False
+    ) -> str | None:
+        return None if "diff" in args else real_git(args, cwd, env, timeout, silence_stops)
 
     monkeypatch.setattr(plans, "git", diff_fails)
     capsys.readouterr()
@@ -6135,8 +6137,10 @@ def test_a_push_whose_scan_cannot_read_git_publishes_nothing(ws, capsys, monkeyp
     store = store_with_remote(ws, remote)
     real_git = plans.git
 
-    def log_fails(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
-        return None if "-p" in args else real_git(args, cwd, env, timeout)
+    def log_fails(
+        args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15, silence_stops: bool = False
+    ) -> str | None:
+        return None if "-p" in args else real_git(args, cwd, env, timeout, silence_stops)
 
     monkeypatch.setattr(plans, "git", log_fails)
     capsys.readouterr()

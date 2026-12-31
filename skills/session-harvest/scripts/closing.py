@@ -18,6 +18,9 @@ An answer is one of these, and the first that fits an entry counts. A pattern ta
     drop <pattern>: <why>
     ask <pattern>: <why>               stays where it is, for a person to judge
 
+An entry is what `list` prints at the left margin, named as written there. What it shows indented under
+one is part of that entry: `drop` and `ask` take the whole entry, and only `keep` takes a part.
+
 No answer is needed for what is empty, for environments, caches and browser profiles, for a clone with
 nothing in it that its remote lacks, for a file the project's git holds, and for small output of background
 commands.
@@ -928,6 +931,21 @@ def source_of(name: str, scope: Scope) -> Path | None:
     return next((way for way in ways if way.exists()), None)
 
 
+def holding(pattern: str, entries: Sequence[Entry]) -> Entry | None:
+    """The entry that `pattern` names something inside of, written from the entry's own folder or
+    from any folder above it."""
+    inner = pattern.removeprefix("scratchpad/").removesuffix("*").strip("/")
+    for entry in entries:
+        above = entry.name.removeprefix("scratchpad/").strip("/").split("/")
+        leads = ("", *("/".join(above[start:]) + "/" for start in range(len(above))))
+        if any(
+            inner.startswith(lead) and (rest := inner.removeprefix(lead)) and (Path(entry.path) / rest).exists()
+            for lead in leads
+        ):
+            return entry
+    return None
+
+
 def take_answers(record: Record, scope: Scope, answers: Sequence[str]) -> list[str]:
     """Writes the answers into the record. Returns what is wrong with them."""
     wrong: list[str] = []
@@ -944,7 +962,13 @@ def take_answers(record: Record, scope: Scope, answers: Sequence[str]) -> list[s
             record.kept = [row for row in record.kept if row["path"] != str(source)]
             record.kept.append({"name": pattern, "path": str(source), "place": full_place(place), "why": why})
         elif not hit and pattern != "*":
-            wrong.append(f"nothing is called {pattern}")
+            outer = holding(pattern, waiting)
+            wrong.append(
+                f"{pattern} lies inside {outer.name}, and an answer takes a whole entry: answer {outer.name}, "
+                "after keeping any part of it first with `keep <path> -> <place>: <why>`"
+                if outer
+                else f"nothing is called {pattern}"
+            )
         elif kind == KEEP and len(hit) > 1:
             wrong.append(f"{pattern} is {len(hit)} entries: keep each at a place of its own")
         for entry in hit:
@@ -1235,7 +1259,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         one = commands.add_parser(name, help=words)
         if name == "answer":
-            one.add_argument("answers", nargs="+", metavar="ANSWER", help="such as: drop *.py: one-off probes")
+            one.add_argument(
+                "answers",
+                nargs="+",
+                metavar="ANSWER",
+                help="such as: drop *.py: one-off probes (an entry as `list` names it)",
+            )
         whose = one.add_mutually_exclusive_group()
         whose.add_argument("--session", metavar="ID", help="another session than this one")
         whose.add_argument("--folder", type=Path, help="this scratch folder, whoever had it")

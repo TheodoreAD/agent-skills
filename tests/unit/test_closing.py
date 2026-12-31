@@ -502,6 +502,16 @@ def test_a_thing_inside_an_entry_can_be_kept_and_the_entry_still_needs_an_answer
     assert close.run("answer", keep, "drop tries: the rest did not")[0] == 0
 
 
+@pytest.mark.parametrize("named", ["walls/sheets/*", "tries/walls/sheets/", "scratchpad/tries/walls"])
+def test_an_answer_for_a_folder_inside_an_entry_says_which_entry_to_answer(close: Close, named: str):
+    """2026-12-31: three spellings of a folder that `list` showed inside an entry, each answered with
+    "nothing is called"."""
+    close.make("tries/walls/sheets/a.png")
+    done, said = close.run("answer", f"drop {named}: rendered again any time")
+    assert done == 1
+    assert "lies inside scratchpad/tries, and an answer takes a whole entry" in said
+
+
 def test_a_kept_folder_has_to_be_there_with_every_file(close: Close):
     close.make("site/a.md")
     close.make("site/b.md")

@@ -141,7 +141,8 @@ fixture and parametrize shapes described here.
 
 This file is _copied_ into `~/.agents/skills/python-testing-conventions-taudelta` at install time,
 never symlinked, so **editing the deployed copy is local drift** and reaches no other machine. Edit
-the source in the repo this was installed from, push, and re-run
-`skills add <that source> --global --skill python-testing-conventions-taudelta` to refresh every
-project's copy. If you installed it from someone else's repo rather than your own fork, the source
-is theirs: open an issue or a pull request there instead.
+the source in the repo this was installed from, push, and update the installed copy with whatever
+installed it (the `skills` CLI:
+`skills add <that source> --global --skill python-testing-conventions-taudelta`; another installer:
+its own update command). If you installed it from someone else's repo rather than your own fork, the
+source is theirs: open an issue or a pull request there instead.

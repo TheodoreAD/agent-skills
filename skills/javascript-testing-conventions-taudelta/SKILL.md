@@ -247,6 +247,8 @@ under `tsc --checkJs --strict`.
 
 This file is _copied_ into `~/.agents/skills/javascript-testing-conventions-taudelta` at install
 time, never symlinked, so **editing the deployed copy is local drift** and reaches no other machine.
-Edit the source in the repo this was installed from, push, and re-run
-`skills add <that source> --global --skill javascript-testing-conventions-taudelta`. If you
-installed it from someone else's repo, open an issue or a pull request there instead.
+Edit the source in the repo this was installed from, push, and update the installed copy with
+whatever installed it (the `skills` CLI:
+`skills add <that source> --global --skill javascript-testing-conventions-taudelta`; another
+installer: its own update command). If you installed it from someone else's repo, open an issue or a
+pull request there instead.

@@ -464,6 +464,7 @@ straight to its own file.
 This file is _copied_ into `~/.agents/skills/python-conventions-taudelta` at install time, never
 symlinked, so **editing the deployed copy is local drift** — the exact thing this skill exists to
 prevent, and it reaches no other machine. Edit the source in the repo this was installed from, push,
-and re-run `skills add <that source> --global --skill python-conventions-taudelta` to refresh every
-project's copy. If you installed it from someone else's repo rather than your own fork, the source
+and update the installed copy with whatever installed it (the `skills` CLI:
+`skills add <that source> --global --skill python-conventions-taudelta`; another installer: its own
+update command). If you installed it from someone else's repo rather than your own fork, the source
 is theirs: open an issue or a pull request there instead.

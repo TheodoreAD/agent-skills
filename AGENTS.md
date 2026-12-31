@@ -35,7 +35,8 @@ harness-specific rules directory — does not belong in this repo even as a conv
   appeared, while a project-only skill did. A session's own loads show it too:
   `userSettings:plan-conveyor` next to `projectSettings:session-harvest`. The 2026-11-28 probe that
   concluded the opposite marked `repo-pitch`, which had no user-wide copy on that machine. Other
-  repos' sessions get an edit only after a push and `skills update -g`.
+  repos' sessions get an edit only after a push and an update of the user-wide copies, by whatever
+  installed them.
 - **While working, `inv quality.related`** (tests alone: `inv test.related`, with `--explain` to say
   why each was picked). It runs every static check and only the tests the branch's change reaches,
   as `[test]` in `repo-tasks.toml` declares. **Before a push, `inv quality.precommit`**, the whole

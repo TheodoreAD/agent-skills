@@ -220,6 +220,8 @@ tutorial.
 
 This file is _copied_ into `~/.agents/skills/javascript-conventions-taudelta` at install time, never
 symlinked, so **editing the deployed copy is local drift** and reaches no other machine. Edit the
-source in the repo this was installed from, push, and re-run
-`skills add <that source> --global --skill javascript-conventions-taudelta` to refresh it. If you
-installed it from someone else's repo, open an issue or a pull request there instead.
+source in the repo this was installed from, push, and update the installed copy with whatever
+installed it (the `skills` CLI:
+`skills add <that source> --global --skill javascript-conventions-taudelta`; another installer: its
+own update command). If you installed it from someone else's repo, open an issue or a pull request
+there instead.

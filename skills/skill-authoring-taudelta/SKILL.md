@@ -37,8 +37,8 @@ endpoint. Everything else it touches, it touches through the commands it tells y
   `~/.agents/skills/`, links each one from `~/.claude/skills/<name>`, and records it in
   `~/.agents/.skill-lock.json`; `skills update --global` rewrites what moved upstream. Without
   `--global`, and standing in a repo, `add` writes `.agents/skills/`, `.claude/skills` entries and
-  `skills-lock.json` into that working tree — which is why the flag is not optional here. Nothing
-  else.
+  `skills-lock.json` into that working tree — which is why the flag is not optional here. Another
+  installer the machine declares writes its own copies and record instead. Nothing else.
 - **Network**: `skills add <owner>/<repo>` clones the repo you name. `names.py` queries
   `skills.sh/api/search` — one GET per name, sending only the name — unless `--offline`, which makes
   it network-free.
@@ -51,8 +51,9 @@ looks like it works, and then: the next install overwrites it, no other project 
 it, and there is no diff, no commit, and no review of what changed. Every skill edit starts by
 finding the source repo.
 
-1. **Find the source.** Its README or the skill's own footer normally names it. If not, `skills ls`
-   shows what is installed and from where, and the repo is a normal `git clone` away. If you cannot
+1. **Find the source.** Its README or the skill's own footer normally names it. If not, the
+   installer's record says where it came from (`skills ls` for the `skills` CLI,
+   `~/.apm/apm.lock.yaml` for APM), and the repo is a normal `git clone` away. If you cannot
    establish which repo owns a skill, ask rather than editing the installed copy as a fallback.
 
 2. **Edit the source — if your session is in the repo that owns it.** Keep it additive and small — a
@@ -92,10 +93,11 @@ finding the source repo.
    direct test.]
 
 6. **Re-install.** Nothing watches the source. **Where the machine installs skills declaratively**
-   (a setup repo, a dotfile manager), run that mechanism, one skill or all of them, so its own
-   record of which agents get what stays accurate. It calls the same CLI underneath with the agents
-   it declares. Only where there is no such mechanism, refresh a skill already installed from the
-   source its lock entry records, or add a new one:
+   (a setup repo, a dotfile manager, APM), run that mechanism, never the CLI beside it, so its own
+   record of what is installed stays true. **Use its update command**: one that keeps the commit in
+   a lock file, as APM does, installs that commit again and reports success. Such an installer may
+   also keep a file edited by hand and refuse to update it, so read what it printed. Only where
+   there is no such mechanism, refresh a skill the CLI installed, or add a new one:
 
    ```shell
    npx skills update --global <name>      # one installed skill (omit the name for all of them)
@@ -140,13 +142,14 @@ finding the source repo.
    of the machine's ten skills, which reads as a manifest and is not one. Pass `-g` and the answer
    stops depending on cwd. Check `git status` afterwards if the session's cwd was a repo.]
 
-7. **Verify, don't assume.** `skills ls -g --json` lists each installed skill with the agents that
-   can see it. **If the skill ships a `scripts/` directory, run one of its documented commands from
-   the installed path** — the listing says a skill is installed, not that its files arrived.
-   Confirmed live 2026-08-29: a skill whose `SKILL.md` (and a rule deployed into the always-loaded
-   instructions file) told every session to run `python3 ~/.agents/skills/<name>/scripts/<file>` was
-   installed from a commit that predated `scripts/`, so the documented path did not exist on the
-   machine while both documents insisted it did. Nothing failed until something ran it.
+7. **Verify, don't assume.** The installer's record lists what it installed (`skills ls -g --json`
+   for the CLI, with the agents that can see each). **If the skill ships a `scripts/` directory, run
+   one of its documented commands from the installed path** — the listing says a skill is installed,
+   not that its files arrived. Confirmed live 2026-08-29: a skill whose `SKILL.md` (and a rule
+   deployed into the always-loaded instructions file) told every session to run
+   `python3 ~/.agents/skills/<name>/scripts/<file>` was installed from a commit that predated
+   `scripts/`, so the documented path did not exist on the machine while both documents insisted it
+   did. Nothing failed until something ran it.
 
    **To check that a change arrived, diff the installed copy against the checkout — never grep it
    for the sentence you added.** `diff -r ~/.agents/skills/<name> skills/<name>` prints nothing when
@@ -157,13 +160,13 @@ finding the source repo.
 
    [PITFALL: **That listing is not sufficient evidence on its own — check what Claude Code will
    actually read.** Claude Code reads `~/.claude/skills/`, never `~/.agents/skills/`, so the
-   installed skill must appear there as `~/.claude/skills/<name>`, a link into the hub
-   (`ls -l ~/.claude/skills/<name>`). A plain directory there instead means it was installed for
-   Claude Code alone and every other agent lacks it; nothing there means Claude Code gets nothing
-   while every report looks healthy. Re-run `add` with both agents named. **Never replace
-   `~/.claude/skills/` with one link to the whole hub**: Claude Code keeps skills synced from a
-   claude.ai account in `~/.claude/skills/synced/`, which would then land in the directory every
-   other agent reads.]
+   installed skill must appear there as `~/.claude/skills/<name>`: the CLI puts a link into the hub
+   there, and an installer that copies (APM) a second real copy, so compare both. From the CLI, a
+   plain directory there means it was installed for Claude Code alone and every other agent lacks
+   it. Nothing there means Claude Code gets nothing while every report looks healthy. Re-run the
+   install with both agents named. **Never replace `~/.claude/skills/` with one link to the whole
+   hub**: Claude Code keeps skills synced from a claude.ai account in `~/.claude/skills/synced/`,
+   which would then land in the directory every other agent reads.]
 
 8. **Reload, when the change is meant to take effect in the session that made it.** A re-install
    fixes the file on disk; the copy the running session loaded at start is still the old one, so a
@@ -576,14 +579,14 @@ Four rules that follow, each cheap and each learned the hard way:
   default is worth keeping; a warning nobody can act on is the thing this file spends most of its
   words against.
 
-**Skills cannot depend on each other.** They install individually, and the global lock
-(`~/.agents/.skill-lock.json`) records each one's source and nothing about what it needs — so
-importing a sibling means hard-coding the hub path this section forbids, across an unversioned
-boundary, with behaviour that changes depending on what else the reader happens to have installed.
-Share a **location** as configuration both read (an environment variable, a config file); duplicate
-ten lines of resolver rather than depending on anything; and where one skill genuinely should invoke
-another, let the **agent** do it and say out loud when it skipped because the sibling was not
-installed.
+**Skills cannot depend on each other.** They install individually, and the installer's record
+(`~/.agents/.skill-lock.json` for the CLI, `~/.apm/apm.lock.yaml` for APM) holds each one's source
+and nothing about what it needs — so importing a sibling means hard-coding the hub path this section
+forbids, across an unversioned boundary, with behaviour that changes depending on what else the
+reader happens to have installed. Share a **location** as configuration both read (an environment
+variable, a config file); duplicate ten lines of resolver rather than depending on anything; and
+where one skill genuinely should invoke another, let the **agent** do it and say out loud when it
+skipped because the sibling was not installed.
 
 ## Say what the skill reads, runs and writes — and scrutinise every write
 

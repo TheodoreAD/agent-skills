@@ -572,6 +572,29 @@ def test_what_can_be_proved_needs_no_answer(close: Close):
     assert (close.folder / "tasks" / "a.output").is_file()  # the harness writes there while the session runs
 
 
+@pytest.mark.parametrize("folder", ["tasks", "started"])
+def test_an_answer_for_command_outputs_holds_what_is_added_later(
+    close: Close, monkeypatch: pytest.MonkeyPatch, folder: str
+):
+    """2026-12-31: the command that answered wrote its own output there, which voided the answer each time."""
+    monkeypatch.setattr(closing, "SMALL", 10)
+    outputs = close.folder / folder
+    outputs.mkdir()
+    (outputs / "a.output").write_text("said\n" * 2, encoding="utf-8", newline="\n")
+    (outputs / "b.output").write_text("said\n", encoding="utf-8", newline="\n")
+    assert close.run("check") == (0, "")  # more than SMALL in all, and no file of it is
+    (outputs / "runaway.output").write_text("x" * 11, encoding="utf-8")
+    done, said = close.run("check")
+    assert (done, f"no answer: {folder}" in said, "large: runaway.output 11 B" in said) == (1, True, True)
+    assert close.run("answer", f"drop {folder}: a loop that printed")[0] == 0
+    (outputs / "c.output").write_text("said\n", encoding="utf-8")
+    with (outputs / "runaway.output").open("a", encoding="utf-8") as more:
+        more.write("x")
+    assert close.run("check") == (0, "")
+    (outputs / "second.output").write_text("y" * 11, encoding="utf-8")
+    assert "second.output" in close.run("check")[1]
+
+
 @pytest.mark.parametrize(
     ("spoil", "proved"),
     [

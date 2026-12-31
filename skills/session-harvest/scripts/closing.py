@@ -22,8 +22,9 @@ An entry is what `list` prints at the left margin, named as written there. What 
 one is part of that entry: `drop` and `ask` take the whole entry, and only `keep` takes a part.
 
 No answer is needed for what is empty, for environments, caches and browser profiles, for a clone with
-nothing in it that its remote lacks, for a file the project's git holds, and for small output of background
-commands.
+nothing in it that its remote lacks, for a file the project's git holds, and for output of background
+commands with no file over 5 MB. Every command writes there, the answering one too, so an answer for `tasks`
+or `started` holds whatever is added later, until one more file over 5 MB is in it.
 
 `apply` refuses while an entry has no answer or has changed since, while a kept thing is not committed at its
 place, and while anybody else uses the folder. What can be made again, or is larger than 5 MB, is gone at
@@ -101,6 +102,7 @@ HELD, GONE = "held", "gone"
 LISTED = 25  # so many entries get a line of their own; the rest is summed up by kind
 DEEPER = 8  # so many folders inside an entry get a line
 SMALL = 5_000_000  # what is dropped and no larger is held; three of four closes then hold 4 MB or less
+OUTPUTS = ("tasks", "started")  # the harness's folders of what background commands printed
 HELD_DAYS = 14
 ANSWER = re.compile(r"(keep|drop|ask)\s+(.+?)(?:\s+->\s+(.+?))?:\s+(.+)", re.DOTALL)
 IN_USE, TODAY, FREE = "in use", "written today", "free"
@@ -591,6 +593,7 @@ class Entry:
     until: str = ""
     said: str = ""  # what its declaration says of it
     holds: str = ""  # what a browser's profile has that is likely the user's own
+    large: list[str] = field(default_factory=list)  # of the harness's outputs, the files that have to be answered for
 
 
 @dataclass
@@ -820,7 +823,7 @@ def prove(name: str, path: Path, looked: Folder, project_has: Callable[[Path, in
         return "empty", True
     if name.rsplit("/", 1)[-1] in leftovers.BUILT_IN:
         return "a command makes it again", True
-    if name in ("tasks", "started") and looked.size <= SMALL:
+    if name in OUTPUTS and not large_files(path):
         return "the harness's copy of what background commands printed", False
     if name.startswith(TEMP) and not (ONE_START.fullmatch(path.name) and (path / "Default").is_dir()):
         return "", False  # a profile with a name of its own may hold somebody's logins
@@ -831,6 +834,11 @@ def prove(name: str, path: Path, looked: Folder, project_has: Callable[[Path, in
     if path.is_file() and project_has(path, looked.size):
         return "the project's git has it", True
     return "", False
+
+
+def large_files(path: Path) -> dict[str, int]:
+    files = leftovers.contents(path, sorted(leftovers.BUILT_IN)).files
+    return {name: size for name, size in files if size > SMALL}
 
 
 def held_by_project(scope: Scope) -> Callable[[Path, int], bool]:
@@ -863,7 +871,12 @@ def entries_now(scope: Scope) -> list[Entry]:
         proof, again = prove(name, Path(looked.path), looked, has)
         size = (looked.files, looked.size, looked.newest)
         holds = users_data(Path(looked.path))
-        found.append(Entry(name, looked.path, *size, in_words(looked.kinds, 3), proof, again, holds=holds))
+        entry = Entry(name, looked.path, *size, in_words(looked.kinds, 3), proof, again, holds=holds)
+        if name in OUTPUTS and not proof and (large := large_files(Path(looked.path))):
+            entry.large = sorted(large)
+            named = (f"{file} {leftovers.readable_size(size)}" for file, size in large.items())
+            entry.said = f"large: {leftovers.shown(list(named))}"
+        found.append(entry)
     for path, said in declared_for(scope)[0]:
         name, looked = f"{TEMP}{path.name}", one_entry(path)
         proof, again = prove(name, path, looked, has)
@@ -886,6 +899,8 @@ def with_answers(scope: Scope) -> Record:
     for entry in now:
         old_one = before.get(entry.path)
         same = old_one and (old_one.files, old_one.size, old_one.newest) == (entry.files, entry.size, entry.newest)
+        if old_one and entry.name in OUTPUTS:
+            same = set(entry.large) <= set(old_one.large)
         if old_one and (same or entry.proof):
             entry.answer, entry.why, entry.place = old_one.answer, old_one.why, old_one.place
     record.entries = settled + now

@@ -77,6 +77,13 @@ against them before writing it. The evidence is dated in the references.
     (rule 10), and the shell a mod starts is Windows PowerShell 5.1, not the `pwsh` a developer
     types in (rule 11).
 
+11. **An end mark in a file is not for good, and may never come.** A finished Claude Code subagent
+    loses its mark when it is sent another message, and a stopped one never gets one. A panel that
+    read a finished one "never again" left it out (`references/claude-code-transcripts.md`).
+12. **`localStorage` is kept for each mod and each set of props.** A second view of a mod with other
+    props reads nothing, without an error: use `shared`/`setShared`. And `shared(key)` answers
+    `null`, not `undefined`, for a value nobody set (`references/api-facts.md`).
+
 ## How a mod is built
 
 One folder per mod, and the same five parts every time, because a part that touches nothing of

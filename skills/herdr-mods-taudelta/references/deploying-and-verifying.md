@@ -18,6 +18,11 @@
 - **A deploy is not atomic across files.** A mod whose files change together can show an error for a
   moment between the first and the last write; look at `herdr-app status` again after ten seconds
   before believing it.
+- **Herdr reloads a mod at every changed file.** Copying a mod of fifty files into a running app
+  reloads it many times, and a reload in the middle can leave it dead: the panel stays at its first
+  message, `herdr-app status` has no error, and the app's log says "a reload stranded script tasks
+  that will never settle". Rewriting one file once, when all are in place, brought it back. So after
+  a deploy, look at the panel and not only at `errors`. (2026-12-23.)
 
 ## The gate before it
 

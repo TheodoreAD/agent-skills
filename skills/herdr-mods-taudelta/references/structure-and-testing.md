@@ -77,6 +77,10 @@ and a second press of the same command during it is that command.
 4. Delete the Python in the commit that switches the consumer, with its tests and generators. The
    golden JSON stays as the regression suite.
 
+**A test that compares a PNG byte for byte fails on another system**, because zlib differs. Compare
+the unpacked pixels, and assert on a bare boolean: a test runner's diff of 114 KB of bytes filled
+39,000 log lines (2026-12-22).
+
 ## Running the pure core on QuickJS
 
 Node proves the logic on V8. The mods run on QuickJS, so run the golden cases of every pure module

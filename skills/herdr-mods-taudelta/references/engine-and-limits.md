@@ -135,6 +135,10 @@ Measured 2026-12-25 (app 0.1.21, Windows), share of one core for the whole windo
   and pass their glow along cost up to 2% of a core, 48 of them 2.6%.
 - **`.loop` on `left` costs most**, because the window is drawn again all the time: about 8.6% of a
   core in all, against about 6% for the passing light, in one comparison.
+- **Each change of a `.frames()` picture draws the whole window, and changes on the same tick share
+  one drawing** (2026-12-22). Sixteen creatures, each with its own speed, took 19% of a core; the
+  same on multiples of one 150 ms beat took 4%.
+- A thing that moves often goes into a view of its own.
 - So let light pass between things that stand still. An animated picture is no way out: it is not
   drawn (`api-facts.md`).
 

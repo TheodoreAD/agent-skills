@@ -49,9 +49,24 @@ not design around Herdr adding them.
 - **`readTextFile(path, { on })`** for a file under 1 MiB, with no launch (the Claude session
   registry, the `.meta.json` beside each subagent, small snapshots).
 - **`readdir`** for names (a folder listing needs no launch; there are no sizes).
-- **`unlink`** and **`mkdir`** natively; never `rm`/`mkdir` through a shell.
+- **`unlink`** and **`mkdir`** natively, **inside `~/.config/herdr-app` only**: both are refused
+  outside it (2026-12-23). A mod that needs a folder elsewhere must not assume it is there. One
+  followed this page and saved nothing on a new computer, while on the old one the folder already
+  existed. There, launch a program with an argument list; on Windows, where `mkdir` is a shell
+  builtin, that is the shell exception of rule 1, run once and not in a poll. Never `rm`/`mkdir`
+  through a shell inside the app's folder.
 - **The agent's own state, from Herdr**: `terminals()[i].status`, `status_ms` and `turn` change when
   the agent works. A poll gated on them costs nothing while the agent is idle.
+
+Three things about reading, measured 2026-12-23 on Windows:
+
+- **Read many small files together.** 228 `.meta.json` files took 11 ms with `Promise.all`, and 38
+  to 299 ms one after the other. No program starts either way.
+- **The last lines of a file cost two calls, whatever its size**: `hc file read` past the end
+  answers with the file's number of lines. Over 64 MB it refuses, and the last bytes are read
+  instead.
+- **Spread what is read "now and then".** 248 files each due at every 20th poll were all due at the
+  same one, which took 10 to 28 s. Give each its own turn.
 
 ## What a launch costs
 
@@ -96,8 +111,11 @@ Herdr's `hc file read`, and the system shell for what it refuses.
    lines), and slow down by the usual back-off. With a line cursor an unchanged file is one `hc`
    call (about 30 ms) and the poll delay already doubles, so gating buys one call per poll for a
    coupling to Herdr's agent state; build it when a count in the app says the calls matter.
-5. **Cache what does not change.** A finished subagent whose `.meta.json` says so is never read
-   again.
+5. **Cache what does not change, and take no end mark for good.** A finished subagent's transcript
+   is read seldom and in its turn; its small `.meta.json` is read at every look. Sent another
+   message, it loses the mark and runs again, and a stopped one never gets a mark
+   (`claude-code-transcripts.md`). This rule once said "never read again", and a panel then showed
+   two of a session's three subagents (the user saw it, 2026-12-23).
 6. **Use a line cursor for an append-only log.** Keep `lines` from the last read; ask for from
    `lines + 1`; keep the cursor at the last complete line.
 7. **Match a terminal to its session through the process table, and cache the answer.** Claude Code

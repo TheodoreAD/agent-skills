@@ -25,6 +25,21 @@ real sessions, 2026-12-20 and 2026-12-21; check them against a current file befo
 - The status line writes snapshots (model, context, limits) a mod may read; resolve the folder from
   the user's own cache directory, and treat a missing one as "unavailable", not as zeros.
 
+## A subagent's two files
+
+`<session id>/subagents/agent-<id>.meta.json` and `.jsonl`, each measured 2026-12-23 on Windows:
+
+- **`"finished": true` is written when a subagent ends by itself, and taken out again when it is
+  sent another message.** It then runs again.
+- **A stopped one gets no mark.** The last record of its transcript says
+  `[Request interrupted by user`. Of two weeks' subagents, 777 had the mark and all 17 others ended
+  on that record, so read the last record of one without a mark before calling it running.
+- **The transcript can open with messages that were queued in the session, with their own older
+  times**: in 26 of 60 the first record was more than a minute older than the first prompt. It began
+  at the time of the first `user` or `assistant` record.
+- **`toolUseId`** in the `.meta.json` is the id of the call in the session's transcript that started
+  it.
+
 ## What the records mean
 
 - **A user prompt is not every `user` record.** Tool results, attachments, queued prompts,
@@ -34,8 +49,8 @@ real sessions, 2026-12-20 and 2026-12-21; check them against a current file befo
   Counted per record, a session reads about three times too high. Count usage once per call.
 - **A background subagent's tool result arrives at its launch** and says only that it was launched.
   Its report is in its own transcript, and whether it still runs is in the `.meta.json`.
-- **A subagent's transcript opens with attachments copied from the session**, keeping their times.
-  Its clock starts at its first `user` or `assistant` record.
+- **A subagent's transcript also opens with attachments copied from the session**, keeping their
+  times: another reason its clock starts at its first `user` or `assistant` record.
 - **A command is best labelled by its `description`**, which Claude Code's shell tools send; it
   reads better than the first line of a script.
 - A line can be megabytes (a tool result, a request with its images), so a line over a limit is

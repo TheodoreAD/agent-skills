@@ -125,6 +125,13 @@ desktop nobody sees, so their focus and screen stay theirs (done 2026-12-25, app
   into an empty folder, set `HC_SESSION` to a name of its own, and set `HERDR_TELEMETRY=0` and
   `HERDR_APP_NO_UPDATE=1`. The `demo` task of
   [herdr-tsukimori](https://github.com/TheodoreAD/herdr-tsukimori) does this.
+- **A second window that cannot touch the person's** also needs `XDG_STATE_HOME` in a folder of its
+  own. Copy the settings in, mark the welcome as seen, and delete a stale `herdr-app.sock` before
+  starting it again. It starts a core of its own: stop that too.
+- A changed font under the same family name shows only after a restart.
+- **Look with an empty home before every release of a mod.** It found two faults within a day that
+  every test had passed: `mkdir` refused outside the app's folder (`files-and-processes.md`) and a
+  `layout.select` undone by the panel's first opening (`api-facts.md`).
 - **An unseen desktop**: `CreateDesktopW`, then `CreateProcessW` with `lpDesktop` set to
   `WinSta0\<name>` (Python's `ctypes` is enough; `subprocess` cannot name a desktop).
 - `herdr-app shot`, `do` and `status` work there with `HERDR_APP_HOME` set, drawing is real, and

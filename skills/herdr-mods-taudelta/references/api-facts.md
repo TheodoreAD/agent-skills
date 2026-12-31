@@ -67,12 +67,54 @@ macOS behaviour is from the manual only.
   Files, Changes, Session…) answers "unknown command" while another tab is active. To test one,
   bring its tab up first (`herdr-app do tsukimori-toolbar.button:session` does that in this setup).
 - A command handler that throws must not end the loop: wrap each call in `try`/`catch`.
+- **`ok` from `herdr-app do` says that the mod is loaded, not that the command did anything**
+  (2026-12-23). A mod that does not exist is answered `unknown command` with exit code 1 (checked
+  2026-12-31), but PowerShell does not wait for `herdr-app`, so run it through Python's `subprocess`
+  where the answer matters; from PowerShell it can look like silence.
+- **A command goes only to a view on screen.** To tell something to a view that is just coming up,
+  leave a shared value with the time in it, and let the view's own timer carry it out and forget it.
+- **A block of width 0 counts as on screen**: it gets its mod's commands and draws nothing.
+- **A module's state is one for all copies of a mod.** When a layout shows a mod twice, nothing says
+  which copy hears a command: let both listen, and have one shared function drop the second hearing
+  within 100 ms.
+
+## Views, children and layout
+
+Seen in the running app, 2026-12-22 and 23 (app 0.1.21, Windows).
+
+- **`cx.new(Class, props)` returns an opaque handle with `set_props(props)` and `release()`.** The
+  child's methods cannot be called: a call on the handle does nothing visible. A parent talks to a
+  child only by `set_props`, which runs the child's `update(props)` and draws only the child. The
+  child gets its `cx` in `init`, so keep it there for timers.
+- **A block with `"hidden": true` in the layout stays loaded** and is swapped with `layout.show` and
+  `layout.hide`. `space.select`, `tab.select` and `pane.focus` work while the block with the
+  terminals is hidden.
+- **`layout.show` of a panel that opens for the first time chooses its own tab a moment later**, and
+  undoes a `layout.select` sent right after it. Wait about 1.5 s, or look again.
+- **`scroll_to_item` scrolls no further than it must**: an item taller than the area shows its end,
+  and a second request a frame later shows its start. Asked before the content has loaded, it moves
+  only as far as there is content, so ask again when it is there.
+- **What a panel has read and which rows are open are two things.** Clearing the first and keeping
+  the second left a panel on "Reading…" for good.
+- **`window()?.visible` is false for a minimized window.** A scene that rests while unseen looks
+  frozen in a test window that was started minimized; take that line out of the test copy.
+- **A terminal's folder is the one at the last prompt.** On Windows Herdr hooks PowerShell's prompt
+  to set the process's folder, so after `cd there; program` on one line `terminals()` and
+  `focused()` still name the old folder while the program runs. A mod that looks something up by
+  folder needs a second sign, such as the terminal's title.
 
 ## Shared state, layouts, settings
 
-- `setShared(key, value)` and `shared(key)` pass JSON between mods and survive a reload; local
-  storage is per view. **What one mod tells another through shared state can only be checked in the
-  app.**
+- `setShared(key, value)` and `shared(key)` pass JSON between mods and survive a reload, and setting
+  one draws its readers again. **What one mod tells another through shared state can only be checked
+  in the app.**
+- **`shared(key)` answers `null` for a value nobody set**, not `undefined` (the type says only
+  `unknown`), so `=== undefined` is never true. A stand-in for tests answers `null` too, or it hides
+  exactly this. (Running app, 2026-12-23.)
+- **`localStorage` is kept for each mod and each set of props.** Two blocks of one mod with
+  different `props` do not see each other's values, and nothing says so: the read is just empty.
+  What two views of a mod both need goes through `shared`/`setShared`. (2026-12-23; the manual has
+  it in half a line, "shared by mod and props".)
 - A layout is JSON (`layouts/<name>.json`) naming mods and the views and props each gets.
   `herdr-app do layout.switch '{"name":"estro"}'` switches. `layouts()` lists them.
 - Settings declared in `mod.json` arrive in the mod's `props()` or `settings()`; validate them with

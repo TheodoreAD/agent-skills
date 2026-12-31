@@ -65,6 +65,7 @@ from desk_questions import (
     YES,
     Desk,
     Extras,
+    card_mark,
     day_of,
     gather,
     lay_out,
@@ -234,7 +235,8 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
         said = f"{said} {given.option}"
     if given.id.startswith(SIGHT) and given.kind not in AFTER:
         given = replace(given, about=_marked(given.option, _parts(drawn, given.id)))
-    return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said)
+    card, shows = question.get("card", ""), question.get("shows", "")
+    return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said, card=card, shows=shows)
 
 
 MARK_RE = re.compile(r"([1-9]\d*)([+-])")  # one mark of a part: its number, liked or not
@@ -480,8 +482,8 @@ def cmd_take(args: argparse.Namespace) -> int:
             print(f"{args.id}: already taken, given {done.at}")
             return 0
         raise decisions.DecisionError(f"nobody has answered {args.id} yet")
-    if args.ask_again and not args.still_open:
-        raise decisions.DecisionError("--ask-again goes with --still-open: what is settled is not asked again")
+    if args.new and not args.still_open:
+        raise decisions.DecisionError("--new goes with --still-open: what is settled is not asked again")
     if args.id.startswith(SIGHT):
         return _take_sight(store, given, args)
     if args.id.startswith(PIECE):
@@ -493,21 +495,17 @@ def cmd_take(args: argparse.Namespace) -> int:
     record = ledger.by_id[args.id]
     shown = on_the_page(at, args.id) or record
     here = shown.path is not None and record.path is not None and shown.path.samefile(record.path)
+    awaited, again = _unsettled(ledger, record, given, args)
     if not any(answer.given == given.key for answer in record.answers):
         keep_words = not given.words or not published(at.folder)
         _write(at, record, _with_answer(ledger, record, given, args, keep_words=keep_words), args.path)
     # Only now: until here the answer waits for whoever comes next.
-    rests = args.still_open and not args.ask_again and not record.answers
-    store.say(args.id, given.key, {"understood": _first_line(args.understood), "doing": RESTS if rests else ""})
-    if rests:
-        print(
-            f"{args.id} is not asked again until its words, options, table or advice change."
-            f" New only outside the record (a picture in the extras)? decisions.py set {args.id}"
-            f" --put-off {plans.today()} asks it again"
-        )
+    store.say(args.id, given.key, {"understood": _first_line(args.understood), "doing": RESTS if awaited else ""})
+    if awaited:
+        print(f"{args.id} is asked again once what it waits for is there, and then with --new: what has come")
     # Asked again at once is only what the page can see: in another checkout it waits for the merge.
-    store.rest(given, "" if args.ask_again and here else page_mark(shown), args.until or "")
-    if args.ask_again and not here:
+    store.rest(given, "" if again and here else page_mark(shown), args.until or "")
+    if again and not here:
         print(f"{args.id} comes back on the page when its changed record is in {shown.path}: merge it")
     store.finish(given)
     refresh_if_any(args.path)
@@ -526,7 +524,46 @@ def _write(at: decisions.Place, record: decisions.Record, changed: decisions.Rec
 
 
 # What the person reads about it until the session says more.
-RESTS = "You are not asked this again until the question has changed."
+RESTS = "You are not asked this again until what it waits for is there."
+
+NOT_MENDED = (
+    "<number> is not settled, so it is asked again as another question, or not at all. Either change what its card"
+    ' says (the advice, will, the words, options or context) and give --new "<one line: what is new>"; or first'
+    ' say what it waits for, decisions.py set <number> --waiting-for "..." (or --put-off "..."); or end it,'
+    ' decisions.py set <number> --withdrawn "<why>". Nothing is written yet'
+)
+
+
+def _unsettled(
+    ledger: decisions.Ledger, record: decisions.Record, given: Given, args: argparse.Namespace
+) -> tuple[bool, bool]:
+    """Of an answer that settles nothing: whether its question waits for something, or is asked again. One that
+    is neither mended nor any of these stays with whoever takes it."""
+    if not args.still_open or given.kind == LATER or record.answers:
+        return False, False
+    awaited = _awaited(ledger, record)
+    again = not awaited and record.own_state != decisions.WITHDRAWN
+    if again and not (args.new and _mended(record, given, args.path)):
+        _tell([given], as_data=False)
+        raise decisions.DecisionError(NOT_MENDED.replace("<number>", record.id))
+    return awaited, again
+
+
+def _awaited(ledger: decisions.Ledger, record: decisions.Record) -> bool:
+    """Whether the record says what has to happen, or which day has to come, before it is asked."""
+    if record.front.get("waiting-for"):
+        return True
+    until = record.front.get("put-off", "")
+    return not until.startswith(decisions.UNCHANGED) and decisions.is_put_off(ledger, record, plans.today())
+
+
+def _mended(record: decisions.Record, given: Given, path: Path) -> bool:
+    """Whether the card is another one than they answered: the record here, or the pictures the page shows."""
+    if not given.card or card_mark(record) != given.card:  # an answer from before this was kept says nothing
+        return True
+    look(path)
+    drawn = read_json(project_of(path).home / "screens.json").get("questions", {})
+    return drawn.get(record.id, {}).get("shows", given.shows) != given.shows
 
 
 def _first_line(text: str | None) -> str:
@@ -560,15 +597,17 @@ def _with_answer(
     if not settles and not args.still_open and not args.option:
         wants = "more to go on" if given.kind == MORE else f"none of the options ({given.why})"
         raise decisions.DecisionError(
-            f"they want {wants}, which settles nothing: give --still-open, mend the question, and it is asked again."
+            f"they want {wants}, which settles nothing: mend the question and give --still-open --new."
             " Nothing is written yet"
         )
     said = f'The user, {day_of(given.at)}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
         noted = " ".join(part for part in (said, args.understood.strip()) if part)
-        still = {key: value for key, value in record.front.items() if key != "put-off"}
-        if not args.ask_again and not record.answers:
-            still["put-off"] = decisions.until_it_changes(ledger, record, or_looks=True)
+        still = {key: value for key, value in record.front.items() if key != "new"}
+        if still.get("put-off", "").startswith(decisions.UNCHANGED):
+            del still["put-off"]
+        if args.new:
+            still["new"] = decisions.one_line(args.new)
         return replace(record, front=still, context=f"{record.context}\n\n{noted}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
@@ -1093,9 +1132,11 @@ def _add_session_commands(commands: Any) -> None:
     take.add_argument(
         "--still-open",
         action="store_true",
-        help="it settles nothing: the question stays open, with this, and is not asked again until it has changed",
+        help="it settles nothing: the question stays open; mend its card and give --new, or say what it waits for",
     )
-    take.add_argument("--ask-again", action="store_true", help="with --still-open: ask it again at once, as it stands")
+    take.add_argument(
+        "--new", metavar="LINE", help="with --still-open: what is new, shown on top when it is asked again"
+    )
     take.add_argument("--until", metavar="DAY", help='with "not now": ask again on this day, the one they named')
     take.set_defaults(dir=None)
 

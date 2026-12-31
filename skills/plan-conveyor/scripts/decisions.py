@@ -59,6 +59,7 @@ KEYS = (
     "other-words",
     "waiting-for",
     "put-off",
+    "new",
     "undo",
     "will",
     "acting-on",
@@ -527,11 +528,8 @@ def looks(record: Record) -> str:
     return hashlib.sha256("\n".join(said).encode("utf-8")).hexdigest()[:10]
 
 
-def until_it_changes(ledger: Ledger, record: Record, *, or_looks: bool = False) -> str:
-    """What `put-off` holds for that. `or_looks`: somebody asked for more, so a new picture or row in the
-    table is the change they wait for. After a plain "not now" it is none."""
-    if or_looks:
-        return f"{UNCHANGED} {fingerprint(ledger, record, rests_on=False)}+{looks(record)}"
+def until_it_changes(ledger: Ledger, record: Record) -> str:
+    """What `put-off` holds for that, after a "not now"."""
     return f"{UNCHANGED} {fingerprint(ledger, record)}"
 
 
@@ -542,7 +540,8 @@ def is_put_off(ledger: Ledger, record: Record, today: str) -> bool:
         mark, _, seen = until.split()[1].rstrip(":").partition("+")
         if not seen:
             return mark == fingerprint(ledger, record)
-        # They asked for more, so an answer to what it rests on brings nothing new to choose. A mark written
+        # Written by an earlier version where they asked for more: an answer
+        # to what it rests on brings nothing new to choose. A mark written
         # before that was so has the states of those in it.
         marks = (fingerprint(ledger, record, rests_on=False), fingerprint(ledger, record))
         return mark in marks and seen == looks(record)
@@ -901,6 +900,8 @@ def _record_json(ledger: Ledger, record: Record) -> dict[str, object]:
         out["undo"] = {"how": how, "why": why}
     if will := front.get("will"):
         out["will"] = will
+    if new := front.get("new"):
+        out["new"] = new
     if put_off := front.get("put-off"):
         out["put_off"] = {"until": put_off}
     if front.get("withdrawn"):
@@ -1466,6 +1467,7 @@ def from_json(data: dict[str, Any], folder: Path) -> Record:
         "evidence": refs("evidence", "ref", "label"),
         "withdrawn": data.get("withdrawn"),
         "will": data.get("will"),
+        "new": data.get("new"),
     }
     undo = data.get("undo") or {}
     front["undo"] = ": ".join(part for part in (undo.get("how"), undo.get("why")) if part)
@@ -1683,6 +1685,9 @@ def build_parser() -> argparse.ArgumentParser:
     setting.add_argument("--context", help="what is said around it, in the place of what stands there")
     setting.add_argument("--otherwise", help="what happens without an answer")
     setting.add_argument("--withdrawn", metavar="WHY", help="nobody has to answer it any more")
+    setting.add_argument(
+        "--new", metavar="LINE", help="what is new since they answered it, shown when it is asked again"
+    )
     setting.add_argument("--drop", action="append", choices=KEYS, help="remove a field")
     _add_front_flags(setting)
 

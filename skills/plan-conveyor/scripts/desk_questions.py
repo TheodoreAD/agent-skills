@@ -9,7 +9,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -719,7 +719,12 @@ def own_pictures(record: decisions.Record, root: Path | None, kept: Path | None)
     }
 
 
-def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
+# Why one that came back without it is not shown.
+NOTHING_NEW = 'they answered this before, and it does not say what is new: decisions.py set <number> --new "<one line>"'
+
+
+def lay_out(ledger: decisions.Ledger, extras: Extras, today: str, again: Collection[str] = ()) -> Desk:
+    """`again`: the questions that the person has answered before, and that the answer did not settle."""
     shown: list[Question] = []
     refused: list[Refused] = []
     later: list[Question] = []
@@ -732,6 +737,8 @@ def lay_out(ledger: decisions.Ledger, extras: Extras, today: str) -> Desk:
             later.append(question)
         elif record.id in extras.missing:
             refused.append(Refused(question, [extras.missing[record.id]]))
+        elif record.id in again and not record.front.get("new"):
+            refused.append(Refused(question, [NOTHING_NEW.replace("<number>", record.id)]))
         elif why := refusals(question, own_pictures(record, ledger.root, extras.kept) | extras.pictures):
             refused.append(Refused(question, why))
         else:
@@ -798,6 +805,16 @@ def page_mark(record: decisions.Record) -> str:
     advice = (record.recommended.ref, record.recommended.note, record.sure)
     said = (decisions.text_mark(record), decisions.looks(record), *advice, record.context, record.front.get("put-off"))
     said += (record.own_state, len(record.answers))  # one that was reopened
+    if new := record.front.get("new"):  # appended only where there is one, so that marks kept before still hold
+        said += (new,)
+    return hashlib.sha256("\n".join(map(str, said)).encode("utf-8")).hexdigest()[:16]
+
+
+def card_mark(record: decisions.Record) -> str:
+    """What the card says to the person. A question that an answer did not settle is asked again as another one."""
+    advice = (record.recommended.ref, record.recommended.note, record.sure)
+    said = (decisions.text_mark(record), decisions.looks(record), *advice, record.context, record.otherwise)
+    said += tuple(record.front.get(key, "") for key in ("will", "undo", "blocks"))
     return hashlib.sha256("\n".join(map(str, said)).encode("utf-8")).hexdigest()[:16]
 
 

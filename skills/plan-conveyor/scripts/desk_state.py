@@ -128,6 +128,8 @@ class Given:
     at: str = ""
     key: str = ""  # its file's name, and what its record calls it
     doc: str = ""  # on a piece: the path of the document; with a link, `about` holds the other one's
+    card: str = ""  # of a question: the mark of all that its card said, and of its pictures
+    shows: str = ""
 
     @property
     def marks(self) -> str:

@@ -142,22 +142,29 @@ two places to answer are worse than either.
 4. **`crowley.py take <number>`** writes the answer into the record, in your checkout. With words it
    wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
    one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
-   nothing, as More never does, nor Missing or Wrong without a word (`take` refuses without it): the
-   question then leaves the page until its words, options, table or advice have changed.
-   `--ask-again` with it asks at once, or after the merge where the page reads another checkout.
-   Commit the record with your work.
+   nothing, as More never does, nor Missing or Wrong without a word (`take` refuses without it),
+   under the rule below. Commit the record with your work.
 5. **`crowley.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person
    reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or
    `--no "<why>"`.
 
-**An answer that settles nothing changes the question or ends it, never only parks it.** With
-`--still-open`, mend what the card says (the advice, `will`, what is awaited) or withdraw it. A
-question put off this way comes back only when its own card changes, not when a decision it rests on
-is answered.
+**An answer that settles nothing changes the question or ends it, never only parks it.**
+`take
+<number> --still-open` refuses, and writes nothing, until one of these holds:
 
-**What is to be read** (research, a comparison, a report) goes in the page's Reading part. The long
-page stays a file in the repo, its only original, and the piece is the short version in front of it:
+- **It is another question now.** First change what the card says (the advice, `will`, the words,
+  options or context, or a picture of it), then give `--new "<one line: what is new>"`. It is asked
+  again, with that line on top beside their last words; where the page reads another checkout, after
+  the merge.
+- **It waits for something.** First `decisions.py set <number> --waiting-for "<what>"`, or
+  `--put-off` with a day or what has to happen.
+- **Nobody has to answer it.** First `decisions.py set <number> --withdrawn "<why>"`.
+
+A question they answered before is not shown without its line, however it comes back: set it with
+`decisions.py set <number> --new "<one line>"`. **What is to be read** (research, a comparison, a
+report) goes in the page's Reading part. The long page stays a file in the repo, its only original,
+and the piece is the short version in front of it:
 
 ```sh
 crowley.py reading "Three ovens compared" --sentence "<what was found>" --point "<one>" \

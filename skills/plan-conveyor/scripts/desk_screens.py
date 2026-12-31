@@ -29,6 +29,7 @@ from desk_questions import (
     Extras,
     Picture,
     Question,
+    card_mark,
     checkouts,
     day_of,
     days_since,
@@ -433,6 +434,8 @@ def _screen(question: Question, ledger: decisions.Ledger) -> dict[str, object]:
         "otherwise": record.otherwise,
         "undo": {"how": how, "why": why},
         "will": record.front.get("will", ""),
+        "new": record.front.get("new", ""),
+        "card": card_mark(record),
         "may": [*([OPTION, NONE] if record.options else []), WORDS, LATER, MORE],
         "show": [*question.pictures_in_words(), *extra.show],
         "compare": [pair._asdict() for pair in extra.compare],
@@ -679,6 +682,13 @@ def _as_old_as_that(file: Path, then: float, *, dirty: bool) -> bool:
     return (float(written) if written else file.stat().st_mtime) < then
 
 
+def _asked_before(ledger: decisions.Ledger, store: Store) -> set[str]:
+    """The open questions that an answer did not settle. A "not now" asks for nothing new."""
+    untaken = store.untaken()
+    open_ones = (record.id for record in ledger.records if not record.answers and record.id not in untaken)
+    return {number for number in open_ones if (given := store.taken(number)) and given.kind != LATER}
+
+
 def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
     """Reads the project at `path` anew and writes its three files."""
     project = project_of(path)
@@ -691,7 +701,7 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     title = given.title or project.title
     ledger = gather(at, _rests(Store(project.home)))
     given = with_theirs(ledger, given, Path(file)) if file else given
-    desk = lay_out(ledger, given, plans.today())
+    desk = lay_out(ledger, given, plans.today(), _asked_before(ledger, Store(project.home)))
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
     run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]
     write_json(project.home / "desk.json", {**about, "extras": file, "run": run})

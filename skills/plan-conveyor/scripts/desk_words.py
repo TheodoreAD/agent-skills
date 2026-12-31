@@ -140,6 +140,7 @@ LABELS = {
     "undone": Label("undone", "Reversible", "Whether it can be changed later"),
     "before": Label("before", "Before", "What you said about this before"),
     "given": Label("before", "Answered", "Your answer to this"),
+    "whatsnew": Label("new", "New", "What is new since you answered this"),
     "details": Label("details", "Details", "More about this question"),
     "sources": Label("sources", "Sources", "What stands behind this question"),
     "related": Label("related", "Related", "Other questions that have to do with this one"),

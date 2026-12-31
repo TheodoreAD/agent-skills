@@ -680,6 +680,15 @@ def take(repo: Path, *flags: str, number: str = "1") -> int:
     return desk.main(["take", number, "--path", str(repo), *flags])
 
 
+def mended(repo: Path, number: str = "1", new: str = "The price is in the table now.") -> tuple[str, ...]:
+    """Changes the card as a session does before it asks again, and says so to `take`."""
+    path = repo / f"docs/decisions/{number}.md"
+    text = path.read_text(encoding="utf-8")
+    assert "will: " in text
+    path.write_text(text.replace("will: ", "will: Then: ", 1), encoding="utf-8")
+    return "--still-open", "--new", new
+
+
 def test_an_answer_is_kept_while_no_session_is_there(bakery: Path, capsys: pytest.CaptureFixture[str]):
     code, said = give(bakery, "1", capsys, kind="option", option="A")
     assert code == 0
@@ -820,71 +829,80 @@ def test_a_wish_for_more_or_a_bare_no_settles_nothing(
     assert bool(answers_in(bakery)) is settles
     if not settles:
         assert "settles nothing" in capsys.readouterr().err
-        assert take(bakery, "--understood", "They need the price.", "--still-open") == 0
+        assert take(bakery, "--understood", "They need the price.", *mended(bakery)) == 0
         assert answers_in(bakery) == ()
 
 
-def test_what_settles_nothing_leaves_the_question_open_with_what_was_said(
+def test_what_settles_nothing_leaves_the_question_open_and_asks_it_as_another(
     bakery: Path, capsys: pytest.CaptureFixture[str]
 ):
     give(bakery, "1", capsys, kind="more", words="What does stone cost?")
     assert files_of(bakery)[1]["subjects"] == []
-    assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
+    assert take(bakery, "--understood", "The price is in the table now.", *mended(bakery)) == 0
     record = decisions.load(bakery / "docs/decisions", bakery).by_id["1"]
     assert "What does stone cost?" in record.context
+    assert record.front["new"] == "The price is in the table now."
     assert record.answers == ()
-    [subject] = subjects_of(bakery)
-    assert (subject["questions"], subject["put_off"]) == (0, 1)
-    assert on_desk(bakery)[1].receipt("1").doing == desk.RESTS
+    assert in_the_inbox(bakery) == 1
+    drawn, store = on_desk(bakery)
+    assert store.receipt("1").doing == ""
+    page = desk_page.project_page(drawn)
+    top = page.split("<div class=again>")[1]
+    assert top.index("The price is in the table now.") < top.index("What does stone cost?") < top.index("class=stakes")
 
 
 @pytest.mark.parametrize(
-    ("old", "new"),
-    [("short: ", "short: Really, "), ("The stone oven**", "The old stone oven**")],
-    ids=["its words", "its options"],
+    ("mend", "new"), [(False, True), (True, False), (False, False)], ids=["as it was", "nothing said", "neither"]
 )
-def test_a_question_that_was_not_settled_comes_back_when_it_has_changed(
-    bakery: Path, capsys: pytest.CaptureFixture[str], old: str, new: str
+def test_a_question_that_was_not_settled_is_not_taken_until_it_is_mended(
+    bakery: Path, capsys: pytest.CaptureFixture[str], *, mend: bool, new: bool
 ):
     give(bakery, "1", capsys, kind="words", words="none of these, draw others")
-    assert take(bakery, "--understood", "Other pictures are wanted.", "--still-open") == 0
-    path = bakery / "docs/decisions/1.md"
-    text = path.read_text(encoding="utf-8")
-    assert old in text
-    path.write_text(text.replace(old, new, 1), encoding="utf-8")
-    on_desk(bakery)
-    assert subjects_of(bakery)[0]["questions"] == 1
+    if mend:
+        mended(bakery)
+    flags = ["--still-open", *(["--new", "Drawn anew."] if new else [])]
+    assert take(bakery, "--understood", "Other pictures are wanted.", *flags) == 1
+    assert "is not settled, so it is asked again as another question" in capsys.readouterr().err
+    assert "none of these" not in (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+    assert on_desk(bakery)[1].untaken()["1"].words == "none of these, draw others"
 
 
-def test_a_question_that_was_not_settled_is_asked_again_at_once_when_the_session_says_so(
-    bakery: Path, capsys: pytest.CaptureFixture[str]
-):
-    give(bakery, "1", capsys, kind="more", words="What does stone cost?")
-    assert take(bakery, "--understood", "It costs as much as steel.", "--ask-again") == 1
-    assert "--ask-again goes with --still-open" in capsys.readouterr().err
-    assert take(bakery, "--understood", "It costs as much as steel.", "--still-open", "--ask-again") == 0
-    assert subjects_of(bakery)[0]["questions"] == 1
-    assert on_desk(bakery)[1].receipt("1").doing == ""
-
-
-def test_a_question_can_be_asked_again_as_it_stands(bakery: Path, capsys: pytest.CaptureFixture[str]):
+def test_what_waits_for_something_comes_back_only_with_what_is_new(bakery: Path, capsys: pytest.CaptureFixture[str]):
     give(bakery, "1", capsys, kind="more", words="Show me a photo.")
+    there = ["--path", str(bakery)]
+    assert decisions.main(["set", "1", "--waiting-for", "the photo", *there]) == 0
     assert take(bakery, "--understood", "A photo is wanted.", "--still-open") == 0
-    today = desk.plans.today()
-    assert f"decisions.py set 1 --put-off {today}" in capsys.readouterr().out
-    assert decisions.main(["set", "1", "--put-off", today, "--path", str(bakery)]) == 0
-    on_desk(bakery)
-    assert subjects_of(bakery)[0]["questions"] == 1
+    assert in_the_inbox(bakery) == 0
+    assert on_desk(bakery)[1].receipt("1").doing == desk.RESTS
+
+    assert decisions.main(["set", "1", "--drop", "waiting-for", *there]) == 0
+    assert in_the_inbox(bakery) == 0
+    assert "does not say what is new" in on_desk(bakery)[0]["refused"]["1"][0]
+
+    assert decisions.main(["set", "1", "--new", "The photo is under the question.", *there]) == 0
+    assert in_the_inbox(bakery) == 1
 
 
-@pytest.mark.parametrize("flags", [(), ("--understood", "Other pictures are wanted.", "--still-open")])
+def test_what_was_not_settled_can_be_ended(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="more", words="why ask me")
+    assert decisions.main(["set", "1", "--withdrawn", "the work went another way", "--path", str(bakery)]) == 0
+    assert take(bakery, "--understood", "Nobody has to.", "--still-open") == 0
+    assert in_the_inbox(bakery) == 0
+
+
+def test_new_goes_with_still_open_alone(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery, "--new", "Nothing.") == 1
+    assert "--new goes with --still-open" in capsys.readouterr().err
+
+
 def test_what_was_put_off_in_a_worktree_is_not_asked_until_the_question_changes(
-    bakery: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+    bakery: Path, capsys: pytest.CaptureFixture[str]
 ):
     tree = bakery / ".claude/worktrees/oven"
     git(bakery, "worktree", "add", "-q", str(tree))
-    give(bakery, "1", capsys, kind="more" if flags else "later", words="other pictures" if flags else "")
-    assert take(tree, *flags) == 0
+    give(bakery, "1", capsys, kind="later")
+    assert take(tree) == 0
     path = bakery / "docs/decisions/1.md"
     text = path.read_text(encoding="utf-8")
     assert "put-off" not in text
@@ -898,7 +916,7 @@ def test_what_was_put_off_in_a_worktree_is_not_asked_until_the_question_changes(
 
 def in_the_inbox(repo: Path) -> object:
     on_desk(repo)
-    return subjects_of(repo)[0]["questions"]
+    return sum(cast("int", subject["questions"]) for subject in subjects_of(repo))
 
 
 def test_an_answer_to_what_it_rests_on_does_not_ask_again_what_waits_for_more(
@@ -924,7 +942,8 @@ def test_an_answer_to_what_it_rests_on_does_not_ask_again_what_waits_for_more(
 
     desk_screens.refresh(bakery)
     give(bakery, number, capsys, kind="words", words="are there larger ones")
-    assert take(taker, "--understood", "Larger ones are looked for.", "--still-open", number=number) == 0
+    flags = mended(taker, number, "There are larger ones.")
+    assert take(taker, "--understood", "Larger ones are looked for.", *flags, number=number) == 0
     assert number not in [n for subject in on_desk(bakery)[0]["subjects"] for n in subject["questions"]]
     git(taker, "commit", "-aqm", "taken")
     git(first, "merge", "-q", "voices")  # the first worktree now has what was taken
@@ -932,7 +951,8 @@ def test_an_answer_to_what_it_rests_on_does_not_ask_again_what_waits_for_more(
     assert decisions.main(answered) == 0
 
     drawn, _ = on_desk(bakery)
-    assert number not in [n for subject in drawn["subjects"] for n in subject["questions"]]
+    assert number in [n for subject in drawn["subjects"] for n in subject["questions"]]
+    assert drawn["questions"][number]["new"] == "There are larger ones."
 
 
 def test_a_wait_ends_when_crowley_is_updated_under_it(
@@ -955,18 +975,15 @@ def test_what_a_newer_version_wrote_is_read_without_its_new_keys(bakery: Path, c
     assert [one.id for one in store.sights()] == [number]
 
 
-@pytest.mark.parametrize("mended", [False, True], ids=["as it was", "mended there"])
 def test_an_answer_taken_in_a_worktree_is_not_asked_for_again_before_the_merge(
-    bakery: Path, capsys: pytest.CaptureFixture[str], *, mended: bool
+    bakery: Path, capsys: pytest.CaptureFixture[str]
 ):
     tree = bakery / ".claude/worktrees/oven"
     git(bakery, "worktree", "add", "-q", str(tree))
     give(bakery, "1", capsys, kind="words", words="i need more about the heat of it")
-    assert take(tree, "--understood", "Tell more about the heat.", "--still-open", "--ask-again") == 0
+    assert take(tree, "--understood", "Tell more about the heat.", *mended(tree)) == 0
     assert "comes back on the page when" in capsys.readouterr().out
     there, here = tree / "docs/decisions/1.md", bakery / "docs/decisions/1.md"
-    if mended:
-        there.write_text(there.read_text(encoding="utf-8").replace("short: ", "short: Hot, ", 1), encoding="utf-8")
     assert in_the_inbox(bakery) == 0
     assert desk.main(["say", "1", "--path", str(tree), "--state", "doing"]) == 0
     assert in_the_inbox(bakery) == 0
@@ -979,7 +996,7 @@ def test_an_answer_taken_in_a_worktree_is_not_asked_for_again_before_the_merge(
 
 def test_asked_again_in_the_checkout_of_the_page_it_is_back_at_once(bakery: Path, capsys: pytest.CaptureFixture[str]):
     give(bakery, "1", capsys, kind="more")
-    assert take(bakery, "--still-open", "--ask-again", "--understood", "The price.") == 0
+    assert take(bakery, "--understood", "The price.", *mended(bakery)) == 0
     assert in_the_inbox(bakery) == 1
 
 
@@ -992,12 +1009,12 @@ def test_an_answer_from_before_this_was_kept_rests_while_its_file_is_older(
     # Written long before the answer: git tells the time in whole seconds.
     git(bakery, "commit", "-q", "--amend", "--no-edit", "--date", "2026-01-01T00:00:00")
     give(bakery, "1", capsys, kind="words", words="more")
-    assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
+    assert take(tree, "--understood", "More.", *mended(tree)) == 0
     (desk_screens.project_of(bakery).home / "rests/1.json").unlink()
     assert in_the_inbox(bakery) == 0
     os.utime(here, (time.time() + 60, time.time() + 60))  # another branch and back gives it a new time
     assert in_the_inbox(bakery) == 0
-    here.write_text(here.read_text(encoding="utf-8").replace("short: ", "short: Hot, ", 1), encoding="utf-8")
+    here.write_text(here.read_text(encoding="utf-8").replace("short: ", "new: Hot.\nshort: Hot, ", 1), encoding="utf-8")
     assert in_the_inbox(bakery) == 1
 
 
@@ -1012,7 +1029,7 @@ def test_a_branch_with_an_older_record_does_not_ask_an_answered_question_again(
     git(bakery, "worktree", "add", "-q", str(tree))
     time.sleep(1.1)  # git tells the time in whole seconds
     give(bakery, "1", capsys, kind="words", words="more")
-    assert take(tree, "--understood", "More.", "--still-open", "--ask-again") == 0
+    assert take(tree, "--understood", "More.", *mended(tree)) == 0
     assert in_the_inbox(bakery) == 0
     git(bakery, "checkout", "-q", "older")
     assert in_the_inbox(bakery) == 0
@@ -1046,7 +1063,7 @@ def test_what_was_shown_for_an_answer_stands_on_the_question_that_comes_back(
 ):
     (bakery / "result.png").write_bytes(plain(30))
     give(bakery, "1", capsys, kind="words", words="show me the heat")
-    assert take(bakery, "--understood", "Shown.", "--still-open", "--ask-again") == 0
+    assert take(bakery, "--understood", "Shown.", *mended(bakery)) == 0
     shown = ["--show", str(bakery / "result.png"), "--state", "done"]
     assert desk.main(["say", "1", "--path", str(bakery), *shown]) == 0
     page = desk_page.project_page(on_desk(bakery)[0])
@@ -1058,14 +1075,13 @@ def test_a_question_that_comes_back_shows_all_that_was_said_on_it(bakery: Path, 
     first = "The stone one, but " + "with a wide door and " * 30 + "no smoke."
     for words in (first, "i think i have answered this"):
         give(bakery, "1", capsys, kind="words", words=words)
-        assert take(bakery, "--understood", "Not yet.", "--still-open", "--ask-again") == 0
+        assert take(bakery, "--understood", "Not yet.", *mended(bakery)) == 0
     drawn, _ = on_desk(bakery)
     assert [one["words"] for one in drawn["questions"]["1"]["said_before"]] == ["i think i have answered this", first]
     name = desk_screens.project_of(bakery).home.name
     with listening() as server:
         page = ask(server, f"/{name}/")[1].decode("utf-8")
-    before = page.split("<div class=before>")[1].split("</div>")[0]
-    assert before.index("i think i have answered this") < before.index(first)
+    assert page.index("i think i have answered this") < page.index("<div class=before>") < page.index(first)
 
 
 def test_a_question_that_the_main_checkout_lacks_is_taken_in_one_of_several_worktrees(
@@ -1088,7 +1104,7 @@ def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsy
     import desk_listen  # noqa: PLC0415 - as the scripts do
 
     give(bakery, "1", capsys, kind="words", words="rye")
-    assert take(bakery, "--understood", "Rye.", "--still-open") == 0
+    assert take(bakery, "--understood", "Rye.", *mended(bakery)) == 0
     drawn, store = on_desk(bakery)
     assert drawn["questions"]["1"]["said_before"][0]["said"] == "in your own words"
     [entry] = desk_listen.after(store, time.time())
@@ -1747,7 +1763,7 @@ def test_only_pictures_of_what_was_not_chosen_go_and_only_later(
 
 def test_words_already_sent_come_back_as_said_and_not_as_a_draft(bakery: Path, capsys: pytest.CaptureFixture[str]):
     give(bakery, "1", capsys, kind="words", words="what does stone cost?")
-    assert take(bakery, "--understood", "The price is in the table now.", "--still-open") == 0
+    assert take(bakery, "--understood", "The price is in the table now.", *mended(bakery)) == 0
     assert decisions.main(["set", "1", "--short", "Which oven, at these prices?", "--path", str(bakery)]) == 0
     drawn, store = on_desk(bakery)
     assert drawn["questions"]["1"]["said_before"][0]["words"] == "what does stone cost?"
@@ -2622,7 +2638,7 @@ def test_details_do_not_repeat_what_stands_above(bakery: Path, capsys: pytest.Ca
     text = about("ovens").replace("from now on?", told)
     (bakery / "docs/decisions/1.md").write_text(text, encoding="utf-8")
     give(bakery, "1", capsys, kind="more", words="What does stone cost?")
-    assert take(bakery, "--understood", "It costs as much.", "--still-open", "--ask-again") == 0
+    assert take(bakery, "--understood", "It costs as much.", *mended(bakery)) == 0
     page = drawn_question(bakery, (bakery / "docs/decisions/1.md").read_text(encoding="utf-8"))
     assert page.count("What does stone cost?") == 1
     details = page[page.index("<div class=brief>") :]

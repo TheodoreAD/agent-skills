@@ -157,8 +157,11 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         advised = f"<p class=advice>{_advised(advice)} <b>{inline(chosen['label'])}.</b> {sentence(advice['why'])}</p>"
     elif options:
         advised = f"<p class=advice>{label('taste')} {sentence(advice['why'])}</p>"
-    before = "".join(f"<p><small>{esc(_day(one['at']))}</small></p>{_spoken(one)}" for one in question["said_before"])
-    said = f"<div class=before><p>{label('before')}</p>{before}{_result(drawn, question)}</div>" if before else ""
+    # What they said last stands on top where something is new, so it is not said again here.
+    older = question["said_before"][1 if question.get("new") else 0 :]
+    before = "".join(f"<p><small>{esc(_day(one['at']))}</small></p>{_spoken(one)}" for one in older)
+    before += _result(drawn, question) if question["said_before"] else ""
+    said = f"<div class=before><p>{label('before')}</p>{before}</div>" if before else ""
     none = f"<div class=why role=group aria-label='None of these'>{_reasons()}</div>"
     details, more = paragraphs(subject["intro"]) + _details(drawn, question), label("details")
     # What is short is read before the choice, where it helps; what is long would push the choice out of sight.
@@ -171,7 +174,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"'
         f' data-shows="{esc(question.get("shows", ""))}"{hard} hidden>'
         f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
-        f"{holds}{paragraphs(question['about'], ' class=about')}{first}{_explains(drawn, question)}"
+        f"{_again(question)}{holds}{paragraphs(question['about'], ' class=about')}{first}{_explains(drawn, question)}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
@@ -188,6 +191,15 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
 
 
 BRIEF = 80  # words
+
+
+def _again(question: Json) -> str:
+    """Of a question that comes back: what is new, beside what they said last."""
+    if not question.get("new"):
+        return ""
+    last = question["said_before"][:1]
+    spoken = f"<div class=last><p>{label('before')}</p>{_spoken(last[0])}</div>" if last else ""
+    return f"<div class=again><p>{label('whatsnew')} {sentence(question['new'])}</p>{spoken}</div>"
 
 
 def _is_brief(details: str) -> bool:

@@ -909,6 +909,25 @@ def test_landed_gate_blocks_on_open_questions_too(ws):
     assert plans.parse_frontmatter(path.read_text(encoding="utf-8"))["status"] == "idea"
 
 
+def test_a_git_that_gives_no_answer_is_not_read_as_no_repository(ws, capsys, monkeypatch):
+    """2026-12-22: on a starved machine the root question timed out, and the answer was to ask where
+    plans go for a repository already configured."""
+    write_config(ws, 'default = "store"\n')
+    real = subprocess.run
+
+    def starved(args, **kwargs):
+        if "--show-toplevel" in args:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(plans.subprocess, "run", starved)
+
+    assert plans.main(["where", "--path", str(ws.client)]) != 0
+    said = capsys.readouterr()
+    assert "git gave no answer in 15 s" in said.err
+    assert "needs-decision" not in said.out
+
+
 def test_in_progress_is_not_gated_on_open_questions(ws):
     """The counterpart the gate must keep allowing: `in-progress` is where questions get answered.
 

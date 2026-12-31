@@ -1384,8 +1384,13 @@ class Routing:
         return [PlanDir(where, found) for where in self.rule.read if (found := self.dir_for(where)) is not None]
 
 
-def git(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15) -> str | None:
+def git(
+    args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15, silence_stops: bool = False
+) -> str | None:
     """Run a git command, returning its stdout, or None if git failed or is unavailable.
+
+    `silence_stops` is for a question whose None would be read as an answer: a git that did not
+    finish in time raises `PlanError` instead.
 
     Decoded as UTF-8 by name, with `errors="replace"`, never by the locale: on Windows the locale
     is cp1252, so a plan, a diff or a log holding any byte cp1252 leaves undefined killed the
@@ -1416,6 +1421,13 @@ def git(args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: 
             timeout=timeout,
             env=None if env is None else {**os.environ, **env},
         )
+    except subprocess.TimeoutExpired as error:
+        if silence_stops:
+            raise PlanError(
+                f"git gave no answer in {timeout} s (`git {' '.join(args)}` in {cwd}) — nothing is wrong with the "
+                "repository that this can tell, so run the command again when the machine is less busy"
+            ) from error
+        return None
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
@@ -1539,7 +1551,7 @@ def _commit_on(repo: Path, head: str | None, rels: list[str], message: str) -> s
 
 
 def repo_root_of(start: Path) -> Path | None:
-    top = git(["rev-parse", "--show-toplevel"], start)
+    top = git(["rev-parse", "--show-toplevel"], start, silence_stops=True)
     return Path(top) if top else None
 
 

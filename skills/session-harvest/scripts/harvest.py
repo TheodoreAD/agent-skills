@@ -1101,7 +1101,9 @@ class Compartments:
 
     @staticmethod
     def _fold(slug: str) -> str:
-        """Windows names the transcript directory with a lowercase drive letter, so compare folded."""
+        """Windows names the transcript directory with a lowercase drive letter, so compare folded. A
+        Claude Code worktree counts as its repo, by name, since a removed one is no longer on disk."""
+        slug = slug.split("--claude-worktrees-", maxsplit=1)[0]
         return slug.casefold() if WINDOWS else slug
 
     def activity_of(self, root: str) -> str | None:

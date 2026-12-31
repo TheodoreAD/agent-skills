@@ -336,6 +336,8 @@ class Compartments:
 
     @staticmethod
     def _fold(slug: str) -> str:
+        """A Claude Code worktree counts as its repo, by name: a removed one is no longer on disk."""
+        slug = slug.split("--claude-worktrees-", maxsplit=1)[0]
         return slug.casefold() if WINDOWS else slug
 
     def activity_of(self, root: str) -> str | None:

@@ -93,6 +93,15 @@ def test_every_copy_answers_the_flow_table_the_same_way(machine, monkeypatch, mo
 
 
 @pytest.mark.parametrize("module", COPIES, ids=IDS)
+@pytest.mark.parametrize(("here", "source", "allowed"), CASES)
+def test_a_removed_worktrees_transcript_is_its_repos(machine, module, here, source, allowed):
+    """The worktree is gone from disk, so only its project folder's name says which repo it was of."""
+    repos, _ = machine
+    gone = slug(repos[source] / ".claude" / "worktrees" / "some-branch")
+    assert module.Compartments(repos[here]).may_quote(gone) is allowed
+
+
+@pytest.mark.parametrize("module", COPIES, ids=IDS)
 def test_before_onboarding_only_the_sessions_own_repo_is_quoted(machine, module):
     repos, config = machine
     config.write_text(config.read_text(encoding="utf-8").replace('onboarded = "2026-01-01"\n', ""), encoding="utf-8")

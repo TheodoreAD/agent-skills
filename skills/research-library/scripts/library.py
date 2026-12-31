@@ -4605,7 +4605,8 @@ def cmd_page(
 def _print_page(
     url: str, target: Path, via: str, attempts: list[str], written: list[str], text: str, left_out: list[str]
 ) -> None:
-    print(f"mirrored {url} into {target}")
+    archived = via.startswith(WAYBACK_VIA)
+    print(f"mirrored {'an ARCHIVED copy, not the live page, of ' if archived else ''}{url} into {target}")
     for line in attempts:
         print(f"  tried {line}")
     print(f"  via {via}: kept {', '.join(written)}, {len(text.splitlines())} lines of text")
@@ -5216,6 +5217,11 @@ def markdown_alternate(html: str, base: str) -> str:
 REFUSED_STATUSES = frozenset({401, 403, 429, 503})
 
 
+def is_pdf(got: Fetched) -> bool:
+    """By its first bytes or the type the server names."""
+    return got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower()
+
+
 def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[PageCopy | None, bool]:
     """The page as served, or None and whether the site refused this client (as against the page
     not existing, which no other route can fix)."""
@@ -5226,8 +5232,7 @@ def direct_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[Page
     except OSError as error:
         attempts.append(f"direct: {error}")
         return None, False
-    is_pdf = got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower()
-    challenge = not is_pdf and is_challenge(got.text)
+    challenge = not is_pdf(got) and is_challenge(got.text)
     if got.status < 400 and not challenge:
         return served_copy(fetch, got, url, attempts), False
     reason = f"HTTP {got.status}" + (", a bot-check page" if challenge else "")
@@ -5241,7 +5246,7 @@ def served_copy(fetch: PageFetcher, got: Fetched, url: str, attempts: list[str])
     validators = tuple(
         (k, v) for k, v in ((ETAG_FIELD, got.header("ETag")), (MODIFIED_FIELD, got.header("Last-Modified"))) if v
     )
-    if got.body.startswith(b"%PDF") or "application/pdf" in got.content_type.lower():
+    if is_pdf(got):
         return PageCopy("direct (PDF)", pdf=got.body, extra=validators)
     if "text/markdown" in got.content_type.lower():
         return PageCopy("direct (Markdown as served)", markdown=got.text, extra=validators)
@@ -5333,6 +5338,7 @@ def live_renderer(channel: str | None, headed: bool) -> Renderer:
 WAYBACK_AVAILABLE = "https://archive.org/wayback/available?"
 WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx?"
 WAYBACK = "https://web.archive.org/web/"
+WAYBACK_VIA = "Wayback Machine snapshot"
 
 
 def wayback_snapshot(fetch: PageFetcher, url: str, attempts: list[str]) -> tuple[str, str] | None:
@@ -5377,9 +5383,12 @@ def archive_copy(fetch: PageFetcher, url: str, attempts: list[str]) -> PageCopy 
         captured = when.isoformat(timespec="seconds").replace("+00:00", "Z")
     except ValueError:
         captured = stamp
+    # A PDF's bytes read as markup are damaged beyond re-reading, and save as if they were the page.
+    pdf = got.body if is_pdf(got) else b""
     return PageCopy(
-        f"Wayback Machine snapshot {stamp}",
-        html=got.text,
+        f"{WAYBACK_VIA} {stamp}" + (" (PDF)" if pdf else ""),
+        html="" if pdf else got.text,
+        pdf=pdf,
         url=f"{WAYBACK}{stamp}/{original}",
         ref=stamp,
         note=f"an archived copy of {url} captured {captured}, not the live page; the live page refused or was gone",

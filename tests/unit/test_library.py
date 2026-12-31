@@ -1667,10 +1667,11 @@ def test_a_page_nothing_else_can_read_comes_from_the_wayback_machine_and_says_wh
         }
     )
     payload = library.cmd_page(page_args(store, url), FakeGit(), fetch=web, render=unrendered)
-    capsys.readouterr()
+    first = capsys.readouterr().out.splitlines()[0]
     entry = store / "pages" / "games.example.org--drifters"
     source = library.parse_provenance((entry / "SOURCE.md").read_text(encoding="utf-8"))
 
+    assert "ARCHIVED copy, not the live page" in first
     assert payload["via"] == "Wayback Machine snapshot 20250102030405"
     assert source["url"] == "https://web.archive.org/web/20250102030405/https://games.example.org/game/42/drifters/"
     assert source["ref"] == "20250102030405"
@@ -1696,6 +1697,33 @@ def test_cdx_finds_a_snapshot_the_availability_api_does_not(tmp_path, capsys):
     capsys.readouterr()
     assert payload["via"] == "Wayback Machine snapshot 20200101000000"
     assert not any(call == url for call in web.calls), "--archive goes straight to the archive"
+
+
+def test_a_pdf_from_the_wayback_machine_is_kept_as_a_pdf(tmp_path, capsys):
+    """Its bytes once went into page.html and page.txt decoded as text, reported as saved."""
+    store = make_store(tmp_path)
+    url = "https://papers.example.org/salvage.pdf"
+    pdf = b"%PDF-1.7\n\xe2\xe3\xcf\xd3 binary"
+    cdx = b'[["urlkey","timestamp","original"],["x","20200101000000","https://papers.example.org/salvage.pdf"]]'
+    web = FakeWeb(
+        {
+            "archive.org/wayback/available": b'{"archived_snapshots": {}}',
+            "cdx/search/cdx": cdx,
+            "web/20200101000000id_/": pdf,
+        }
+    )
+
+    def runner(argv, cwd=None):
+        return library.Ran(tuple(str(a) for a in argv), 0, "\n[page 1]\nSalvage rights in the belt\n", "")
+
+    payload = library.cmd_page(page_args(store, url, "--archive"), runner, fetch=web, render=never_render)
+    capsys.readouterr()
+    entry = store / "pages" / "papers.example.org--salvage.pdf"
+
+    assert payload["via"] == "Wayback Machine snapshot 20200101000000 (PDF)"
+    assert (entry / "page.pdf").read_bytes() == pdf
+    assert "Salvage rights" in (entry / "page.txt").read_text(encoding="utf-8")
+    assert not (entry / "page.html").exists()
 
 
 def test_a_total_miss_exits_non_zero_and_says_not_to_substitute_a_summary(tmp_path, capsys, monkeypatch):

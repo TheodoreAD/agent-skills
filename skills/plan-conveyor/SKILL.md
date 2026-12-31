@@ -51,7 +51,8 @@ to follow it.
 - **Writes**: its config, plan files in the session repo's `plans/` and the stores, decision records
   beside them (`docs/decisions/`, or `_decisions/` in a store) with a git ref for each number taken,
   the pieces to read on Crowley, what was shown there and what was said on either (`docs/reading/`,
-  or `_reading/` in a store), a per-session ledger under the state directory, and nothing in any
+  or `_reading/` in a store), the `read:` key of a note the person marks as read, committed alone
+  (also in a listed place), a per-session ledger under the state directory, and nothing else in any
   other repo's working tree. It deletes files only through `migrate finish --delete-sources`, the
   retirement you perform and `crowley.py clean --apply`. The page for deciding (Crowley,
   `crowley.py`) keeps answers under the state directory and pictures of questions under
@@ -78,7 +79,7 @@ to follow it.
 | the user asks to be asked a plan's open questions    | `guide clarify`, then `resolve` each answer as it is given          |
 | record a decision, pitfall or question as it happens | `note <kind> "<one line>"` — the session ledger `migrate` carries   |
 | a question for the user that work waits for          | `scripts/crowley.py` — `guide decisions`, "On the page"             |
-| research or a report for the user to read            | `scripts/crowley.py reading` — `guide decisions`, "On the page"     |
+| research or a report for the user to read            | a note with `## In short` — `guide decisions`, "On the page"        |
 | a finished thing to look at, with nothing asked      | `scripts/crowley.py show`. "Which?" or "tell me" is a question      |
 | the user decided something, or what did they decide? | `scripts/decisions.py find`, `new`, `list` — `guide decisions`      |
 | write a session up as one plan                       | `migrate ledger`, then `migrate start` — `guide consolidate` first  |

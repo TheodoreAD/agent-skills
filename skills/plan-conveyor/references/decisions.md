@@ -163,39 +163,69 @@ two places to answer are worse than either.
 
 A question they answered before is not shown without its line, however it comes back: set it with
 `decisions.py set <number> --new "<one line>"`. **What is to be read** (research, a comparison, a
-report) goes in the page's Reading part. The long page stays a file in the repo, its only original,
-and the piece is the short version in front of it:
+report) goes in the page's Reading part, as **a note**: an ordinary Markdown file with a
+`## In short` section. That section is the short view (one sentence that answers, at most five
+points, a picture or two), and the rest of the note opens below it. Write it where the knowledge
+belongs, commit it, and Crowley lists it; no command is run.
 
-```sh
-crowley.py reading "Three ovens compared" --sentence "<what was found>" --point "<one>" \
-  --label ovens --sure leaning --page docs/ovens.md --decision 6 --who <your session>
+```markdown
+---
+description: "What this note answers, in the words one would ask with."
+created: 2026-12-31
+---
+
+# Three ovens compared
+
+## In short
+
+The stone oven bakes best and costs the most.
+
+- It holds its heat through a whole morning.
+
+## Figures
+
+...
 ```
 
-At most 15 words of title, one sentence of 30, five points of 25 each and two pictures. `--sure` is
-`sure`, `leaning` or `guess`, `--plan` names a plan that rests on it, and `--page` is Markdown or
-text in the repo. It is written to `docs/reading/<number>.md` (in the store for a store-routed
-project), which you commit. It is cited as "reading 12" or by that path, and a decision record or a
-plan that does so is linked both ways.
+It is named `<place>/<file name>` ("bakery/three-ovens-compared"), and `aliases:` keeps old names.
 
-**A piece is unread until the person presses "Mark as read"**, and again when its text changes.
-Opening it only counts it as started. Nothing you run marks it read.
+**Where notes are read from.** Every project's own `docs/`. A list of places can name more, such as
+a folder of notes that belongs to no project:
+
+```sh
+plans.py config set notes.places_file ~/.config/<name>/places.toml   # [[root]] path = "..."
+plans.py config set notes.root_file <name>.toml                      # looked for in each root
+```
+
+A listed root is read only where that file of its own says `audience = "open"`; it may give the
+place a `name` and `[notes] include` and `exclude` globs. A root under a projects root that is not
+the person's own is never read this way. `crowley.py open` gives a new place its desk.
+
+**A note is unread until the person presses "Mark as read"**, and again when its `## In short`
+changes. Those there when a desk first looks count as read. The press writes `read: <day> <mark>`
+into the note's frontmatter and commits that file alone, and a changed short view takes it out
+again. Nothing is written into a file that git does not track or that somebody has changed, or into
+a repo that anybody can read: the desk's own folder holds it then. Nothing you run marks it read.
+
+Studies that were written before, as `docs/reading/<number>.md` files, are still listed and
+answered; a note with `aliases: [reading-3]` takes the place of number 3 in the same project.
 
 **Look at what you put there without starting it for them.** `crowley.py open --no-browser` prints
 the address. A headless browser, or one that a program drives (Playwright, DevTools with automation
 on), leaves no trace. In any other, such as the person's own Chrome, put `?look` before the `#`
 (`…/<project>/?look#qr-2`).
 
-**Pieces link to one another** with `[[./3|title]]` under `## Links`, shown from both ends:
-`crowley.py link 3 5`, or `--link 5` on a new piece. A wikilink to a piece in its text counts too.
+**Links are read from the notes**, `[[name]]` and ordinary links to a `.md` file of the same place,
+and shown from both ends. Older pieces link with `[[./3|title]]` under `## Links` and
+`crowley.py link 3 5`.
 
-**What the person sends on a piece** (more research, a link, any operation on the pages) reaches the
-session that wrote it (`--who`) when it runs `wait`, and anybody who waits once that one is gone, or
-has not listened for ten minutes. Then `take r-<number> --understood "…"`, which writes every send
-and every link into the file. Do the work, and end it with a follow-up,
-`crowley.py reading "…" --answers <number>`, or with `say r-<number> --state done`.
+**What the person sends on a note** reaches whoever runs `wait` on that project. Then
+`take r-<name> --understood "…"` prints their words and the note's path; it writes nothing into the
+note. Do the work, say the answer in the note or in a new one, and end it with
+`say r-<name> --state done`. On an older piece, `take r-<number>` writes every send into its file.
 
-`crowley.py readings <word>…` finds pieces, so look there before you study the same thing again. In
-a published repo a piece's file is public: write it for that, and the person's words stay out of it.
+`crowley.py readings <word>…` finds notes and pieces, so look there before you study the same thing
+again. A note in a published repo is public: write it for that.
 
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.

@@ -158,4 +158,5 @@ Dark, with thin borders. Applied together with the font, once decision 24 is ans
 
 ## Recommended direction
 
-GitHub Dimmed with 1px borders, the font picked on decision 24, bold at weight 500 in Herdr.
+VS Code 2026 Dark (decision 23) with 1px borders, the font picked on decision 24, bold at weight 500
+in Herdr.

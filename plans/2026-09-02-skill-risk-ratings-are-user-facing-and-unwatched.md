@@ -463,12 +463,19 @@ The user asked at the same time how this works now that their skills are install
 - The ratings belong to skills.sh, which scans the published repository. How a machine installs does
   not change them, and somebody who installs with the `skills` CLI, as the README says, is still
   shown them.
-- Only the `skills` CLI was seen to print them. An APM install has its own scan, so on this machine
-  the rating is no longer in front of anybody, which is what the command is for. [UNVERIFIED: that
-  APM shows no skills.sh rating.]
-- The build reads `add-skill.vercel.sh/audit` for this repository's skill names, takes an
-  unreachable endpoint as unknown, and reports without gating. Point 1 of `docs/decisions/19.md` is
-  done when the user has been told this with the finished command.
+- The `skills` CLI prints them and APM does not. An APM install has its own scan, so on this machine
+  the rating is no longer in front of anybody, which is what the command is for.
+- The build reads the CLI's audit address for this repository's skill names, takes an unreachable
+  endpoint as unknown, and reports without gating. Point 1 of `docs/decisions/19.md` is done when
+  the user has been told this with the finished command.
+
+**Built 2027-01-02 as `scripts/skill_ratings.py`.** The CLI now reads `www.skills.sh/tele/audit`,
+not `add-skill.vercel.sh/audit` (read in its source, 1.12.2), and rates a skill critical when a
+scanner's summary or its detail says so. APM 1.0.2 names neither address anywhere in its source; at
+install it scans for hidden Unicode characters, and its external scanners are opt-in, which answers
+the `[UNVERIFIED:]` above. The first run said 4 of 22 are critical: `herdr-remote` and
+`mcp-server-shipping` (Socket), `parallel-agents-taudelta` (Snyk), `python-conventions-taudelta`
+(Gen). Their alerts are not read yet.
 
 ## Evidence trail
 

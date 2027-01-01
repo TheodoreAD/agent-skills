@@ -1,5 +1,5 @@
 ---
-status: idea
+status: abandoned
 updated: 2027-01-01
 ---
 
@@ -20,3 +20,10 @@ gate stays red for every session.
 ## Recommended direction
 
 Have the link check pass over `pic:` links.
+
+## Migrated to
+
+Nowhere: there is nothing to change. The pinned repo-tasks (v0.20.0) already passes over `pic:`
+links (`_SCHEME_RE` in its `docs.py`), and `inv docs.link-check` exits 0 in a worktree synced to the
+pin. It failed where the environment held another repo-tasks build without that line; `uv sync`
+there ends it.

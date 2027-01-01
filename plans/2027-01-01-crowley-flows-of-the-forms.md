@@ -1,5 +1,5 @@
 ---
-status: planned
+status: landed
 updated: 2027-01-01
 created: 2027-01-01
 ---
@@ -171,3 +171,16 @@ Undo after a reload is a wish of its own: it needs the last press kept in the br
   still went out as Rework.
 - What has to be understood before a choice is read down again, with its pictures at full width. The
   row of Like and No had put heading, words and picture beside each other.
+
+## Migrated to
+
+- `skills/plan-conveyor/references/decisions.md`, "On the page": the two kinds of form and their
+  rules.
+- `skills/plan-conveyor/references/design-rationale.md`, "How a form on Crowley ends": the person's
+  words, the sources, what was rejected and why no statechart library.
+- `skills/plan-conveyor/scripts/desk_logic.js`, `CHARTS`: the two charts themselves.
+- `tests/browser/test_charts.py`: a test for each press.
+- `plans/2027-01-01-crowley-undo-after-a-reload.md`: the one wish left over.
+
+Not carried over: the table of how each form behaved before, and the seven faults in it. They are
+gone with the change.

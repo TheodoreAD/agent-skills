@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-22
+status: abandoned
+updated: 2027-01-01
 ---
 
 # pr-scribe: further kinds of merge
@@ -39,3 +39,8 @@ A replay of another repository's history was on the list too. It is no kind of i
 Add none until one shows up in real use and its description reads wrong. A new kind is an entry in
 `CHANGE_KINDS`, a branch name in `HEAD_KINDS` if one says it, and one function that returns its
 computed blocks.
+
+## Migrated to
+
+- `skills/pr-scribe/references/format.md`, "The kind of change": the rule (decision 20), how a kind
+  is added, and the candidates left out.

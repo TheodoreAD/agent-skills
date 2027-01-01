@@ -27,6 +27,11 @@ runs green, and installed. These were seen on the way and not done.
   longer do (`desk_questions._on_the_default_branch`, 2027-01-01).
 - **A question read from the default branch shows no picture that is a file of the repo**: it is
   listed as not shown until the main checkout has the files.
+- **The unit tests have no trial port by default**: a test that runs `open` without setting
+  `PLAN_CONVEYOR_DESK_PORT`, from a copy outside a linked worktree, aims at the person's live page
+  on 8790 and would replace its listener. One such test was written on 2027-01-01 and refused before
+  it ran. A guard in `tests/unit/conftest.py` would close it; two tests that compare the default
+  ports would have to unset the variable.
 
 ## Recommended direction
 

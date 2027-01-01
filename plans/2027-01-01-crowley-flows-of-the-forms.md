@@ -1,5 +1,5 @@
 ---
-status: blocked on the user's answer to decision 22
+status: planned
 updated: 2027-01-01
 created: 2027-01-01
 ---
@@ -151,6 +151,9 @@ nowhere, and no Send without an Undo.
 - **Written by hand**: the words, and the summary above Send.
 
 ## Next, once decision 22 is answered
+
+[DECISION: 2027-01-01, decision 22, answered A: one Send, which lists the answers first. Nothing of
+it is built yet.]
 
 1. The table in `desk_logic.js`, with the three rules as a unit test.
 2. The line on top says what was sent, on every form.

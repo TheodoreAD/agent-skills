@@ -627,6 +627,17 @@ def test_an_open_page_renews_itself_after_an_update_but_not_under_the_pen(person
     assert page.locator("section.question:not([hidden]) .own textarea").input_value() == "half a thought"
 
 
+def test_a_page_that_is_slow_to_answer_is_still_waited_for(person: Person):
+    """A busy machine held a screen back past what `sees` waited, 2027-01-02. The page draws nothing before
+    `/drafts` answers, so a late answer stands for that."""
+    person.page.add_init_script(
+        "const real = window.fetch; window.fetch = (what, how) => String(what) === '/drafts'"
+        " ? new Promise((go) => setTimeout(go, 12000)).then(() => real(what, how)) : real(what, how);"
+    )
+    person.page.reload()
+    person.sees("section.question:not([hidden]) .own")
+
+
 @pytest.mark.parametrize("files", [{"file": "still.png", "moving": "film.gif"}, {"file": "film.gif"}])
 @pytest.mark.parametrize(("motion", "word"), [("no-preference", "Stop"), ("reduce", "Play")])
 def test_a_film_plays_by_itself_unless_the_system_asks_for_rest(

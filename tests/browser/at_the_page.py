@@ -105,7 +105,9 @@ class Person:
         self.page.keyboard.type(words)
 
     def sees(self, what: str) -> None:
-        self.page.locator(f"{what} >> visible=true").first.wait_for(timeout=10_000)
+        # Generous, since a page that is there ends the wait at once: beside a full gate a screen takes
+        # several times as long as alone (seen 2027-01-02).
+        self.page.locator(f"{what} >> visible=true").first.wait_for(timeout=30_000)
 
     def reads(self, number: str) -> None:
         """This question is the one that is open."""

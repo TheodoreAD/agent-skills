@@ -2674,6 +2674,17 @@ def test_the_page_has_a_dark_theme_and_no_other():
     assert not re.findall(r"#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(", style.split(":root {")[1].split("}", 1)[1])
 
 
+def test_the_page_serves_its_own_fonts_and_their_licences():
+    style = (SCRIPTS / "desk.css").read_text(encoding="utf-8")
+    fonts = re.findall(r'url\("([^"]+)"\)', style)
+    assert len(fonts) == 2
+    for address in fonts:
+        assert desk_listen.OWN_FILES[address] == "font/ttf"
+        assert (SCRIPTS / address[1:]).is_file()
+        assert "SIL Open Font License" in (SCRIPTS / address[1:].replace(".ttf", "-OFL.txt")).read_text("utf-8")
+    assert "font-src 'self'" in desk_listen.POLICY
+
+
 def test_the_page_measures_by_the_same_rule():
     """The browser holds back every picture until desk.js has measured it, also one of another kind."""
     script = (SCRIPTS / "desk_logic.js").read_text(encoding="utf-8")

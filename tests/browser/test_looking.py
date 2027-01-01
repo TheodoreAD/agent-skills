@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from .at_the_page import Bakery, as_a_person
+from .at_the_page import Bakery, Person, as_a_person
 
 
 @pytest.mark.parametrize(
@@ -31,3 +31,12 @@ def test_only_the_person_starts_a_piece_and_opening_reads_none(
     opened = Path(bakery.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/opened/*.json")
     assert bool(list(opened)) is marked
     assert not list(Path(bakery.env["XDG_STATE_HOME"]).glob("plan-conveyor/desk/*/read/*"))  # that takes a press
+
+
+def test_the_page_brings_its_own_font(person: Person):
+    """No computer has to have it installed, and the page's policy lets it in."""
+    person.until(
+        lambda: person.page.evaluate(
+            "[...document.fonts].some(f => f.family.includes('Atkinson') && f.status === 'loaded')"
+        )
+    )

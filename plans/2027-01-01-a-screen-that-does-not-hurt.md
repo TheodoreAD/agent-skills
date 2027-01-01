@@ -1,5 +1,5 @@
 ---
-status: blocked on decision 24
+status: in-progress
 updated: 2027-01-01
 ---
 
@@ -136,10 +136,14 @@ redraws contrast.
 
 ## What to apply where, once picked
 
-- **Crowley, here** (`skills/plan-conveyor/scripts/desk.css`): the `:root` colours; the hard-coded
-  `#14151b`, `#17273a`, `#2d2314`, `#4c9a5b`; borders 2px and 4px down to 1px where they only frame;
-  `--line` for the open row; `font-family` on `body`, with the font file served by the page if it is
-  not installed. Then `tests/browser`.
+- **Crowley, here** (`skills/plan-conveyor/scripts/desk.css`): the colours are applied (2027-01-01),
+  all named in `:root`, with 1px frames and the open row told by a grey ground with no frame. From
+  the theme: ground #121314, panel #191a1b, popup #202122, selected row #2c2d2e, text #bfbfbf, quiet
+  #8c8c8c, lines #2a2b2c. Accent #a7b4c6 (on it #121314), picked #333536, stronger border #333536,
+  as in the Herdr theme the user runs (`vscode-2026-dark.json`, sent by herdr-tsukimori). Hold
+  #d8be87 and done #a6bd91 are that theme's yellow and green; the other picked tint #2d2314 is
+  Crowley's. Text is Atkinson Hyperlegible Next, then Geist, then the system's, both served from
+  `scripts/fonts/` with their licences; monospace is Cascadia where installed.
 - **Herdr** (the mods' repo and the user's Windows setup, not here): a `themes/<name>.json` with the
   same values, `ui_font`, `font_weight_bold: 500`. `ui_font` takes no fallback list, so a mod that
   draws Nerd Font icons in its text would need a patched font (by the source, not seen on screen).
@@ -147,8 +151,7 @@ redraws contrast.
 
 ## Open questions
 
-The theme is decision 23 and the font decision 24, both on Crowley. Nothing is built before the
-answers. As one round the page hid the pictures behind a press, so they are two cards.
+Left: the user's verdict on the colours and font on Crowley.
 
 Decision 23 came back without a pick on 2027-01-01: the thin borders of GitHub Dimmed are liked. It
 is asked again with VS Code's two dark themes, measured in `docs/vscode-and-pycharm-in-2026.md`.
@@ -156,7 +159,17 @@ is asked again with VS Code's two dark themes, measured in `docs/vscode-and-pych
 [DECISION: 2027-01-01, decision 23, answered C: Crowley takes VS Code's newest dark theme, 2026
 Dark, with thin borders. Applied together with the font, once decision 24 is answered.]
 
+[DECISION: 2027-01-01, head office: Crowley's colours are applied without waiting for the font.]
+
+[DECISION: 2027-01-01, the user, on 2026 Dark tried in Herdr, as the head office passed it on: "i
+didn't like the colors at all. the grays and darker backgrounds were nice though". So only its
+grounds, greys, text and thin borders are taken; no saturated VS Code colour.] Of the mix with Herdr
+graphite's softer colours they said "it looks better now".
+
+[DECISION: 2027-01-01, the user in chat, on the font (decision 24), as the head office passed it on:
+"let's try atkinson. the fallback is geist [...] atkinson is more legible".]
+
 ## Recommended direction
 
-VS Code 2026 Dark (decision 23) with 1px borders, the font picked on decision 24, bold at weight 500
-in Herdr.
+The grounds, greys and 1px lines of VS Code 2026 Dark, the softer colours of Herdr's graphite,
+Atkinson Hyperlegible Next then Geist for text, Cascadia for monospace; bold at weight 500 in Herdr.

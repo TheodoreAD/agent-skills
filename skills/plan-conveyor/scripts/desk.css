@@ -18,6 +18,20 @@
   --picked-other: #2d2314;
   --hold: #d8be87;
   --done: #a6bd91;
+  --mono: "CaskaydiaCove Nerd Font Mono", "CaskaydiaCove Nerd Font", "Cascadia Code", ui-monospace, Consolas,
+    monospace;
+}
+/* The two fonts of the page's text, served from beside this file, so that no computer needs them installed.
+   Both are under the SIL Open Font License, which lies with them in fonts/. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("/fonts/atkinson-hyperlegible-next.ttf") format("truetype");
+  font-weight: 200 800;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/geist.ttf") format("truetype");
+  font-weight: 100 900;
 }
 /* A picture is seen once desk.js has measured its ground, and one on a light ground is turned dark. */
 img:not([data-ground]) {
@@ -49,7 +63,7 @@ body {
   flex-direction: column;
   background: var(--paper);
   color: var(--ink);
-  font-family: system-ui, "Segoe UI", sans-serif;
+  font-family: "Atkinson Hyperlegible Next", "Geist", system-ui, "Segoe UI", sans-serif;
   line-height: 1.45;
 }
 /* what there is, the one that is open, and what one may want to know about it */
@@ -330,6 +344,10 @@ p {
 a {
   color: var(--accent);
 }
+code,
+pre {
+  font-family: var(--mono);
+}
 code {
   font-size: 0.9em;
 }
@@ -374,7 +392,7 @@ button.chosen::after {
   content: "\2713";
 }
 kbd {
-  font: max(0.75em, 12px) ui-monospace, Consolas, monospace;
+  font: max(0.75em, 12px) var(--mono);
   border: 1px solid currentColor;
   border-radius: 4px;
   padding: 0 0.35em;

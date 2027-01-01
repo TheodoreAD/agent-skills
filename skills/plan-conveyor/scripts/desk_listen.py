@@ -69,7 +69,7 @@ ARCHIVE = 30 * DAY  # how long what is done can be looked up on the page
 # Of `subprocess`, which has them on Windows alone.
 NEW_GROUP, NO_WINDOW, OUT_OF_JOB = 0x00000200, 0x08000000, 0x01000000
 POLICY = (
-    "default-src 'none'; img-src 'self'; media-src 'self'; script-src 'self'; "
+    "default-src 'none'; img-src 'self'; media-src 'self'; font-src 'self'; script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
@@ -85,7 +85,13 @@ NO_MORE: Mapping[str, str] = {}
 NO_JOBS: Mapping[str, desk_news.Job] = {}
 LOOK_AT_SELF = 3.0  # seconds between two looks at its own files
 LOOSE = "loose"  # taken by a session that has ended without a word of how it went
-OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript", "/desk.css": "text/css"}
+OWN_FILES = {
+    "/desk_logic.js": "text/javascript",
+    "/desk.js": "text/javascript",
+    "/desk.css": "text/css",
+    "/fonts/atkinson-hyperlegible-next.ttf": "font/ttf",
+    "/fonts/geist.ttf": "font/ttf",
+}
 
 
 def port_for(only: str) -> int:

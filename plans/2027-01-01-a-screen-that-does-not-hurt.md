@@ -1,5 +1,5 @@
 ---
-status: blocked on decisions 23 and 24
+status: blocked on decision 24
 updated: 2027-01-01
 ---
 
@@ -152,6 +152,9 @@ answers. As one round the page hid the pictures behind a press, so they are two 
 
 Decision 23 came back without a pick on 2027-01-01: the thin borders of GitHub Dimmed are liked. It
 is asked again with VS Code's two dark themes, measured in `docs/vscode-and-pycharm-in-2026.md`.
+
+[DECISION: 2027-01-01, decision 23, answered C: Crowley takes VS Code's newest dark theme, 2026
+Dark, with thin borders. Applied together with the font, once decision 24 is answered.]
 
 ## Recommended direction
 

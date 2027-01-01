@@ -62,19 +62,9 @@ Lc against the page ground, computed with the APCA-W3 0.1.9 formula.
 
 ## Fonts
 
-| font                           | why                                                                                               | licence | get it                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------- |
-| **Segoe UI**                   | what Crowley uses now on Windows                                                                  | Windows | installed                                    |
-| **Atkinson Hyperlegible Next** | [made by the Braille Institute to tell letters apart](https://www.brailleinstitute.org/freefont/) | OFL 1.1 | google/fonts, `ofl/atkinsonhyperlegiblenext` |
-| **Inter**                      | large x-height, drawn for screens                                                                 | OFL 1.1 | google/fonts, `ofl/inter`                    |
-| **Source Sans 3**              | narrower, calm strokes                                                                            | OFL 1.1 | google/fonts, `ofl/sourcesans3`              |
-
-- The notes on Inter and Source Sans 3 are general knowledge, not from a source read here. Their
-  files and OFL texts are in the research library, under `assets/google-fonts--*`.
-- No study was found that compares these at a distance. The user's eyes decide; Atkinson is the
-  recommendation, since telling letters apart at a distance is what it was drawn for.
-- A web page can use any of them: installed on the computer, or served by the page itself. Herdr's
-  `ui_font` takes any installed font (Geist ships and is the default).
+The criteria, the eight candidates, who uses them and what Nerd Font icons need are in
+[which-ui-font](../docs/which-ui-font.md). The eight are on decision 24, four as options and four by
+name; the advice is that it is a matter of taste.
 
 ## Herdr and the Claude Code window
 
@@ -151,7 +141,8 @@ redraws contrast.
   `--line` for the open row; `font-family` on `body`, with the font file served by the page if it is
   not installed. Then `tests/browser`.
 - **Herdr** (the mods' repo and the user's Windows setup, not here): a `themes/<name>.json` with the
-  same values, `ui_font`, `font_weight_bold: 500`.
+  same values, `ui_font`, `font_weight_bold: 500`. `ui_font` takes no fallback list, so a mod that
+  draws Nerd Font icons in its text would need a patched font (by the source, not seen on screen).
 - **Windows Terminal** (the Windows setup): the theme's 16 colours; the font stays.
 
 ## Open questions
@@ -164,5 +155,4 @@ the theme waits for `plans/2027-01-01-what-vs-code-and-pycharm-did-in-2026.md`.
 
 ## Recommended direction
 
-GitHub Dimmed with 1px borders, Atkinson Hyperlegible Next for interface text, bold at weight 500 in
-Herdr.
+GitHub Dimmed with 1px borders, the font picked on decision 24, bold at weight 500 in Herdr.

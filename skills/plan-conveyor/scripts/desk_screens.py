@@ -58,6 +58,7 @@ from desk_state import (
     Given,
     Store,
     desks_home,
+    in_a_worktree,
     read_json,
     write_json,
 )
@@ -821,6 +822,14 @@ def _asked_before(ledger: decisions.Ledger, store: Store) -> set[str]:
     return {number for number in open_ones if (given := store.taken(number)) and given.kind != LATER}
 
 
+def _command(before: object, own: Path) -> object:
+    """How other programs run Crowley for this desk. Code in a worktree leaves what is written there, as long
+    as that still runs: its own path is gone once the worktree is removed."""
+    if in_a_worktree(own.parent) and isinstance(before, list) and len(before) == 2 and Path(str(before[1])).is_file():
+        return before
+    return [sys.executable, str(own)]
+
+
 def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledger, Desk, dict[str, object]]:
     """Reads the project at `path` anew and writes its three files."""
     project = project_of(path)
@@ -842,7 +851,7 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     given = with_theirs(ledger, given, Path(file)) if file else given
     desk = lay_out(ledger, given, plans.today(), _asked_before(ledger, Store(project.home)))
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
-    run = [sys.executable, str(Path(__file__).resolve().with_name("crowley.py"))]
+    run = _command(before.get("run"), Path(__file__).resolve().with_name("crowley.py"))
     write_json(project.home / "desk.json", {**about, "extras": file, "run": run})
     return project, ledger, desk, publish(project.home, screens(desk, ledger, given, project, title))
 

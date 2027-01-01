@@ -58,6 +58,15 @@ class StateError(Exception):
     """A file of the desk that cannot be written."""
 
 
+def in_a_worktree(folder: Path) -> bool:
+    """Whether `folder` lies in a linked worktree, which is removed when its work is done: code that runs from
+    one must not become what the person's page runs."""
+    marker = next((up / ".git" for up in (folder, *folder.parents) if (up / ".git").exists()), None)
+    if marker is None or not marker.is_file():
+        return False
+    return "/worktrees/" in marker.read_text(encoding="utf-8", errors="replace").replace("\\", "/")
+
+
 def desks_home() -> Path:
     """Holds one folder for each project that has a desk."""
     return plans.state_home() / "desk"

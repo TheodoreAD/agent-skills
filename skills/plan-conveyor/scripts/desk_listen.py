@@ -40,13 +40,27 @@ import desk_news
 import desk_notes
 import desk_page
 import desk_screens
-from desk_state import AFTER, DONE_WITH, ID_RE, LATER, PIECE, Given, Receipt, StateError, Store, desks_home, read_json
+from desk_state import (
+    AFTER,
+    DONE_WITH,
+    ID_RE,
+    LATER,
+    PIECE,
+    Given,
+    Receipt,
+    StateError,
+    Store,
+    desks_home,
+    in_a_worktree,
+    read_json,
+)
 
 import plans
 
 HERE = Path(__file__).resolve().parent
 PORT = 8790
 PORTS_OF_ITS_OWN = 8800  # and the 900 after it, for a project that stands alone
+PORTS_OF_A_WORKTREE = 9700  # and the 900 after it, for code that runs from a linked worktree
 MOST = 1_000_000  # bytes in one request; real ones are a few thousand
 IDLE = 4 * 3600.0  # seconds without a page or a waiting session, after which it ends
 FRESH = 30.0  # seconds between two looks at the records while a page is open
@@ -75,9 +89,12 @@ OWN_FILES = {"/desk_logic.js": "text/javascript", "/desk.js": "text/javascript",
 
 
 def port_for(only: str) -> int:
-    """`PLAN_CONVEYOR_DESK_PORT` moves a trial or a test off the person's own listener."""
+    """`PLAN_CONVEYOR_DESK_PORT` moves a trial or a test off the person's own listener. Code in a worktree is a
+    trial by itself: it gets a port of its own, and the shared page goes on with the code it had."""
     if given := os.environ.get("PLAN_CONVEYOR_DESK_PORT"):
         return int(given)
+    if in_a_worktree(HERE):
+        return PORTS_OF_A_WORKTREE + int(hashlib.sha256(f"{HERE}|{only}".encode()).hexdigest()[:6], 16) % 900
     return PORTS_OF_ITS_OWN + int(only.rsplit("-", 1)[1], 16) % 900 if only else PORT
 
 
@@ -186,6 +203,7 @@ class Listener(http.server.ThreadingHTTPServer):
 
     def __init__(self, only: str = "", at: int = PORT, idle: float = IDLE) -> None:
         self.only, self.idle = only, idle
+        self.of_a_worktree = in_a_worktree(HERE)  # asked now: once it is removed nothing says what it was
         self.who = self.on_disk = who(only)
         self.self_looked = time.time()
         self.outdated = False  # it ended for newer code, which `main` starts in its place
@@ -225,13 +243,15 @@ class Listener(http.server.ThreadingHTTPServer):
             quiet: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
             quiet |= {"stderr": subprocess.DEVNULL, "creationflags": NO_WINDOW if sys.platform == "win32" else 0}
             with self.reading, contextlib.suppress(OSError, subprocess.TimeoutExpired):
-                subprocess.run(command, cwd=HERE, timeout=120, check=False, **quiet)
+                subprocess.run(command, cwd=desks_home(), timeout=120, check=False, **quiet)
 
         thread = threading.Thread(target=look, daemon=True)
         thread.start()
         self.looking = [*(one for one in self.looking if one.is_alive()), thread]
 
     def over(self, now: float) -> bool:
+        if self.of_a_worktree and not (HERE / "desk_listen.py").is_file():
+            return True  # the worktree was removed, and no session's wait keeps a page without its files
         waits = any(Store(home).waiters() for home in self.desks().values())
         return now - self.asked > self.idle and not waits
 
@@ -656,7 +676,9 @@ def _starts() -> bool:
 def _start(only: str, at: int) -> None:
     """So that it outlives the command that started it."""
     command = [sys.executable, str(HERE / "desk_listen.py"), "--port", str(at), *(["--only", only] if only else [])]
-    quiet: dict[str, Any] = {"cwd": HERE, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
+    # Not in its own folder: Windows removes no folder that a process stands in, a worktree's included.
+    desks_home().mkdir(mode=0o700, parents=True, exist_ok=True)
+    quiet: dict[str, Any] = {"cwd": desks_home(), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
     quiet["stderr"] = subprocess.DEVNULL
     if sys.platform != "win32":
         _let_go(subprocess.Popen(command, start_new_session=True, **quiet))

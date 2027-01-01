@@ -113,7 +113,9 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   in use, its session records in `~/.local/state/parallel-agents-taudelta/sessions/`, and writes
   `news.json` beside the desks. It goes on when the command has ended, and ends itself after four
   hours with no page and no waiting session, or with `open --stop`. When its own files have been
-  updated it starts the new code in its place.
+  updated it starts the new code in its place. **A copy that runs from a linked git worktree** takes
+  a port of its own between 9700 and 10599, so the shared page keeps the code it had, and its
+  listener ends when the worktree is removed.
 - **`scripts/crowley.py keep` and `clean`**: `keep` copies the picture you name into
   `~/.local/share/plan-conveyor/pictures/<repo>/`, outside git, and prints the line for the record.
   `clean` lists the kept pictures of options that were not chosen, two weeks after the answer, and

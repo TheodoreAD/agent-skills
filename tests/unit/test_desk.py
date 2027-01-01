@@ -2265,6 +2265,46 @@ def test_after_an_update_the_page_is_served_by_the_new_code(bakery: Path, tmp_pa
         crowley("open", "--stop")
 
 
+def test_code_in_a_worktree_takes_a_port_of_its_own(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    """Which port is meant, and nothing is opened: the shared one may be in use on this computer."""
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    monkeypatch.delenv("PLAN_CONVEYOR_DESK_PORT", raising=False)
+    monkeypatch.setattr(desk_listen, "HERE", bakery)
+    assert desk_listen.port_for("") == desk_listen.PORT
+    theirs = desk_listen.port_for("mill-abc123")
+    monkeypatch.setattr(desk_listen, "HERE", tree)
+    assert desk_listen.port_for("") not in (desk_listen.PORT, theirs)
+    assert desk_listen.port_for("mill-abc123") not in (desk_listen.PORT, theirs)
+
+
+def test_a_page_of_a_worktrees_code_ends_with_the_worktree(bakery: Path):
+    """The copy is a worktree's own, as a session that works on Crowley runs it, on a port for trials."""
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", str(tree))
+    shutil.copytree(SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    on_desk(bakery)
+    run = desk_screens.project_of(bakery).home / "desk.json"
+    installed = json.loads(run.read_text(encoding="utf-8"))["run"]
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    environment = os.environ | {"PLAN_CONVEYOR_DESK_PORT": str(port), "PYTHONUTF8": "1"}
+    command = [sys.executable, str(tree / "scripts/crowley.py"), "open", "--no-browser", "--path", str(bakery)]
+    subprocess.run(command, env=environment, check=True, capture_output=True)
+    try:
+        assert desk_listen.ask_who(port)
+        assert json.loads(run.read_text(encoding="utf-8"))["run"] == installed
+        # Windows refuses to remove a folder that a process stands in.
+        git(bakery, "worktree", "remove", "--force", str(tree))
+        until = time.monotonic() + 60
+        while desk_listen.ask_who(port) and time.monotonic() < until:
+            time.sleep(0.2)
+        assert desk_listen.ask_who(port) is None
+    finally:
+        desk_listen.stop(port)
+
+
 def test_open_starts_one_listener_and_stop_ends_it(
     bakery: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

@@ -30,7 +30,8 @@ Built and tested; this plan is retired once the person has judged the signs on t
   whether it reads well enough is the person's to say. Answered 2027-01-01 on decision 21: too thin,
   more candidates wanted. The card is back with a green dot, a rocket and a key. The answer goes
   into `SIGNS["start"]` in `skills/plan-conveyor/scripts/desk_words.py`, the comment above it and
-  `desk.css`'s `.row .sign` size, which is only there for the traffic light.
+  `desk.css`'s `.row .sign` size, which is only there for the traffic light. [DECISION: 2027-01-01,
+  decision 21, answered again: C, the key. Not in the code yet.]
 - A question is Stopped only where its record has `--blocks`. Records written before say nothing, so
   they all stand under Start? until their sessions say what they hold up.
 - A waiting asker alone does not make a question Stopped: every session is told to wait in the

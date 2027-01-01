@@ -17,7 +17,8 @@ A shown thing said "nothing is asked" while the person was being asked to valida
 - "think about the emoji for the cards holistically and how they speak to me in terms of sorting the
   cards"
 - Four kinds, Stopped, Start?, Keep it?, Read: "that seems fine, let's try it that way." Read lives
-  in the Reading tab.
+  in the Reading tab. "Keep it?" is called "Accept?" since 2027-01-01:
+  `plans/2027-01-01-crowley-card-words-and-layout.md`.
 
 ## Where it stands
 

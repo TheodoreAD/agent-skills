@@ -195,6 +195,28 @@ def test_a_line_is_never_said_twice_in_a_row():
     assert ask('[0, 0.5, 0.99].map((chance) => l.lineOf(["a", "b"], "a", chance))') == ["b", "b", "b"]
 
 
+@needs_node
+@pytest.mark.parametrize("chart", ["one", "pick"])
+def test_a_chart_has_no_dead_end_and_no_send_without_undo(chart: str):
+    states: dict[str, dict[str, str]] = ask("l.CHARTS")[chart]
+    first = next(iter(states))
+    reached, new = {first}, [first]
+    while new:
+        targets = set(states[new.pop()].values())
+        assert targets <= set(states), "a press leads to a state that is not there"
+        new += targets - reached
+        reached |= targets
+    assert reached == set(states)
+    assert states["sent"]["undo"], "what is sent can be taken back"
+    assert [state for state, on in states.items() if not on] == ["read"]
+
+
+@needs_node
+def test_which_button_shows_is_read_from_the_chart():
+    asked = "[l.can('one','open','send'), l.can('one','typed','send'), l.can('pick','empty','all')]"
+    assert ask(asked) == [False, True, True]
+
+
 def test_the_logic_touches_no_page():
     code = re.sub(r"//.*", "", LOGIC.read_text(encoding="utf-8"))
     assert not re.search(r"\b(document|window|fetch|location|localStorage|Date|setTimeout)\b", code)

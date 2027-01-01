@@ -24,6 +24,30 @@ function looking(search, browser) {
   return /[?&]look(?![^=&])/.test(search) || Boolean(browser.webdriver) || /Headless/.test(browser.userAgent);
 }
 
+// The two statecharts of a form: a row is a state, and each press in it leads to another. What leads to
+// "sent" sends. `one`: a press is the answer (a question, a shown thing of one piece, words on a piece of
+// reading). `pick`: presses only pick, and one button sends (several pieces, a round, similar questions).
+const CHARTS = {
+  one: {
+    open: { option: "sent", hard: "again", wordy: "needs", type: "typed" },
+    typed: { option: "sent", send: "sent", hard: "again", clear: "open" },
+    again: { same: "sent", escape: "open" },
+    needs: { send: "sent", escape: "open" },
+    sent: { undo: "open", taken: "read" },
+    read: {},
+  },
+  pick: {
+    empty: { pick: "picked", type: "picked", all: "sent" },
+    picked: { pick: "picked", unpick: "empty", send: "sent", bare: "needs" },
+    needs: { type: "picked", escape: "picked" },
+    sent: { undo: "picked", taken: "read" },
+    read: {},
+  },
+};
+
+// Whether a state has a press: which button shows is read from the chart.
+const can = (chart, state, press) => Object.hasOwn(CHARTS[chart][state], press);
+
 // One of his lines, never the one before. `chance` is between 0 and 1.
 function lineOf(lines, before, chance) {
   const fresh = (lines ?? []).filter((line) => line !== before);
@@ -126,5 +150,5 @@ function timesOf(own, room) {
 const partOf = (hour) => ["night", "morning", "afternoon", "evening"][Math.floor(hour / 6)];
 
 if (typeof module !== "undefined") {
-  module.exports = { groundOf, looking, lineOf, places, members, gathered, grouped, following, timesOf, partOf };
+  module.exports = { CHARTS, can, groundOf, looking, lineOf, places, members, gathered, grouped, following, timesOf, partOf };
 }

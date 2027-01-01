@@ -67,6 +67,11 @@ harness-specific rules directory — does not belong in this repo even as a conv
   or CI; the snippets on the standard library alone run in the suite, from
   `tests/unit/test_reference_snippets.py`.
 
+- **After a push that changes `skills/`, run `python scripts/skill_ratings.py`** and tell the user
+  about a critical one. skills.sh rates every published skill and the `skills` CLI shows that to
+  whoever installs; APM, which installs them here, never reads it. A re-scan can lag a push by
+  hours.
+
 ## Authoring a skill
 
 **Cut a skill by responsibility, and give it a trigger that cannot contend with another skill's.**

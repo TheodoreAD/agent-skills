@@ -137,10 +137,6 @@ body {
 #list h2.decide {
   color: var(--ink);
 }
-/* in the list the sign is read before the words */
-.row .sign {
-  font-size: 1.2em;
-}
 /* work that stands still until they answer: the strongest of what waits for them */
 .row.holds {
   box-shadow: inset 4px 0 0 var(--hold);

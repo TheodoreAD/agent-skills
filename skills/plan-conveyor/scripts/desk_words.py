@@ -11,7 +11,7 @@ import html
 from typing import NamedTuple
 
 # One meaning, one sign. No creatures: those stand for sessions elsewhere. In the list the signs differ in
-# colour and shape, and rank by urgency: a red bar holds work up, a traffic light waits to begin, a blue OK
+# colour and shape, and rank by urgency: a red bar holds work up, a key waits to begin, a blue OK
 # stays unless they say, an open book is only read.
 SIGNS = {
     "later": "\U0001f552",
@@ -34,7 +34,7 @@ SIGNS = {
     "new": "\U0001f535",
     "labels": "\U0001f516",
     "office": "\U0001f3e2",
-    "start": "\U0001f6a6",
+    "start": "\U0001f511",
     "keep": "\U0001f197",
     "change": "\U0001f501",
     "like": "\U0001f44d",

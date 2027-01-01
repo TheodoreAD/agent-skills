@@ -69,6 +69,8 @@ Lc against the page ground, computed with the APCA-W3 0.1.9 formula.
 | **Inter**                      | large x-height, drawn for screens                                                                 | OFL 1.1 | google/fonts, `ofl/inter`                    |
 | **Source Sans 3**              | narrower, calm strokes                                                                            | OFL 1.1 | google/fonts, `ofl/sourcesans3`              |
 
+- The notes on Inter and Source Sans 3 are general knowledge, not from a source read here. Their
+  files and OFL texts are in the research library, under `assets/google-fonts--*`.
 - No study was found that compares these at a distance. The user's eyes decide; Atkinson is the
   recommendation, since telling letters apart at a distance is what it was drawn for.
 - A web page can use any of them: installed on the computer, or served by the page itself. Herdr's

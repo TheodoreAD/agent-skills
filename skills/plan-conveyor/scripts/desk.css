@@ -1122,12 +1122,12 @@ article pre {
   flex: 1 1 0;
   min-width: 0;
 }
-.part {
+.unit .part {
   display: flex;
   gap: 0.4rem;
   margin: auto 0 0;
 }
-.part button {
+.unit .part button {
   white-space: nowrap;
 }
 .units {

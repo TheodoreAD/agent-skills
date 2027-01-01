@@ -699,6 +699,21 @@ def test_a_small_pair_is_drawn_large_and_sharp(person: Person, bakery: Bakery):
     assert len(set(tops)) == 4
 
 
+def test_what_has_to_be_understood_first_is_read_down_and_has_the_width(person: Person, bakery: Bakery):
+    Image.new("RGB", (900, 300), (40, 50, 60)).save(bakery.repo / "bridge.png")
+    record = bakery.repo / "docs/decisions/1.md"
+    text = record.read_text(encoding="utf-8")
+    part = "\n\n### The bridge\n\nIt is narrow.\n\n![A narrow bridge](bridge.png)"
+    record.write_text(text.replace("Which one?", f"Which one?{part}"), encoding="utf-8")
+    bakery.crowley("subjects")
+    person.page.reload()
+    part = person.page.locator("section.question:not([hidden]) .explains .part")
+    person.sees(".explains .part img")
+    words, shown = part.locator("p").first.bounding_box(), part.locator(".drawn").bounding_box()
+    assert shown["y"] >= words["y"] + words["height"]
+    assert shown["width"] > 0.9 * part.bounding_box()["width"]
+
+
 def test_an_answer_given_while_nobody_listens_is_sent_later(person: Person, bakery: Bakery):
     bakery.crowley("open", "--stop")
     person.answers("1")

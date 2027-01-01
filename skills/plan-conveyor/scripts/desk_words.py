@@ -128,12 +128,13 @@ LABELS = {
     # the three kinds of item in the list, and the headings they stand under in the Inbox
     "row-stopped": Label("blocks", "Stopped", "Work in hand waits for your answer"),
     "row-start": Label("start", "Start?", "Nothing is under way: it begins once you answer"),
-    "row-keep": Label("keep", "Keep?", "Done on a session's own judgement: it stays if you say nothing"),
+    "row-keep": Label("keep", "Accept?", "Done on a session's own judgement: the new one stays if you say nothing"),
     "head-stopped": Label("blocks", "Decide: stopped", "Work in hand waits for your answer"),
     "head-start": Label("start", "Decide: start it?", "Nothing is under way: these begin once you answer"),
-    "head-keep": Label("keep", "Decide: keep it?", "These stay as they are if you say nothing"),
-    "keep": Label("like", "Keep", "Keep it as it is"),
-    "change": Label("change", "Change", "I want it changed: say what"),
+    "head-keep": Label("keep", "Decide: accept it?", "The new ones stay if you say nothing"),
+    # Not "Keep" and "Change": beside a before and an after, each could mean either of the two.
+    "keep": Label("like", "Accept", "The new one stays"),
+    "change": Label("change", "Rework", "The new one is not right yet: say what to change"),
     "fine": Label("like", "Fine", "I looked at it, and it is fine"),
     "bad": Label("wrong", "Wrong", "Something is wrong with it: say what"),
     "reply": Label("write", "Words", "Your own words: send them alone, or with a button below"),
@@ -179,18 +180,22 @@ class Stands(NamedTuple):
     buttons: tuple[str, str] = ("keep", "change")  # names in LABELS
 
 
+# What the person reads back after "Accept" and "Rework": on the card, in the Outbox and in the record.
+CHOSE = {"fine": "The new one stays", "wrong": "Rework the new one"}
+
+
 # "" is a thing whose sender did not say: shown before this was asked for.
 STANDS = {
     "in-use": Stands(
         "Already in use: {where}.",
-        "it stays as it is.",
-        "it stays, and leaves your Inbox.",
+        "the new one stays.",
+        "the new one stays, and leaves your Inbox.",
         "say what, and it gets changed.",
     ),
     "not-yet": Stands(
         "Made, not in use yet. What puts it there: {where}.",
         "nothing waits for you, and that still puts it there.",
-        "it leaves your Inbox.",
+        "the new one stays, and leaves your Inbox.",
         "say what, and it gets changed.",
     ),
     "to-read": Stands(
@@ -203,7 +208,7 @@ STANDS = {
     "": Stands(
         "Not said whether this is in use.",
         "nothing changes.",
-        "it leaves your Inbox.",
+        "the new one stays, and leaves your Inbox.",
         "say what, and a session looks into it.",
     ),
 }

@@ -17,7 +17,8 @@ from urllib.parse import quote
 import desk_voice
 from decisions import ELSEWHERE_RE
 from desk_reading import WIKI_RE
-from desk_words import LABELS, SIGNS, STANDS, Stands, button, for_script, label, sign
+from desk_state import likable
+from desk_words import CHOSE, LABELS, SIGNS, STANDS, Stands, button, for_script, label, sign
 
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
 # What is wrong with all the options: its button, and as the agent reads it.
@@ -688,7 +689,7 @@ def _kept_as_a_piece(drawn: Json, sight: Json) -> bool:
 
 
 def _kind(sight: Json) -> str:
-    """What a shown thing asks of them: to keep or change it, or only to read it."""
+    """What a shown thing asks of them: to accept or rework it ("keep" in the code), or only to read it."""
     return "read" if sight.get("stands") == "to-read" else "keep"
 
 
@@ -696,7 +697,10 @@ def _sight(drawn: Json, sight: Json) -> str:
     sid = esc(uid(drawn, sight["id"]))
     source = f"{'/' + quote(drawn['desk']) + '/' if drawn.get('desk') else ''}sight?id={esc(sight['id'])}"
     parts = sight.get("parts") or ()
+    marked = likable(parts, sight.get("compared") or ())
     yes, no = _stands_of(sight).buttons
+    # What the person reads back once pressed, where the page's own word for it would not say which version stays.
+    said = {kind: f"data-said='{esc(CHOSE[kind])}'" if yes == "keep" else "" for kind in ("fine", "wrong")}
     pictures = ""
     for i, file in enumerate(sight["files"]):
         shown = (
@@ -706,17 +710,17 @@ def _sight(drawn: Json, sight: Json) -> str:
             else '<figure><button type=button class=zoom aria-label="Enlarge">'
             f'<img loading=lazy src="{source}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'
         )
-        pictures += f"<div>{shown}{_marks(i + 1, parts[i])}</div>" if parts else shown
+        pictures += f"<div>{shown}{_marks(i + 1, parts[i], i + 1 in marked)}</div>" if parts else shown
     return (
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
         f"<h1 tabindex=-1>{label('reading' if _kind(sight) == 'read' else 'row-keep')} {inline(sight['title'])}</h1>"
         f"{_stands(sight)}{paragraphs(sight['note'])}"
         f"{pictures and f'<div class=pic>{pictures}</div>'}{document(sight.get('text') or '')}"
-        f"{_said_on(sight)}"
+        f"{_said_on(sight)}<p class=now aria-live=polite></p>"
         f"<form class=tell><label for='w{sid}'>{label('reply')}</label>"
         f"<textarea class=draft id='w{sid}' rows=3></textarea><p class=prompt hidden></p>"
         f"<p class=acts>{button('sendwords', 'submit').replace('type=button', 'type=submit')}"
-        f"{button(yes, 'fine')}{button(no, 'bad')}</p></form></div></section>"
+        f"{button(yes, 'fine', said['fine'])}{button(no, 'bad', said['wrong'])}</p></form></div></section>"
     )
 
 
@@ -734,11 +738,15 @@ def _stands(sight: Json) -> str:
     return f"<div class=stands><p><b>{inline(state)}</b></p><p>{then}</p></div>"
 
 
-def _marks(number: int, name: str) -> str:
-    """One part of a shown thing by its name, to like or not."""
-    marks = "".join(
-        button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
-        for word, mark in (("like", "+"), ("no", "-"))
+def _marks(number: int, name: str, to_mark: bool) -> str:
+    """One part of a shown thing by its name, to like or not where there is something to tell apart."""
+    marks = (
+        ""
+        if not to_mark
+        else "".join(
+            button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
+            for word, mark in (("like", "+"), ("no", "-"))
+        )
     )
     return f"<p class=part data-part={number}><b>{inline(name)}</b> {marks}</p>"
 

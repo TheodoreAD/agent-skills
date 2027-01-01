@@ -8,7 +8,7 @@
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
 - `rests/<number>.json`: how the page's own record looked when its answer was taken.
-- `sights/<id>.json`: a finished thing that was shown, to keep or change, or only to read.
+- `sights/<id>.json`: a finished thing that was shown, to accept or rework, or only to read.
 - `opened/<document>.json`: which text of a document the person has had open.
 - `read/<document>.json`: which text of it they have marked as read. Only their press writes it.
 - `finished/<document>.json`: up to which of their words on it a session has said it is done.
@@ -186,6 +186,19 @@ class Sight:
     parts: tuple[str, ...] = ()  # a name for each file, where each can be liked or not by itself
     stands: str = ""  # where the thing is: a key of `desk_words.STANDS`, "" where its sender did not say
     where: str = ""  # where it is in use, or what would put it there
+    compared: tuple[int, ...] = ()  # the numbers of the files that are only there to compare with
+
+
+# A part named "Before", or "..., before". Cards that were made before `--before` name their old version so, and
+# this way the ones that are open lose the two buttons without being made again.
+BEFORE_RE = re.compile(r"\bbefore\W*$", re.IGNORECASE)
+
+
+def likable(parts: Sequence[str], compared: Sequence[int] = ()) -> set[int]:
+    """The numbers of the parts that get a Like and a No. None that is only there to compare with, and none
+    where one is left: there is nothing to tell apart, and the card's own two buttons decide on it."""
+    found = {n for n, name in enumerate(parts, 1) if n not in compared and not BEFORE_RE.search(name)}
+    return found if len(found) > 1 else set()
 
 
 def _now() -> str:
@@ -416,17 +429,21 @@ class Store:
         parts: Sequence[str] = (),
         stands: str = "",
         where: str = "",
+        compared: Sequence[int] = (),
     ) -> Sight:
         number = SIGHT + hashlib.sha256(f"{time.time_ns()}{title}".encode()).hexdigest()[:6]
         kept = tuple(self.keep_file(f"{number}-{i}", file) for i, file in enumerate(files, 1))
-        sight = Sight(number, title, note, topic, by, kept, _now(), text, "", tuple(parts), stands, where)
+        sight = Sight(
+            number, title, note, topic, by, kept, _now(), text, "", tuple(parts), stands, where, tuple(compared)
+        )
         self.keep_sight(sight)
         return sight
 
     def keep_sight(self, sight: Sight) -> None:
         data = asdict(sight)
-        if not sight.parts:  # a listener of an older version knows no such key
-            del data["parts"]
+        for name in ("parts", "compared"):  # a listener of an older version knows no such key
+            if not data[name]:
+                del data[name]
         write_json(self.home / "sights" / f"{sight.id}.json", data)
 
     def sights(self) -> list[Sight]:
@@ -435,6 +452,7 @@ class Store:
             if data := read_json(path):
                 data["files"] = tuple(data["files"])
                 data["parts"] = tuple(data.get("parts", ()))
+                data["compared"] = tuple(data.get("compared", ()))
                 made.append(Sight(**_known(Sight, data)))
         return sorted(made, key=lambda sight: (sight.at, sight.id))
 

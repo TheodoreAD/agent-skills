@@ -1309,12 +1309,14 @@ def test_a_thing_to_see_holds_nothing_up_and_leaves_once_looked_at(bakery: Path,
     assert store.receipt(sight["id"]).understood == "The shelf is straightened."
 
 
-def shown_and_said(repo: Path, capsys: pytest.CaptureFixture[str], *said: tuple[str, str]) -> str:
+def shown_and_said(
+    repo: Path, capsys: pytest.CaptureFixture[str], *said: tuple[str, str], stands: tuple[str, ...] = ("--to-read",)
+) -> str:
     """A shown thing with a text and a picture, and what the person pressed on it."""
     picture, reply = repo / "shelf.png", repo / "reply.md"
     picture.write_bytes(plain(30))
     reply.write_text("## Done\n\nThe shelf stands.\n\n## Said 2026: not a section of ours\n", encoding="utf-8")
-    call = ["show", "The new shelf", "--file", str(picture), "--text", str(reply), "--topic", "ovens", "--to-read"]
+    call = ["show", "The new shelf", "--file", str(picture), "--text", str(reply), "--topic", "ovens", *stands]
     assert desk.main([*call, "--note", "Look at the left end.", "--who", "joiner", "--path", str(repo)]) == 0
     picture.unlink()
     reply.unlink()
@@ -1407,6 +1409,39 @@ def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: p
     assert [line for line in said.words.split("\n") if line] == ["Like: Cat", "No: Owl", "more cats"]
 
 
+@pytest.mark.parametrize(
+    ("names", "marked"),
+    [
+        (["--before", "Old", "--part", "New"], []),
+        (["--part", "Before", "--part", "Now"], []),  # a card made before --before was there
+        (["--before", "Old", "--part", "Cat", "--part", "Owl"], [2, 3]),
+        (["--part", "Loud, before", "--part", "Loud, now", "--part", "Shy"], [2, 3]),
+    ],
+    ids=["one old and one new", "named before", "two things and an old one", "pairs"],
+)
+def test_what_is_only_there_to_compare_with_has_no_like_and_no_no(bakery: Path, names: list[str], marked: list[int]):
+    files: list[str] = []
+    for i in range(len(names) // 2):
+        (bakery / f"{i}.png").write_bytes(plain(30))
+        files += ["--file", str(bakery / f"{i}.png")]
+    assert desk.main(["show", "The bay", *files, *names, "--in-use", "in the shop", "--path", str(bakery)]) == 0
+    page = desk_page.project_page(on_desk(bakery)[0])
+    for number, name in enumerate(names[1::2], 1):
+        line = page.split(f"<p class=part data-part={number}>")[1].split("</p>")[0]
+        assert f"<b>{name}</b>" in line
+        assert ("data-mark" in line) == (number in marked)
+
+
+@pytest.mark.parametrize(
+    ("kind", "read_back"), [("fine", "The new one stays"), ("wrong", "Rework the new one")], ids=["accept", "rework"]
+)
+def test_an_accepted_or_reworked_thing_says_which_version_stays(
+    bakery: Path, capsys: pytest.CaptureFixture[str], kind: str, read_back: str
+):
+    number = shown_and_said(bakery, capsys, (kind, "and so"), stands=("--in-use", "in the shop"))
+    assert on_desk(bakery)[1].untaken()[number].you_said == read_back
+
+
 def test_a_shown_thing_leaves_the_page_and_what_was_said_stays(bakery: Path, capsys: pytest.CaptureFixture[str]):
     number = shown_and_said(bakery, capsys, ("words", "not this"))
     unshow = ["unshow", number, "--path", str(bakery)]
@@ -1452,15 +1487,16 @@ def shelf_call(repo: Path, *stands: str) -> list[str]:
     [
         (
             ["--in-use", "in the shop."],
-            ["Already in use: in the shop.", "it stays as it is.", "<b>Keep:</b>", "<b>Change:</b>"],
+            ["Already in use: in the shop.", "the new one stays.", "<b>Accept:</b>", "<b>Rework:</b>"],
         ),
         (
             ["--not-in-use", "the next opening"],
             [
                 "Made, not in use yet. What puts it there: the next opening.",
                 "still puts it there",
-                "<b>Keep:</b>",
-                "<b>Change:</b>",
+                "<b>Accept:</b>",
+                "<b>Rework:</b>",
+                "data-said='The new one stays'",
             ],
         ),
         (["--to-read"], ["Only to read", "it stays unread.", "<b>Fine:</b>", "<b>Wrong:</b>"]),

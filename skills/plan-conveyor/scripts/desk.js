@@ -673,7 +673,10 @@ function run(drafts) {
       const line = $(".now", screen);
       if (itemOf.get(id)?.piece) drawPiece(screen, id);
       else if (screen.classList.contains("question")) drawHeld(screen, id);
-      if (line) line.textContent = sent ? `${plain("given")}: ${sent.words || sent.said}` : gone(id) ? "This is decided, or it was withdrawn." : "";
+      // On a shown thing the words go with a button, so both are said; a question's words stand for themselves.
+      const both = itemOf.get(id)?.sight && sent?.kind !== "words";
+      const what = both ? [sent?.said, sent?.words].filter(Boolean).join(": ") : sent?.words || sent?.said;
+      if (line) line.textContent = sent ? `${plain("given")}: ${what}` : gone(id) ? "This is decided, or it was withdrawn." : "";
       for (const one of $$(".choose", screen)) one.disabled = gone(id);
       const hears = $(".hears", screen);
       if (hears && status) {
@@ -1112,7 +1115,9 @@ function run(drafts) {
       return;
     }
     unask(screen);
-    give(id, { kind, option, said: kind === "words" ? "in your own words" : kind, why: "", words });
+    const button = kind === "words" ? null : $(kind === "fine" ? "button.fine" : "button.bad", screen);
+    const said = button?.dataset.said ?? (kind === "words" ? "in your own words" : kind);
+    give(id, { kind, option, said, why: "", words });
   }
 
   // Wrong with nothing said yet: it waits for the words, and Send then sends them as Wrong.

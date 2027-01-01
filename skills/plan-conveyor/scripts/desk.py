@@ -111,7 +111,7 @@ from desk_state import (
     read_json,
     write_json,
 )
-from desk_words import STANDS
+from desk_words import CHOSE, STANDS
 
 import plans
 
@@ -235,10 +235,10 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
             given = replace(given, about=pieces[given.option]["doc"])
     label = next((o["label"] for o in question.get("options", ()) if o["key"] == given.option), "")
     said = label if given.kind == OPTION else SAID[given.kind]
-    # What may be kept or changed has buttons of those names, and the person reads back what they pressed.
+    # What may be accepted or reworked says which version stays, as its buttons do.
     decided = {one["id"] for one in drawn.get("sights", ()) if one.get("stands") != "to-read"}
     if given.id in decided:
-        said = {FINE: "keep it", WRONG: "change it"}.get(given.kind, said)
+        said = CHOSE.get(given.kind, said)
     if given.kind == LINK:
         said = f"{said} {given.option}"
     if given.id.startswith(SIGHT) and given.kind not in AFTER:
@@ -902,14 +902,15 @@ def cmd_show(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(
             "what they are to like or not is no reading: give --in-use or --not-in-use, or ask a question"
         )
-    parts = [decisions.one_line(name) for name in args.part or ()]
+    parts = [decisions.one_line(name) for name, _ in args.part or ()]
     if parts and (len(parts) != len(args.file) or not all(parts)):
-        raise decisions.DecisionError("--part names each --file, in the same order, or is left out")
+        raise decisions.DecisionError("--part and --before name each --file, in the same order, or are left out")
+    compared = [number for number, (_, before) in enumerate(args.part or (), 1) if before]
     stands, where = _standing(args)
     store = Store(project_of(args.path).home)
     files = [_file(name) for name in args.file]
     sight = store.add_sight(
-        args.title, files, args.note or "", args.topic or "", args.who or "", text, parts, stands, where
+        args.title, files, args.note or "", args.topic or "", args.who or "", text, parts, stands, where, compared
     )
     refresh(args.path)
     print(f"{sight.id}: on the page; crowley.py wait {sight.id} tells you what they say")
@@ -1193,18 +1194,26 @@ def _add_session_commands(commands: Any) -> None:
     show = add("show", "put a finished thing on the desk, to look at when the person likes", cmd_show)
     show.description = (
         "For what needs no answer. Say where it stands: --in-use, --not-in-use or --to-read; the card says it, and"
-        " what silence and each button do. Under it the person has a text box and two buttons: Keep and Change, or"
-        " on --to-read Fine and Wrong. Keep and Fine reach you as fine, Change and Wrong as wrong. Where you want"
+        " what silence and each button do. Under it the person has a text box and two buttons: Accept and Rework, or"
+        " on --to-read Fine and Wrong. Accept and Fine reach you as fine, Rework and Wrong as wrong. Where you want"
         " to know which one, or want to be told anything, ask a question with its choices instead"
-        f" (decisions.py new ... --choice); with --part they can like or not like each file, unasked. {ASK_INSTEAD}"
+        " (decisions.py new ... --choice). Several different things get a Like and a No each from --part; an old"
+        f" version that is there to compare with is named by --before, and gets neither. {ASK_INSTEAD}"
     )
     _add_stands(show)
     show.add_argument("title")
     show.add_argument("--file", action="append", default=[], help="a picture; several times")
     show.add_argument("--text", type=Path, metavar="FILE", help="a Markdown file to read there, beside or without one")
     show.add_argument("--note", help="what to know about it")
-    part = "a name for one --file, in their order; each then gets a Like and a No of its own. All of them or none"
-    show.add_argument("--part", action="append", metavar="NAME", help=part)
+    part = (
+        "a name for one --file, in their order; each gets a Like and a No of its own, where two or more have them."
+        " --part and --before name all the files or none"
+    )
+    show.add_argument("--part", action="append", type=lambda name: (name, False), metavar="NAME", help=part)
+    before = "as --part, for a file that is only there to compare with, such as the old version: no Like and no No"
+    show.add_argument(
+        "--before", action="append", dest="part", type=lambda name: (name, True), metavar="NAME", help=before
+    )
     show.add_argument("--topic")
     show.add_argument("--who", help="the name of this session")
 

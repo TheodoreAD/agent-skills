@@ -276,7 +276,7 @@ and nothing to choose from. "Which one do you like?" or "tell me …" is a quest
 `--text <file.md>` a text to read, beside a picture or alone. **Say where it stands**, with exactly
 one of these, and the card says it, with what silence and each button do:
 
-- **`--in-use "in the game"`** — it is used already; Change gets it changed.
+- **`--in-use "in the game"`** — it is used already; Rework gets it changed.
 - **`--not-in-use "the next release"`** — made, and this is what puts it to use, whether they answer
   or not.
 - **`--to-read`** — there is nothing to put to use or to judge. It stands in Reading, not in the
@@ -284,17 +284,22 @@ one of these, and the card says it, with what silence and each button do:
 
 **The Inbox holds only decisions, by kind.** A question is ⛔ Stopped where its record says what it
 holds up (`--blocks`) and the session that asked has not ended, else 🚦 Start?: give `--blocks` only
-for work in hand. A shown thing that is used or will be is 🆗 Keep?, with the buttons Keep and
-Change, which reach you as fine and wrong.
+for work in hand. A shown thing that is used or will be is 🆗 Accept?, with the buttons Accept and
+Rework, which reach you as fine and wrong. Not "Keep" and "Change": beside a before and an after
+each could mean either (2027-01-01, the person pressed Keep unsure of which). In a note, name the
+buttons by these words or not at all.
 
 **What waits for their yes before it is used is a question, not a shown thing**: `decisions.py new`
 with its choices. A thing that was shown without a state says so on its card;
 `crowley.py stands <id>` with one of the three sets it, and leaves read and unread as they were.
-`--part "<name>"`, one for each `--file`, puts a Like and a No under each, for clips or pictures
-that they may want to tell apart without being asked to. The person replies in words alone, or with
-a button, which carries what they typed; `wait` says which. `crowley.py unshow <id>` takes a thing
-off the page again, for one that is now asked as a question or no longer true. It refuses while
-words on it wait to be taken.
+`--part "<name>"`, one for each `--file`, puts a Like and a No under each, for several different
+things that they may want to tell apart without being asked to. **An old version that is only there
+to compare with is `--before "<name>"`** in place of its `--part`: it keeps its name and gets
+neither. Where one `--part` is left, it gets neither too, so one old and one new is the card's one
+decision. A name that is or ends in "before" counts as `--before`. The person replies in words
+alone, or with a button, which carries what they typed; `wait` says which. `crowley.py unshow <id>`
+takes a thing off the page again, for one that is now asked as a question or no longer true. It
+refuses while words on it wait to be taken.
 
 When the person has said something on it, `crowley.py take <id>`, with `--understood` wherever there
 are words or marks, writes the thing and their words to `docs/reading/<number>.md`; commit that file

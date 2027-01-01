@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2027-01-01
+status: landed
+updated: 2027-01-02
 ---
 
 # Decision records fail dprint
@@ -20,3 +20,9 @@ None.
 
 `decisions.py` leaves what it did not change as it was (front matter, tables) and writes new text as
 the repo's formatter would, with a test that answers a formatted record and compares it.
+
+## Done
+
+[DECISION: 2027-01-02, `decisions.py` now keeps each part of a record that did not change as its
+file has it, and writes new text as the formatter does: wrapped at 100 columns, double quotes,
+padded tables.]

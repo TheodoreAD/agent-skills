@@ -51,7 +51,7 @@ asked: 2026-12-20
 short: Round the times up?
 topic: times
 also: 57a
-undo: 'some work: the cards are printed again'
+undo: "some work: the cards are printed again"
 will: Every time is rounded up.
 replaces: 60, 93 (only the soups, for now)
 carried-out: docs/times.md
@@ -70,10 +70,10 @@ Eggs are timed in seconds today.
 - **A, Round up**: one rule, a little less exact
 - **B, Keep short ones exact, to the half minute** (Keep short ones)
 
-|  | A | B |
-| --- | --- | --- |
-| Time lost | 3 percent | none |
-| The bar | ![](bar-a) | ![](bar-b) |
+|           | A          | B          |
+| --------- | ---------- | ---------- |
+| Time lost | 3 percent  | none       |
+| The bar   | ![](bar-a) | ![](bar-b) |
 
 Recommended: A (leaning). It is one rule for every recipe.
 
@@ -147,6 +147,55 @@ def test_a_record_is_written_as_it_was_read():
 def test_a_formatter_that_wraps_the_quote_changes_nothing():
     wrapped = FULL.replace("> do B, but try eggs", "> do B, but try\n> eggs")
     assert decisions.parse(wrapped, "151") == decisions.parse(FULL, "151")
+
+
+FORMATTED = """\
+---
+short: Which oven bakes the bread?
+undo: "easy: Both ovens stay."
+---
+
+# The bread oven
+
+## Asked
+
+Which oven bakes the bread from now on?
+
+## Options
+
+- **A, The stone oven**: slower
+- **B, The steel oven**: faster
+
+|       | A     | B    |
+| ----- | ----- | ---- |
+| Crust | thick | thin |
+
+Without an answer: nothing changes
+"""
+
+LONG = (
+    "The stone oven is taken into use from Monday on, and the steel one is kept for the rolls only, as the baker asked."
+)
+
+
+def test_an_answer_leaves_the_rest_of_a_formatted_record_as_it_was(repo):
+    """And what it adds stands as the formatter writes it, so the repo's gate takes the file."""
+    folder = repo / "docs/decisions"
+    folder.mkdir(parents=True)
+    (folder / "1.md").write_bytes(FORMATTED.encode())
+    assert run(repo, "answer", "1", "--option", "A", "--words", "yes", "--effect", LONG, "--on", "2027-01-01") == 0
+    assert (folder / "1.md").read_text(encoding="utf-8") == FORMATTED + (
+        "\n## Answered 2027-01-01 by the user: A\n\n> yes\n\n"
+        "The stone oven is taken into use from Monday on, and the steel one is kept for the rolls only, as\n"
+        "the baker asked.\n"
+    )
+    assert decisions.main(["set", "1", "--will", "Bread: moves", "--dir", str(folder)]) == 0
+    assert 'will: "Bread: moves"\n' in (folder / "1.md").read_text(encoding="utf-8")
+
+
+def test_a_new_record_has_its_table_and_quotes_as_the_formatter_writes_them():
+    record = decisions.parse(FORMATTED, "1")
+    assert decisions.render(record) == FORMATTED
 
 
 # ---------------------------------------------------------------- what the ledger works out

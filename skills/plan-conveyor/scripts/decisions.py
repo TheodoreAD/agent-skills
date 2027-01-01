@@ -27,6 +27,7 @@ import json
 import math
 import re
 import sys
+import textwrap
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -124,6 +125,9 @@ class Answer:
     effect: str = ""
     to: str = ""  # `text_mark` of the question as it was shown
     given: str = ""  # which answer of the desk's this is, so that none is written twice
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "effect", _unwrapped_paragraphs(self.effect))
 
 
 @dataclass(frozen=True)
@@ -271,32 +275,72 @@ def _with_options(record: Record, lines: Sequence[str]) -> Record:
     )
 
 
+WIDTH = 100  # the columns a Markdown formatter wraps prose at
+# What begins a block that is not prose, and what a wrapped line may therefore not begin with.
+BLOCK_RE = re.compile(r"^(?:[-*+](?:\s|$)|--|[>|#!`~<=]|\d+[.)](?:\s|$)| )")
+LINK_RE = re.compile(r"!?\[[^\]]*\]\([^)]*\)")
+
+
+def wrapped(text: str, first: str = "", rest: str = "") -> str:
+    """A paragraph of prose on lines as a formatter writes them, its links whole. Anything else as it is.
+    `first` and `rest` begin its first line and the others, and count in their width."""
+    if not text or "\n" in text or BLOCK_RE.match(text):
+        return first + text
+    held = LINK_RE.sub(lambda m: m[0].replace(" ", "\0"), text)
+    lines = textwrap.wrap(
+        held, WIDTH, initial_indent=first, subsequent_indent=rest, break_long_words=False, break_on_hyphens=False
+    )
+    if any(BLOCK_RE.match(line[len(rest) :]) for line in lines[1:]):
+        return first + text
+    return "\n".join(lines).replace("\0", " ")
+
+
+def _wrapped_paragraphs(text: str) -> str:
+    return "\n\n".join(map(wrapped, text.split("\n\n")))
+
+
+def _unwrapped_paragraphs(text: str) -> str:
+    """Each paragraph of prose on one line, as it was before it was wrapped; a list or a table as it stands."""
+    parts = _paragraphs(text.split("\n"))
+    return "\n\n".join(p if any(map(BLOCK_RE.match, p.split("\n"))) else one_line(p) for p in parts)
+
+
+def _front_line(key: str, value: str) -> str:
+    """One key of the front matter, quoted as a formatter quotes it: double, where that needs no escape."""
+    scalar = plans.yaml_scalar(value)
+    if scalar.startswith("'") and '"' not in value and "\\" not in value:
+        scalar = f'"{value}"'
+    return f"{key}: {scalar}"
+
+
 def render(record: Record) -> str:
     """The file for a record. `parse(render(r))` gives the same record back."""
-    front = [f"{key}: {plans.yaml_scalar(record.front[key])}" for key in KEYS if record.front.get(key)]
+    front = [_front_line(key, record.front[key]) for key in KEYS if record.front.get(key)]
     out = ["---", *front, "---", "", f"# {record.title}", ""]
     if record.ask or record.context:
         out += ["## Asked", ""]
-        out += [part for text in (record.ask, record.context) if text for part in (text, "")]
+        out += [part for text in (wrapped(record.ask), record.context) if text for part in (text, "")]
     if record.options or record.otherwise:
         out += ["## Options", ""]
-        out += [*(_option_line(option) for option in record.options), ""] if record.options else []
+        out += [*(wrapped(_option_line(o)[2:], "- ", "  ") for o in record.options), ""] if record.options else []
         if record.rows:
-            out += [_table_line(["", *(o.key for o in record.options)]), "|" + " --- |" * (len(record.options) + 1)]
-            out += [_table_line([row.label, *row.cells]) for row in record.rows] + [""]
+            head = ["", *(o.key for o in record.options)]
+            out += [*_table([head, *([row.label, *row.cells] for row in record.rows)]), ""]
         if record.recommended != NO_LINK or record.sure:
             sure = f" ({record.sure})" if record.sure else ""
-            out += [f"Recommended: {record.recommended.ref or 'none'}{sure}. {record.recommended.note}".rstrip(), ""]
+            advice = f"Recommended: {record.recommended.ref or 'none'}{sure}. {record.recommended.note}"
+            out += [wrapped(advice.rstrip()), ""]
         if record.otherwise:
-            out += [f"Without an answer: {record.otherwise}", ""]
+            out += [wrapped(f"Without an answer: {record.otherwise}"), ""]
     for answer in record.answers:
         by = "the user" if answer.by == "user" else answer.by
         choice = f": {answer.option}{'' if answer.exact else ', changed'}" if answer.option else ""
         out += [f"## Answered {answer.on} by {by}{choice}", ""]
         if answer.to or answer.given:
             out += [f"<!-- to {answer.to}{f' given {answer.given}' if answer.given else ''} -->", ""]
-        out += [*(f"> {line}".rstrip() for line in answer.words.split("\n")), ""] if answer.words else []
-        out += [answer.effect, ""] if answer.effect else []
+        said = (wrapped(line, "> ", "> ").rstrip() for line in answer.words.split("\n"))
+        out += [*said, ""] if answer.words else []
+        out += [_wrapped_paragraphs(answer.effect), ""] if answer.effect else []
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -305,8 +349,39 @@ def _option_line(option: Option) -> str:
     return f"- **{option.key}, {option.name}**{label}{f': {option.differs}' if option.differs else ''}"
 
 
-def _table_line(cells: Iterable[str]) -> str:
-    return "| " + " | ".join(one_line(c).replace("|", "\\|") for c in cells) + " |"
+def _table(rows: Sequence[Sequence[str]]) -> list[str]:
+    """A table with its columns as wide as a formatter makes them. The first row is the head."""
+    cells = [[one_line(c).replace("|", "\\|") for c in row] for row in rows]
+    widths = [max(1, *(len(row[i]) for row in cells if i < len(row))) for i in range(max(map(len, cells)))]
+    cells.insert(1, ["-" * width for width in widths])
+    return ["| " + " | ".join(c.ljust(w) for c, w in zip(row, widths, strict=False)) + " |" for row in cells]
+
+
+def _sections(text: str) -> dict[tuple[str, int], str]:
+    """The parts of a record by their headings, each as it stands in the file; "" is the title's."""
+    parts = re.split(r"(?m)^(?=## )", text.split("\n---\n", 1)[-1])
+    found: dict[tuple[str, int], str] = {}
+    for part in parts:
+        heading = part.split("\n", 1)[0] if part.startswith("## ") else ""
+        found[heading, sum(1 for known, _ in found if known == heading)] = part.strip("\n")
+    return found
+
+
+def _kept(before: str, record: Record) -> str:
+    """The file for a record that had the text `before`: what did not change stands as it did, so that a
+    formatter's work on it is not undone."""
+    old = parse(before, record.id, record.path)
+    was, now = _sections(render(old)), _sections(render(record))
+    stands = _sections(before)
+    body = "\n\n".join(stands[key] if key in stands and was.get(key) == part else part for key, part in now.items())
+    lines = {m[1]: m[0] for m in re.finditer(r"(?m)^([\w-]+):.*(?:\n[ \t]+.*)*", before.split("\n---\n", 1)[0])}
+    keys = [key for key in lines if record.front.get(key)]
+    keys += [key for key in KEYS if record.front.get(key) and key not in keys]
+    front = [
+        lines[k] if k in lines and old.front.get(k) == record.front[k] else _front_line(k, record.front[k])
+        for k in keys
+    ]
+    return "\n".join(["---", *front, "---", "", body]) + "\n"
 
 
 # ---------------------------------------------------------------- the ledger
@@ -1056,7 +1131,14 @@ def save(record: Record) -> None:
     if not reads_back(record):
         raise DecisionError(f"decision {record.id} would not read back as given: a heading or a quote inside a field?")
     record.path.parent.mkdir(parents=True, exist_ok=True)
-    record.path.write_text(render(record), encoding="utf-8", newline="\n")
+    try:
+        before = record.path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        before = ""
+    text = render(record)
+    if before and parse(kept := _kept(before, record), record.id, record.path) == record:
+        text = kept
+    record.path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _links(values: Sequence[str]) -> str:
@@ -1156,7 +1238,7 @@ def cmd_new(args: argparse.Namespace, at: Place) -> int:
         one_line(args.title),
         at.folder / f"{number}.md",
         one_line(args.ask or ""),
-        (args.context or "").strip(),
+        _wrapped_paragraphs((args.context or "").strip()),
         options,
         rows,
         Link("" if args.sure == "taste" else key.strip(), one_line(why)),
@@ -1342,7 +1424,7 @@ def cmd_set(args: argparse.Namespace, at: Place) -> int:
         record,
         front=front,
         ask=record.ask if args.ask is None else one_line(args.ask),
-        context=record.context if args.context is None else args.context.strip(),
+        context=record.context if args.context is None else _wrapped_paragraphs(args.context.strip()),
         otherwise=record.otherwise if args.otherwise is None else one_line(args.otherwise),
     )
     if args.put_off == UNCHANGED:

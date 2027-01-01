@@ -1,6 +1,6 @@
 ---
 status: in-progress
-updated: 2026-12-28
+updated: 2027-01-02
 source_repo:
 source_session:
 source_moment:
@@ -83,7 +83,9 @@ listener deleted.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: is his repo public or private? The user's to say.]
+[DECISION: Public from the start (decision 18, 2027-01-01). (decided 2027-01-02)]
+
+The question as it stood: is his repo public or private? The user's to say.
 
 [NEEDS CLARIFICATION: who installs him on each machine? Proposed: `win-configs` on Windows and
 `power-user-linux-setup` on Linux, each by a plan filed there.]

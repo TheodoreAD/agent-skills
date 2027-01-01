@@ -123,6 +123,12 @@ Archive. Each press sends, and the person can take an answer back until a sessio
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
 two places to answer are worse than either.
 
+**How the page keeps a button with its thing** (2027-01-01, the person could not tell which piece a
+button belonged to). Several pieces are each a numbered box: name, player or picture, its own
+buttons in one row that never wraps. The choices of a round stand in one row, Later and More in the
+next. **So a thing to be chosen between gets its picture in its own option**, not a side-by-side
+picture of all of them above the choices: the page cannot take one picture apart, and shrinks it.
+
 1. **One question asks one thing, and makes sense alone in ten seconds**, to somebody who has read
    nothing else: one or two sentences of context, two or three options, four where each is a real
    one, your advice. Is there a "how far" behind the "whether"? Ask the "whether" alone, and the

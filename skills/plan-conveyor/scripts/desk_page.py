@@ -177,7 +177,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"'
         f' data-shows="{esc(question.get("shows", ""))}"{hard} hidden>'
         f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
-        f"{_again(question)}{holds}{paragraphs(question['about'], ' class=about')}{first}{_explains(drawn, question)}"
+        f"{_again(question)}{holds}{_about(question, ' class=about')}{first}{_explains(drawn, question)}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
@@ -312,10 +312,11 @@ def _options(drawn: Json, question: Json) -> str:
     to choose; else it stands above."""
     options, switch = question["options"], question["switch"]
     pictured = any(option["picture"] for option in options)
+    fuller = _fuller(question)
     cards = "".join(
         f"<article><h2>{inline(option['label'])}</h2>"
         f"{picture(drawn, option['picture'], switch) if pictured else '<span></span>'}"
-        f"<p>{sentence(option['differs'])}</p>"
+        f"<p>{fuller.get(option['key'], '')}{sentence(option['differs'])}</p>"
         + button(
             "choose",
             "choose",
@@ -328,7 +329,7 @@ def _options(drawn: Json, question: Json) -> str:
     )
     shown = question["show"]
     if not pictured:
-        above = "".join(f"<div class=today>{picture(drawn, n, switch, caption=True)}</div>" for n in shown)
+        above = _shown(drawn, shown, switch)
         beside = ""
     else:
         above = ""
@@ -340,6 +341,48 @@ def _options(drawn: Json, question: Json) -> str:
     above = _compare(drawn, question) + above
     cards, columns = beside + cards, len(options) + (len(shown) if pictured else 0)
     return f"{above}<div class=options style='--n:{columns}'>{cards}</div>" if cards else above
+
+
+def _shown(drawn: Json, names: Sequence[str], switch: Sequence[str]) -> str:
+    """The pictures and sounds above the choices. Several are numbered, each in a box with its name; sounds
+    stand side by side, so that the choices are not pushed far down."""
+    if len(names) < 2:
+        return "".join(f"<div class=today>{picture(drawn, n, switch, caption=True)}</div>" for n in names)
+    units = "".join(
+        _unit(
+            i,
+            drawn["pictures"].get(name, {}).get("caption", ""),
+            f"<div class=today>{picture(drawn, name, switch)}</div>",
+        )
+        for i, name in enumerate(names, 1)
+    )
+    found = (drawn["pictures"].get(name, {}).get("views", {}).values() for name in names)
+    sounds = all(is_sound(file["file"]) for views in found for file in views)
+    return f"<div class='units{' sounds' if sounds else ''}'>{units}</div>"
+
+
+def _rows(question: Json) -> list[Json]:
+    """The rows of the table that compares the options; not a row of the pictures that their cards show."""
+    own = {option["picture"] for option in question["options"]}
+    return [row for row in question["rows"] if row["kind"] != "pictures" or not own.issuperset(row["cells"])]
+
+
+def _fuller(question: Json) -> dict[str, str]:
+    """The longer name of an option, for its card, where it says more than the card and the question do. A table
+    of the options has the names at its head."""
+    if _rows(question):
+        return {}
+    above = f"{question['short']} {question['about']}"
+    return {
+        o["key"]: f"<span class=fuller>{sentence(o['name'])}</span> "
+        for o in question["options"]
+        if not (_only_fills(o["name"], o["label"]) or _repeats(o["name"], f"{above} {o['label']} {o['differs']}"))
+    }
+
+
+def _about(question: Json, kind: str = "") -> str:
+    """What is asked, where it says more than the title does."""
+    return "" if _repeats(question["about"], question["short"]) else paragraphs(question["about"], kind)
 
 
 def _needs(option: Json) -> str:
@@ -382,9 +425,7 @@ def _details(drawn: Json, question: Json) -> str:
     needed = {option["opens"] for option in question["options"] if option["opens"]}
     out = "".join(_read_first(table) for table in question["tables"] if table["title"] in needed)
     out += paragraphs(_new_context(question))
-    own = {option["picture"] for option in question["options"]}
-    rows = [row for row in question["rows"] if row["kind"] != "pictures" or not own.issuperset(row["cells"])]
-    if rows:
+    if rows := _rows(question):
         head = "".join(f"<th scope=col>{inline(option['name'])}</th>" for option in question["options"])
         body = "".join(
             f"<tr><th scope=row>{inline(row['label'])}</th>"
@@ -393,15 +434,6 @@ def _details(drawn: Json, question: Json) -> str:
             for row in rows
         )
         out += f"<div class=wide><table><tr><td></td>{head}</tr>{body}</table></div>"
-    else:
-        above = f"{question['short']} {question['about']}"
-        fuller = [
-            o
-            for o in question["options"]
-            if not (_only_fills(o["name"], o["label"]) or _repeats(o["name"], f"{above} {o['label']} {o['differs']}"))
-        ]
-        items = "".join(f"<li><b>{inline(o['label'])}:</b> {inline(o['name'])}</li>" for o in fuller)
-        out += f"<ul>{items}</ul>" if items else ""
     figures = (picture(drawn, name, question["switch"], caption=True) for name in question["figures"])
     out += "".join(f"<div class=figure>{figure}</div>" for figure in figures)
     for table in (table for table in question["tables"] if table["title"] not in needed):
@@ -415,8 +447,17 @@ def _sounds(drawn: Json, question: Json) -> list[str]:
 
 
 def _paths(files: Sequence[str]) -> str:
-    """Where each sound lies, for a view of the page that cannot play it."""
-    return "".join(f"<p class=path>Sound file: <code>{esc(file)}</code></p>" for file in files)
+    """Where each sound lies, for a view of the page that cannot play it: folded away, since few need it."""
+    found = "".join(f"<p class=path>Sound file: <code>{esc(file)}</code></p>" for file in files)
+    return found and f"<details class=files><summary>Sound files</summary>{found}</details>"
+
+
+def _unit(number: int, name: str, shown: str, below: str = "") -> str:
+    """One piece of several in a box of its own: its number and name on top, then the piece, then what can be
+    pressed on it. `number` is 0 for a piece that is alone."""
+    head = f"<b class=number>{number}</b> " if number else ""
+    head += f"<b>{inline(name)}</b>" if name else ""
+    return f"<div class=unit>{f'<p class=name>{head}</p>' if head else ''}{shown}{below}</div>"
 
 
 def _only_fills(name: str, label: str) -> bool:
@@ -702,20 +743,23 @@ def _sight(drawn: Json, sight: Json) -> str:
     # What the person reads back once pressed, where the page's own word for it would not say which version stays.
     said = {kind: f"data-said='{esc(CHOSE[kind])}'" if yes == "keep" else "" for kind in ("fine", "wrong")}
     pictures = ""
+    several = len(sight["files"]) > 1
     for i, file in enumerate(sight["files"]):
         shown = (
             f'<div class=sound>{button("hear", "hear")}<audio controls preload=metadata src="{source}&amp;n={i}" '
-            f'aria-label="{esc(sight["title"])}"></audio></div>{_paths([file])}'
+            f'aria-label="{esc(sight["title"])}"></audio></div>'
             if is_sound(file)
             else '<figure><button type=button class=zoom aria-label="Enlarge">'
             f'<img loading=lazy src="{source}&amp;n={i}" alt="{esc(sight["title"])}"></button></figure>'
         )
-        pictures += f"<div>{shown}{_marks(i + 1, parts[i], i + 1 in marked)}</div>" if parts else shown
+        below = _marks(i + 1, parts[i]) if i + 1 in marked else ""
+        pictures += _unit(i + 1 if several else 0, parts[i] if parts else "", shown, below)
     return (
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
         f"<h1 tabindex=-1>{label('reading' if _kind(sight) == 'read' else 'row-keep')} {inline(sight['title'])}</h1>"
         f"{_stands(sight)}{paragraphs(sight['note'])}"
-        f"{pictures and f'<div class=pic>{pictures}</div>'}{document(sight.get('text') or '')}"
+        f"{pictures and f'<div class=pic>{pictures}</div>'}{_paths([f for f in sight['files'] if is_sound(f)])}"
+        f"{document(sight.get('text') or '')}"
         f"{_said_on(sight)}<p class=now aria-live=polite></p>"
         f"<form class=tell><label for='w{sid}'>{label('reply')}</label>"
         f"<textarea class=draft id='w{sid}' rows=3></textarea><p class=prompt hidden></p>"
@@ -738,17 +782,13 @@ def _stands(sight: Json) -> str:
     return f"<div class=stands><p><b>{inline(state)}</b></p><p>{then}</p></div>"
 
 
-def _marks(number: int, name: str, to_mark: bool) -> str:
-    """One part of a shown thing by its name, to like or not where there is something to tell apart."""
-    marks = (
-        ""
-        if not to_mark
-        else "".join(
-            button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
-            for word, mark in (("like", "+"), ("no", "-"))
-        )
+def _marks(number: int, name: str) -> str:
+    """Like and No for one part of a shown thing, where there is something to tell apart."""
+    marks = "".join(
+        button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
+        for word, mark in (("like", "+"), ("no", "-"))
     )
-    return f"<p class=part data-part={number}><b>{inline(name)}</b> {marks}</p>"
+    return f"<p class=part data-part={number}>{marks}</p>"
 
 
 def _said_on(sight: Json) -> str:
@@ -808,8 +848,9 @@ def _round_line(drawn: Json, number: str) -> str:
         )
         for option in question["options"]
     )
-    ways += _way(_ATTRIBUTES["later"], f"{sign('later')} {LABELS['later'].word}", "It comes back when it has changed.")
-    ways += _way(_ATTRIBUTES["more"], f"{sign('more')} {LABELS['more'].word}", "An agent finds out more first.")
+    # The answers in one row, and what is no answer in a row of its own below them.
+    other = _way(_ATTRIBUTES["later"], f"{sign('later')} {LABELS['later'].word}", "It comes back when it has changed.")
+    other += _way(_ATTRIBUTES["more"], f"{sign('more')} {LABELS['more'].word}", "An agent finds out more first.")
     looks = ("show", "compare", "figures", "explains", "switch", "rows", "tables")
     more = any(question[name] for name in looks) or any(option["picture"] for option in question["options"])
     seen = f"<p><a class=whole href='#q{line}'>There is more to look at: open it.</a></p>" if more else ""
@@ -824,9 +865,10 @@ def _round_line(drawn: Json, number: str) -> str:
     return (
         f'<li data-line="{line}" data-to="{esc(question["to"])}">'
         f"<h2><b class=number>{esc(number)}</b> {inline(question['short'])}</h2>"
-        f"{paragraphs(question['about'])}{paragraphs(question['context'])}{seen}"
+        f"{_about(question)}{paragraphs(question['context'])}{seen}"
         f"<p class=advice>{advised}</p>{hard if how == 'hard' else ''}"
         f"<div class=ways role=group aria-label='Answer to {esc(number)}'>{ways}</div>"
+        f"<div class=ways role=group aria-label='Or, on {esc(number)}'>{other}</div>"
         f"<textarea class=draft rows=1 aria-label='Your words on {esc(number)}' "
         f"placeholder='{LABELS['words'].word}: alone, or with a choice'></textarea>"
         "<p class=prompt role=status hidden></p>"

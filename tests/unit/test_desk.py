@@ -1399,7 +1399,8 @@ def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: p
     [sight] = drawn["sights"]
     number = sight["id"]
     page = desk_page.project_page(drawn)
-    assert "data-part=2><b>Owl</b>" in page
+    assert "<b class=number>2</b> <b>Owl</b></p>" in page
+    assert "<p class=part data-part=2>" in page
 
     assert give(bakery, number, capsys, kind="words", option="3+")[0] == 1
     assert give(bakery, number, capsys, kind="words", option="1+,2-", words="more cats")[0] == 0
@@ -1427,9 +1428,8 @@ def test_what_is_only_there_to_compare_with_has_no_like_and_no_no(bakery: Path, 
     assert desk.main(["show", "The bay", *files, *names, "--in-use", "in the shop", "--path", str(bakery)]) == 0
     page = desk_page.project_page(on_desk(bakery)[0])
     for number, name in enumerate(names[1::2], 1):
-        line = page.split(f"<p class=part data-part={number}>")[1].split("</p>")[0]
-        assert f"<b>{name}</b>" in line
-        assert ("data-mark" in line) == (number in marked)
+        assert f"<b class=number>{number}</b> <b>{name}</b></p>" in page
+        assert (f"<p class=part data-part={number}>" in page) == (number in marked)
 
 
 @pytest.mark.parametrize(

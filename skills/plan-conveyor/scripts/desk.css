@@ -515,12 +515,21 @@ summary {
 .round-items .holds {
   color: var(--hold);
 }
+/* one row however many there are: a long name or sentence wraps under its button, the row never does */
 .ways {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 17rem);
+  align-items: start;
   gap: 0.5rem 1rem;
   margin: 0.6rem 0;
+}
+@media (max-width: 44rem) {
+  .ways {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .way {
   display: flex;
@@ -1092,17 +1101,60 @@ article pre {
 .sight .stands p {
   margin: 0.2rem 0;
 }
+/* one piece of several: a box, so that a name and a button can only belong to what is in it */
+.unit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  padding: 0.6rem;
+}
+.unit .name {
+  margin: 0;
+}
+.unit .sound {
+  flex-wrap: nowrap;
+}
+.unit audio {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .part {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 0.4rem;
-  margin: 0.4rem 0 0.8rem;
+  margin: auto 0 0;
 }
-.sight .pic {
+.part button {
+  white-space: nowrap;
+}
+.units {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+.units.sounds,
+.sight > .body > .pic {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+}
+.sight > .body > .pic {
+  display: grid;
+  gap: 0.6rem;
+}
+/* a thing that is shown alone has the width to itself */
+.sight > .body > .pic > .unit:only-child {
+  grid-column: 1 / -1;
+}
+.files summary {
+  color: var(--quiet);
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.fuller {
+  font-weight: 600;
 }
 /* a piece of reading: the short version first, at the width of a text */
 .piece {

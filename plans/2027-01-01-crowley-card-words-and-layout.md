@@ -27,10 +27,12 @@ got Like and No on both versions, and could not tell which piece a button belong
 - `crowley.py show --before "<name>"` names an old version with no Like or No; a lone `--part` gets
   none either, and a name ending in "before" counts, so open cards changed with no write to them.
 
-## Next: the layout
+## The layout
 
-The person's complaint, as the head office sorted it from screenshots. The screen of similar
-questions reads well and is the model.
+The person's complaint, as the head office sorted it from screenshots. All but 5 are done, checked
+on copies of the real cards at 1100 and 1920 and by `pytest tests/browser`. 5 is done only as far as
+the page can: pictures that options carry stand in their cards, but card 21 shows one picture of all
+four signs, which only its asker can split, one picture for each option.
 
 1. A piece (player or picture) is one boxed unit: name on top, then the piece, then its buttons.
 2. Buttons never wrap; the name does.

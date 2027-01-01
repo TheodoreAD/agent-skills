@@ -26,3 +26,9 @@ the repo's formatter would, with a test that answers a formatted record and comp
 [DECISION: 2027-01-02, `decisions.py` now keeps each part of a record that did not change as its
 file has it, and writes new text as the formatter does: wrapped at 100 columns, double quotes,
 padded tables.]
+
+## Migrated to
+
+- `skills/plan-conveyor/references/design-rationale.md`, "Pictures that are compared, and records
+  that are answered": why unchanged parts are kept; the behaviour and its test are in
+  `scripts/decisions.py` and `tests/unit/test_decisions.py`.

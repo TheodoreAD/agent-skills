@@ -26,3 +26,9 @@ The note in `check`: it is a few lines, and a round is meant for short questions
 [DECISION: 2027-01-02, a round shows each option's picture with its button, over a note in `check`:
 the person compares by eye, and a note would only have moved the question off the round. A round's
 pictures had also never loaded.]
+
+## Migrated to
+
+- `skills/plan-conveyor/references/design-rationale.md`, "Pictures that are compared, and records
+  that are answered": the choice and the note-in-check alternative; `references/decisions.md`
+  already says a picture stands with its button.

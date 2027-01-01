@@ -1561,3 +1561,16 @@ sent), and leaving it as it was.
 is installed by copying files. XState 5.33.5 is 2.2 MB unpacked and would be the page's one
 dependency. Plain data in `desk_logic.js` gives the same three checks (every state reached, no press
 that leads nowhere, no send without undo) and one browser test for each press.
+
+## Pictures that are compared, and records that are answered
+
+- **Options' pictures are large, and a round shows them with their buttons** (2027-01-01: as stamps,
+  colour themes and fonts could only be compared by opening each one, and a round hid them behind a
+  press). Landscape pictures take the card's width one under another, upright ones stand two
+  abreast, and `###` parts follow the choices where options are pictured, so that extras are not
+  read first. Rejected for rounds: a note in `check` saying that a round hides pictures. It is a few
+  lines, but the person chooses by eye, and the note would only have moved the question off the
+  round.
+- **`decisions.py` keeps what it did not change as the file has it**, and writes new text as a
+  markdown formatter would. Rewriting the whole record left every answered one failing the
+  repository's format gate.

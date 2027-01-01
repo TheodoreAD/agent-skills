@@ -25,3 +25,9 @@ side-by-side view that steps through them. Put "more by name" below the choices.
 [DECISION: 2027-01-02, large pictures of options take the card's width, landscape ones one under
 another and upright ones two abreast; `###` parts follow the choices where options are pictured.
 Seen on copies of cards 23 and 24.]
+
+## Migrated to
+
+- `skills/plan-conveyor/references/design-rationale.md`, "Pictures that are compared, and records
+  that are answered": how compared pictures are laid out and why; the layout itself is in
+  `scripts/desk_page.py` and `desk.css`.

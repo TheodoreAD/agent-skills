@@ -24,8 +24,9 @@ got Like and No on both versions, and could not tell which piece a button belong
 
 - The buttons of a shown thing are Accept and Rework, the kind is "Accept?", and the card and the
   Outbox say "The new one stays" or "Rework the new one".
-- `crowley.py show --before "<name>"` names an old version with no Like or No; a lone `--part` gets
-  none either, and a name ending in "before" counts, so open cards changed with no write to them.
+- `crowley.py show --before "<name>"` names an old version with no buttons of its own; a lone
+  `--part` gets none either, and a name ending in "before" counts, so open cards changed with no
+  write to them.
 
 ## The layout
 

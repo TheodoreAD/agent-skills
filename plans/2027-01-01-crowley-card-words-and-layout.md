@@ -44,8 +44,12 @@ four signs, which only its asker can split, one picture for each option.
 
 Checked at 1100 and 1920 wide with many pieces, by a screenshot, and `pytest tests/browser`.
 
-## Left for others
+## Where it stands
 
-- The note of open card s-4e3323 says "press Change". Its sender makes it again.
-- Then: full gate, push, reinstall, Crowley on the installed code; retire this plan into
-  `skills/plan-conveyor/references/decisions.md`, "On the page".
+Pushed (1828e15, ce991e4), installed, and the person's page serves it. The rules are in
+`skills/plan-conveyor/references/decisions.md`, "On the page"; this plan is retired once the person
+has judged the words and the layout and the two things below are done.
+
+- The note of open card s-4e3323 (the game's desk) says "press Change". Its sender shows it again
+  with "Rework" and `--before "Before"`.
+- Card 21 shows one picture of all four signs. Its asker gives each option a picture of its own.

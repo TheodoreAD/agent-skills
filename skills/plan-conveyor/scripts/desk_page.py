@@ -24,6 +24,8 @@ UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
 # What is wrong with all the options: its button, and as the agent reads it.
 REASONS = (("missing", "an option is missing"), ("wrong", "the question is wrong"))
 MANY_PICTURES = 3  # side by side they need the width, and the facts go below
+# A screen of this width or more is not read at a third of it: such pictures of options get the card's whole width.
+WIDE_PICTURE = 600
 REPEATS = 0.7  # from this share of its words standing above, a line says nothing new
 PICTURE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
@@ -143,6 +145,17 @@ def _cut(crop: Sequence[float], file: Json) -> tuple[str, str] | None:
 # ---------------------------------------------------------------- a question's screen
 
 
+def _shape(drawn: Json, options: Sequence[Json]) -> str:
+    """How the pictures of options are laid out to be compared: "stacked", one under another, where one is a
+    wide screen; "pairs", two abreast, where they are large and upright; "" where they are small enough to
+    stand in one row, or there are none."""
+    views = (drawn["pictures"].get(o["picture"], {}).get("views", {}) for o in options)
+    large = [file for found in views for file in found.values() if file.get("width", 0) >= WIDE_PICTURE]
+    if not large:
+        return ""
+    return "stacked" if any(file["width"] > file.get("height", 0) for file in large) else "pairs"
+
+
 def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     qid, number = esc(uid(drawn, question["id"])), esc(question["id"])
     kinds = question["may"]
@@ -170,6 +183,10 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
     # What is short is read before the choice, where it helps; what is long would push the choice out of sight.
     first, details = (f"<div class=brief>{details}</div>", "") if _is_brief(details) else ("", details)
     hard = " data-hard" if question["undo"]["how"] == "hard" else ""
+    # Pictures of the options are what is to be compared: whatever else there is to see follows the choice.
+    explains = _explains(drawn, question)
+    after = explains if any(option["picture"] for option in options) else ""
+    before_choice = "" if after else explains and f"{explains}<h2 class=pick>{inline(question['short'])}</h2>"
     pictures = sum(bool(option["picture"]) for option in options) + len(question["show"])
     pictures += 2 * len(question["compare"]) + sum(len(r["cells"]) for r in question["rows"] if r["kind"] == "pictures")
     kind = "screen question wide" if pictures >= MANY_PICTURES else "screen question"
@@ -177,7 +194,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         f'<section class="{kind}" id="q{qid}" data-id="{qid}" data-to="{esc(question["to"])}"'
         f' data-shows="{esc(question.get("shows", ""))}"{hard} hidden>'
         f"<div class=body><h1 tabindex=-1><b class=number>{number}</b> {inline(question['short'])}</h1>"
-        f"{_again(question)}{holds}{_about(question, ' class=about')}{first}{_explains(drawn, question)}"
+        f"{_again(question)}{holds}{_about(question, ' class=about')}{first}{before_choice}"
         f"{_switch(question)}{_options(drawn, question)}{advised}"
         f"<p class=stakes>{stakes}</p>"
         "<p class=now aria-live=polite></p>"
@@ -187,7 +204,7 @@ def question_screen(drawn: Json, subject: Json, question: Json) -> str:
         f"<form class=own><label for='w{qid}'>{label('words')}</label>"
         f"<textarea class=draft id='w{qid}' rows=1 placeholder=' '></textarea>"
         f"{button('answer', 'usewords').replace('type=button', 'type=submit')}</form>"
-        "</div>"
+        f"</div>{after}"
         f"{details and f'<div class=full><h2>{more}</h2>{details}</div>'}</div>"
         f"<aside class=facts>{_facts(drawn, subject, question)}</aside></section>"
     )
@@ -293,7 +310,7 @@ def _explains(drawn: Json, question: Json) -> str:
         f"<div class=drawn>{''.join(picture(drawn, name, question['switch']) for name in part['pictures'])}</div></div>"
         for part in question["explains"]
     )
-    return f"<div class=explains>{parts}</div><h2 class=pick>{inline(question['short'])}</h2>" if parts else ""
+    return f"<div class=explains>{parts}</div>" if parts else ""
 
 
 def _switch(question: Json) -> str:
@@ -340,7 +357,8 @@ def _options(drawn: Json, question: Json) -> str:
         )
     above = _compare(drawn, question) + above
     cards, columns = beside + cards, len(options) + (len(shown) if pictured else 0)
-    return f"{above}<div class=options style='--n:{columns}'>{cards}</div>" if cards else above
+    kind = f"options {_shape(drawn, options)}".strip()
+    return f"{above}<div class='{kind}' style='--n:{columns}'>{cards}</div>" if cards else above
 
 
 def _shown(drawn: Json, names: Sequence[str], switch: Sequence[str]) -> str:
@@ -843,10 +861,10 @@ def together(drawn: Json) -> list[Json]:
     return like + rounds
 
 
-def _way(attributes: str, text: str, then: str) -> str:
-    """One answer to a line of a round, with what a press on it sets going under it."""
+def _way(attributes: str, text: str, then: str, shown: str = "") -> str:
+    """One answer to a line of a round, its picture above it and what a press on it sets going under it."""
     pressed = f"<button type=button class=give aria-pressed=false {attributes}>{text}</button>"
-    return f"<div class=way>{pressed}<small>{then}</small></div>"
+    return f"<div class=way>{shown}{pressed}<small>{then}</small></div>"
 
 
 def _round_line(drawn: Json, number: str) -> str:
@@ -863,14 +881,17 @@ def _round_line(drawn: Json, number: str) -> str:
             f'data-kind=option data-option="{esc(option["key"])}" data-said="{esc(option["label"])}"{_needs(option)}',
             inline(option["label"]),
             sentence(option["differs"]),
+            picture(drawn, option["picture"], question["switch"]) if option["picture"] else "",
         )
         for option in question["options"]
     )
     # The answers in one row, and what is no answer in a row of its own below them.
     other = _way(_ATTRIBUTES["later"], f"{sign('later')} {LABELS['later'].word}", "It comes back when it has changed.")
     other += _way(_ATTRIBUTES["more"], f"{sign('more')} {LABELS['more'].word}", "An agent finds out more first.")
-    looks = ("show", "compare", "figures", "explains", "switch", "rows", "tables")
-    more = any(question[name] for name in looks) or any(option["picture"] for option in question["options"])
+    looks = ("show", "compare", "figures", "explains", "switch", "tables")
+    more = any(question[name] for name in looks) or bool(_rows(question))
+    pictured = any(option["picture"] for option in question["options"])
+    shape = f" pictured {_shape(drawn, question['options'])}".rstrip() if pictured else ""
     seen = f"<p><a class=whole href='#q{line}'>There is more to look at: open it.</a></p>" if more else ""
     how, why = question["undo"]["how"], question["undo"]["why"]
     hard = f"<p class=holds>{label('undone')} {sentence(UNDO_WORDS.get(how, how))} {sentence(why)}</p>"
@@ -886,7 +907,7 @@ def _round_line(drawn: Json, number: str) -> str:
         f"<h2><b class=number>{esc(number)}</b> {inline(question['short'])}</h2>"
         f"{_about(question)}{paragraphs(question['context'])}{seen}"
         f"<p class=advice>{advised}</p>{hard if how == 'hard' else ''}"
-        f"<div class=ways role=group aria-label='Answer to {esc(number)}'>{ways}</div>"
+        f"<div class='ways{shape}' role=group aria-label='Answer to {esc(number)}'>{ways}</div>"
         f"<div class=ways role=group aria-label='Or, on {esc(number)}'>{other}</div>"
         f"<textarea class=draft rows=1 aria-label='Your words on {esc(number)}' "
         f"placeholder='{LABELS['words'].word}: alone, or with a choice'></textarea>"

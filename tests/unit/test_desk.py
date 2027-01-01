@@ -468,6 +468,42 @@ def test_the_questions_of_a_round_share_one_screen_whatever_they_are(bakery: Pat
     assert "The oven is sold." in page
 
 
+def pictured(repo: Path, width: int, height: int = 8, **front: str) -> None:
+    """Question 1 with a picture for each option, `width` points wide, and one thing to know with its own."""
+    for name, shade in (("stone", 30), ("steel", 40), ("crust", 50)):
+        (repo / f"docs/{name}.png").write_bytes(png(*[bytes([0]) + bytes([shade] * width)] * height))
+    table = "|      | A | B |\n| --- | --- | --- |\n| Oven | ![Stone](docs/stone.png) | ![Steel](docs/steel.png) |\n\n"
+    text = about("ovens", **front).replace("Recommended:", table + "Recommended:")
+    text = text.replace("## Options", "### The crust\n\nIt is thick.\n\n![Crust](docs/crust.png)\n\n## Options")
+    (repo / "docs/decisions/1.md").write_text(text, encoding="utf-8")
+
+
+def test_a_round_shows_the_picture_of_each_option_with_its_button(bakery: Path):
+    pictured(bakery, 700, round="This week")
+    (bakery / "docs/decisions/2.md").write_text(about("ovens", round="This week"), encoding="utf-8")
+    drawn = screens_of(bakery)
+    first, second = desk_page._round_screen(drawn, drawn["rounds"][0]).split("<li ")[1:]
+    ways = first.split("<div class=way>")
+    assert ['alt="Stone"' in ways[1], 'alt="Steel"' in ways[2]] == [True, True]
+    assert "class='ways pictured stacked'" in first
+    assert "<img " not in second
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "kind"),
+    [(700, 8, "options stacked"), (700, 900, "options pairs"), (64, 8, "options")],
+    ids=["a wide screen", "an upright one", "a sprite"],
+)
+def test_large_pictures_of_options_take_the_cards_width_and_more_comes_after(
+    bakery: Path, width: int, height: int, kind: str
+):
+    pictured(bakery, width, height)
+    drawn = screens_of(bakery)
+    page = desk_page.question_screen(drawn, drawn["subjects"][0], drawn["questions"]["1"])
+    assert f"class='{kind}'" in page
+    assert page.index('alt="Stone"') < page.index('alt="Crust"')
+
+
 @pytest.mark.parametrize(
     "front",
     [{"blocks": "work (No bread is baked until then.)"}, {"new": "The oven has cracked."}],

@@ -1130,8 +1130,8 @@ function run(drafts) {
         post(id, "read", {}).catch(() => (online = false));
       }
     }
+    if (screen || like) loadPictures(shown);
     if (screen) {
-      loadPictures(screen);
       const order = orderOf(listed().groups);
       const next = screenOf(following(order, open).slice(1));
       if (next) loadPictures(next);

@@ -94,7 +94,8 @@ notes what is left. The limits stand in `desk_questions.py` alone.
 
 **What has to be understood first** stands above the choice: in `--context`, each `### A line`
 begins one thing to know, in one or two sentences and with at least one picture (`crowley.py keep`
-prints the line for it). At most two of them.
+prints the line for it). At most two of them. Where the options carry pictures, these parts follow
+the choices instead, since the pictures to compare come first: what has no button goes here too.
 
 `list` shows what waits for an answer. The answer goes on the same record:
 
@@ -281,11 +282,11 @@ So keep what has to be weighed for the question that needs it: each answer still
 **A round asks a few questions on one screen.** Give up to five the same `--round "<plain words>"`:
 the words are the screen's title, and the person answers each there by an option, Later or More,
 with words beside it or alone, and one Send takes what is answered. Nothing is picked beforehand,
-and questions of different subjects may share a round. **Each question has to be answerable from
-that screen**, so give it `--ask` that says what it is and what has happened since, options whose
-second part says what a press sets going, and the plan as `--evidence plans/<file>.md`. A sixth is
-refused, and so is one with `--blocks`: what holds work up is asked by itself. One that comes back
-with `--new` stands alone too.
+and questions of different subjects may share a round. An option's picture stands there with its
+button. **Each question has to be answerable from that screen**, so give it `--ask` that says what
+it is and what has happened since, options whose second part says what a press sets going, and the
+plan as `--evidence plans/<file>.md`. A sixth is refused, and so is one with `--blocks`: what holds
+work up is asked by itself. One that comes back with `--new` stands alone too.
 
 **Show what needs no answer, and ask what does.** A shown thing offers a text box and an end of two
 buttons, or of Accept and Rework on each of several pieces with one Send, and nothing to choose

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2027-01-01
+status: landed
+updated: 2027-01-02
 ---
 
 # A round hides the pictures of its questions
@@ -15,10 +15,14 @@ option.
 
 ## Open questions
 
-[NEEDS CLARIFICATION: should a round show each option's picture, or should
-`decisions.py new --round` and `crowley.py check` say that a question with pictures is better asked
-by itself?]
+None.
 
 ## Recommended direction
 
 The note in `check`: it is a few lines, and a round is meant for short questions.
+
+## Done
+
+[DECISION: 2027-01-02, a round shows each option's picture with its button, over a note in `check`:
+the person compares by eye, and a note would only have moved the question off the round. A round's
+pictures had also never loaded.]

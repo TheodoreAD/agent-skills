@@ -159,6 +159,9 @@ redraws contrast.
 The theme is decision 23 and the font decision 24, both on Crowley. Nothing is built before the
 answers. As one round the page hid the pictures behind a press, so they are two cards.
 
+Decision 23 came back without a pick on 2027-01-01: the thin borders of GitHub Dimmed are liked, and
+the theme waits for `plans/2027-01-01-what-vs-code-and-pycharm-did-in-2026.md`.
+
 ## Recommended direction
 
 GitHub Dimmed with 1px borders, Atkinson Hyperlegible Next for interface text, bold at weight 500 in

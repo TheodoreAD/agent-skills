@@ -453,6 +453,23 @@ change the behaviour.]
 5. Re-run the verdict table at that point and diff it against this one — it is the baseline, and the
    scans move.
 
+## Next: build the command (decision 19, 2027-01-02)
+
+[DECISION: a command is built that lists the skills rated critical. Step 4 above is the next step,
+ahead of steps 1 to 3.]
+
+The user asked at the same time how this works now that their skills are installed with APM:
+
+- The ratings belong to skills.sh, which scans the published repository. How a machine installs does
+  not change them, and somebody who installs with the `skills` CLI, as the README says, is still
+  shown them.
+- Only the `skills` CLI was seen to print them. An APM install has its own scan, so on this machine
+  the rating is no longer in front of anybody, which is what the command is for. [UNVERIFIED: that
+  APM shows no skills.sh rating.]
+- The build reads `add-skill.vercel.sh/audit` for this repository's skill names, takes an
+  unreachable endpoint as unknown, and reports without gating. Point 1 of `docs/decisions/19.md` is
+  done when the user has been told this with the finished command.
+
 ## Evidence trail
 
 The originating session was working on `power-user-linux-setup`'s `~/AGENTS.md` plan cluster and hit

@@ -861,7 +861,8 @@ def gather(at: decisions.Place, rests: Callable[[decisions.Record], bool] = _nev
 
     The main checkout's records hold. A question that was asked in another worktree and is not merged yet
     is added, and so is an answer taken there, "not now" included. Every number taken is a git ref that all
-    worktrees see, so only the numbers the main checkout lacks are looked for.
+    worktrees see, so only the numbers the main checkout lacks are looked for. One that no checkout holds is
+    read from the default branch, which a main checkout that is behind lacks: such a record has no `path`.
 
     `rests` says of a record as it stands here whether its question was answered and has not changed since.
     """
@@ -875,6 +876,8 @@ def gather(at: decisions.Place, rests: Callable[[decisions.Record], bool] = _nev
     for number in sorted(_claimed(at.root) - set(ledger.by_id), key=int):
         paths = (folder / f"{number}.md" for folder in others)
         found += [_parsed(path) for path in paths if path.is_file()][:1]
+    if lacking := _claimed(at.root) - {record.id for record in found}:
+        found += _on_the_default_branch(main, rel, lacking)
     # All of them, since a question may rest on one that the main checkout does not have either. Several
     # worktrees may have a record, and only one of them the answer.
     whole = decisions.Ledger(tuple(found), ledger.folder, main)
@@ -898,6 +901,27 @@ def _parsed(path: Path) -> decisions.Record:
     return decisions.parse(path.read_text(encoding="utf-8"), path.stem, path)
 
 
+def _on_the_default_branch(main: Path, rel: Path, numbers: set[str]) -> list[decisions.Record]:
+    """Those of `numbers` that the default branch has and the main checkout lacks: asked in a worktree that
+    was pushed and removed, and nobody has brought the main checkout up to date since. The remote's branch
+    and the local one are looked at, each only while it is ahead of the checkout: what the checkout has
+    already had and no longer has was dropped there on purpose."""
+    head = plans.git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], main)
+    names = [head.strip().removeprefix("origin/")] if head else ["main", "master"]
+    found: dict[str, decisions.Record] = {}
+    for ref in (f"{prefix}/{name}" for prefix in ("refs/remotes/origin", "refs/heads") for name in names):
+        if plans.git(["merge-base", "--is-ancestor", ref, "HEAD"], main) is not None:
+            continue
+        listed = plans.git(["ls-tree", "--name-only", ref, "--", f"{rel.as_posix()}/"], main) or ""
+        there = {Path(line).name for line in listed.splitlines()}
+        for number in sorted(numbers - set(found), key=int):
+            if f"{number}.md" not in there:
+                continue
+            if (text := plans.git(["show", f"{ref}:{rel.as_posix()}/{number}.md"], main)) is not None:
+                found[number] = decisions.parse(f"{text.rstrip()}\n", number, None)
+    return list(found.values())
+
+
 def _as_taken_elsewhere(
     ledger: decisions.Ledger,
     record: decisions.Record,
@@ -907,8 +931,10 @@ def _as_taken_elsewhere(
     """An open record as another worktree ended it, or put off as it is there while the question here is still
     the one that was put off. What the main checkout says about putting it off holds. One of the same size
     there is taken as the same."""
-    if record.path is None or ledger.state(record) not in (decisions.OPEN, decisions.WAITING):
+    if ledger.state(record) not in (decisions.OPEN, decisions.WAITING):
         return record
+    if record.path is None:  # from the default branch: no checkout has another one of it
+        return replace(record, front={**record.front, "put-off": ANSWERED}) if rests(record) else record
     size = record.path.stat().st_size
     put_off = record
     for path in (folder / record.path.name for folder in others):

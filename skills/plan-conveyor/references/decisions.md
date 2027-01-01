@@ -349,6 +349,12 @@ that is worked out on reading. `--depends-on 102` says that one rests on another
 **Never pick a number by hand and never hand out blocks of them.** `new` claims the next one as a
 git ref (`refs/decisions/`), which every worktree of the clone sees at once, committed or not.
 
+The page reads the main checkout's records, then the other worktrees', and then the default branch's
+for a claimed number that no checkout holds: a question pushed from a worktree that is gone stays
+while the main checkout is behind, and the command says so. Pictures that are files of the repo are
+not read that way, so such a question is listed as not shown until the main checkout has them. A
+record that was never pushed or merged goes with its worktree.
+
 Two clones that have not met can still take the same one. The file is named by the number alone, so
 git then reports a conflict. Keep theirs in place, save yours elsewhere, and run
 `renumber 417 --file <yours>`: it gets the next free number, and the places that cite the old one

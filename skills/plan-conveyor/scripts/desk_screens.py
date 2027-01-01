@@ -788,13 +788,15 @@ def _rests(store: Store) -> Callable[[decisions.Record], bool]:
 
     def rests(record: decisions.Record) -> bool:
         given = store.taken(record.id)
-        if given is None or record.path is None:
+        if given is None:
             return False
         kept = store.rests(given)
         if kept.get("until") and kept["until"] <= plans.today():
             return False
         if kept and kept["mark"] in ("", page_mark(record)):
             return bool(kept["mark"])
+        if record.path is None:  # read from the default branch: there is no file whose age could tell more
+            return False
         # Another branch may hold an older record than the one that was answered, and that is no news either.
         folder = record.path.parent
         if folder not in changed:
@@ -830,6 +832,13 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     given = replace(given, kept=pictures_of(project.repo))
     title = given.title or project.title
     ledger = gather(at, _rests(Store(project.home)))
+    if behind := [record.id for record in ledger.records if record.path is None]:
+        logging.getLogger(__name__).warning(
+            "%s: the main checkout is behind: %s %s read from origin/main or the local default branch",
+            title,
+            ", ".join(behind),
+            "is" if len(behind) == 1 else "are",
+        )
     given = with_theirs(ledger, given, Path(file)) if file else given
     desk = lay_out(ledger, given, plans.today(), _asked_before(ledger, Store(project.home)))
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}

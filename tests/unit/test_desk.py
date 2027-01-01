@@ -1156,6 +1156,50 @@ def test_a_question_that_the_main_checkout_lacks_is_taken_in_one_of_several_work
     assert [subject["topic"] for subject in subjects_of(bakery)] == ["ovens"]
 
 
+def pushed_from_a_worktree_that_is_gone(bakery: Path, tmp_path: Path, text: str) -> Path:
+    """Question 2, asked in a worktree, pushed to the default branch, and the worktree removed: the main
+    checkout is behind and no checkout holds the record. Gives the worktree's folder."""
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "origin.git")
+    git(bakery, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(bakery, "push", "-q", "origin", "HEAD:main")
+    tree = bakery / ".claude/worktrees/oven"
+    git(bakery, "worktree", "add", "-q", "-b", "oven", str(tree))
+    asked = ["--ask", "Which flour?", "--topic", "flour", "--anyway", "--path", str(tree)]
+    assert decisions.main(["new", "The flour", *asked]) == 0
+    (tree / "docs/decisions/2.md").write_text(text, encoding="utf-8")
+    git(tree, "add", "docs/decisions/2.md")
+    git(tree, "commit", "-qm", "asked")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+    git(bakery, "worktree", "remove", "--force", str(tree))
+    git(bakery, "branch", "-qD", "oven")
+    return tree
+
+
+def test_a_question_pushed_from_a_removed_worktree_stays_while_the_main_checkout_is_behind(
+    bakery: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+):
+    pushed_from_a_worktree_that_is_gone(bakery, tmp_path, about("flour"))
+    assert not (bakery / "docs/decisions/2.md").exists()
+
+    drawn, _ = on_desk(bakery)
+    assert "2" in drawn["questions"]
+    assert "the main checkout is behind: 2 is read from origin/main" in caplog.text
+
+    give(bakery, "2", capsys, kind="option", option="A")
+    behind = bakery / ".claude/worktrees/taker"
+    git(bakery, "worktree", "add", "-q", str(behind), "origin/main")
+    assert take(behind, number="2") == 0
+    assert "2" not in on_desk(bakery)[0]["questions"]
+
+
+def test_a_record_that_the_main_checkout_dropped_does_not_come_back(bakery: Path, tmp_path: Path):
+    pushed_from_a_worktree_that_is_gone(bakery, tmp_path, about("flour"))
+    git(bakery, "merge", "-q", "--ff-only", "origin/main")
+    git(bakery, "rm", "-q", "docs/decisions/2.md")
+    git(bakery, "commit", "-qm", "dropped, and not pushed")
+    assert "2" not in on_desk(bakery)[0]["questions"]
+
+
 def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsys: pytest.CaptureFixture[str]):
     import desk_listen  # noqa: PLC0415 - as the scripts do
 

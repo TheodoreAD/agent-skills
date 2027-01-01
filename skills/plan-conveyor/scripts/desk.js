@@ -1284,10 +1284,10 @@ function run(drafts) {
     if (event.ctrlKey || event.metaKey || event.altKey || $("dialog[open]")) return;
     const screen = open[0] === "q" ? screenOf(open.slice(1)) : null;
     const asked = screen?.classList.contains("question");
+    // A press that waits for words, or for a second press, is taken back wherever the cursor is.
+    if (event.key === "Escape" && screen) unask(screen);
     if (event.target.matches("textarea, select, input")) {
-      if (event.key !== "Escape") return;
-      event.target.blur();
-      if (asked) unask(screen);
+      if (event.key === "Escape") event.target.blur();
       return;
     }
     const key = event.key.toLowerCase();

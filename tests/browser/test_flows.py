@@ -547,8 +547,26 @@ def test_what_can_hardly_be_undone_is_asked_twice(person: Person, bakery: Bakery
     person.sees(".sure")
     person.page.wait_for_timeout(300)
     assert bakery.sent == {}
+    person.key("Escape")
+    assert person.page.locator(".sure").count() == 0
+    person.key("1")
+    person.sees(".sure")
     person.key("1")
     person.until(lambda: "1" in bakery.sent)
+
+
+def test_escape_takes_a_waiting_rework_back(person: Person, bakery: Bakery):
+    number = shown(person, bakery, "Cat")
+    person.click(f"{SIGHT} .bad")
+    person.sees(f"{SIGHT} .prompt")
+    person.key("Escape")
+    assert person.page.locator(f"{SIGHT} .pending").count() == 0
+    assert not person.page.locator(f"{SIGHT} .prompt").is_visible()
+    person.click(f"{SIGHT} textarea")
+    person.types("It barks.")
+    person.click(f"{SIGHT} [type=submit]")
+    person.until(lambda: number in bakery.sent)
+    assert bakery.sent[number]["kind"] == "words"
 
 
 def test_what_happened_meanwhile_comes_first_until_it_is_seen(person: Person, bakery: Bakery):

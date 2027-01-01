@@ -107,6 +107,7 @@ from desk_state import (
     Sight,
     StateError,
     Store,
+    decidable,
     desks_home,
     read_json,
     write_json,
@@ -242,24 +243,42 @@ def _in_words(given: Given, drawn: dict[str, Any]) -> Given:
     if given.kind == LINK:
         said = f"{said} {given.option}"
     if given.id.startswith(SIGHT) and given.kind not in AFTER:
-        given = replace(given, about=_marked(given.option, _parts(drawn, given.id)))
+        sight = next(one for one in drawn["sights"] if one["id"] == given.id)
+        parts = sight.get("parts", ())
+        own = decidable(parts, sight.get("compared", ()))
+        given = replace(given, about=_marked(given.option, parts, own))
+        if own and given.option:
+            said = _summed(given.option, parts, own, sight.get("stands", ""))
     card, shows = question.get("card", ""), question.get("shows", "")
     return replace(given, short=question.get("short") or titles.get(given.id, ""), said=said, card=card, shows=shows)
 
 
-MARK_RE = re.compile(r"([1-9]\d*)([+-])")  # one mark of a part: its number, liked or not
-MARKS = (("+", "Like"), ("-", "No"))
+MARK_RE = re.compile(r"([1-9]\d*)([+-])")  # one mark of a part: its number, accepted or to be reworked
+MARKS = (("+", "Accept"), ("-", "Rework"))
 
 
 def _parts(drawn: dict[str, Any], number: str) -> Sequence[str]:
     return next((sight.get("parts", ()) for sight in drawn.get("sights", ()) if sight["id"] == number), ())
 
 
-def _marked(option: str, parts: Sequence[str]) -> str:
-    """The marks in words, a line for those liked and one for those not."""
-    found = [m for one in option.split(",") if (m := MARK_RE.fullmatch(one))]
-    lines = ((word, [parts[int(m[1]) - 1] for m in found if m[2] == mark]) for mark, word in MARKS)
+def _marks_of(option: str) -> dict[int, str]:
+    return {int(m[1]): m[2] for one in option.split(",") if (m := MARK_RE.fullmatch(one))}
+
+
+def _marked(option: str, parts: Sequence[str], own: set[int]) -> str:
+    """The marks in words: a line for those accepted, one for those to rework and one for those left alone."""
+    marks = _marks_of(option)
+    lines = [(word, [parts[n - 1] for n, found in marks.items() if found == mark]) for mark, word in MARKS]
+    lines.append(("Not marked", [parts[n - 1] for n in sorted(own - marks.keys())] if marks else []))
     return "\n".join(f"{word}: {', '.join(names)}" for word, names in lines if names)
+
+
+def _summed(option: str, parts: Sequence[str], own: set[int], stands: str) -> str:
+    """What was done to each piece, as the line on top of the page said it when it was sent."""
+    marks = _marks_of(option)
+    left = "stays" if stands in ("in-use", "not-yet") else "not marked"
+    words = {"+": "accept", "-": "rework", "": left}
+    return ", ".join(f"{parts[n - 1]} {words[marks.get(n, '')]}" for n in sorted(own | marks.keys()))
 
 
 def _check_sight(given: Given, drawn: dict[str, Any]) -> None:
@@ -1197,8 +1216,9 @@ def _add_session_commands(commands: Any) -> None:
         " what silence and each button do. Under it the person has a text box and two buttons: Accept and Rework, or"
         " on --to-read Fine and Wrong. Accept and Fine reach you as fine, Rework and Wrong as wrong. Where you want"
         " to know which one, or want to be told anything, ask a question with its choices instead"
-        " (decisions.py new ... --choice). Several different things get a Like and a No each from --part; an old"
-        f" version that is there to compare with is named by --before, and gets neither. {ASK_INSTEAD}"
+        " (decisions.py new ... --choice). Several different things get an Accept and a Rework each from --part, and"
+        " one Send; an old version that is there to compare with is named by --before, and gets neither."
+        f" {ASK_INSTEAD}"
     )
     _add_stands(show)
     show.add_argument("title")
@@ -1206,11 +1226,13 @@ def _add_session_commands(commands: Any) -> None:
     show.add_argument("--text", type=Path, metavar="FILE", help="a Markdown file to read there, beside or without one")
     show.add_argument("--note", help="what to know about it")
     part = (
-        "a name for one --file, in their order; each gets a Like and a No of its own, where two or more have them."
-        " --part and --before name all the files or none"
+        "a name for one --file, in their order; each gets an Accept and a Rework of its own, where two or more"
+        " have them. --part and --before name all the files or none"
     )
     show.add_argument("--part", action="append", type=lambda name: (name, False), metavar="NAME", help=part)
-    before = "as --part, for a file that is only there to compare with, such as the old version: no Like and no No"
+    before = (
+        "as --part, for a file that is only there to compare with, such as the old version: no Accept and no Rework"
+    )
     show.add_argument(
         "--before", action="append", dest="part", type=lambda name: (name, True), metavar="NAME", help=before
     )

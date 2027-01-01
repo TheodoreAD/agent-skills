@@ -38,7 +38,6 @@ SIGNS = {
     "keep": "\U0001f197",
     "change": "\U0001f501",
     "like": "\U0001f44d",
-    "no": "\U0001f44e",
     "close": "\U0001f6aa",
     "play": "\u25b6\ufe0f",
     "stop": "\u23f9\ufe0f",
@@ -138,8 +137,10 @@ LABELS = {
     "fine": Label("like", "Fine", "I looked at it, and it is fine"),
     "bad": Label("wrong", "Wrong", "Something is wrong with it: say what"),
     "reply": Label("write", "Words", "Your own words: send them alone, or with a button below"),
-    "like": Label("like", "Like", "I like this one"),
-    "no": Label("no", "No", "I do not like this one"),
+    # several pieces on one card: marks, and one button that sends them
+    "sendpieces": Label("send", "Send", "Send what is listed above (Ctrl+Enter)"),
+    "acceptall": Label("send", "Accept", "Every new one stays"),
+    "went": Label("outbox", "Sent", "What your last press sent"),
     "misread": Label("wrong", "Wrong", "That is not what I meant: say it again"),
     # what stands before something
     "group": Label("labels", "Group", "Put the list together by this label"),

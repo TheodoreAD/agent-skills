@@ -134,6 +134,8 @@ def one_line_changed_before_all_are_sent(person: Person, bakery: Bakery) -> None
     alike(person, bakery)
     person.click("li[data-line$='/3'] .pick[data-option=B]")
     person.sees("text=1 differs from the advice")
+    person.sees(".together .will li:has-text('Second. Your pick.')")
+    person.sees(".together .will li:has-text('First. The advice.')")
     person.click(".together .sendall")
     person.until(lambda: len(bakery.sent) == 9)
     assert [number for number, answer in bakery.sent.items() if answer["option"] == "B"] == ["3"]
@@ -143,7 +145,7 @@ def all_taken_back_at_once(person: Person, bakery: Bakery) -> None:
     alike(person, bakery)
     person.click(".together .sendall")
     person.until(lambda: len(bakery.sent) == 9)
-    person.sees("#went >> text=9 answers")
+    person.sees("#went >> text=Sent: 1 First, 2 First")
     person.click("#went .undo")
     person.until(lambda: bakery.sent == {})
     person.sees(".together .sendall:has-text('Send all 9')")
@@ -191,7 +193,13 @@ def four_of_a_round_of_five_with_one_send(person: Person, bakery: Bakery) -> Non
     person.click(line("4", ".give[data-kind=more]"))
     person.click(line("4", "textarea"))
     person.types("How long is the second way?")
+    will = person.page.locator("section.round .will li").all_inner_texts()
+    assert [text.split("?")[0] for text in will] == [f"{n} Which way for number {n}" for n in (1, 2, 3, 4, 5)]
+    assert "First. \u201cYes, but before noon.\u201d" in will[0]
+    assert "later, so it is put off." in will[2]
+    assert "no answer yet, so it stays here." in will[4]
     person.click("section.round .sendround:has-text('Send 4')")
+    person.sees("#went >> text=Sent: 1 First, 2 Second, 3 later, 4 more")
     person.until(lambda: len(bakery.sent) == 4)
     sent = {number: (one["kind"], one.get("option", ""), one["words"]) for number, one in bakery.sent.items()}
     assert sent == {
@@ -438,7 +446,7 @@ def a_shown_thing_is_answered_in_words_alone(person: Person, bakery: Bakery):
     assert (bakery.sent[number]["kind"], bakery.sent[number]["words"]) == ("words", "The second one.")
 
 
-def fine_carries_what_is_typed_and_marked(person: Person, bakery: Bakery):
+def marks_and_words_go_with_one_send(person: Person, bakery: Bakery):
     number = shown(person, bakery, "Cat", "Owl")
     person.presses = 0
     person.click(f"{SIGHT} [data-part='1'] [data-mark='+']")
@@ -449,10 +457,10 @@ def fine_carries_what_is_typed_and_marked(person: Person, bakery: Bakery):
     person.page.reload()
     person.sees(f"{SIGHT} [data-part='2'] [data-mark='-'][aria-pressed=true]")
     assert person.page.locator(f"{SIGHT} textarea").input_value() == "More cats."
-    person.click(f"{SIGHT} .fine")
+    person.click(f"{SIGHT} .sendpieces")
     person.until(lambda: number in bakery.sent)
     sent = bakery.sent[number]
-    assert (sent["kind"], sent["about"], sent["words"]) == ("fine", "Like: Cat\nNo: Owl", "More cats.")
+    assert (sent["kind"], sent["about"], sent["words"]) == ("wrong", "Accept: Cat\nRework: Owl", "More cats.")
 
 
 def wrong_waits_for_what_is_wrong(person: Person, bakery: Bakery):
@@ -510,7 +518,7 @@ FLOWS = (
     Flow(a_round_is_taken_back_at_once, 4),
     Flow(a_sound_is_played, 1),
     Flow(a_shown_thing_is_answered_in_words_alone, 2),
-    Flow(fine_carries_what_is_typed_and_marked, 4),
+    Flow(marks_and_words_go_with_one_send, 4),
     Flow(wrong_waits_for_what_is_wrong, 3),
     Flow(a_thing_to_read_is_found_in_reading_and_marked_fine, 3),
     Flow(two_replies_sent_while_nobody_listens_both_arrive, 3),

@@ -16,6 +16,7 @@ import time
 import zlib
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -1380,7 +1381,7 @@ def test_a_shown_thing_is_answered_in_words_alone_or_with_a_verdict(bakery: Path
     assert give(bakery, number, capsys, kind="correction", words="the third")[0] == 0
 
 
-def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: pytest.CaptureFixture[str]):
+def test_the_parts_of_a_shown_thing_are_accepted_one_by_one(bakery: Path, capsys: pytest.CaptureFixture[str]):
     for name in ("cat.png", "owl.png"):
         (bakery / name).write_bytes(plain(30))
     call = [
@@ -1400,14 +1401,36 @@ def test_the_parts_of_a_shown_thing_are_liked_one_by_one(bakery: Path, capsys: p
     number = sight["id"]
     page = desk_page.project_page(drawn)
     assert "<b class=number>2</b> <b>Owl</b></p>" in page
-    assert "<p class=part data-part=2>" in page
+    assert "<p class=part data-part=2 data-name='Owl'>" in page
+    assert "sendpieces" in page
 
     assert give(bakery, number, capsys, kind="words", option="3+")[0] == 1
     assert give(bakery, number, capsys, kind="words", option="1+,2-", words="more cats")[0] == 0
-    assert store.untaken()[number].all_words == "Like: Cat\nNo: Owl\nmore cats"
+    assert store.untaken()[number].all_words == "Accept: Cat\nRework: Owl\nmore cats"
+    assert store.untaken()[number].you_said == "in your own words"
     assert take(bakery, "--understood", "Cats it is.", number=number) == 0
     [said] = desk_reading.read(bakery / "docs/reading/1.md").said
-    assert [line for line in said.words.split("\n") if line] == ["Like: Cat", "No: Owl", "more cats"]
+    assert [line for line in said.words.split("\n") if line] == ["Accept: Cat", "Rework: Owl", "more cats"]
+
+
+@pytest.mark.parametrize(
+    ("stands", "left"), [("in-use", "stays"), ("", "not marked")], ids=["in use", "a card that never said"]
+)
+def test_what_was_sent_of_several_pieces_names_each(
+    bakery: Path, stands: str, left: str, capsys: pytest.CaptureFixture[str]
+):
+    for name in ("cat.png", "owl.png"):
+        (bakery / name).write_bytes(plain(30))
+    files = [part for name in ("cat", "owl") for part in ("--file", str(bakery / f"{name}.png"), "--part", name)]
+    assert desk.main(["show", "Two animals", *files, "--in-use", "in the shop", "--path", str(bakery)]) == 0
+    store = on_desk(bakery)[1]
+    [sight] = store.sights()
+    store.keep_sight(replace(sight, stands=stands))  # "" only on a card of a version that did not ask
+    assert desk.main(["subjects", "--path", str(bakery)]) == 0
+    number = sight.id
+    assert give(bakery, number, capsys, kind="wrong", option="2-")[0] == 0
+    assert store.untaken()[number].you_said == f"cat {left}, owl rework"
+    assert store.untaken()[number].all_words == "Rework: owl\nNot marked: cat"
 
 
 @pytest.mark.parametrize(
@@ -1429,7 +1452,7 @@ def test_what_is_only_there_to_compare_with_has_no_like_and_no_no(bakery: Path, 
     page = desk_page.project_page(on_desk(bakery)[0])
     for number, name in enumerate(names[1::2], 1):
         assert f"<b class=number>{number}</b> <b>{name}</b></p>" in page
-        assert (f"<p class=part data-part={number}>" in page) == (number in marked)
+        assert (f"<p class=part data-part={number} " in page) == (number in marked)
 
 
 @pytest.mark.parametrize(

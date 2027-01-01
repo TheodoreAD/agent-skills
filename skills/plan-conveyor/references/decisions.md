@@ -116,12 +116,25 @@ prints the line for it). At most two of them.
 
 **Crowley** (`scripts/crowley.py`, named after the demon of the crossroads) puts the open questions
 of every project on one page, for this computer only: an Inbox, an Outbox, what was put off and an
-Archive. Each press sends, and the person can take an answer back until a session has read it, so
-`take` it when you are ready to act on it. Asking needs nothing but the record: once
-`crowley.py subjects` or `open` has run in a project, every new question is on its page by itself.
+Archive. The person can take an answer back until a session has read it, so `take` it when you are
+ready to act on it. Asking needs nothing but the record: once `crowley.py subjects` or `open` has
+run in a project, every new question is on its page by itself.
 
 **A project that has pages of its own for this keeps to them** until its `AGENTS.md` says otherwise:
 two places to answer are worse than either.
+
+**A form is of one of two kinds** (2027-01-01, decision 22: with some presses sending and some only
+marking, the person could not tell what a press would do).
+
+- **A press is the answer**: a question, a shown thing of one piece, words on something to read.
+- **Presses only pick, and one button sends**: a shown thing of several pieces, a round, similar
+  questions. That button is the only filled one, and above it stands what it will send, a line for
+  each item, those that stay included. What can hardly be undone says so in its line.
+
+After either, the line on top says what was sent, with Undo. Nothing is picked beforehand, but on
+similar questions, whose lines say which answers are the person's own and which are the advice. The
+two statecharts are `CHARTS` in `scripts/desk_logic.js`: a new press goes there first, and gets its
+test in `tests/browser/test_charts.py` of the repo that holds this skill.
 
 **How the page keeps a button with its thing** (2027-01-01, the person could not tell which piece a
 button belonged to). Several pieces are each a numbered box: name, player or picture, its own
@@ -274,8 +287,9 @@ second part says what a press sets going, and the plan as `--evidence plans/<fil
 refused, and so is one with `--blocks`: what holds work up is asked by itself. One that comes back
 with `--new` stands alone too.
 
-**Show what needs no answer, and ask what does.** A shown thing offers a text box and two buttons,
-and nothing to choose from. "Which one do you like?" or "tell me …" is a question with its choices
+**Show what needs no answer, and ask what does.** A shown thing offers a text box and an end of two
+buttons, or of Accept and Rework on each of several pieces with one Send, and nothing to choose
+from. "Which one do you like?" or "tell me …" is a question with its choices
 (`decisions.py new … --choice`), never a note on a shown thing.
 
 `crowley.py show "<title>" --file <picture>` puts a finished thing there to look at when they like;
@@ -298,14 +312,16 @@ buttons by these words or not at all.
 **What waits for their yes before it is used is a question, not a shown thing**: `decisions.py new`
 with its choices. A thing that was shown without a state says so on its card;
 `crowley.py stands <id>` with one of the three sets it, and leaves read and unread as they were.
-`--part "<name>"`, one for each `--file`, puts a Like and a No under each, for several different
-things that they may want to tell apart without being asked to. **An old version that is only there
-to compare with is `--before "<name>"`** in place of its `--part`: it keeps its name and gets
-neither. Where one `--part` is left, it gets neither too, so one old and one new is the card's one
-decision. A name that is or ends in "before" counts as `--before`. The person replies in words
-alone, or with a button, which carries what they typed; `wait` says which. `crowley.py unshow <id>`
-takes a thing off the page again, for one that is now asked as a question or no longer true. It
-refuses while words on it wait to be taken.
+`--part "<name>"`, one for each `--file`, puts an Accept and a Rework under each, for several
+different things that they may want to tell apart without being asked to. Nothing marked, the one
+button reads "Accept both". Marked, it reads "Send": you get `wrong` where any is to be reworked and
+`fine` otherwise, with a line each for `Accept:`, `Rework:` and `Not marked:`; words alone come as
+words. **An old version that is only there to compare with is `--before "<name>"`** in place of its
+`--part`: it keeps its name and gets neither. Where one `--part` is left, it gets neither too, so
+one old and one new is the card's one decision. A name that is or ends in "before" counts as
+`--before`. The person replies in words alone, or with a button, which carries what they typed;
+`wait` says which. `crowley.py unshow <id>` takes a thing off the page again, for one that is now
+asked as a question or no longer true. It refuses while words on it wait to be taken.
 
 When the person has said something on it, `crowley.py take <id>`, with `--understood` wherever there
 are words or marks, writes the thing and their words to `docs/reading/<number>.md`; commit that file

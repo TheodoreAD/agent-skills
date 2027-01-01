@@ -1531,3 +1531,33 @@ ideation to a different, disconnected system. This design borrows the decision-r
 greppable status mechanics and the living-document camp's in-place-editing spirit, but rejects both
 camps' actual endpoints: not permanent archiving, and not open-ended living documents either — every
 plan is meant to terminate in a deliberate migrate-then-delete step.
+
+## How a form on Crowley ends
+
+2027-01-01, decision 22. The person: "if a form has multiple options, and i make choices on each,
+then the way i make a decision at the end of the form should be clear about what's happening". Some
+presses sent at once and others only marked, with the same look; they pressed a button on a card and
+did not know afterwards what they had sent.
+
+The rules in `decisions.md`, "On the page", are taken from what is published and not invented:
+
+- one way of saving in one form, and one button that saves
+  ([Primer](https://primer.style/ui-patterns/saving);
+  [Nielsen Norman on switches](https://www.nngroup.com/articles/toggle-switch-guidelines/));
+- one main button ([GOV.UK](https://design-system.service.gov.uk/components/button/),
+  [Apple](https://developer.apple.com/design/human-interface-guidelines/buttons));
+- say it back before it goes
+  ([check answers](https://design-system.service.gov.uk/patterns/check-answers/),
+  [W3C, undo](https://www.w3.org/WAI/WCAG2/supplemental/patterns/o4p05-form-undo/));
+- pick nothing for them ([GOV.UK](https://design-system.service.gov.uk/components/radios/)); similar
+  questions are the exception they asked for, to save presses;
+- ask twice only for what is grave, and say what will happen
+  ([Nielsen Norman](https://www.nngroup.com/articles/confirmation-dialog/)).
+
+**Rejected:** saying only afterwards what went out (no new press, but nothing is seen before it is
+sent), and leaving it as it was.
+
+**Why no statechart library.** The two charts are flat, with no timers and no nesting, and a skill
+is installed by copying files. XState 5.33.5 is 2.2 MB unpacked and would be the page's one
+dependency. Plain data in `desk_logic.js` gives the same three checks (every state reached, no press
+that leads nowhere, no send without undo) and one browser test for each press.

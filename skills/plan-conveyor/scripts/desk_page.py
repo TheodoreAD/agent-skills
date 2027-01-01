@@ -17,7 +17,7 @@ from urllib.parse import quote
 import desk_voice
 from decisions import ELSEWHERE_RE
 from desk_reading import WIKI_RE
-from desk_state import likable
+from desk_state import decidable
 from desk_words import CHOSE, LABELS, SIGNS, STANDS, Stands, button, for_script, label, sign
 
 UNDO_WORDS = {"easy": "easily", "some work": "with some work", "hard": "hardly"}
@@ -738,7 +738,7 @@ def _sight(drawn: Json, sight: Json) -> str:
     sid = esc(uid(drawn, sight["id"]))
     source = f"{'/' + quote(drawn['desk']) + '/' if drawn.get('desk') else ''}sight?id={esc(sight['id'])}"
     parts = sight.get("parts") or ()
-    marked = likable(parts, sight.get("compared") or ())
+    marked = decidable(parts, sight.get("compared") or ())
     yes, no = _stands_of(sight).buttons
     # What the person reads back once pressed, where the page's own word for it would not say which version stays.
     said = {kind: f"data-said='{esc(CHOSE[kind])}'" if yes == "keep" else "" for kind in ("fine", "wrong")}
@@ -754,6 +754,15 @@ def _sight(drawn: Json, sight: Json) -> str:
         )
         below = _marks(i + 1, parts[i]) if i + 1 in marked else ""
         pictures += _unit(i + 1 if several else 0, parts[i] if parts else "", shown, below)
+    # One piece: a press is the answer. Several: marks, and one button that sends what stands above it.
+    if marked:
+        stays = "stays" if sight.get("stands") in ("in-use", "not-yet") else "not marked"
+        ends = _will("sendpieces", f" data-stays='{stays}'", "submit")
+    else:
+        ends = (
+            f"<p class=acts>{button(yes, 'fine', said['fine'])}{button(no, 'bad', said['wrong'])}"
+            f"{button('sendwords', 'submit').replace('type=button', 'type=submit')}</p>"
+        )
     return (
         f"<section class='screen sight' id='q{sid}' data-id='{sid}' hidden><div class=body>"
         f"<h1 tabindex=-1>{label('reading' if _kind(sight) == 'read' else 'row-keep')} {inline(sight['title'])}</h1>"
@@ -763,8 +772,7 @@ def _sight(drawn: Json, sight: Json) -> str:
         f"{_said_on(sight)}<p class=now aria-live=polite></p>"
         f"<form class=tell><label for='w{sid}'>{label('reply')}</label>"
         f"<textarea class=draft id='w{sid}' rows=3></textarea><p class=prompt hidden></p>"
-        f"<p class=acts>{button('sendwords', 'submit').replace('type=button', 'type=submit')}"
-        f"{button(yes, 'fine', said['fine'])}{button(no, 'bad', said['wrong'])}</p></form></div></section>"
+        f"{ends}</form></div></section>"
     )
 
 
@@ -783,12 +791,22 @@ def _stands(sight: Json) -> str:
 
 
 def _marks(number: int, name: str) -> str:
-    """Like and No for one part of a shown thing, where there is something to tell apart."""
+    """Accept and Rework for one part of a shown thing, where there is something to tell apart."""
     marks = "".join(
         button(word, "mark", f"data-mark={mark} aria-pressed=false", of=esc(name))
-        for word, mark in (("like", "+"), ("no", "-"))
+        for word, mark in (("keep", "+"), ("change", "-"))
     )
-    return f"<p class=part data-part={number}>{marks}</p>"
+    return f"<p class=part data-part={number} data-name='{esc(name)}'>{marks}</p>"
+
+
+def _will(name: str, attributes: str = "", kind: str = "button") -> str:
+    """The end of a form where presses only pick: what will be sent, a line for each item, and the one button
+    that sends it."""
+    pressed = button(name, f"{name} sends").replace("type=button", f"type={kind}")
+    return (
+        f"<div class=will{attributes}><p class=head></p><ul></ul>"
+        f"<p class=acts>{pressed}<span class=differs></span></p></div>"
+    )
 
 
 def _said_on(sight: Json) -> str:
@@ -862,8 +880,9 @@ def _round_line(drawn: Json, number: str) -> str:
         f"<a class=whole href='#q{line}' title='{esc(LABELS['whole'].full)}'>{LABELS['whole'].word} by itself</a>"
         " (also: an option is missing, or it is put wrong)"
     )
+    grave = f' data-hard="{esc(why)}"' if how == "hard" else ""
     return (
-        f'<li data-line="{line}" data-to="{esc(question["to"])}">'
+        f'<li data-line="{line}" data-to="{esc(question["to"])}" data-short="{esc(question["short"])}"{grave}>'
         f"<h2><b class=number>{esc(number)}</b> {inline(question['short'])}</h2>"
         f"{_about(question)}{paragraphs(question['context'])}{seen}"
         f"<p class=advice>{advised}</p>{hard if how == 'hard' else ''}"
@@ -886,7 +905,7 @@ def _round_screen(drawn: Json, one: Json) -> str:
         f"<h1 tabindex=-1>{inline(one['title'])}</h1>"
         "<p class=about><span class=count></span> Nothing is picked for you. Send takes what you have answered, "
         f"and the rest stays.</p><ul class=round-items>{lines}</ul>"
-        f"<p class=acts>{button('sendround', 'sendround')}<span class=differs></span></p></div></section>"
+        f"{_will('sendround')}</div></section>"
     )
 
 
@@ -906,7 +925,8 @@ def _together_screen(drawn: Json, subject: Json) -> str:
             for option in question["options"]
         )
         lines += (
-            f'<li data-line="{line}" data-advised="{esc(advice["option"])}"><b class=number>{esc(number)}</b>'
+            f'<li data-line="{line}" data-advised="{esc(advice["option"])}" data-short="{esc(question["short"])}">'
+            f"<b class=number>{esc(number)}</b>"
             f"<div><b>{inline(question['short'])}</b>"
             f"<p>{unsure}{sentence(advice['why'])}</p>{holds}</div>"
             f"<div class=picks role=group aria-label='Answer to {esc(number)}'>{picks}</div>"
@@ -919,7 +939,7 @@ def _together_screen(drawn: Json, subject: Json) -> str:
         f"<h1 tabindex=-1>{inline(subject['title'])}</h1>"
         "<p class=about><span class=count></span> The advised answer is picked on each line; press another "
         f"to change it.</p><ul class=alike>{lines}</ul>"
-        f"<p class=acts>{button('sendall', 'sendall')}<span class=differs></span></p></div></section>"
+        f"{_will('sendall')}</div></section>"
     )
 
 

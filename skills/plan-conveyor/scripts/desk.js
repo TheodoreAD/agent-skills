@@ -146,6 +146,8 @@ function run(drafts) {
   let axis = remembered("crowley:axis", "repo");
   let open = ""; // the key of the row that is open: q<id> a question or a thing to see, a<id> an answer, or "news"
   let last = []; // the ids whose answers the line above speaks of: one, or all of one press
+  let went = ""; // what that press sent, as the line says it
+  const acceptedAll = new Set(); // shown things whose pieces were all accepted at once: Undo leaves them unmarked
   let from = ""; // what was open when they were sent
   let trouble = "";
   const picks = remembered("crowley:picks", {}); // what was changed on a screen for like questions, by id
@@ -359,9 +361,106 @@ function run(drafts) {
     remember("crowley:pressed", Date.now());
     trouble = "";
     last = [id];
+    went = sentAs([[id, { kind, said }]]);
     from = open;
     draw();
     flush();
+  }
+
+  // ---- saying what will be sent, and what was -----------------------------------------------------
+
+  const briefly = ({ kind, said }) => ({ later: "later", more: "more", words: "in your words" })[kind] ?? said;
+
+  function sentAs(sent) {
+    if (sent.length > 1) return sent.map(([id, one]) => `${numberOf(id)} ${briefly(one)}`).join(", ");
+    const [[id, one]] = sent;
+    if (itemOf.get(id)?.sight) return `${shortOf(id)}: ${briefly(one)}`;
+    return `${numberOf(id).replace(/^r-/, "reading ")} ${briefly(one)} (${shortOf(id)})`;
+  }
+
+  // The lines above a Send: what it will say of each item, and of those that stay.
+  function drawWill(box, head, lines) {
+    write($(".head", box), head);
+    const list = $("ul", box);
+    const drawn = JSON.stringify(lines);
+    if (list.dataset.drawn === drawn) return;
+    list.dataset.drawn = drawn;
+    list.hidden = !lines.length;
+    list.replaceChildren(
+      ...lines.map(({ name, text, grave, stays }) => {
+        const li = element("li", stays ? "stays" : "");
+        li.append(element("b", "", /[?!.:]$/.test(name) ? name : `${name}:`), ` ${text}`);
+        if (grave) li.append(" ", element("span", "grave", grave));
+        return li;
+      }),
+    );
+  }
+
+  // The pieces of a shown thing that are decided one by one, each with its mark.
+  const piecesOn = (screen) =>
+    $$("p.part", screen).map((part) => ({
+      number: part.dataset.part,
+      name: part.dataset.name,
+      mark: $$(".mark", part).find((one) => one.getAttribute("aria-pressed") === "true")?.dataset.mark ?? "",
+    }));
+
+  function drawPieces(screen) {
+    const box = $(".will", screen);
+    const words = fieldOf(screen.dataset.id).value.trim();
+    const pieces = piecesOn(screen);
+    const state = words || pieces.some((piece) => piece.mark) ? "picked" : "empty";
+    const all = pieces.length === 2 ? "both" : `all ${pieces.length}`;
+    const stays = box.dataset.stays === "stays";
+    // The words are about the card; where one piece alone is to be reworked they are said with that one.
+    const reworked = pieces.filter((piece) => piece.mark === "-");
+    const about = reworked.length === 1 ? reworked[0] : null;
+    const quoted = words && `\u201c${words}\u201d`;
+    const says = (piece) => {
+      if (piece.mark === "+") return "accept it.";
+      if (piece.mark === "-") return piece === about && quoted ? `rework it. ${quoted}` : "rework it.";
+      return stays ? "not marked, so it stays." : "not marked.";
+    };
+    const lines = pieces.map((piece) => ({ name: `${piece.number} ${piece.name}`, text: says(piece), stays: !piece.mark }));
+    if (quoted && !about) lines.push({ name: "Your words", text: quoted });
+    const nothing = `Nothing is marked, so ${stays ? `${all} stay.` : `Accept takes ${all}.`}`;
+    drawWill(box, state === "empty" ? nothing : "Send will say:", state === "empty" ? [] : lines);
+    const accepts = can("pick", state, "all");
+    worded($(".sendpieces", box), accepts ? "acceptall" : "sendpieces", accepts ? all : "");
+  }
+
+  // What was done to each piece, in the words that the listener keeps too.
+  function summed(screen, marked) {
+    const marks = new Map(marked.split(",").map((one) => [one.slice(0, -1), one.slice(-1)]));
+    const left = $(".will", screen).dataset.stays;
+    return piecesOn(screen)
+      .map((piece) => `${piece.name} ${{ "+": "accept", "-": "rework" }[marks.get(piece.number)] ?? left}`)
+      .join(", ");
+  }
+
+  // With nothing marked or typed it accepts every piece, and that takes the button itself, not Ctrl+Enter.
+  function sendPieces(screen, pressed) {
+    const id = screen.dataset.id;
+    const words = fieldOf(id).value.trim();
+    let option = marksOf(id);
+    acceptedAll.delete(id);
+    if (!option && !words) {
+      if (!pressed) return;
+      option = piecesOn(screen)
+        .map((piece) => `${piece.number}+`)
+        .join(",");
+      acceptedAll.add(id);
+    }
+    const kind = option.includes("-") ? "wrong" : option ? "fine" : "words";
+    give(id, { kind, option, said: option ? summed(screen, option) : "in your own words", why: "", words });
+  }
+
+  // Words have a Send of their own only in the states that the chart gives one: typed, or asked for.
+  function drawForm(screen) {
+    if ($(".will", screen)) return drawPieces(screen);
+    const send = $("form.own [type=submit], form.tell [type=submit]", screen);
+    if (!send) return;
+    const typed = fieldOf(screen.dataset.id).value.trim();
+    send.hidden = !can("one", typed ? "typed" : screen.dataset.pending ? "needs" : "open", "send");
   }
 
   const giveBack = (id, words) => {
@@ -396,6 +495,7 @@ function run(drafts) {
     remember("crowley:pressed", Date.now());
     trouble = "";
     last = ids;
+    went = sentAs(ids.map((id) => [id, unsent[id]]));
     from = open;
     const content = ["option", "later", "fine"].includes(kind);
     voice($("#aside"), !content ? "" : kind === "later" ? "later" : "sent");
@@ -421,8 +521,16 @@ function run(drafts) {
       }
     }
     write($(".count", screen), ids.length ? `${ids.length} similar ${ids.length === 1 ? "question" : "questions"}.` : "Nothing is left here.");
+    const lines = $$("li[data-line]", screen)
+      .filter((line) => !line.hidden)
+      .map((line) => {
+        const one = $$(".pick", line).find((pick) => pick.dataset.option === picked(line));
+        const whose = line.dataset.line in picks ? "Your pick." : "The advice.";
+        return { name: `${numberOf(line.dataset.line)} ${line.dataset.short}`, text: `${one.dataset.said}. ${whose}` };
+      });
+    drawWill($(".will", screen), "Send will say:", lines);
+    $(".will", screen).hidden = !ids.length;
     write($(".differs", screen), differs ? `${differs} ${differs === 1 ? "differs" : "differ"} from the advice` : "");
-    $(".sendall", screen).hidden = !ids.length;
     worded($(".sendall", screen), "sendall", String(ids.length));
   }
 
@@ -453,6 +561,27 @@ function run(drafts) {
     const one = chosen[line.dataset.line];
     return one && one.to === line.dataset.to ? one : null;
   };
+  const wayOf = (line, one) =>
+    one && $$(".give", line).find((b) => b.dataset.kind === one.kind && (b.dataset.option ?? "") === one.option);
+
+  // What Send will say of one question of a round; the answers come first, then what is put off, then what stays.
+  function willSay(line) {
+    const name = `${numberOf(line.dataset.line)} ${line.dataset.short}`;
+    if (!answered(line)) return { name, text: "no answer yet, so it stays here.", stays: true, rank: 2 };
+    const one = chosenOf(line);
+    const way = wayOf(line, one);
+    const words = fieldOf(line.dataset.line).value.trim();
+    const quoted = words ? ` \u201c${words}\u201d` : "";
+    if (one?.kind === "later") return { name, text: `later, so it is put off.${quoted}`, rank: 1 };
+    if (one?.kind === "more") return { name, text: `more, so an agent finds out first.${quoted}`, rank: 1 };
+    if (!way) return { name, text: `in your words:${quoted}`, rank: 0 };
+    const needs = way.dataset.say && !words;
+    const text = needs ? `${way.dataset.said}, which needs your words.` : `${way.dataset.said}.${quoted}`;
+    const why = line.dataset.hard;
+    const grave = why === undefined ? "" : `Hard to undo${why ? `: ${why}` : "."}`;
+    return { name, text, grave, rank: 0 };
+  }
+
   const answered = (line) => Boolean(chosenOf(line)) || written(line.dataset.line);
   const choose = (id, to, kind, option) => {
     if (kind) chosen[id] = { to, kind, option };
@@ -476,10 +605,14 @@ function run(drafts) {
       }
     }
     write($(".count", screen), ids.length ? `${ids.length} ${ids.length === 1 ? "question" : "questions"}.` : "Nothing is left here.");
-    write($(".differs", screen), count && count < ids.length ? `${ids.length - count} stay` : "");
+    const lines = linesOf(screen)
+      .filter((line) => !line.hidden)
+      .map(willSay)
+      .sort((a, b) => a.rank - b.rank);
+    drawWill($(".will", screen), count ? "Send will say:" : "Nothing is answered yet.", lines);
+    $(".will", screen).hidden = !ids.length;
     const send = $(".sendround", screen);
-    send.hidden = !ids.length;
-    send.disabled = !count;
+    send.disabled = !can("pick", count ? "picked" : "empty", "send");
     worded(send, "sendround", count ? String(count) : "");
   }
 
@@ -499,11 +632,13 @@ function run(drafts) {
     const answers = lines.map((line) => {
       const id = line.dataset.line;
       const one = chosenOf(line);
-      const way = one && $$(".give", line).find((b) => b.dataset.kind === one.kind && (b.dataset.option ?? "") === one.option);
+      const way = wayOf(line, one);
       const words = fieldOf(id).value.trim();
       const { kind = "words", option = "", said = "in my words" } = way?.dataset ?? {};
       return { line, id, way, answer: { kind, option, said, why: "", words } };
     });
+    // In the order of the lines above Send: the answers, then what is put off.
+    answers.sort((a, b) => willSay(a.line).rank - willSay(b.line).rank);
     // An option that needs words is not sent without them, and then nothing is.
     const bare = answers.find(({ way, answer }) => way?.dataset.say && !answer.words);
     if (bare) {
@@ -602,7 +737,7 @@ function run(drafts) {
     if (itemOf.get(id)?.piece) giveBack(id, was?.words);
     else if (itemOf.get(id)?.sight) {
       giveBack(id, was?.words);
-      if (!marksOf(id)) setMarks(id, was?.option);
+      if (!marksOf(id) && !acceptedAll.has(id)) setMarks(id, was?.option);
       fieldOf(id).dispatchEvent(new Event("input", { bubbles: true }));
     } else if (was?.words && screenOf(id) && !fieldOf(id).value) fieldOf(id).value = was.words;
     // Seen at once; the listener says the same a moment later.
@@ -671,6 +806,7 @@ function run(drafts) {
       const id = screen.dataset.id;
       const sent = unsent[id] ?? given(id);
       const line = $(".now", screen);
+      drawForm(screen);
       if (itemOf.get(id)?.piece) drawPiece(screen, id);
       else if (screen.classList.contains("question")) drawHeld(screen, id);
       // On a shown thing the words go with a button, so both are said; a question's words stand for themselves.
@@ -873,10 +1009,7 @@ function run(drafts) {
     write($("main > .away"), line);
     $("main > .away").classList.toggle("quiet", online);
 
-    const [first] = last;
-    const later = unsent[first]?.kind === "later" || given(first)?.kind === "later";
-    const what = last.length > 1 ? `${last.length} answers` : first && shortOf(first);
-    const said = trouble || (first ? `${plain(later ? "later" : "outbox")}: ${what}` : "");
+    const said = trouble || (last.length ? `${plain("went")}: ${went}` : "");
     $("#went").hidden = !said;
     $("#went").classList.toggle("trouble", Boolean(trouble));
     $("#went .said").textContent = said;
@@ -1078,6 +1211,7 @@ function run(drafts) {
     one.classList.add("pending");
     const prompt = $(".prompt", screen);
     write(prompt, `${one.dataset.said}: ${one.dataset.say}`);
+    drawForm(screen);
     fieldOf(screen.dataset.id).focus({ preventScroll: true });
     prompt.scrollIntoView({ block: "opens" in one.dataset ? "start" : "center" });
   }
@@ -1127,6 +1261,7 @@ function run(drafts) {
     screen.dataset.pending = "wrong";
     one.classList.add("pending");
     write($(".prompt", screen), `${one.textContent.trim()}: say what, then Send`);
+    drawForm(screen);
     fieldOf(id).focus();
   }
 
@@ -1235,7 +1370,8 @@ function run(drafts) {
       return;
     }
     if (screen?.classList.contains("sight")) {
-      sendSight(screen, screen.dataset.pending ?? "words");
+      if ($(".will", screen)) sendPieces(screen, Boolean(event.submitter));
+      else sendSight(screen, screen.dataset.pending ?? "words");
       return;
     }
     if (!screen || !fieldOf(screen.dataset.id).value.trim()) return;
@@ -1265,8 +1401,10 @@ function run(drafts) {
       drawRound(box.closest("section"));
       return;
     }
-    const id = box.closest("section.question, section.piece, section.sight")?.dataset.id;
+    const screen = box.closest("section.question, section.piece, section.sight");
+    const id = screen?.dataset.id;
     if (!id) return;
+    drawForm(screen);
     clearTimeout(resting.get(id));
     const keep = () => post(id, "draft", { words: box.value, option: marksOf(id) }).catch(() => (online = false));
     resting.set(id, setTimeout(keep, 700));
@@ -1285,7 +1423,13 @@ function run(drafts) {
     const screen = open[0] === "q" ? screenOf(open.slice(1)) : null;
     const asked = screen?.classList.contains("question");
     // A press that waits for words, or for a second press, is taken back wherever the cursor is.
-    if (event.key === "Escape" && screen) unask(screen);
+    if (event.key === "Escape") {
+      if (screen) {
+        unask(screen);
+        drawForm(screen);
+      }
+      for (const prompt of $$("section.round:not([hidden]) .prompt")) prompt.hidden = true;
+    }
     if (event.target.matches("textarea, select, input")) {
       if (event.key === "Escape") event.target.blur();
       return;

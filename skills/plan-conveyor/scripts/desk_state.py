@@ -143,7 +143,7 @@ class Given:
 
     @property
     def marks(self) -> str:
-        """On a shown thing with named parts: which of them they like, and which not."""
+        """On a shown thing with named parts: which of them they accept, and which not."""
         return self.about if self.id.startswith(SIGHT) and self.option else ""
 
     @property
@@ -194,9 +194,9 @@ class Sight:
 BEFORE_RE = re.compile(r"\bbefore\W*$", re.IGNORECASE)
 
 
-def likable(parts: Sequence[str], compared: Sequence[int] = ()) -> set[int]:
-    """The numbers of the parts that get a Like and a No. None that is only there to compare with, and none
-    where one is left: there is nothing to tell apart, and the card's own two buttons decide on it."""
+def decidable(parts: Sequence[str], compared: Sequence[int] = ()) -> set[int]:
+    """The numbers of the parts that get an Accept and a Rework of their own. None that is only there to compare
+    with, and none where one is left: there is nothing to tell apart, and the card's own two buttons decide on it."""
     found = {n for n, name in enumerate(parts, 1) if n not in compared and not BEFORE_RE.search(name)}
     return found if len(found) > 1 else set()
 

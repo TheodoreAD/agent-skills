@@ -236,7 +236,11 @@ main > p {
   border-color: var(--hold);
   color: var(--hold);
 }
+#went .said {
+  min-width: 0;
+}
 #went .undo {
+  flex: none;
   margin-left: auto;
   min-height: 2rem;
 }
@@ -484,12 +488,43 @@ summary {
 }
 .together .acts {
   gap: 1rem;
-  padding: 0.8rem 0;
 }
-.sendall {
+/* the end of a form where presses only pick: what will be sent, and the one filled button on the screen */
+.will {
+  max-width: 60rem;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  padding: 0.6rem 0.9rem;
+  margin: 0.8rem 0;
+}
+.will .head {
+  font-weight: 600;
+  margin: 0;
+}
+.will ul {
+  margin: 0.3rem 0;
+}
+.will .stays {
+  color: var(--quiet);
+}
+.will .grave {
+  color: var(--hold);
+}
+.will .acts {
+  padding: 0.3rem 0 0;
+  margin: 0;
+}
+button.sends {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.mark[aria-pressed="true"] {
   background: #17273a;
   border-color: var(--accent);
-  font-weight: 600;
+  color: var(--ink);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .differs {
   color: var(--quiet);
@@ -554,11 +589,6 @@ summary {
 }
 .round-items .marks {
   font-size: 0.86rem;
-}
-.sendround {
-  background: #17273a;
-  border-color: var(--accent);
-  font-weight: 600;
 }
 @media (max-width: 75rem) {
   .alike li {

@@ -1,0 +1,22 @@
+---
+status: idea
+updated: 2027-01-01
+---
+
+# Decision records fail dprint
+
+## Context
+
+Seen 2027-01-01: after `decisions.py answer 23 --changed` and `answer 24`, `dprint check` fails on
+the records. The command rewrites the front matter's quotes (`'…'` for `"…"`), collapses the padding
+of the options table, and writes the effect line unwrapped, so every recorded answer needs a
+`dprint fmt` before the gate passes.
+
+## Open questions
+
+None.
+
+## Recommended direction
+
+`decisions.py` leaves what it did not change as it was (front matter, tables) and writes new text as
+the repo's formatter would, with a test that answers a formatted record and compares it.

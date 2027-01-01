@@ -22,9 +22,11 @@ runs green, and installed. These were seen on the way and not done.
   that were reported, and the sweep's scan on a long session with merges (it ran clean here, over 6
   commits).
 
-- **`crowley.py open` run from a worktree's copy replaces the shared listener** with the branch's
-  code, for every project on the page, until somebody runs `open --stop` and `open` from the
-  installed copy (seen 2026-12-31). Removing that worktree first would take the files from under it.
+- **Notes and reading pieces are still read from checkouts alone**, so those pushed from a worktree
+  that is then removed leave the page until the main checkout is brought up to date. Questions no
+  longer do (`desk_questions._on_the_default_branch`, 2027-01-01).
+- **A question read from the default branch shows no picture that is a file of the repo**: it is
+  listed as not shown until the main checkout has the files.
 
 ## Recommended direction
 

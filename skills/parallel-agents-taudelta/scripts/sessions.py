@@ -2529,9 +2529,10 @@ def unreviewed(record: Record) -> list[str]:
 
 def harvest_steps(command: str) -> set[str]:
     """Which of the harvest's two steps a command runs: one that looks at the work, and the answer for the
-    files made outside the project."""
+    files made outside the project. Where every file has its answer already, the list is that step: nothing is
+    left to answer, and what is left unanswered holds the close by itself (`unreviewed`)."""
     looked = {"looked"} if re.search(r"\b(checkpoint|harvest)\.py\b", command) else set()
-    answered = {"answered"} if "closing.py" in command and re.search(r"\banswer\b", command) else set()
+    answered = {"answered"} if "closing.py" in command and re.search(r"\b(answer|list)\b", command) else set()
     return looked | answered
 
 
@@ -2539,7 +2540,7 @@ def harvested(path: Path | None) -> bool:
     """Whether session-harvest ran since its last work: none was run, or it was asked for more afterwards and
     changed a file or committed for that. The harvest's own edits come before anybody asks for more.
     A session that has loaded the skill does not load it again, so for it a run of the harvest's scripts
-    after the last request counts too: one that looks at the work, and `closing.py answer`."""
+    after the last request counts too: one that looks at the work, and `closing.py answer` or `list`."""
     done, asked, loaded = False, False, False
     ran: set[str] = set()  # which of the harvest's two steps ran since the last request
     for row in turns(path) if path else ():

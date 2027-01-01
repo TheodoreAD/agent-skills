@@ -4135,6 +4135,7 @@ def did(tmp_path: Path, *rows: str) -> Path:
         "checkpoint": ("Bash", {"command": "python3 ~/.agents/skills/session-harvest/scripts/checkpoint.py"}),
         "sweep": ("PowerShell", {"command": "$h='x/scripts/harvest.py'; python3 $h sweep"}),
         "closing": ("Bash", {"command": 'C=x/scripts/closing.py; python3 $C answer "drop *: probes"'}),
+        "listing": ("Bash", {"command": "python3 x/scripts/closing.py list"}),
     }
     lines: list[dict[str, object]] = []
     for row in rows:
@@ -4167,6 +4168,9 @@ def did(tmp_path: Path, *rows: str) -> Path:
         (("harvest", "ask", "edit", "closing"), False),  # only the scratch files were answered for
         (("harvest", "ask", "checkpoint", "ask", "edit", "closing"), False),  # not for one request
         (("ask", "edit", "checkpoint", "closing"), False),  # it never loaded the skill
+        # asked again with every file answered for: the list shows nothing open and nothing is left to answer
+        (("harvest", "ask", "edit", "closing", "ask", "sweep", "listing"), True),
+        (("harvest", "ask", "edit", "listing"), False),  # a list without a look at the work
     ],
 )
 def test_a_harvest_counts_until_the_session_changes_something_it_was_asked_for(

@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-31
+status: landed
+updated: 2027-01-01
 ---
 
 # Crowley loses a worktree's questions when the main checkout is behind
@@ -19,7 +19,9 @@ number was found nowhere. Where every session works in a worktree, nobody pulls 
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: which of the ways below, the first being advised?]
+- [DECISION: Way 2, reading from the default branch's ref, chosen by the session that built it; way
+  3 was ruled out (decided 2027-01-01)]
+  - The question as it stood: which of the ways below, the first being advised?
 
 ## Recommended direction
 
@@ -35,3 +37,12 @@ number was found nowhere. Where every session works in a worktree, nobody pulls 
 
 Not built on 2026-12-31: way 1 alone still needs the page to say it, since a session's output is not
 seen by the person, and that is more than a small change.
+
+## Migrated to
+
+- `skills/plan-conveyor/references/decisions.md`: where the page reads records from, and the limits.
+- `skills/plan-conveyor/scripts/desk_questions.py` (`_on_the_default_branch`) and its tests.
+- `plans/2026-12-30-crowley-words-left-open.md`: notes, reading pieces and pictures not read that
+  way.
+- Not migrated: way 3, a rule to pull the main checkout, which was ruled out and is in the commit's
+  body.

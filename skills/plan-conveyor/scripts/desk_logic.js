@@ -6,7 +6,7 @@
 // is light, and from which share of such points the whole picture is. A clear point shows the dark page.
 const LIGHT = 200;
 const MOST_LIGHT = 0.25;
-const PAGE = 16;
+const PAGE = 19;
 
 function groundOf(points) {
   let light = 0;

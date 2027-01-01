@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 LIGHT = 200  # of 255: from here on a point of the picture is light
 MOST_LIGHT = 0.25  # the share of light points from which the ground counts as light
-PAGE = 16  # how bright the page is, which shows through a transparent point
+PAGE = 19  # how bright the page is, which shows through a transparent point
 SAMPLES = 200  # points looked at along the shorter side
 PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp")
 CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}  # by the colour type of a PNG
@@ -88,7 +88,7 @@ def too_light(name: str, share: float) -> str:
         return ""
     return (
         f"{name} has a light ground ({share:.0%} of it is light), and the desk is dark: "
-        "draw it again with light lines and letters on a dark ground, such as #16181d"
+        "draw it again with light lines and letters on a dark ground, such as #121314"
     )
 
 

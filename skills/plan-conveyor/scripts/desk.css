@@ -1,14 +1,23 @@
-/* Dark, and nothing else: there is no light theme, whatever the browser asks for. */
+/* Dark, and nothing else: there is no light theme, whatever the browser asks for. The grounds, greys,
+   text and lines are those of VS Code's 2026 Dark, because bright text and heavy boxes hurt the person's eyes.
+   The colours that mean something are the softer ones of Herdr's graphite theme: they did not like VS Code's. A colour is named here and
+   nowhere else, and a line that only frames is 1px. */
 :root {
   color-scheme: dark;
-  --paper: #101116;
-  --card: #191b22;
-  --ink: #eceae2;
-  --quiet: #adb0bb;
-  --line: #3a3d49;
-  --accent: #7cc4ff;
-  --on-accent: #08131d;
-  --hold: #f0b35c;
+  --paper: #121314;
+  --card: #191a1b;
+  --raised: #202122;
+  --selected: #2c2d2e;
+  --ink: #bfbfbf;
+  --quiet: #8c8c8c;
+  --line: #2a2b2c;
+  --edge: #333536; /* around what is pressed or written in */
+  --accent: #a7b4c6;
+  --on-accent: #121314;
+  --picked: #333536;
+  --picked-other: #2d2314;
+  --hold: #d8be87;
+  --done: #a6bd91;
 }
 /* A picture is seen once desk.js has measured its ground, and one on a light ground is turned dark. */
 img:not([data-ground]) {
@@ -53,7 +62,7 @@ body {
   gap: 1rem;
   padding: 0.4rem 1rem;
   background: var(--paper);
-  border-bottom: 2px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .places {
   display: flex;
@@ -92,8 +101,8 @@ body {
   height: calc(100vh - 3.2rem);
   overflow-y: auto;
   padding: 0.5rem;
-  background: #14151b;
-  border-right: 2px solid var(--line);
+  background: var(--card);
+  border-right: 1px solid var(--line);
 }
 #list ul {
   list-style: none;
@@ -137,7 +146,7 @@ body {
   display: flex;
   gap: 0.6rem;
   padding: 0.4rem 0.6rem;
-  border: 2px solid transparent;
+  border: 1px solid transparent;
   border-radius: 8px;
   color: var(--ink);
   text-decoration: none;
@@ -147,8 +156,8 @@ body {
   border-color: var(--line);
 }
 .row[aria-current] {
-  background: var(--card);
-  border-color: var(--accent);
+  background: var(--selected);
+  border-color: transparent;
 }
 .number {
   color: var(--accent);
@@ -190,12 +199,12 @@ main > p {
 .facts {
   font-size: 0.92rem;
   color: var(--quiet);
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
   padding-left: 1rem;
 }
 .wide .facts {
   border-left: 0;
-  border-top: 2px solid var(--line);
+  border-top: 1px solid var(--line);
   padding: 0.5rem 0 0;
 }
 .facts h2 {
@@ -227,7 +236,7 @@ main > p {
   align-items: center;
   gap: 1rem;
   background: var(--card);
-  border: 2px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0.3rem 0.8rem;
   margin: 0 0 0.6rem;
@@ -254,7 +263,7 @@ main > p {
   }
   .question .facts {
     border-left: 0;
-    border-top: 2px solid var(--line);
+    border-top: 1px solid var(--line);
     padding: 0.5rem 0 0;
   }
 }
@@ -325,16 +334,17 @@ code {
   font-size: 0.9em;
 }
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: var(--ink);
   background: var(--card);
-  border: 2px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 8px;
 }
 button {
@@ -478,12 +488,12 @@ summary {
   gap: 0.4rem;
 }
 .pick[aria-pressed="true"] {
-  background: #17273a;
+  background: var(--picked);
   border-color: var(--accent);
   color: var(--ink);
 }
 .pick.changed[aria-pressed="true"] {
-  background: #2d2314;
+  background: var(--picked-other);
   border-color: var(--hold);
 }
 .together .acts {
@@ -492,7 +502,7 @@ summary {
 /* the end of a form where presses only pick: what will be sent, and the one filled button on the screen */
 .will {
   max-width: 60rem;
-  border: 2px solid var(--accent);
+  border: 1px solid var(--accent);
   border-radius: 10px;
   padding: 0.6rem 0.9rem;
   margin: 0.8rem 0;
@@ -521,10 +531,9 @@ button.sends {
   font-weight: 600;
 }
 .mark[aria-pressed="true"] {
-  background: #17273a;
+  background: var(--picked);
   border-color: var(--accent);
   color: var(--ink);
-  box-shadow: 0 0 0 2px var(--accent);
 }
 .differs {
   color: var(--quiet);
@@ -536,7 +545,7 @@ button.sends {
   margin: 0;
 }
 .round-items li {
-  border-top: 2px solid var(--line);
+  border-top: 1px solid var(--line);
   padding: 0.8rem 0;
 }
 .round-items h2 {
@@ -578,11 +587,10 @@ button.sends {
   color: var(--quiet);
 }
 .give[aria-pressed="true"] {
-  background: #17273a;
+  background: var(--picked);
   border-color: var(--accent);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 0 0 2px var(--accent);
 }
 .round-items textarea {
   min-height: calc(1lh + 1.5rem);
@@ -602,7 +610,7 @@ button.sends {
 }
 /* what has to be understood before choosing: read down, then choose */
 .explains .part {
-  border-top: 2px solid var(--line);
+  border-top: 1px solid var(--line);
   margin: 1.2rem 0;
 }
 .explains p {
@@ -621,7 +629,7 @@ button.sends {
   max-height: none;
 }
 .pick {
-  border-top: 2px solid var(--line);
+  border-top: 1px solid var(--line);
   padding-top: 0.8rem;
 }
 .switch {
@@ -691,7 +699,7 @@ button.sends {
   grid-row: span 4;
   gap: 0.4rem;
   background: var(--card);
-  border: 2px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.7rem;
   align-content: start;
@@ -775,7 +783,6 @@ button.sends {
 }
 .pending {
   border-color: var(--accent);
-  border-width: 4px;
 }
 .prompt {
   font-weight: 600;
@@ -824,7 +831,7 @@ button.sends {
   max-width: 60em;
 }
 .full {
-  border-top: 2px solid var(--line);
+  border-top: 1px solid var(--line);
   margin-top: 1rem;
   padding-top: 0.5rem;
 }
@@ -882,14 +889,13 @@ textarea {
 }
 .after {
   background: var(--card);
-  border: 2px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.7rem 0.9rem;
   margin: 0 0 0.6rem;
 }
 .after[data-state="question"] {
   border-color: var(--accent);
-  border-width: 4px;
 }
 .after p {
   margin: 0.25rem 0;
@@ -953,9 +959,9 @@ dialog {
   max-width: 98vw;
   max-height: 96vh;
   padding: 0.5rem;
-  background: var(--card);
+  background: var(--raised);
   color: var(--ink);
-  border: 2px solid var(--line);
+  border: 1px solid var(--line);
   overflow: auto;
 }
 dialog img {
@@ -995,7 +1001,7 @@ dialog .close {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 0 2rem;
-  border-left: 4px solid var(--focus, var(--line));
+  border-left: 1px solid var(--line);
   padding-left: 0.8rem;
 }
 .again p {
@@ -1006,7 +1012,7 @@ dialog .close {
 }
 /* what was sent stands above the field and never in it */
 .before {
-  border-left: 4px solid var(--line);
+  border-left: 1px solid var(--line);
   padding-left: 0.8rem;
   color: var(--quiet);
 }
@@ -1076,7 +1082,7 @@ article pre {
 .lines .here {
   display: block;
   border: 0;
-  border-top: 2px solid var(--accent);
+  border-top: 1px solid var(--accent);
   color: var(--accent);
   margin: 0.8rem 0;
 }
@@ -1096,13 +1102,14 @@ article pre {
   margin: 0;
 }
 .lines .kind-state-done {
-  border-color: #4c9a5b;
+  border-color: var(--done);
 }
 .lines .kind-carried {
   border-color: var(--accent);
 }
 .lines .kind-state-doing {
   border-left-style: dashed;
+  border-color: var(--quiet); /* dashes in the colour of a frame would not be seen */
 }
 .lines .kind-waits,
 .lines .kind-trouble {
@@ -1125,7 +1132,7 @@ article pre {
 /* shown things: looked at when the person likes */
 .sight .stands {
   max-width: 46em;
-  border-left: 3px solid var(--quiet);
+  border-left: 1px solid var(--line);
   padding-left: 0.7rem;
 }
 .sight .stands p {
@@ -1138,7 +1145,7 @@ article pre {
   gap: 0.5rem;
   min-width: 0;
   background: var(--card);
-  border: 2px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.6rem;
 }

@@ -262,7 +262,7 @@ wrong when it cannot go on. Nothing from a client's root goes in.
 **The page is dark, and so is every picture on it**, because the user works in dark mode. `keep`,
 `show` and `say --show` refuse a picture on a light ground, and one that is no plain PNG, since only
 that can be looked into. A question whose picture in the repo is light is not shown. Draw it with
-light lines and letters on a dark ground, such as `#16181d`: `facecolor` for a chart, the dark
+light lines and letters on a dark ground, such as `#121314`: `facecolor` for a chart, the dark
 colour scheme for a page in a browser.
 
 **Few subjects, because loading one is what costs the person most.** `--topic` names it. Topics that

@@ -2670,6 +2670,8 @@ def test_the_page_has_a_dark_theme_and_no_other():
     assert "color-scheme: dark;" in style
     assert "prefers-color-scheme" not in style
     assert "<meta name=color-scheme content=dark>" in desk_page.page([])
+    # a colour is named once, at the top, so a change of theme leaves none of the old one behind
+    assert not re.findall(r"#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(", style.split(":root {")[1].split("}", 1)[1])
 
 
 def test_the_page_measures_by_the_same_rule():

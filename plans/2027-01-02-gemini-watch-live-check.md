@@ -3,7 +3,11 @@ status: idea
 updated: 2027-01-02
 ---
 
-# Gemini `watch`: the live check is what remains
+# Gemini `watch`: delivered; nine short videos and the limit errors are what is left
+
+Where a fresh session goes on: the command and its note are pushed and installed. Left are the
+`[DEFERRED]` lines under "Done", and reading the real error of a used-up quota the first time one
+comes. Anything else here is history.
 
 ## Context
 

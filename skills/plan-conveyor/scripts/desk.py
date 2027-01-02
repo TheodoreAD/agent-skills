@@ -492,7 +492,8 @@ def _tell(news: Sequence[Given], as_data: bool) -> None:
     if any(given.id.startswith(PIECE) for given in news):
         print(
             "On a note or a piece (r-<name>): do what they asked, in a note that has a `## In short` where it is"
-            " more to read, and end it with crowley.py say r-<name> --state done."
+            " more to read. Then crowley.py take r-<name>, which keeps their words, and only after it"
+            " crowley.py say r-<name> --state done, which ends it."
         )
 
 
@@ -837,14 +838,7 @@ def _spoken_of(store: Store, number: str) -> Given | None:
     return read or waits if number.startswith(PIECE) else waits or read
 
 
-def cmd_say(args: argparse.Namespace) -> int:
-    """What became of an answer. The person reads it, so it is held short."""
-    store = Store(project_of(args.path).home)
-    given = _spoken_of(store, args.id)
-    if given is None:
-        raise decisions.DecisionError(f"nobody has answered {args.id} yet")
-    texts = [(name, getattr(args, name) or "") for name in ("understood", "doing", "ask", "explain")]
-    texts += [("choice", choice) for choice in args.choice or ()]
+def _faults_in_saying(store: Store, args: argparse.Namespace, texts: Sequence[tuple[str, str]]) -> list[str]:
     faults = [
         f"--{name} has {count} words, at most {MOST_SAID[name]}"
         for name, text in texts
@@ -856,7 +850,21 @@ def cmd_say(args: argparse.Namespace) -> int:
         faults.append(f"{len(args.choice)} choices, at most {MOST_CHOICES}")
     if bool(args.point) != bool(args.went_to or args.no):
         faults.append("--point goes with --went-to <plan or commit> or --no <why>")
-    if faults:
+    # Done ends only what was taken: words that still wait would be handed over by the next `wait`, again.
+    if args.state == "done" and not store.taken(args.id):
+        faults.append(f"nobody has taken their words on {args.id}: crowley.py take {args.id} first, then say done")
+    return faults
+
+
+def cmd_say(args: argparse.Namespace) -> int:
+    """What became of an answer. The person reads it, so it is held short."""
+    store = Store(project_of(args.path).home)
+    given = _spoken_of(store, args.id)
+    if given is None:
+        raise decisions.DecisionError(f"nobody has answered {args.id} yet")
+    texts = [(name, getattr(args, name) or "") for name in ("understood", "doing", "ask", "explain")]
+    texts += [("choice", choice) for choice in args.choice or ()]
+    if faults := _faults_in_saying(store, args, texts):
         raise decisions.DecisionError("; ".join(faults))
     if args.point:
         _end_point(args)

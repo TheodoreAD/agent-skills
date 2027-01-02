@@ -2098,6 +2098,17 @@ def test_a_text_can_be_read_there_and_brings_nothing_that_runs(bakery: Path, cap
     assert "class=pic" not in sight
 
 
+def test_words_that_nobody_took_are_not_said_to_be_done(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    number = shown_and_said(bakery, capsys, ("words", "not this"))
+    capsys.readouterr()
+    assert desk.main(["say", number, "--state", "done", "--path", str(bakery)]) == 1
+    assert f"crowley.py take {number}" in capsys.readouterr().err
+    assert on_desk(bakery)[1].receipt(number) is None
+
+    assert take(bakery, "--understood", "Something else.", number=number) == 0
+    assert desk.main(["say", number, "--state", "done", "--path", str(bakery)]) == 0
+
+
 def test_a_receipt_is_held_short(bakery: Path, capsys: pytest.CaptureFixture[str]):
     give(bakery, "1", capsys, kind="option", option="A")
     path = str(bakery)

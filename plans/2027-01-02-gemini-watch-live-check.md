@@ -52,3 +52,15 @@ never seen.]
 - Then search for more short ones on the same topics through the queue, and keep a glossary note in
   the vault: term, one line, video and time, a search phrase; seeded with terms from own knowledge,
   marked as such.
+
+## Done, 2027-01-02
+
+The live check ran on `NP2rICXE_gQ` 12:00-14:00: the request is accepted, video only (31,680 tokens
+at `high`, 7,920 at `low`), `service_tier` is `standard`, no rate-limit header comes back. `high`
+stays the default. Results and the routing rule are in `references/gemini-video.md`. Steps 1-4 above
+are done; the error codes of a used-up quota or a billed project are still unseen.
+
+[DEFERRED: one request can carry up to 10 videos (docs), which would save requests on shorts;
+`watch` sends one.]
+
+Left: the short videos, their lessons and the glossary in the dev vault, then a search for more.

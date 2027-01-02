@@ -73,6 +73,9 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   `git update-ref refs/decisions/…` in that repository. No plain push carries those refs. It commits
   nothing, deletes nothing else and uses no network. `find`, `show`, `list` and `check`, and `reply`
   and `import` without `--apply`, write nothing.
+- **Behind the default branch.** Where the main checkout lacks what the default branch holds, the
+  desk copies those Markdown files and pictures into `~/.cache/plan-conveyor/branch/` and reads them
+  there. It writes nothing into the repo for this, and the folder may be deleted at any time.
 - **`scripts/crowley.py check`** reads the same records, the JSON file named with `--extras`, and
   whether the pictures both name exist inside the repo. It writes nothing and uses no network.
 - **`scripts/crowley.py subjects`** reads the same, in every worktree of the repo, and with `--all`

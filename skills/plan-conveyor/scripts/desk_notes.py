@@ -20,7 +20,7 @@ import hashlib
 import re
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,7 @@ class Note:
     read: str = ""  # the mark that its `read:` names
     links: tuple[str, ...] = ()  # the slugs it names
     pictures: tuple[tuple[str, str, Path], ...] = ()  # what each shows, as the text names it, and the file
+    rel: str = ""  # its path in its place, also where it is read from the default branch
 
     @property
     def mark(self) -> str:
@@ -177,31 +178,37 @@ def _text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
 
 
-def load(place: Place, inside: Callable[[Path, str, Path], Path | None]) -> list[Note]:
+def load(place: Place, inside: Callable[[Path, str, Path], Path | None], newer: Path | None = None) -> list[Note]:
     """The notes of a place, by file. `inside(root, name, beside)` gives the file that a note names, where it
-    is one that may be shown. Of two files with one name the first counts."""
-    found: dict[str, tuple[Path, str]] = {}
-    for path in _files(place):
+    is one that may be shown. Of two files with one name the first counts. `newer`: where the default branch's
+    files lie that the place lacks, and they count."""
+    files = {path.relative_to(place.root).as_posix(): path for path in _files(place)}
+    if newer:
+        files |= {path.relative_to(newer).as_posix(): path for path in _files(replace(place, root=newer))}
+    found: dict[str, tuple[str, Path, str]] = {}
+    for rel, path in sorted(files.items()):
         if path.stat().st_size > MOST_OF_A_NOTE:
             continue
         text = _text(path)
         if f"\n{SHORT_HEADING}" not in f"\n{text}":
             continue
-        found.setdefault(slug_of(path.stem).casefold(), (path, text))
-    names = {key: slug_of(path.stem) for key, (path, _) in found.items()}
-    by_path = {path.resolve(): slug_of(path.stem) for path, _ in found.values()}
-    for path, text in found.values():
+        found.setdefault(slug_of(path.stem).casefold(), (rel, path, text))
+    names = {key: slug_of(path.stem) for key, (_, path, _) in found.items()}
+    by_path = {(place.root / rel).resolve(): slug_of(path.stem) for rel, path, _ in found.values()}
+    for _, path, text in found.values():
         names |= {slug_of(alias).casefold(): slug_of(path.stem) for alias in _aliases(text)}
-    return [note for path, text in found.values() if (note := _note(place, path, text, names, by_path, inside))]
+    return [note for one in found.values() if (note := _note(place, *one, names, by_path, inside, newer))]
 
 
 def _note(
     place: Place,
+    rel: str,
     path: Path,
     text: str,
     names: dict[str, str],
     by_path: dict[Path, str],
     inside: Callable[[Path, str, Path], Path | None],
+    newer: Path | None,
 ) -> Note | None:
     title, short, rest = _split(text)
     if not short:
@@ -219,17 +226,20 @@ def _note(
             return f"[[note:{other}|{words or target}]]"
         return words or target or match[0]
 
+    here = (place.root / rel).parent
     for match in MARKDOWN_LINK_RE.finditer(f"{short}\n{rest}"):
-        if "://" not in match[1] and (other := by_path.get((path.parent / match[1]).resolve())) and other != slug:
+        if "://" not in match[1] and (other := by_path.get((here / match[1]).resolve())) and other != slug:
             links[other] = None
     short_shown, rest_shown = WIKI_RE.sub(wiki, short), WIKI_RE.sub(wiki, rest)
     pictures: dict[str, tuple[str, str, Path]] = {}
     for alt, name in PICTURE_RE.findall(f"{short_shown}\n{rest_shown}"):
-        file = inside(place.root, name.replace("%20", " "), path.parent)
+        shown = name.replace("%20", " ")
+        file = inside(newer, shown, newer / Path(rel).parent) if newer else None
+        file = file or inside(place.root, shown, here)
         if file and file.suffix.lower() in PICTURE_SUFFIXES and len(pictures) < MOST_PICTURES:
             pictures.setdefault(name, (alt, name, file))
     front = plans.parse_frontmatter(text)
-    parent = path.parent.relative_to(place.root).as_posix()
+    parent = Path(rel).parent.as_posix()
     return Note(
         slug,
         path,
@@ -242,6 +252,7 @@ def _note(
         (front.get(READ_KEY, "").split() or [""])[-1],
         tuple(links),
         tuple(pictures.values()),
+        rel,
     )
 
 

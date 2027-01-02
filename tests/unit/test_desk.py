@@ -44,6 +44,7 @@ state = _load("desk_state")
 desk_ground = _load("desk_ground")
 desk_news = _load("desk_news")
 desk_reading = _load("desk_reading")
+_load("desk_branch")
 _load("desk_notes")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
@@ -362,6 +363,7 @@ def bakery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PLANS_HOME", str(tmp_path / "plans"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     return _new_repo(projects / "mine" / "bakery")
 
 
@@ -1235,6 +1237,78 @@ def test_a_record_that_the_main_checkout_dropped_does_not_come_back(bakery: Path
     git(bakery, "rm", "-q", "docs/decisions/2.md")
     git(bakery, "commit", "-qm", "dropped, and not pushed")
     assert "2" not in on_desk(bakery)[0]["questions"]
+
+
+def pushed_and_removed(bakery: Path, tmp_path: Path, files: Mapping[str, bytes]) -> None:
+    """`files`, written in a worktree that is pushed to the default branch and removed: the main checkout is
+    behind, and no checkout holds what is new."""
+    if not (tmp_path / "origin.git").exists():
+        git(tmp_path, "init", "-q", "--bare", "-b", "main", "origin.git")
+        git(bakery, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(bakery, "push", "-q", "origin", "HEAD:main")
+    tree = bakery / ".claude/worktrees/writer"
+    git(bakery, "worktree", "add", "-q", "-b", "writer", str(tree))
+    for name, content in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_bytes(content)
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "written")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+    git(bakery, "worktree", "remove", "--force", str(tree))
+    git(bakery, "branch", "-qD", "writer")
+
+
+def test_notes_pushed_from_a_removed_worktree_are_read_while_the_main_checkout_is_behind(bakery: Path, tmp_path: Path):
+    committed(bakery, "docs/ovens.md", a_note("The old view."))
+    assert noted(bakery)["ovens"]["note"] == "The old view."
+    new = a_note("Rye rises slowly.", body="![A loaf](loaf.png)")
+    changed = a_note("The new view.")
+    files = {"docs/rye.md": new.encode(), "docs/loaf.png": plain(0), "docs/ovens.md": changed.encode()}
+    pushed_and_removed(bakery, tmp_path, files)
+    assert not (bakery / "docs/rye.md").exists()
+
+    drawn, _ = on_desk(bakery)
+    assert drawn["reading"]["rye"]["note"] == "Rye rises slowly."
+    assert drawn["reading"]["rye"]["doc"] == "docs/rye.md"
+    assert drawn["reading"]["ovens"]["note"] == "The new view."
+    shown = drawn["reading"]["rye"]["shown_pictures"]["loaf.png"]
+    assert Path(drawn["pictures"][shown]["views"][""]["file"]).read_bytes() == plain(0)
+    # Read there, and the note still counts as read once the checkout has it.
+    press(bakery, "rye", read=True)
+    git(bakery, "merge", "-q", "--ff-only", "origin/main")
+    assert is_read(bakery, "rye")
+
+
+def test_a_note_that_the_main_checkout_changed_itself_keeps_its_own_text(bakery: Path, tmp_path: Path):
+    committed(bakery, "docs/ovens.md", a_note("The old view."))
+    pushed_and_removed(bakery, tmp_path, {"docs/ovens.md": a_note("Theirs.").encode()})
+    (bakery / "docs/ovens.md").write_text(a_note("Mine, not committed."), encoding="utf-8")
+    assert noted(bakery)["ovens"]["note"] == "Mine, not committed."
+
+
+def test_a_piece_pushed_from_a_removed_worktree_stays_while_the_main_checkout_is_behind(bakery: Path, tmp_path: Path):
+    pushed_and_removed(bakery, tmp_path, {"docs/reading/7.md": b"# Three ovens\n\nStone wins.\n"})
+    piece = noted(bakery)["7"]
+    assert (piece["title"], piece["doc"]) == ("Three ovens", "docs/reading/7.md")
+
+
+def test_a_question_read_from_the_default_branch_shows_the_pictures_pushed_with_it(bakery: Path, tmp_path: Path):
+    crust = "### The crust\n\nIt is thick.\n\n![Crust](docs/crust.png)\n\n## Options"
+    text = about("flour").replace("## Options", crust)
+    pushed_and_removed(bakery, tmp_path, {"docs/decisions/2.md": text.encode(), "docs/crust.png": plain(0)})
+    git(bakery, "update-ref", "refs/decisions/id/2", "HEAD")
+    drawn, _ = on_desk(bakery)
+    assert "2" in drawn["questions"], drawn["refused"]
+    shown = [picture["views"][""]["file"] for picture in drawn["pictures"].values()]
+    assert [Path(file).read_bytes() for file in shown] == [plain(0)]
+
+
+def test_words_given_before_another_answer_reach_the_record_too(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    on_desk(bakery)
+    give(bakery, "1", capsys, kind="later", words="Ask the baker first.")
+    give(bakery, "1", capsys, kind="option", option="A", words="The stone one.")
+    assert take(bakery, "--understood", "the stone oven, after asking") == 0
+    assert answers_in(bakery)[-1].words == "Ask the baker first.\n\nThe stone one."
 
 
 def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsys: pytest.CaptureFixture[str]):

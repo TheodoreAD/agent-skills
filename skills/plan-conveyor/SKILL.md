@@ -55,8 +55,9 @@ to follow it.
   (also in a listed place), a per-session ledger under the state directory, and nothing else in any
   other repo's working tree. It deletes files only through `migrate finish --delete-sources`, the
   retirement you perform and `crowley.py clean --apply`. The page for deciding (Crowley,
-  `crowley.py`) keeps answers under the state directory and pictures of questions under
-  `~/.local/share/plan-conveyor/`. The full inventory, command by command, is
+  `crowley.py`) keeps answers under the state directory, pictures of questions under
+  `~/.local/share/plan-conveyor/`, and copies of default-branch files that a checkout lacks under
+  `~/.cache/plan-conveyor/`. The full inventory, command by command, is
   [`references/disclosure.md`](references/disclosure.md).
 - **Network**: none unless the store's `sync` is `manual` or `auto`, but for `scan`'s `gh` call,
   `crowley.py take`, which asks GitHub whether the repo is private. `crowley.py open` starts a web

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import decisions
+import desk_branch
 import desk_ground
 import desk_news
 import desk_notes
@@ -258,8 +259,9 @@ PAGE_PICTURE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)")
 MOST_PICTURES_OF_A_PAGE = 60
 
 
-def reading_folders(repo: Path) -> list[Path]:
-    """Where this project's pieces are: in the checkout itself first, then in its worktrees, then the store."""
+def reading_folders(repo: Path, *, to_read: bool = True) -> list[Path]:
+    """Where this project's pieces are: in the checkout itself first, then in its worktrees, then the store.
+    Before them, `to_read`, what only the default branch has: that is a copy, and nothing is written there."""
     if project_of(repo).notes_only:
         return []
     at = decisions.place(argparse.Namespace(dir=None, path=repo))
@@ -270,7 +272,9 @@ def reading_folders(repo: Path) -> list[Path]:
     if at.root and own.is_relative_to(at.root):
         folders += [other / own.relative_to(at.root) for other in checkouts(at.root)[1:]]
     apart = desk_reading.store_folder(repo)
-    return [*folders, apart] if apart and apart != own else folders
+    folders = [*folders, apart] if apart and apart != own else folders
+    newer = desk_branch.newer(checkouts(at.root)[0]) if to_read and at.root and own.is_relative_to(at.root) else None
+    return [newer / own.relative_to(at.root), *folders] if newer and at.root else folders
 
 
 def _view(file: Path, alt: str) -> dict[str, object]:
@@ -283,10 +287,15 @@ def _view(file: Path, alt: str) -> dict[str, object]:
     }
 
 
-def _piece_pictures(piece: desk_reading.Piece, root: Path, kept: Path) -> dict[str, dict[str, object]]:
+def _piece_pictures(
+    piece: desk_reading.Piece, root: Path, kept: Path, newer: Path | None
+) -> dict[str, dict[str, object]]:
     found: dict[str, dict[str, object]] = {}
     for i, (alt, name) in enumerate(piece.pictures):
-        file = kept / Path(name.removeprefix(KEPT)).name if name.startswith(KEPT) else _inside(root, name)
+        if name.startswith(KEPT):
+            file = kept / Path(name.removeprefix(KEPT)).name
+        else:
+            file = (newer and _inside(newer, name)) or _inside(root, name)
         if file and file.is_file():
             found[f"reading/{piece.number}/{i}"] = _view(file, alt)
     return found
@@ -323,6 +332,7 @@ def reading(
     at = _place(project)
     linked = desk_reading.links(pieces, ledger, [at.plans] if at.plans else [])
     kept = pictures_of(project.repo)
+    newer = None if project.notes_only else desk_branch.newer(project.repo)
     drawn: dict[str, dict[str, Any]] = {}
     pictures: dict[str, dict[str, object]] = {}
     for piece in pieces:
@@ -331,7 +341,7 @@ def reading(
         root = _root_of(piece.path)
         if root is None or desk_reading.STORE_AREA in piece.path.parts:
             root = project.repo
-        own = _piece_pictures(piece, root, kept)
+        own = _piece_pictures(piece, root, kept, newer)
         page, shown = _long_page(piece, root)
         pictures |= own | shown
         records, plan_names = linked[piece.number]
@@ -374,7 +384,7 @@ def _note_json(place: desk_notes.Place, note: desk_notes.Note, pictures: dict[st
         "number": note.slug,
         "name": f"{place.name}/{note.slug}",
         "is_note": True,
-        "doc": note.path.relative_to(place.root).as_posix(),
+        "doc": note.rel,
         "title": note.title,
         "note": note.short,
         "pictures": [],
@@ -411,12 +421,12 @@ def _notes(project: Project) -> list[desk_notes.Note]:
     if decisions.store_at(project.repo):
         return []
     place = desk_notes.place_of(plans.Workspace(project.repo), project.repo)
-    notes = desk_notes.load(place, _inside)
+    notes = desk_notes.load(place, _inside, desk_branch.newer(place.root))
     for i, note in enumerate(notes):
         stale = note.read and note.read != note.mark
         if stale and desk_notes.set_read(note.path, "", f"{place.name}/{note.slug}", published):
             notes[i] = replace(note, read="")
-    Store(project.home).first_notes({note.path.relative_to(place.root).as_posix(): note.mark for note in notes})
+    Store(project.home).first_notes({note.rel: note.mark for note in notes})
     return notes
 
 

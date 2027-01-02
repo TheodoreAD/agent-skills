@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import decisions
+import desk_branch
 import desk_ground
 import desk_news
 import desk_reading
@@ -507,6 +508,7 @@ def cmd_take(args: argparse.Namespace) -> int:
     record = ledger.by_id[args.id]
     shown = on_the_page(at, args.id) or record
     here = shown.path is not None and record.path is not None and shown.path.samefile(record.path)
+    given = _with_earlier_words(store, given)
     awaited, again = _unsettled(ledger, record, given, args)
     if not any(answer.given == given.key for answer in record.answers):
         keep_words = not given.words or not published(at.folder)
@@ -522,6 +524,14 @@ def cmd_take(args: argparse.Namespace) -> int:
     store.finish(given)
     refresh_if_any(args.path)
     return 0
+
+
+def _with_earlier_words(store: Store, given: Given) -> Given:
+    """With what they wrote on it before this answer and no session has read: a "not now" with its reason,
+    then a choice. Only the last answer goes into the record, and those words must not stay behind."""
+    said = [one.words for one in store.all_given(given.id) if one.key < given.key and one.words]
+    words = [*dict.fromkeys(one for one in said if one not in given.words), given.words]
+    return replace(given, words="\n\n".join(filter(None, words)))
 
 
 def _write(at: decisions.Place, record: decisions.Record, changed: decisions.Record, path: Path) -> None:
@@ -667,6 +677,10 @@ def _take_piece(store: Store, given: Given, args: argparse.Namespace) -> int:
         # Their words are for the session: a note is not written to by a press.
         _tell(waiting, as_data=False)
         print(f"note {note['name']}: {note['file']}")
+        if Path(note["file"]).is_relative_to(desk_branch.cache_home()):
+            print(
+                f"that is a copy from the default branch: bring the checkout up to date, then edit {note['doc']} there"
+            )
         store.say(args.id, given.key, {"understood": _first_line(args.understood)})
         store.finish(given)
         refresh_if_any(args.path)
@@ -692,7 +706,7 @@ def _take_piece(store: Store, given: Given, args: argparse.Namespace) -> int:
 def _piece_file(args: argparse.Namespace, number: str) -> Path:
     """The file of this checkout where it has one, so that what is added is committed with its work."""
     own = desk_reading.folder_of(decisions.place(args))
-    folders = [own, *reading_folders(project_of(args.path).repo)]
+    folders = [own, *reading_folders(project_of(args.path).repo, to_read=False)]
     file = next((f / f"{number}.md" for f in folders if (f / f"{number}.md").is_file()), None)
     if file is None:
         raise decisions.DecisionError(f"there is no reading {number} here: take it where it was written, or merge")

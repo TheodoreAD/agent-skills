@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import decisions
+import desk_branch
 import desk_ground
 from desk_state import (
     desks_home,
@@ -717,12 +718,16 @@ def own_pictures(record: decisions.Record, root: Path | None, kept: Path | None)
     if root is None:
         return stored
     root = checkout_of(record) or root
-    files = {m[2]: (m[1], (root / m[2]).resolve()) for m in cells if not m[2].startswith(KEPT)}
-    return stored | {
-        name: Picture(alt, views={"": file})
-        for name, (alt, file) in files.items()
-        if file.is_file() and file.is_relative_to(root.resolve())
-    }
+    # One read from the default branch has its pictures there too.
+    newer = desk_branch.newer(root) if record.path is None else None
+    for base in (root, newer) if newer else (root,):
+        files = {m[2]: (m[1], (base / m[2]).resolve()) for m in cells if not m[2].startswith(KEPT)}
+        stored |= {
+            name: Picture(alt, views={"": file})
+            for name, (alt, file) in files.items()
+            if file.is_file() and file.is_relative_to(base.resolve())
+        }
+    return stored
 
 
 # Why one that came back without it is not shown.
@@ -906,12 +911,8 @@ def _on_the_default_branch(main: Path, rel: Path, numbers: set[str]) -> list[dec
     was pushed and removed, and nobody has brought the main checkout up to date since. The remote's branch
     and the local one are looked at, each only while it is ahead of the checkout: what the checkout has
     already had and no longer has was dropped there on purpose."""
-    head = plans.git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], main)
-    names = [head.strip().removeprefix("origin/")] if head else ["main", "master"]
     found: dict[str, decisions.Record] = {}
-    for ref in (f"{prefix}/{name}" for prefix in ("refs/remotes/origin", "refs/heads") for name in names):
-        if plans.git(["merge-base", "--is-ancestor", ref, "HEAD"], main) is not None:
-            continue
+    for ref in desk_branch.ahead_refs(main):
         listed = plans.git(["ls-tree", "--name-only", ref, "--", f"{rel.as_posix()}/"], main) or ""
         there = {Path(line).name for line in listed.splitlines()}
         for number in sorted(numbers - set(found), key=int):

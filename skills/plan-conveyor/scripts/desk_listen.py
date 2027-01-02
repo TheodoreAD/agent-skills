@@ -109,6 +109,7 @@ def who(only: str) -> str:
     code = hashlib.sha256()
     for name in (
         "desk_listen.py",
+        "desk_branch.py",
         "desk_page.py",
         "desk_news.py",
         "desk_reading.py",

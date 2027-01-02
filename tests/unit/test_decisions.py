@@ -37,6 +37,7 @@ for _name in (
     "desk_ground",
     "desk_news",
     "desk_reading",
+    "desk_branch",
     "desk_notes",
     "desk_questions",
     "desk_screens",

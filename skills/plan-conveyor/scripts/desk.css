@@ -1124,6 +1124,9 @@ article pre {
 #finished {
   max-width: 90rem;
 }
+#finished time {
+  white-space: nowrap;
+}
 #news .body,
 #news .lines,
 #news .lines b,

@@ -990,8 +990,8 @@ OTHERS = (
     "<p class=when></p><div class=times></div>"
     f"<p>{button('seen', 'seen')}</p></div></section>"
     f"<section class=screen id=finished hidden><div class=body><h1 tabindex=-1>{sign('finished')} Finished plans</h1>"
-    "<p class=when></p><div class=times></div>"
-    f"<p>{button('accept', 'accept')}</p></div></section>"
+    f"<p class=when></p><p>{button('accept', 'accept')}</p>"
+    "<div class=times></div></div></section>"
     "<section class=screen id=empty hidden><div class=body><h1 tabindex=-1></h1>"
     "<p id=coming hidden></p></div></section>"
 )

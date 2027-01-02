@@ -39,4 +39,10 @@ its own, and in any other the view now numbers them.
 - [x] `take` writes the parts' names; tests
 - [x] The reading view shows name and verdict by each part
 - [x] `say --state done` refuses words that nobody took
-- [ ] Gate, push, installed; the session that met it looks at its reading again
+- [x] Gate (3925 passed), pushed as 0fcd2c2, installed with `apm update -g`; the reading it was seen
+      on draws every name and verdict with the installed code
+- [ ] The session that met it was told on 2027-01-02 and looks at its reading again; then this plan
+      can be retired
+- Not looked at: a film in the reading view.
+- Left as it was: pictures inside the text of a note or a long page show their name only to a screen
+  reader, as Markdown does. Name them only if someone asks.

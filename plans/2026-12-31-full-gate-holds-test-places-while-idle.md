@@ -24,7 +24,9 @@ One full run measured 2026-12-31, `-n 0`: 3780 passed, 131 skipped, 51 min 41 s,
 
 Windows, 20 cores, a budget of 5 workers, with other sessions' runs beside it. Programs were counted
 by a pytest plugin wrapping `subprocess.Popen`; the times are the programs' own, and do not include
-what the test's process did.
+what the test's process did. The plugin is
+[`proccount.py`](2026-12-31-full-gate-holds-test-places-while-idle/proccount.py): put its folder on
+`PYTHONPATH` and pass `-p proccount`.
 
 - **Starting git is slow as such**: 50 to 70 ms for `git rev-parse`. Scoop's `bin\git.exe` is a shim
   that starts `ucrt64\libexec\git-core\git.exe`, which called directly saves about 15 ms of it.

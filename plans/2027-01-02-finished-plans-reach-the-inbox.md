@@ -32,6 +32,9 @@ repo those that ended in the last 14 days, landed, abandoned, superseded or reti
 waiting session takes (`crowley.py take p-<mark>`), which restores the file or its earlier status
 and leaves the commit to that session.
 
+Live the same night, reinstalled: one row, 326 plans on the first card, and no open card gone on any
+desk.
+
 [DECISION: 14 days back, so that the first card does not list a whole history; `DAYS` in
 `desk_done.py`.] [DECISION: the page writes into no repo, so a reopen waits for a session, as an
 answer does.] [DEFERRED: a plan retired longer ago than 14 days is reopened by hand,

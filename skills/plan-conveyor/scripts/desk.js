@@ -194,6 +194,11 @@ function run(drafts) {
   // An answered item that is not on this page any more has only what its receipt says.
   function rowOf(key) {
     if (key === "news") return { key, short: "Since you left", sign: "news", first: true, labels: {} };
+    if (key === "finished") {
+      const { new: count, lines } = status.finished;
+      const many = count || lines.length;
+      return { key, short: `${many} finished plan${many === 1 ? "" : "s"}`, sign: "finished", done: true, labels: {} };
+    }
     if (key[0] === "g") {
       const rows = leftOn(key).map((id) => rowOf(`q${id}`));
       // A label that all of its questions share is its own.
@@ -295,7 +300,7 @@ function run(drafts) {
   function rowNode(row, said = false) {
     const li = element("li");
     const link = element("a", row.blocks ? "row holds" : "row");
-    link.href = row.key === "news" ? "#news" : `#${row.key}`;
+    link.href = `#${row.key}`;
     if (row.key === open) link.setAttribute("aria-current", "true");
     const [sign, word, full] = WORDS[row.sign];
     const mark = element("span", "sign", sign);
@@ -823,6 +828,7 @@ function run(drafts) {
     if (ALIKE.has(open)) drawAlike(likeScreen(open));
     drawLine();
     drawNews();
+    drawFinished();
     const shows = (id) => (screenOf(id)?.dataset.shows ?? "") === (status.shows?.[id] ?? "");
     const added = Object.entries(status?.questions ?? {}).filter(([id, to]) => screenOf(id)?.dataset.to !== to || !shows(id));
     const seen = (status?.sights ?? []).filter((id) => !screenOf(id));
@@ -1000,6 +1006,67 @@ function run(drafts) {
     poll();
   }
 
+  // ---- finished plans ------------------------------------------------------------------------------
+
+  function finishedNode(line) {
+    const li = element("li", `kind-state-done${line.new ? " new" : ""}`);
+    const day = new Date(`${line.day}T12:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    li.append(element("time", "", day));
+    const ended = line.how.split(" ")[0];
+    const state = line.asked === "sent" ? "asked-back" : line.asked === "done" ? "reopened" : ended;
+    li.append(worded(element("span", "tag"), state));
+    const text = element("div");
+    text.append(element("b", "", line.title));
+    li.append(text);
+    if (line.asked !== "done") {
+      const press = wordedButton(line.asked ? "unreopen" : "reopen", line.asked ? "undo" : "reopen");
+      press.dataset.id = line.id;
+      li.append(press);
+    }
+    return li;
+  }
+
+  function drawFinished() {
+    const found = status?.finished;
+    const box = $("#finished");
+    if (!found || box.dataset.drawn === JSON.stringify(found)) return;
+    box.dataset.drawn = JSON.stringify(found);
+    write($(".when", box), "They stay finished unless you reopen one.");
+    const repos = new Map();
+    for (const line of found.lines) repos.set(line.repo, [...(repos.get(line.repo) ?? []), line]);
+    $(".times", box).replaceChildren(
+      ...[...repos].flatMap(([repo, lines]) => {
+        const list = element("ul", "lines");
+        list.append(...lines.map(finishedNode));
+        return [element("h2", "", repo), list];
+      }),
+    );
+    $(".accept", box).hidden = !found.new;
+  }
+
+  async function reopen(one, what) {
+    try {
+      await post(one.dataset.id, what, {});
+      changes += 1;
+    } catch {
+      online = false;
+    }
+    poll();
+  }
+
+  async function accept() {
+    const next = following(orderOf(listed().groups), "finished");
+    try {
+      await post("", "accept", { ids: status.finished.lines.map((line) => line.id) });
+      changes += 1;
+      status.finished = { lines: status.finished.lines.map((line) => ({ ...line, new: false })), new: 0 };
+    } catch {
+      online = false;
+    }
+    go(next);
+    poll();
+  }
+
   function drawLine() {
     const held = Object.keys(unsent).length + queue.length;
     const away = Object.values(status?.away ?? {});
@@ -1108,14 +1175,15 @@ function run(drafts) {
     const id = key.slice(1);
     const screen = key[0] === "q" ? screenOf(id) : null;
     const like = ALIKE.has(key) ? likeScreen(key) : null;
-    open = screen || like || (key[0] === "a" && id) || key === "news" ? key : "";
+    const whole = key === "news" || key === "finished";
+    open = screen || like || (key[0] === "a" && id) || whole ? key : "";
     if (like) place = "inbox";
     else if (open && status) {
       const found = Object.entries(places(ITEMS, unsent, status)).find(([, keys]) => keys.includes(open));
       if (found) [place] = found;
     }
     for (const other of screens) unask(other);
-    const shown = screen ?? like ?? (key[0] === "a" && id ? $("#entry") : (key === "news" && $("#news")) || $("#empty"));
+    const shown = screen ?? like ?? (key[0] === "a" && id ? $("#entry") : (whole && $(`#${key}`)) || $("#empty"));
     for (const other of $$("main > section")) other.hidden = other !== shown;
     for (const sound of $$("audio")) if (!shown.contains(sound)) sound.pause();
     document.body.classList.toggle("opened", Boolean(open));
@@ -1284,6 +1352,9 @@ function run(drafts) {
     tolist: () => go(""),
     undo: () => undo(),
     seen: () => seen(),
+    accept: () => accept(),
+    reopen: (one) => reopen(one, "reopen"),
+    unreopen: (one) => reopen(one, "withdraw"),
     look: (one) => go(one.dataset.go),
     fresh: (one) => {
       // Straight to the first of them; what is typed is kept as a draft.
@@ -1468,8 +1539,8 @@ function entry(first, add) {
   const desk = id.slice(0, id.lastIndexOf("/") + 1);
   const li = element("li", "after");
   const link = element("a", "q");
-  link.href = `#q${id}`;
-  const called = number.startsWith("r-") ? `Reading ${number.slice(2)}` : number;
+  link.href = number.startsWith("p-") ? "#finished" : `#q${id}`;
+  const called = number.startsWith("r-") ? `Reading ${number.slice(2)}` : number.startsWith("p-") ? "Plan" : number;
   link.append(element("b", "number", called), " ", document.createTextNode(first.short));
   const line = element("p", "state");
   const understood = element("p", "understood");

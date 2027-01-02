@@ -76,6 +76,10 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
 - **Behind the default branch.** Where the main checkout lacks what the default branch holds, the
   desk copies those Markdown files and pictures into `~/.cache/plan-conveyor/branch/` and reads them
   there. It writes nothing into the repo for this, and the folder may be deleted at any time.
+- **Finished plans.** The desk reads the plans that ended in the last 14 days, and those that git
+  shows as deleted in that time. A "Reopen" press on the page is only kept; `crowley.py take p-…`
+  then restores the file or sets its status back, in the checkout it is called in, and commits
+  nothing. `accepted.json` beside the desks notes which of them the person accepted.
 - **`scripts/crowley.py check`** reads the same records, the JSON file named with `--extras`, and
   whether the pictures both name exist inside the repo. It writes nothing and uses no network.
 - **`scripts/crowley.py subjects`** reads the same, in every worktree of the repo, and with `--all`

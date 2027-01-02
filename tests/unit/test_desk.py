@@ -45,6 +45,7 @@ desk_ground = _load("desk_ground")
 desk_news = _load("desk_news")
 desk_reading = _load("desk_reading")
 _load("desk_branch")
+_load("desk_done")
 _load("desk_notes")
 questions = _load("desk_questions")
 desk_screens = _load("desk_screens")
@@ -1309,6 +1310,72 @@ def test_words_given_before_another_answer_reach_the_record_too(bakery: Path, ca
     give(bakery, "1", capsys, kind="option", option="A", words="The stone one.")
     assert take(bakery, "--understood", "the stone oven, after asking") == 0
     assert answers_in(bakery)[-1].words == "Ask the baker first.\n\nThe stone one."
+
+
+def a_plan(status: str, title: str) -> str:
+    return f"---\nstatus: {status}\nupdated: {desk.plans.today()}\n---\n\n# {title}\n"
+
+
+def ended_plans(bakery: Path) -> None:
+    """One plan landed and still there, one retired, and one that is open."""
+    committed(bakery, "plans/2026-12-01-new-oven.md", a_plan("landed", "A new oven"))
+    committed(bakery, "plans/2026-12-02-rye-bread.md", a_plan("planned", "Rye bread"))
+    committed(bakery, "plans/2026-12-02-rye-bread.md", a_plan("landed", "Rye bread"))
+    git(bakery, "rm", "-q", "plans/2026-12-02-rye-bread.md")
+    git(bakery, "commit", "-qm", "retired")
+    committed(bakery, "plans/2026-12-03-open.md", a_plan("planned", "Still open"))
+
+
+def finished_card(server: desk_listen.Listener) -> tuple[int, list[dict[str, str]]]:
+    """How many of them are new, and the lines."""
+    card = json.loads(ask(server, "/status")[1])["finished"]
+    return card["new"], card["lines"]
+
+
+def test_finished_and_retired_plans_stand_on_one_card_until_accepted(bakery: Path):
+    ended_plans(bakery)
+    drawn, _ = on_desk(bakery)
+    assert {(line["title"], line["how"]) for line in drawn["finished"]} == {
+        ("A new oven", "landed"),
+        ("Rye bread", "retired"),
+    }
+    with listening() as server:
+        new, lines = finished_card(server)
+        assert new == 2
+        assert ask(server, "/accept", {"ids": [line["id"] for line in lines]})[0] == 204
+        new, lines = finished_card(server)
+        assert (new, len(lines)) == (0, 2)
+        assert "<section class=screen id=finished" in ask(server, "/")[1].decode()
+
+
+def test_a_retired_plan_is_reopened_by_the_session_that_takes_the_wish(bakery: Path):
+    ended_plans(bakery)
+    drawn, _ = on_desk(bakery)
+    number = next(line["id"] for line in drawn["finished"] if line["how"] == "retired")
+    home = f"/{desk_screens.project_of(bakery).home.name}/"
+    file = bakery / "plans/2026-12-02-rye-bread.md"
+    with listening() as server:
+        assert ask(server, f"{home}reopen", {"id": number})[0] == 204
+        assert ask(server, f"{home}reopen", {"id": "p-00000000"})[0] == 404
+        assert not file.exists(), "the page itself writes into no repo"
+        assert [line["asked"] for line in finished_card(server)[1] if line["how"] == "retired"] == ["sent"]
+    assert take(bakery, number=number) == 0
+    assert "status: planned" in file.read_text(encoding="utf-8")
+    assert [line["title"] for line in on_desk(bakery)[0]["finished"]] == ["A new oven"]
+
+
+def test_a_plan_retired_in_a_removed_worktree_is_listed_while_the_main_checkout_is_behind(bakery: Path, tmp_path: Path):
+    committed(bakery, "plans/2026-12-01-new-oven.md", a_plan("planned", "A new oven"))
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "origin.git")
+    git(bakery, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(bakery, "push", "-q", "origin", "HEAD:main")
+    tree = bakery / ".claude/worktrees/retirer"
+    git(bakery, "worktree", "add", "-q", "-b", "retirer", str(tree))
+    git(tree, "rm", "-q", "plans/2026-12-01-new-oven.md")
+    git(tree, "commit", "-qm", "retired")
+    git(tree, "push", "-q", "origin", "HEAD:main")
+    git(bakery, "worktree", "remove", "--force", str(tree))
+    assert [line["how"] for line in on_desk(bakery)[0]["finished"]] == ["retired"]
 
 
 def test_the_page_speaks_to_the_person_about_their_own_words(bakery: Path, capsys: pytest.CaptureFixture[str]):

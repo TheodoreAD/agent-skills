@@ -250,6 +250,11 @@ again. A note in a published repo is public: write it for that.
 **Crowley says a short line of his own now and then**, to the person and never to a session: they
 are in `scripts/desk_voice.py`, and `voice = false` under `[crowley]` in the config turns them off.
 
+**Plans that ended in the last 14 days stand on one card in the Inbox**, landed, abandoned,
+superseded or retired, until the person accepts it; it stays in the Archive. "Reopen" on a line is a
+wish that a waiting session gets like an answer, as `p-<mark>`: `crowley.py take p-<mark>` in a
+checkout of that repo restores the plan, or gives it the status it had before, and you commit it.
+
 **After three hours without a word from them the Inbox begins with "Since you left"**: what they had
 asked for and what came of it. It is as good as the records. Whoever takes a request from them adds
 a line to `_unscoped/requests.jsonl` in the plans store:

@@ -66,6 +66,7 @@ function places(items, unsent, status) {
   const archive = [];
   const reading = [];
   if (status?.news) (status.news.seen ? archive : inbox).push("news");
+  if (status?.finished) (status.finished.new ? inbox : archive).push("finished");
   for (const entry of status?.after ?? []) {
     const place = entry.state === "question" ? inbox : entry.state === "done" ? archive : outbox;
     place.push(`a${entry.id}`);
@@ -120,7 +121,7 @@ function grouped(rows, axis) {
   ];
   const named = new Map();
   for (const row of rows) {
-    if (row.first || row.fresh || row.blocks || row.kind || row.loose) continue;
+    if (row.first || row.fresh || row.blocks || row.kind || row.loose || row.done) continue;
     const title = row.labels[axis] || "";
     if (!named.has(title)) named.set(title, []);
     named.get(title).push(row);
@@ -130,6 +131,7 @@ function grouped(rows, axis) {
   const groups = [...named].map(([title, own]) => ({ title, rows: own, label: true }));
   if (bare) groups.push({ title: "none", rows: bare });
   groups.push({ title: "state-loose", rows: rows.filter((row) => row.loose) });
+  groups.push({ title: "head-done", rows: rows.filter((row) => row.done) });
   return [...heads, ...groups].filter((group) => group.rows.length);
 }
 

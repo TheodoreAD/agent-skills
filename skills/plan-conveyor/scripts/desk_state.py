@@ -5,6 +5,7 @@
   could be lost: an answer is either still in `given/`, where any session may take it, or in its record.
 - `withdrawn/`: the same file, when the person took the answer back before any session had it.
 - `waits/<process>.json`: which session waits for which questions; old after a few seconds of silence.
+- `given/` also holds the wish to reopen a finished plan, `p-<mark>`.
 - `drafts/<number>.json`: what is typed and not given yet, so that every front shows the same.
 - `receipts/<number>.json`: what an agent says about an answer.
 - `rests/<number>.json`: how the page's own record looked when its answer was taken.
@@ -44,12 +45,13 @@ LINK = "link"  # of a piece of reading: `option` holds the number of the piece t
 AFTER = (REPLY, CORRECTION)
 # Where the person reads what they did. `Given.said` is for the agents.
 YOU_SAID = {LATER: "later", WORDS: "in your own words", REPLY: "your reply", CORRECTION: "your correction"}
-KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, LINK, *AFTER)
+REOPEN = "reopen"  # of a finished plan: `about` holds its file's name
+KINDS = (OPTION, NONE, LATER, MORE, WORDS, FINE, WRONG, LINK, REOPEN, *AFTER)
 DONE_WITH = "done"
 STATES = ("read", "doing", DONE_WITH)
 SIGHT = "s-"  # how the id of a thing to see begins; a decision's is a number
 PIECE = "r-"  # how the id of a piece of reading begins, before its number
-ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6}|r-[\w.-]+)$")
+ID_RE = re.compile(r"^(?:\d+[a-z]?|s-[0-9a-f]{6}|r-[\w.-]+|p-[0-9a-f]{8})$")
 NEXT_LASTS = 24 * 3600.0  # seconds
 SILENT = 15.0  # seconds after which a waiting session that gave no sign is not there any more
 

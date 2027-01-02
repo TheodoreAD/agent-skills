@@ -46,6 +46,7 @@ from desk_state import (
     ID_RE,
     LATER,
     PIECE,
+    REOPEN,
     Given,
     Receipt,
     StateError,
@@ -53,6 +54,7 @@ from desk_state import (
     desks_home,
     in_a_worktree,
     read_json,
+    write_json,
 )
 
 import plans
@@ -110,6 +112,7 @@ def who(only: str) -> str:
     for name in (
         "desk_listen.py",
         "desk_branch.py",
+        "desk_done.py",
         "desk_page.py",
         "desk_news.py",
         "desk_reading.py",
@@ -194,6 +197,35 @@ def _stopped(drawn: Mapping[str, Any], store: Store, jobs: Mapping[str, desk_new
         if question.get("holds_up")
         and (number in waited or not ((job := jobs.get(question["asked_by"])) and job.closed))
     ]
+
+
+def _finished(drawn: Mapping[str, Any], store: Store) -> list[dict[str, str]]:
+    """The finished plans of a desk, each with what the person has asked of it: "sent", "done" or ""."""
+    untaken = store.untaken()
+    return [
+        {**line, "asked": "sent" if line["id"] in untaken else "done" if store.taken(line["id"]) else ""}
+        for line in drawn.get("finished", ())
+    ]
+
+
+def _accepted_file() -> Path:
+    return desks_home() / "accepted.json"
+
+
+def _to_accept(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """One card for all of them, however many. `new`: how many they have not accepted."""
+    if not lines:
+        return None
+    accepted = set(read_json(_accepted_file()).get("ids", ()))
+    lines = sorted(lines, key=lambda line: str(line["day"]), reverse=True)
+    lines = [{**line, "new": line["id"] not in accepted and not line["asked"]} for line in lines]
+    return {"lines": lines, "new": sum(line["new"] for line in lines)}
+
+
+def _accept(ids: list[object]) -> None:
+    """Those that the person saw; one that arrived meanwhile is not among them."""
+    kept = read_json(_accepted_file()).get("ids", [])
+    write_json(_accepted_file(), {"ids": list(dict.fromkeys((*kept, *(str(one) for one in ids))))[-2000:]})
 
 
 def _drafts(home: Path) -> dict[str, dict[str, Any]]:
@@ -330,6 +362,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "away": round(now - self.waited[name]),
             "after": after(store, now, drawn.get("answered", {}), self.jobs()),
             "next": store.next_note(),
+            "finished": _finished(drawn, store),
         }
 
     def all_of_them(self) -> dict[str, object]:
@@ -347,6 +380,7 @@ class Listener(http.server.ThreadingHTTPServer):
             "after": [],
         }
         out |= {"waiting": {}, "away": {}, "next": []}
+        ended: list[dict[str, Any]] = []
         for name, home in self.desks().items():
             one = cast("dict[str, Any]", self.status(name, home))
             for key in ("questions", "shows", "given", "reading", "pieces"):
@@ -356,6 +390,9 @@ class Listener(http.server.ThreadingHTTPServer):
             out["after"] += [{**entry, "id": f"{name}/{entry['id']}"} for entry in one["after"]]
             out["waiting"][name], out["away"][name] = one["waiting"], one["away"]
             out["next"] += [one["next"]] if one["next"] else []
+            repo = str(read_json(home / "waiting.json").get("title") or name)
+            ended += [{**line, "id": f"{name}/{line['id']}", "repo": repo} for line in one["finished"]]
+        out["finished"] = _to_accept(ended)
         out["news"] = self.since_they_left(cast("list[dict[str, Any]]", out["after"]))
         return out
 
@@ -545,6 +582,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.ours.seen()
             self._send(HTTPStatus.NO_CONTENT)
             return
+        if self.path == "/accept":
+            try:
+                ids = json.loads(body)["ids"]
+            except (ValueError, KeyError, TypeError):
+                ids = None
+            if not isinstance(ids, list):
+                self._send(HTTPStatus.BAD_REQUEST)
+                return
+            with self.ours.writing:
+                _accept(cast("list[object]", ids))
+            self._send(HTTPStatus.NO_CONTENT)
+            return
         _, home, what, _ = self._where()
         try:
             sent = json.loads(body)
@@ -561,6 +610,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
         if what in ("read", "mark"):  # "read" says that a piece is open; only "mark" is the person's "read"
             self._piece(home, str(sent.get("id", "")), sent.get("read") if what == "mark" else None)
+            return
+        if what == "reopen":
+            self._reopen(home, str(sent.get("id", "")))
             return
         if what not in ("give", "draft", "withdraw"):
             self._send(HTTPStatus.NOT_FOUND)
@@ -584,6 +636,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.ours.writing:
             kept, changed = desk.keep_answer(home, Given(number, front="page", **texts), drawn)
         self._json({"to": changed} if changed else {"kept": kept}, HTTPStatus.CONFLICT if changed else HTTPStatus.OK)
+
+    def _reopen(self, home: Path, number: str) -> None:
+        """Keeps the wish; a session carries it out, as it does an answer. The page writes into no repo."""
+        drawn = read_json(home / "screens.json")
+        line = next((one for one in drawn.get("finished", ()) if one["id"] == number), None)
+        if line is None:
+            self._send(HTTPStatus.NOT_FOUND)
+            return
+        with self.ours.writing:
+            store = Store(home)
+            if number not in store.untaken():
+                wish = Given(number, REOPEN, about=line["name"], short=line["title"], said="reopen", front="page")
+                store.give(wish)
+            desk_screens.publish(home, drawn)
+        self._send(HTTPStatus.NO_CONTENT)
 
     def _piece(self, home: Path, number: str, read: object) -> None:
         """The person has a piece open, or, with `read`, marks it as read or unread. Until its text changes."""

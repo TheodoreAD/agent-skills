@@ -1120,12 +1120,16 @@ article pre {
   border-radius: 6px;
 }
 /* since you left: a line of time, its kinds told apart by a word, a sign and a colour */
-#news {
+#news,
+#finished {
   max-width: 90rem;
 }
 #news .body,
 #news .lines,
 #news .lines b,
+#finished .body,
+#finished .lines,
+#finished .lines b,
 .when {
   max-width: none;
 }

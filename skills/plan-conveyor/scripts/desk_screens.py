@@ -21,6 +21,7 @@ from typing import Any
 
 import decisions
 import desk_branch
+import desk_done
 import desk_ground
 import desk_news
 import desk_notes
@@ -863,7 +864,9 @@ def look(path: Path, extras: str | None = None) -> tuple[Project, decisions.Ledg
     about = {"repo": str(project.repo), "title": title, "private": project.private, "port": before.get("port")}
     run = _command(before.get("run"), Path(__file__).resolve().with_name("crowley.py"))
     write_json(project.home / "desk.json", {**about, "extras": file, "run": run})
-    return project, ledger, desk, publish(project.home, screens(desk, ledger, given, project, title))
+    drawn = screens(desk, ledger, given, project, title)
+    drawn["finished"] = [] if project.notes_only else desk_done.finished(at.plans, plans.today()) if at.plans else []
+    return project, ledger, desk, publish(project.home, drawn)
 
 
 def refresh(path: Path, extras: str | None = None) -> dict[str, object]:

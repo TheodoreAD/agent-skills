@@ -54,6 +54,7 @@ from typing import Any, cast
 
 import decisions
 import desk_branch
+import desk_done
 import desk_ground
 import desk_news
 import desk_reading
@@ -91,6 +92,7 @@ from desk_screens import (
 from desk_state import (
     AFTER,
     CORRECTION,
+    DONE_WITH,
     FINE,
     ID_RE,
     LATER,
@@ -99,6 +101,7 @@ from desk_state import (
     NONE,
     OPTION,
     PIECE,
+    REOPEN,
     REPLY,
     SIGHT,
     STATES,
@@ -462,6 +465,7 @@ SAID = {
     CORRECTION: "corrects what you understood",
     FINE: "looked at it: fine",
     WRONG: "looked at it: something is wrong",
+    REOPEN: "wants this plan reopened",
 }
 
 
@@ -497,10 +501,9 @@ def cmd_take(args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"nobody has answered {args.id} yet")
     if args.new and not args.still_open:
         raise decisions.DecisionError("--new goes with --still-open: what is settled is not asked again")
-    if args.id.startswith(SIGHT):
-        return _take_sight(store, given, args)
-    if args.id.startswith(PIECE):
-        return _take_piece(store, given, args)
+    by_kind = ((SIGHT, _take_sight), (PIECE, _take_piece), (desk_done.ID, _take_reopen))
+    if other := next((taken for prefix, taken in by_kind if args.id.startswith(prefix)), None):
+        return other(store, given, args)
     at = decisions.place(args)
     ledger = decisions.load(at.folder, at.root)
     if args.id not in ledger.by_id:
@@ -660,6 +663,20 @@ def _take_sight(store: Store, given: Given, args: argparse.Namespace) -> int:
         raise decisions.DecisionError(f"there is nothing to see called {args.id}")
     store.keep_sight(replace(sight, piece=str(_keep_piece(store, sight, given, args))))
     store.say(args.id, given.key, {"understood": _first_line(args.understood)})
+    store.finish(given)
+    refresh_if_any(args.path)
+    return 0
+
+
+def _take_reopen(store: Store, given: Given, args: argparse.Namespace) -> int:
+    """The plan is open again in the checkout this session works in."""
+    folder = decisions.place(args).plans
+    if folder is None:
+        raise decisions.DecisionError(f"there are no plans here: take {args.id} where the plan is kept")
+    file, status = desk_done.reopen(folder, given.about, plans.today())
+    how = f"plans.py commit {file} -m '<why>'" if _in_store(file.parent) else "commit it with your work"
+    print(f"reopened as {status}: {file}\n{how}")
+    store.say(args.id, given.key, {"state": DONE_WITH, "doing": f"Reopened, as {status}."})
     store.finish(given)
     refresh_if_any(args.path)
     return 0

@@ -7,9 +7,9 @@ updated: 2027-01-02
 
 ## Context
 
-Seen 2027-01-02 on decision 19: `crowley.py say 19 --point 1 --went-to <plan>` writes the ticked line
-in one piece, past 100 columns, and `dprint check` then fails on the record. `decisions.py` was fixed
-the same day for recorded answers; this write was not.
+Seen 2027-01-02 on decision 19: `crowley.py say 19 --point 1 --went-to <plan>` writes the ticked
+line in one piece, past 100 columns, and `dprint check` then fails on the record. `decisions.py` was
+fixed the same day for recorded answers; this write was not.
 
 ## Recommended direction
 

@@ -46,3 +46,12 @@ its own, and in any other the view now numbers them.
 - Not looked at: a film in the reading view.
 - Left as it was: pictures inside the text of a note or a long page show their name only to a screen
   reader, as Markdown does. Name them only if someone asks.
+
+## Migrated to
+
+- How it works: `skills/plan-conveyor/scripts/desk.py` (`_picture_name`, `_faults_in_saying`) and
+  `desk_page.py` (`_piece_units`), with their tests.
+- Usage: `skills/plan-conveyor/references/decisions.md`.
+- Why, and what it costs: the bodies and trailers of the two `Crowley:` commits of 2027-01-02, among
+  them that a film in the reading view was never looked at.
+- Not migrated: the inline pictures of a text, which nobody asked to have named.

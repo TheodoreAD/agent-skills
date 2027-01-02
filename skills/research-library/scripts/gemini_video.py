@@ -51,8 +51,8 @@ KEYRING = "keyring>=25,<26"
 # ones are absent on purpose. The first is the default: the cheapest of them.
 MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium", "gemini-4-hydrogen")
 RESOLUTIONS = ("low", "medium", "high")
-# Not yet compared on a real video (2027-01-02): the docs give 280 tokens a frame at high and 70 at
-# low and medium, and pixel art is small detail.
+# Compared on a pixel-art devlog, 2027-01-02: high read code and labels, low invented lines
+# (references/gemini-video.md).
 DEFAULT_RESOLUTION = "high"
 
 DAY = 24 * 3600.0

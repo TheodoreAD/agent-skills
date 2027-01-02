@@ -83,6 +83,10 @@ called readable small text unreadable. Check anything that turns on a few pixels
 `--model` takes only models the pricing page lists as free: `gemini-3.8-flash`, `gemini-helium`,
 `gemini-4-hydrogen`. None of those three has been tried here.
 
+**Ask one narrow thing, and cap the answer** ("how is the shadow built, in at most 12 points").
+Asked on 2027-01-02 for everything on screen that a narrator would not say, answers came back second
+by second, and a 22-minute video's was 93 KB, mostly one line repeated.
+
 ## Which way for what, and what runs out first
 
 - **What is said**: `transcript` and `comments`. They cost no Gemini quota.
@@ -105,7 +109,9 @@ the library does not hold costs one request of the queue's 150 for its facts bef
 it. So for many short videos, hold their words and facts first (`transcript` gives both for one
 request, and counts as a caption download), and give what is left of the day to long visual
 material. Google's own request limit may be lower still: nothing says which of its limits comes
-first, so stop at the first refusal and read it.
+first, so stop at the first refusal and read it. Seen 2027-01-02: 19 requests answered in one
+afternoon, then an `HTTP 503 service_unavailable`, the model's own load, which is no limit of the
+account and is not retried either.
 
 ## Sources
 

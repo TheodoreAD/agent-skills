@@ -51,13 +51,37 @@ class Workspace:
     client: Path
 
 
+EMPTY_REPO: list[Path] = []  # the `.git` that every test repository starts as a copy of
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _empty_repo(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Built once: starting git takes 50 ms and more on Windows, and this file makes a thousand repositories.
+    Without anybody's global settings, as under the tests' own `HOME`."""
+    base = tmp_path_factory.mktemp("empty-repo")
+    env = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull}
+    for words in (["init", "-q"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"]):
+        subprocess.run(["git", *words], cwd=base, env=env, check=True)
+    EMPTY_REPO[:] = [base / ".git"]
+
+
 def make_repo(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=path, check=True)
-    subprocess.run(["git", "remote", "add", "origin", f"git@example.com:x/{path.name}.git"], cwd=path, check=True)
+    shutil.copytree(EMPTY_REPO[0], path / ".git")
+    with (path / ".git" / "config").open("a", encoding="utf-8", newline="\n") as config:
+        config.write(
+            f'[remote "origin"]\n\turl = git@example.com:x/{path.name}.git\n'
+            "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        )
     return path
+
+
+def test_a_repository_for_a_test_starts_no_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    with monkeypatch.context() as patched:
+        patched.setattr(subprocess, "Popen", lambda *_, **__: pytest.fail("a program was started"))
+        made = make_repo(tmp_path / "pantry")
+    asked = ["git", "-C", str(made), "remote", "get-url", "origin"]
+    url = subprocess.run(asked, capture_output=True, text=True, check=True).stdout.strip()
+    assert url == "git@example.com:x/pantry.git"
 
 
 def commit(repo: Path, name: str, text: str) -> Path:

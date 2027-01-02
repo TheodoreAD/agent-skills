@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2027-01-02
 source_repo: a private repo of the user's
 source_session: 0d201c3f-76f7-4e86-a9e0-577107b2c1b8.jsonl
@@ -41,8 +41,8 @@ its own, and in any other the view now numbers them.
 - [x] `say --state done` refuses words that nobody took
 - [x] Gate (3925 passed), pushed as 0fcd2c2, installed with `apm update -g`; the reading it was seen
       on draws every name and verdict with the installed code
-- [ ] The session that met it was told on 2027-01-02 and looks at its reading again; then this plan
-      can be retired
+- [x] The session that met it looked at its reading again on 2027-01-02: ten clips, each with
+      number, name and verdict. No sound was played in that look.
 - Not looked at: a film in the reading view.
 - Left as it was: pictures inside the text of a note or a long page show their name only to a screen
   reader, as Markdown does. Name them only if someone asks.

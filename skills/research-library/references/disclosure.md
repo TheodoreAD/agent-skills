@@ -82,6 +82,13 @@ Every command, by what it touches. SKILL.md carries the summary.
   download. A download runs `yt-dlp` with its `default` and `deno` extras, which `uvx` fetches from
   PyPI. `audio --play` opens a file in the machine's player (`os.startfile`, `open` or `xdg-open`).
   `videos` writes nothing.
+- **`watch`**: reads the key `gemini-api`/`api-key` from the OS credential store, by running
+  `uv run --with keyring` (a child process, whose output is the key and goes nowhere else) and sends
+  it in one request header to `generativelanguage.googleapis.com`, with the video's public address
+  and the question as written, asking Google not to store the exchange. It writes the answer to
+  `docs/youtube.com--videos/answers/<id>.json` and the day's seconds and any stop to
+  `$XDG_STATE_HOME/research-library/gemini/` (`state.json`, `queue.lock`). It reads the video's
+  facts first, in the YouTube queue.
 - **Reads from the environment**: `RESEARCH_HOME` for the primary root, `RESEARCH_ROOTS_CONFIG` for
   a pinned path of the list of roots (its records then sit beside it), `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` for the two directories above, `XDG_CACHE_HOME` for the queue's cache, `APPDATA`

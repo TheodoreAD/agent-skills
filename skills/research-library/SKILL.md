@@ -1,7 +1,7 @@
 ---
 name: research-library
-description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, reading a YouTube video, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
-compatibility: uv runs the scripts (Python 3.11+; dossier.py adds pyyaml, Pillow); optional extras (Playwright with Chrome, yt-dlp, pypdf). git 2.43+ for text-only clones. Network - the URLs you give, archive.org as a fallback; package health from PyPI, pypistats, npm, crates.io, deps.dev, OSV, Debian, Launchpad over HTTPS and GitHub via gh; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research). Config in ~/.config/research-library, records in ~/.local/state/research-library, any OS.
+description: "Use when a question turns on how a third-party library, tool or API actually behaves — its defaults, edge cases, exit codes, resolution rules — and you are about to read its docs or web pages to find out: clone its source into the shared research library ($RESEARCH_HOME) and grep the code and tests instead. Also when checking whether we already have material on something, cloning a reference repo or a package's source at a version, saving a page, PDF, asset or whole wiki, reading or watching a YouTube video, or updating the library. And owns judging a package or tool before depending on or installing it (PyPI, npm, crates.io, apt, GitHub release binaries): whether it is maintained, how widely it is depended on, whether the version you would pin has a known vulnerability, who commits, how often it releases, what a release ships and costs, whether its Python, node or glibc floor fits, how far apt lags upstream, types, tests, version caps — from the registry, the GitHub API and the source, not a search summary."
+compatibility: uv runs the scripts (Python 3.11+); optional extras (Playwright with Chrome, yt-dlp, pypdf); git 2.43+ for text-only clones. Network - the URLs you give, archive.org, package registries, GitHub via gh, and for watch the Gemini API with a key from the OS credential store; apt needs apt-cache. A library directory ($RESEARCH_HOME, default ~/research). Config and records under ~/.config and ~/.local/state/research-library, any OS.
 ---
 
 # Research library
@@ -39,7 +39,8 @@ This file is the part needed on every use. Each moment's full procedure is a ref
   `backup.py register-transcripts` reads agents' conversation files.
 - **Runs**: `git` inside library clones only; `gh api` for package health and a repo's size before
   cloning; a headless browser, `yt-dlp`, `ffmpeg`, `pypdf`, `defuddle` or `trafilatura` through
-  `uv`/`npx` only when needed; `apt-cache` for the apt source; `audio --play`, a player.
+  `uv`/`npx` only when needed; `apt-cache` for the apt source; `audio --play`, a player. `watch`
+  reads one API key.
 - **Writes**: inside the configured roots (`$RESEARCH_HOME` and any added by `roots add`) — the
   directory itself and its buckets through `init`, new entries with their `SOURCE.md`, refreshed
   clones and pages, `INDEX.md` and `catalog.jsonl`; `export` writes the directory you name with
@@ -47,15 +48,14 @@ This file is the part needed on every use. Each moment's full procedure is a ref
   name, beside the registry by default. Outside them only its own config and records, the same on
   every OS: `roots.toml` and `backup.toml` in `~/.config/research-library/`, `backup-state.json` and
   `catalog-cache/` in `~/.local/state/research-library/`, and the YouTube queue's record and cache
-  in `youtube/` under that and `~/.cache/research-library/` (`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`
-  and `$XDG_CACHE_HOME` honoured). A Windows machine that still has the old
-  `%APPDATA%\research-library\roots.toml` keeps using that folder, with a notice, until
-  `roots migrate` copies it over (it deletes nothing). `name`, `check`, `size`, `map`, `wiki-info`
-  and `guide` write nothing, and `--dry-run` prints what would run. Never a symlink or a copy into a
-  project repo, except an `export` the user asked for into a folder that repo gitignores (it refuses
-  any other).
+  in `youtube/` under that and `~/.cache/research-library/`, and `watch`'s count in `gemini/`
+  (`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME` honoured). `name`, `check`, `size`,
+  `map`, `wiki-info` and `guide` write nothing, and `--dry-run` prints what would run. Never a
+  symlink or a copy into a project repo, except an `export` the user asked for into a folder that
+  repo gitignores (it refuses any other).
 - **Network**: only the URLs you give, and the registries and GitHub for package health and for
-  `add <package>`, each host's `robots.txt` first; nothing is uploaded.
+  `add <package>`, each host's `robots.txt` first. `watch` sends a video's address and your question
+  to Google. No file is uploaded.
 
 Every command, file by file: [`references/disclosure.md`](references/disclosure.md)
 (`guide disclosure`).
@@ -104,6 +104,8 @@ whatever was answered once is read from disk. Put this rule in the prompt of any
 want a video. **Exit 5 means stop**: do not fetch it another way, tell the user or your driver. The
 commands and limits: `guide youtube`.
 
+**For what is seen on screen only**: `watch <video> "<question>"` (`guide gemini`).
+
 **Sound and frames are for private study: never into a repo.**
 
 ## Run the script, don't derive by hand
@@ -128,7 +130,7 @@ uv run ~/.agents/skills/research-library/scripts/library.py index --grep <word>
 | save one page (and its figures), captions | `page <url>`, `transcript <url>`                         |
 | a video's or channel's facts, a search    | `facts <url>…`, `facts --search "words"`                 |
 | what is already known of videos           | `videos --channel x --grep word --since <day>`           |
-| a video's comments, pictures, sound       | `comments <url>`, `frames <url> --at 5`, `audio <url>`   |
+| comments, pictures, sound, what is shown  | `comments`, `frames --at 5`, `audio`, `watch`            |
 | may YouTube be asked? today's count       | `youtube`                                                |
 | save a whole blog                         | `discover <url> --out f`, then `page --from-list f`      |
 | save a whole wiki, its images             | `wiki-info <url>`, `wiki <url> --images --dry-run`       |
@@ -165,17 +167,14 @@ Each entry carries a `SOURCE.md`: where it came from, what kind it is, the ref a
 
 Once a repo's cloned, prefer grepping its actual source for ground truth over trusting its README or
 a docs site's prose — both can be stale or wrong relative to the installed version. Worse, a README
-can advertise a feature that was **never implemented at all** (confirmed 2026-08-27: a listed lookup
-feature whose names appear nowhere in the repo outside that README). When the question is "does this
-project do X", the cheap decisive check is whether X appears in the code at all.
+can advertise a feature never written. When the question is "does this project do X", the cheap
+decisive check is whether X appears in the code at all.
 
 ## Never symlink the library into a project
 
 Never symlink `$RESEARCH_HOME` or any entry in it into a project's working tree. That would put this
 content back in that repo's ambient read path. Reach it by its `$RESEARCH_HOME` path directly, only
-when a task calls for it. Which entries matter to a project is that project's `AGENTS.md`'s to say
-("for GNOME Shell extension behaviour, check
-`$RESEARCH_HOME/repos/gitlab.gnome.org--GNOME--gnome-shell` first").
+when a task calls for it. Which entries matter to a project is that project's `AGENTS.md`'s to say.
 
 ## When you need more
 
@@ -185,6 +184,7 @@ Print the procedure for the moment you are in — `library.py guide <moment>` �
 | ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `guide add`        | adding a clone, a page, a transcript, a snapshot; text-only clones  | [`references/adding-entries.md`](references/adding-entries.md)             |
 | `guide youtube`    | facts, words, comments, frames, sound; what is kept; limits         | [`references/youtube.md`](references/youtube.md)                           |
+| `guide gemini`     | asking what is on screen; the free key; limits and payment          | [`references/gemini-video.md`](references/gemini-video.md)                 |
 | `guide assets`     | keeping art and other files for their bytes, licences, manifests    | [`references/assets.md`](references/assets.md)                             |
 | `guide wiki`       | mirroring a MediaWiki site: articles, files, filters, licences      | [`references/wikis.md`](references/wikis.md)                               |
 | `guide backup`     | backing the roots up to a drive by label; the restore test          | [`references/backup.md`](references/backup.md)                             |

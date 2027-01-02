@@ -4,6 +4,10 @@
 browser or your own HTTP client on YouTube: a request outside the queue is not counted, and two
 uncounted sessions drew the refusal the queue exists to prevent.
 
+One thing goes another way, also through `library.py`: **what is seen on screen**, which `watch`
+asks Google's Gemini API about (`guide gemini`). It is not for the words, and it refuses while the
+queue is stopped.
+
 ```shell
 S=~/.agents/skills/research-library/scripts/library.py
 uv run $S facts https://www.youtube.com/watch?v=abc     # title, day, views, likes, comments, description

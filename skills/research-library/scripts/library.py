@@ -105,6 +105,8 @@ if sys.platform == "win32":
 NEEDS_DECISION = 3
 ROBOTS_CLOSED = 4  # one named page its site closes to robots: not fetched, not a failure
 YOUTUBE_STOPPED = 5  # YouTube refused this machine, or the day's cap is used: ask it nothing more
+NO_KEY = 6  # `watch`: no Gemini key can be read
+GEMINI_STOPPED = 7  # `watch`: a Gemini limit or payment answer, or the free day of video is used
 
 MB = 1024 * 1024
 
@@ -448,6 +450,14 @@ class YouTubeStopped(LibraryError):
     """The machine's YouTube queue asks nothing more: YouTube refused, or the day's cap is used."""
 
 
+class NoGeminiKey(LibraryError):
+    """`watch` has no key it can read."""
+
+
+class GeminiStopped(LibraryError):
+    """`watch` sends nothing more: a Gemini limit or payment answer, or the free day of video is used."""
+
+
 @functools.cache
 def youtube_module() -> Any:
     """`polite_youtube.py`, the sibling every YouTube request goes through, loaded by path."""
@@ -476,6 +486,24 @@ def youtube_store() -> Any:
 
 def youtube_gate() -> Any:
     return youtube_module().Gate(error=YouTubeStopped)
+
+
+@functools.cache
+def gemini_video() -> Any:
+    """`gemini_video.py`, the sibling that asks the Gemini API about a video, loaded by path."""
+    path = Path(__file__).with_name("gemini_video.py")
+    spec = importlib.util.spec_from_file_location("research_library_gemini_video", path)
+    if spec is None or spec.loader is None:  # pragma: no cover — the file ships beside this one
+        raise LibraryError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def gemini_quota() -> Any:
+    """The day's seconds of video, in the machine's place: a relocated library has the same one."""
+    return gemini_video().Quota(youtube_module().base_dirs()[0].with_name("gemini"))
 
 
 def package_repository(eco: str, name: str, transport: Any = None) -> str:
@@ -6562,7 +6590,7 @@ def youtube_entry(root: Path) -> Path:
     entry = root / "docs" / youtube_store().ENTRY
     if not (entry / PROVENANCE).is_file():
         entry.mkdir(parents=True, exist_ok=True)
-        note = "facts, lists and comments as YouTube answered them, each reading dated"
+        note = "facts, lists and comments as YouTube answered them, and Gemini's answers about videos, each dated"
         record = render_provenance("https://www.youtube.com/", "site-mirror", today(), today(), note)
         (entry / PROVENANCE).write_text(record, encoding="utf-8", newline="\n")
     return entry
@@ -6741,14 +6769,110 @@ def cmd_comments(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     return {"video": video, "read": held["read"], "comments": len(held["comments"]), "path": str(path), "asked": asked}
 
 
-def _seconds(text: str) -> float:
+def _clip(video: str, facts: dict[str, Any], start: float | None, end: float | None) -> Any:
+    """The part of the video to send, and how many seconds of the free day it is."""
+    # Public videos only: what goes to Google is an address anyone can open.
+    if (availability := facts.get("availability")) not in (None, "public"):
+        raise LibraryError(f"{video} is {availability}, not public: it is not sent")
+    length = None if facts.get("is_live") else facts.get("duration")
+    if length and (start or 0) >= length:
+        raise LibraryError(f"--start is past the end: the video is {_clock(length)} long")
+    stop = min(end, length) if end is not None and length else end
+    last = stop if stop is not None else length
+    if not last:
+        raise LibraryError(f"{video}: its length is not known (a live stream?), so name the clip with --end")
+    return gemini_video().Clip(video, start, stop, float(last - (start or 0)))
+
+
+def _ask_gemini(
+    args: argparse.Namespace, runner: Runner, entry: Path, video: str, asked: dict[str, Any]
+) -> dict[str, Any]:
+    """Send one question, and give back what the kept reading holds."""
+    # A refusal by YouTube stops this route too: it is never the second way to the same video.
+    queue = youtube_gate().status()
+    if queue["stopped_until"]:
+        raise YouTubeStopped(
+            f"YouTube refused this machine, so no video is asked about by another way either, until "
+            f"{queue['stopped_until']}. It said: {queue['why']}"
+        )
+    gemini = gemini_video()
+    facts = _one_facts(runner, entry, _watch(video), 0, False)["video"]
+    clip = _clip(video, facts, asked["start"], asked["end"])
+    try:
+        answer = gemini.ask(clip, asked["question"], model=args.model, resolution=args.resolution, quota=gemini_quota())
+    except gemini.NoKey as error:
+        raise NoGeminiKey(str(error)) from error
+    except gemini.Stopped as error:
+        raise GeminiStopped(str(error)) from error
+    except gemini.GeminiError as error:
+        raise LibraryError(str(error)) from error
+    return asked | {
+        "seconds": clip.seconds,
+        "status": answer.status,
+        "answer": answer.text,
+        "usage": answer.usage,
+        "service_tier": answer.service_tier,
+    }
+
+
+def _say_watch(video: str, reading: dict[str, Any], sent: bool, path: Path) -> None:
+    where = f"from disk; --refresh asks again, read {reading['read']}"
+    if sent:
+        requests, seconds = gemini_quota().today()
+        where = f"asked now; in the last 24 hours {requests} request(s), {seconds / 3600:.2f} of 8 free hours"
+    print(f"{video}, {reading['model']}, {reading['resolution']} resolution ({where})")
+    if reading["status"] != "completed":
+        print("INCOMPLETE ANSWER: ask about a shorter clip")
+    print(f"\n{reading['answer']}\n\nkept in {path}")
+
+
+def cmd_watch(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
+    """A question about what is seen in a public video, answered by Gemini once and then from disk."""
+    # A video's id is 11 characters; anything else has to be its address.
+    video = args.video if re.fullmatch(r"[A-Za-z0-9_-]{11}", args.video) else _video_id(args.video)
+    question = " ".join(args.question.split())
+    if not question:
+        raise LibraryError("the question is empty")
+    start = None if args.start is None else _seconds(args.start, "--start")
+    end = None if args.end is None else _seconds(args.end, "--end")
+    if end is not None and end <= (start or 0):
+        raise LibraryError("--end is not after --start")
+    store = youtube_store()
+    entry = youtube_entry(store_root(args.root))
+    path = store.path_of(entry, "answers", video)
+    asked = {"question": question, "model": args.model, "resolution": args.resolution, "start": start, "end": end}
+    held = [
+        reading
+        for reading in store.load(path)["readings"]
+        if reading["status"] == "completed" and all(reading[k] == v for k, v in asked.items())
+    ]
+    sent = args.refresh or not held
+    if sent:
+        answered, read = _ask_gemini(args, runner, entry, video, asked), stamp()
+        store.add_reading(entry, "answers", video, read, answered)
+        reading = {"read": read} | answered
+    else:
+        reading = held[-1]
+    paid = reading["service_tier"] in ("flex", "priority")
+    if paid:
+        print(
+            f"PAID TIER: Gemini answered on {reading['service_tier']!r}, which is not free. Tell the user now; "
+            "nothing more is sent.",
+            file=sys.stderr,
+        )
+    if not args.json:
+        _say_watch(video, reading, sent, path)
+    return {"video": video, "path": str(path), "asked": sent, "paid": paid, **reading}
+
+
+def _seconds(text: str, flag: str = "--at") -> float:
     parts = text.strip().split(":")
     try:
         numbers = [float(part) for part in parts]
     except ValueError:
         numbers = []
     if not 0 < len(numbers) <= 3 or any(n < 0 for n in numbers):
-        raise LibraryError(f"--at takes seconds or m:ss, not {text!r}")
+        raise LibraryError(f"{flag} takes seconds or m:ss, not {text!r}")
     return sum(n * 60**i for i, n in enumerate(reversed(numbers)))
 
 
@@ -9419,6 +9543,17 @@ def build_parser() -> argparse.ArgumentParser:
     audio.add_argument("--find", metavar="PHRASE", help="a clip of where the captions say this")
     audio.add_argument("--lang", default="en", help="captions that --find reads (default: en)")
     audio.add_argument("--play", action="store_true", help="open the clip, else the whole, in the player")
+    watch = subparsers.add_parser(
+        "watch", parents=[common], help="ask Gemini what is seen in a public video (free quota), kept"
+    )
+    watch.add_argument("video", help="a YouTube video: its address or 11-character id")
+    watch.add_argument("question", help="about what is on screen; it is sent to Google as written")
+    watch.add_argument("--start", help="the clip's start, seconds or m:ss")
+    watch.add_argument("--end", help="the clip's end, seconds or m:ss")
+    gemini = gemini_video()
+    watch.add_argument("--resolution", choices=gemini.RESOLUTIONS, default=gemini.DEFAULT_RESOLUTION)
+    watch.add_argument("--model", choices=gemini.MODELS, default=gemini.MODELS[0], help="free-tier models only")
+    watch.add_argument("--refresh", action="store_true", help="ask again; the old answer is kept")
     youtube = subparsers.add_parser("youtube", help="where the machine's YouTube queue stands")
     youtube.add_argument("--json", action="store_true", help="machine-readable output")
     guide = subparsers.add_parser("guide", parents=[common], help="print the procedure for one moment")
@@ -9456,6 +9591,7 @@ GUIDES: dict[str, tuple[str, str]] = {
     "maintain": ("maintaining", "what the library costs; updating, deepening, getting disk back"),
     "fetch": ("fetching", "robots.txt and politeness; the order of routes; cite-check's verdicts"),
     "youtube": ("youtube", "a video's facts, words, comments, frames and sound; what is kept; the queue"),
+    "gemini": ("gemini-video", "asking Gemini what is on screen in a video; the free key; limits and payment"),
     "dependency": ("judging-a-dependency", "judging a package: which command, which report lines are traps"),
     "traps": ("dependency-health", "before writing a dependency recommendation: what the numbers hide"),
     "disclosure": ("disclosure", "exactly what each command reads, runs and writes"),
@@ -9508,6 +9644,7 @@ COMMAND_GUIDES = {
     "comments": "youtube",
     "frames": "youtube",
     "audio": "youtube",
+    "watch": "gemini",
     "screenshots": "assets",
     "api": "add",
     "asset": "assets",
@@ -9574,6 +9711,10 @@ COMMAND_EXAMPLES: dict[str, tuple[str, ...]] = {
         "audio https://youtu.be/abc",
         "audio https://youtu.be/abc --at 0:05-0:12,1:30",
         "audio https://youtu.be/abc --find 'mumble speech' --play",
+    ),
+    "watch": (
+        "watch https://youtu.be/abc 'how is the water animated?' --start 1:00 --end 2:30",
+        "watch dQw4w9WgXcQ 'what palette do the tiles use?' --resolution low",
     ),
     "api": ('api hn "rate limiting"', "api arxiv 'sparse attention'"),
     "index": ("index", "index --grep tokenizer", "index --kind repo"),
@@ -9644,6 +9785,7 @@ COMMANDS = {
     "comments": cmd_comments,
     "frames": cmd_frames,
     "audio": cmd_audio,
+    "watch": cmd_watch,
     "screenshots": cmd_screenshots,
     "api": cmd_api,
     "asset": cmd_asset,
@@ -9666,6 +9808,12 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     except YouTubeStopped as error:
         print(f"error: {error}", file=sys.stderr)
         return YOUTUBE_STOPPED
+    except NoGeminiKey as error:
+        print(f"error: {error}", file=sys.stderr)
+        return NO_KEY
+    except GeminiStopped as error:
+        print(f"error: {error}", file=sys.stderr)
+        return GEMINI_STOPPED
     except LibraryError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

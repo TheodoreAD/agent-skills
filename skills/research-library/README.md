@@ -51,6 +51,10 @@ Cursor, Copilot, Gemini CLI and others.
   private study; YouTube's terms do not allow downloading). Every session on the machine waits in
   one queue, a minute or more between requests, a refusal stops all of them, and what was answered
   once is read from disk.
+- What is on screen in a video. `watch` has Google's Gemini API watch a public video and answer a
+  question, on a free key you create in a project with no billing account. It stays under the free
+  day's 8 hours, stops on any limit or payment answer, and refuses while YouTube has refused this
+  machine.
 - Holdings that move. `export` copies chosen entries to another folder, project or disk with their
   licences and manifests, `--link` hard-links instead of copying, and `import` merges a tree back
   into a library without overwriting anything it disagrees with.

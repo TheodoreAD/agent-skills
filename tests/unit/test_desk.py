@@ -2352,6 +2352,35 @@ def test_an_answer_over_the_page_is_kept_and_a_stale_one_is_not(bakery: Path):
     assert [entry["state"] for entry in status["after"]] == ["sent"]
 
 
+def test_two_writes_at_one_moment_both_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Windows' clock gives two writers the same time, so nothing of a write may be named by it alone."""
+    file, move = tmp_path / "screens.json", state._move
+
+    def another_in_between(source: Path, target: Path) -> None:
+        monkeypatch.setattr(state, "_move", move)
+        state.write_json(target, {"by": "the other"})
+        move(source, target)
+
+    monkeypatch.setattr(state.time, "time_ns", lambda: 1)
+    monkeypatch.setattr(state, "_move", another_in_between)
+    state.write_json(file, {"by": "the first"})
+    assert state.read_json(file) == {"by": "the first"}
+
+
+def test_a_press_that_cannot_be_written_is_answered(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    drawn, _ = on_desk(bakery)
+    sent = {"id": "1", "kind": "option", "option": "A", "to": drawn["questions"]["1"]["to"]}
+
+    def gone(*_args: object, **_options: object) -> None:
+        raise FileNotFoundError("screens.json.part")
+
+    monkeypatch.setattr(desk_screens, "write_json", gone)
+    with listening() as server:
+        code, said, _ = ask(server, f"/{desk_screens.project_of(bakery).home.name}/give", sent)
+    assert code == 500
+    assert "screens.json.part" in json.loads(said)["error"]
+
+
 @pytest.mark.parametrize(
     "headers",
     [

@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import time
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -77,7 +78,9 @@ def desks_home() -> Path:
 def write_json(path: Path, data: object, *, indent: int | None = 1) -> None:
     """Whole or not at all: a reader never sees half a file."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]}.part")
+    # Random, not the time: Windows' clock stands still long enough for two writers to take one name, and the
+    # second then finds its part already moved away.
+    part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
     part.write_text(json.dumps(data, ensure_ascii=False, indent=indent) + "\n", encoding="utf-8", newline="\n")
     _move(part, path)
 

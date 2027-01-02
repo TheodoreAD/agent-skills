@@ -583,16 +583,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(HTTPStatus.NO_CONTENT)
             return
         if self.path == "/accept":
-            try:
-                ids = json.loads(body)["ids"]
-            except (ValueError, KeyError, TypeError):
-                ids = None
-            if not isinstance(ids, list):
-                self._send(HTTPStatus.BAD_REQUEST)
-                return
-            with self.ours.writing:
-                _accept(cast("list[object]", ids))
-            self._send(HTTPStatus.NO_CONTENT)
+            self._accept(body)
             return
         _, home, what, _ = self._where()
         try:
@@ -606,6 +597,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._keep(home, what, cast("dict[str, Any]", sent))
         except (plans.PlanError, StateError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except OSError as exc:  # a connection closed without an answer tells the page nothing
+            self._json({"error": f"the desk could not write it: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _accept(self, body: bytes) -> None:
+        try:
+            ids = json.loads(body)["ids"]
+        except (ValueError, KeyError, TypeError):
+            ids = None
+        if not isinstance(ids, list):
+            self._send(HTTPStatus.BAD_REQUEST)
+            return
+        with self.ours.writing:
+            _accept(cast("list[object]", ids))
+        self._send(HTTPStatus.NO_CONTENT)
 
     def _keep(self, home: Path, what: str, sent: dict[str, Any]) -> None:
         if what in ("read", "mark"):  # "read" says that a piece is open; only "mark" is the person's "read"

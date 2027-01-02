@@ -34,4 +34,5 @@ dev = [
   "repo-tasks",
   "pyrefly>=1.5.3,<1.6",
   "types-pyyaml>=6.0.12.20261206",
+  "nodejs-wheel>=24.19.0",
 ]

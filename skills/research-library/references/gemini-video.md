@@ -9,6 +9,15 @@ uv run $S watch https://youtu.be/abc "how is the water animated?" --start 1:00 -
 uv run $S watch dQw4w9WgXcQ "which colours do the floor tiles use?" --resolution low
 ```
 
+## Contents
+
+- What it is for, and what it is not
+- Setting it up: the user does this once
+- The free quota, and what stops
+- Model and resolution
+- Which way for what, and what runs out first
+- Sources
+
 ## What it is for, and what it is not
 
 **Only for what is seen on screen**: art, animation, camera, interface, what a devlog shows and
@@ -61,18 +70,42 @@ An agent never creates the key, asks for its value or reads it.
 
 ## Model and resolution
 
-| `--resolution`       | tokens for one frame |
-| -------------------- | -------------------- |
-| **`high`** (default) | 280                  |
-| **`medium`**         | 70                   |
-| **`low`**            | 70                   |
+| `--resolution`       | tokens for one second of video | what it read, tried 2027-01-02                         |
+| -------------------- | ------------------------------ | ------------------------------------------------------ |
+| **`high`** (default) | 264                            | code on screen and coordinate labels, almost exactly   |
+| **`low`**            | 66                             | invented lines of code and took one editor for another |
 
-Frames are sampled at one a second, so a quick animation or a single pixel can be missed.
+Tried on two minutes of a 720p devlog about 2D shadows, with the default model
+`gemini-3.5-flash-lite`, and checked against 12 frames. **So keep `high`**: the free quota costs the
+same either way. At `high` it still took a smooth two-colour gradient for a colour fringe, and
+called readable small text unreadable. Check anything that turns on a few pixels with `frames --at`.
 
-**Not yet tried on a real video (2027-01-02):** which of `low` and `high` reads pixel art, and how
-well the default model, `gemini-3.5-flash-lite`, does it. `--model` takes only models the pricing
-page lists as free: `gemini-3.8-flash`, `gemini-helium`, `gemini-4-hydrogen`. The docs' own YouTube
-example uses `gemini-helium`.
+`--model` takes only models the pricing page lists as free: `gemini-3.8-flash`, `gemini-helium`,
+`gemini-4-hydrogen`. None of those three has been tried here.
+
+## Which way for what, and what runs out first
+
+- **What is said**: `transcript` and `comments`. They cost no Gemini quota.
+- **What must be seen** (how it looks, moves or is drawn; text, code and diagrams on screen):
+  `watch`.
+- **One picture at a known second**: `frames --at`.
+
+Read the words first where they are held, then ask `watch` only about what they leave out, naming
+the part with `--start` and `--end`.
+
+| limit                                | per day                               | where it is from              |
+| ------------------------------------ | ------------------------------------- | ----------------------------- |
+| **Gemini, video**                    | 8 hours                               | the docs                      |
+| **Gemini, requests and tokens**      | not published; an answer does not say | AI Studio shows the account's |
+| **YouTube queue, requests**          | 150, 60 to 90 s apart                 | this library                  |
+| **YouTube queue, caption downloads** | 60, and 30 in a batch                 | this library                  |
+
+**Short videos run out of requests before hours.** 8 hours is 480 videos of a minute, and each video
+the library does not hold costs one request of the queue's 150 for its facts before `watch` sends
+it. So for many short videos, hold their words and facts first (`transcript` gives both for one
+request, and counts as a caption download), and give what is left of the day to long visual
+material. Google's own request limit may be lower still: nothing says which of its limits comes
+first, so stop at the first refusal and read it.
 
 ## Sources
 

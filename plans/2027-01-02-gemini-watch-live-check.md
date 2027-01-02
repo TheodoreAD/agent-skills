@@ -63,4 +63,12 @@ are done; the error codes of a used-up quota or a billed project are still unsee
 [DEFERRED: one request can carry up to 10 videos (docs), which would save requests on shorts;
 `watch` sends one.]
 
-Left: the short videos, their lessons and the glossary in the dev vault, then a search for more.
+The short videos were watched and their lessons and the glossary written in the dev vault
+(`30-resources/pixel-art/lessons-from-short-videos.md`, `game-art-glossary.md`). A search through
+the queue (six queries) found more; three of them were watched before Gemini answered
+`HTTP 503 service_unavailable: gemini-3.5-flash-lite is currently experiencing high demand, spikes
+in demand are usually temporary. Please try again later.`,
+which ended the run, per the user's "stop at the first limit or error".
+
+[DEFERRED: nine found short videos are not watched: `_0PpBepvjFk`, `VEP4INri_1U`, `ony4o3E0J20`,
+`7nrOzgK6gxE`, `20DXERpj4rg`, `BhtNgHg8gqk`, `BOp3XTlDo3Y`, `SaHduP0mRWk`, `SrhbYNlXbZk`.]

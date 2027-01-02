@@ -18,6 +18,7 @@
   --picked-other: #2d2314;
   --hold: #d8be87;
   --done: #a6bd91;
+  --fill: #ffffff12; /* under a short fact */
   --mono: "CaskaydiaCove Nerd Font Mono", "CaskaydiaCove Nerd Font", "Cascadia Code", ui-monospace, Consolas,
     monospace;
 }
@@ -169,10 +170,35 @@ body {
   background: var(--selected);
   border-color: transparent;
 }
+/* A short fact stands on a soft fill of its own, with no frame: a question's number, a count, a key, a label.
+   The fill is a little light laid over whatever is below, so it stays as soft on a selected row. */
+.number,
+#top .place b:not(:empty),
+#list h2 small,
+.marks span,
+kbd {
+  font-family: var(--mono);
+  background: var(--fill);
+  border-radius: 4px;
+  padding: 0 5px;
+}
 .number {
+  display: inline-block;
   color: var(--accent);
+  font-size: 0.9em;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  text-align: center;
+  min-width: 2ch;
+}
+h1 .number,
+.round-items h2 .number {
+  font-size: 0.75em;
+  margin-right: 0.15em;
+  vertical-align: 0.1em;
+}
+.alike .number {
+  justify-self: start;
 }
 #list .subject {
   color: var(--quiet);
@@ -236,9 +262,7 @@ main > p {
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: 0 0.6em;
+  font-size: 0.86em;
   margin: 0 0.3em 0.3em 0;
 }
 #went {
@@ -388,10 +412,7 @@ button.chosen::after {
   content: "\2713";
 }
 kbd {
-  font: max(0.75em, 12px) var(--mono);
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  padding: 0 0.35em;
+  font-size: max(0.75em, 12px);
   opacity: 0.75;
 }
 @media (hover: none) {

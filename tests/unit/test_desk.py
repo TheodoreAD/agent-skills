@@ -838,6 +838,25 @@ def test_a_wish_that_goes_nowhere_is_noted_the_next_day(bakery: Path, monkeypatc
     assert note == "1 has 1 wish(es) that name no plan and no commit: A long wish that goes on over two lines"
 
 
+def test_a_long_wish_stands_as_a_formatter_writes_it_before_and_after_it_is_ended(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    start = "Pies are baked on the top shelf of the oven on every second Friday, and their crusts stay thin"
+    give(bakery, "1", capsys, kind="option", option="A")
+    assert take(bakery, "--point", f"{start} and brown", "--point", "Flags on the roof") == 0
+    wrapped = f"{start}\n      and brown"
+    assert f"- [ ] {wrapped}\n- [ ] Flags" in (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+
+    path = str(bakery)
+    assert desk.main(["say", "1", "--path", path, "--point", "1", "--went-to", "plans/2027-01-02-the-pies.md"]) == 0
+    record = (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+    assert f"- [x] {wrapped}: plans/2027-01-02-the-pies.md\n- [ ] Flags" in record
+    assert max(map(len, record.splitlines())) <= 100
+    # The other one is ended afterwards, and the first stays wrapped.
+    assert desk.main(["say", "1", "--path", path, "--point", "2", "--no", "the wind takes them"]) == 0
+    assert f"- [x] {wrapped}" in (bakery / "docs/decisions/1.md").read_text(encoding="utf-8")
+
+
 def test_an_answer_to_a_text_that_has_changed_is_not_kept(bakery: Path, capsys: pytest.CaptureFixture[str]):
     code, said = give(bakery, "1", capsys, kind="option", option="A", to="0000000000")
     drawn, store = on_desk(bakery)

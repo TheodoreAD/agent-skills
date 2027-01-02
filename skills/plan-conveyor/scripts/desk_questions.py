@@ -813,14 +813,21 @@ def points(effect: str) -> list[Point]:
     return [Point(m[2], m[1] == "x") for piece in _pieces(effect) if (m := POINT_RE.match(piece))]
 
 
+def point_line(text: str, *, closed: bool = False) -> str:
+    """One wish as a task-list item, wrapped as the formatter wraps one: six columns under it."""
+    return decisions.wrapped(text, f"- [{'x' if closed else ' '}] ", " " * 6)
+
+
 def with_point_ended(effect: str, number: int, how: str) -> str:
     """The effect with its `number`-th wish closed by a plan, a commit or a no with its reason."""
     pieces = _pieces(effect)
     places = [i for i, piece in enumerate(pieces) if POINT_RE.match(piece)]
     if not 1 <= number <= len(places):
         raise decisions.DecisionError(f"there are {len(places)} wishes, and no number {number}")
-    match = POINT_RE.match(pieces[places[number - 1]])
-    pieces[places[number - 1]] = f"- [x] {match[2] if match else ''}: {how}"
+    for place, point in zip(places, points(effect), strict=True):
+        this = place == places[number - 1]
+        text = f"{point.text}: {how}" if this else point.text
+        pieces[place] = point_line(text, closed=point.closed or this)
     return "\n".join(pieces)
 
 

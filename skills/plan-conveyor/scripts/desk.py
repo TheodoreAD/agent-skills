@@ -73,6 +73,7 @@ from desk_questions import (
     lay_out,
     on_the_page,
     page_mark,
+    point_line,
     read_extras,
     with_point_ended,
     words,
@@ -637,7 +638,7 @@ def _with_answer(
         return replace(record, front=still, context=f"{record.context}\n\n{said}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
-    wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
+    wishes = "\n".join(point_line(decisions.one_line(wish)) for wish in args.point or ())
     effect = "\n\n".join(part for part in ((args.understood or "").strip(), wishes) if part)
     answer = decisions.Answer(
         day_of(given.at),

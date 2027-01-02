@@ -627,13 +627,14 @@ def _with_answer(
         )
     said = f'The user, {day_of(given.at)}: "{decisions.one_line(words)}"' if words and keep_words else ""
     if args.still_open:
-        noted = " ".join(part for part in (said, args.understood.strip()) if part)
+        # --understood stays out: the context is read on the card, and what a session took them to mean
+        # is kept with the desk's receipt.
         still = {key: value for key, value in record.front.items() if key != "new"}
         if still.get("put-off", "").startswith(decisions.UNCHANGED):
             del still["put-off"]
         if args.new:
             still["new"] = decisions.one_line(args.new)
-        return replace(record, front=still, context=f"{record.context}\n\n{noted}".strip())
+        return replace(record, front=still, context=f"{record.context}\n\n{said}".strip())
     if not keep_words:
         print("the user's words stay out of the record: this repo is public, or nobody could say that it is not")
     wishes = "\n".join(f"- [ ] {decisions.one_line(wish)}" for wish in args.point or ())
@@ -1106,6 +1107,8 @@ def cmd_check(args: argparse.Namespace, at: decisions.Place) -> int:
     ]
     desk = replace(desk, faults=(*desk.faults, *long))
     print(json.dumps(as_json(desk), ensure_ascii=False, indent=1) if args.json else "\n".join(_told(desk)))
+    # A record mended by hand is on the page as soon as it was looked over; a failure to do that is said.
+    refresh_if_any(args.path)
     return 1 if desk.refused or desk.faults else 0
 
 

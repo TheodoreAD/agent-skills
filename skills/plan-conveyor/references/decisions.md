@@ -163,7 +163,8 @@ picture of all of them above the choices: the page cannot take one picture apart
    wants `--understood "<what it means for the work>"`, `--changed` when they change the option, and
    one `--point "<wish>"` for each thing asked for beyond the choice. `--still-open` when it settles
    nothing, as More never does, nor Missing or Wrong without a word (`take` refuses without it),
-   under the rule below. Commit the record with your work.
+   under the rule below. The record then gets their words, not your `--understood`, which would be
+   read on the card as part of the question. Commit the record with your work.
 5. **`crowley.py say <number> --doing "…"`**, later `--state done --show <picture>`. The person
    reads this and not the chat. A question back goes here too: `--ask "…" --choice "…"`.
 6. **Every wish ends somewhere**: `say <number> --point 1 --went-to <plan or commit>`, or

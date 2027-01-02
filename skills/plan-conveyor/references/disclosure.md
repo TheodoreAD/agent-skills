@@ -81,7 +81,8 @@ Read when the moment in the title arrives; SKILL.md keeps the rules for every tu
   then restores the file or sets its status back, in the checkout it is called in, and commits
   nothing. `accepted.json` beside the desks notes which of them the person accepted.
 - **`scripts/crowley.py check`** reads the same records, the JSON file named with `--extras`, and
-  whether the pictures both name exist inside the repo. It writes nothing and uses no network.
+  whether the pictures both name exist inside the repo. Where the project has a desk, it then writes
+  that desk's files as `subjects` does. It uses no network.
 - **`scripts/crowley.py subjects`** reads the same, in every worktree of the repo, and with `--all`
   in every project that has a desk on this computer. It writes `desk.json`, `screens.json` and
   `waiting.json` in `~/.local/state/plan-conveyor/desk/<project>/`: the repo's path, each question

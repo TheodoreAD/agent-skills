@@ -947,6 +947,23 @@ def test_what_settles_nothing_leaves_the_question_open_and_asks_it_as_another(
     assert top.index("The price is in the table now.") < top.index("What does stone cost?") < top.index("class=stakes")
 
 
+def test_what_a_session_took_them_to_mean_is_not_part_of_the_question(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    give(bakery, "1", capsys, kind="more", words="What does stone cost?")
+    assert take(bakery, "--understood", "They are after the price.", *mended(bakery)) == 0
+    assert "They are after the price." not in decisions.load(bakery / "docs/decisions", bakery).by_id["1"].context
+    assert on_desk(bakery)[1].receipt("1").understood == "They are after the price."
+
+
+def test_check_brings_the_page_up_to_date_after_an_edit_by_hand(bakery: Path):
+    assert in_the_inbox(bakery) == 1
+    record = bakery / "docs/decisions/1.md"
+    record.write_text(record.read_text(encoding="utf-8").replace("## Options", "Ovens run hot.\n\n## Options"), "utf-8")
+    assert desk.main(["check", "--path", str(bakery)]) == 0
+    # Read as it lies: `on_desk` would bring the page up to date itself.
+    drawn = (desk_screens.project_of(bakery).home / "screens.json").read_text(encoding="utf-8")
+    assert "Ovens run hot." in drawn
+
+
 @pytest.mark.parametrize(
     ("mend", "new"), [(False, True), (True, False), (False, False)], ids=["as it was", "nothing said", "neither"]
 )

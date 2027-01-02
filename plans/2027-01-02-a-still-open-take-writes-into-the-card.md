@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2027-01-02
 ---
 
@@ -20,3 +20,9 @@ Met twice on 2027-01-01, on decisions 21 and 18, with
 
 Keep the understanding line out of what the card shows, and have `check` refresh the page or say
 that it did not.
+
+## Migrated to
+
+- `skills/plan-conveyor/scripts/desk.py` (`_with_answer`, `cmd_check`) and their tests in
+  `tests/unit/test_desk.py`
+- `skills/plan-conveyor/references/decisions.md`, step 4 of the round trip

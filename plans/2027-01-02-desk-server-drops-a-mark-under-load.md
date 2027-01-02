@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2027-01-02
 ---
 
@@ -14,9 +14,15 @@ Seen 2027-01-02 in `inv quality.precommit` on Windows:
 
 ## Open questions
 
-- [UNVERIFIED: what removes the part file before it is moved, and whether a person's press can meet
-  the same thing or only the test.]
+- Found: nothing removed it. Two writers took one part name, so a person's press could meet it as a
+  test did.
 
 ## Recommended direction
 
 Reproduce under load; the press should be kept or answered with an error, never dropped.
+
+## Migrated to
+
+- `skills/plan-conveyor/scripts/desk_state.py` (`write_json`) and `desk_listen.py` (`do_POST`), with
+  the reason at each
+- `tests/unit/test_desk.py`, the two tests of a write and of a press

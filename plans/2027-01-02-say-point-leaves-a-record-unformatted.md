@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2027-01-02
 ---
 
@@ -14,3 +14,8 @@ fixed the same day for recorded answers; this write was not.
 ## Recommended direction
 
 Wrap the ticked line as the rest of a record is wrapped, with a test like the one for answers.
+
+## Migrated to
+
+- `skills/plan-conveyor/scripts/desk_questions.py` (`point_line`) and its test in
+  `tests/unit/test_desk.py`

@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2027-01-02
 ---
 
@@ -30,3 +30,9 @@ Most of these ask the same thing of the same repo several times in one short-liv
 the answers for the length of one `subjects` run only (never in the listener, which lives for
 hours), starting with `--show-toplevel` and `--max-parents=0`, and count again with the same trace.
 A test that caps the count for one re-read keeps it down.
+
+## Migrated to
+
+- `skills/plan-conveyor/scripts/plans.py` (`remembered`, `REMEMBERED`) and `desk.py`
+  (`cmd_subjects`)
+- `tests/unit/test_desk.py`, which fails when one reading asks git the same thing twice

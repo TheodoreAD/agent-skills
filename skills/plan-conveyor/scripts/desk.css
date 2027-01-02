@@ -18,7 +18,8 @@
   --picked-other: #2d2314;
   --hold: #d8be87;
   --done: #a6bd91;
-  --fill: #ffffff12; /* under a short fact */
+  --fill: #36383a; /* under a short fact */
+  --fill-up: #434547; /* the same, on what is selected or under the pointer */
   --mono: "CaskaydiaCove Nerd Font Mono", "CaskaydiaCove Nerd Font", "Cascadia Code", ui-monospace, Consolas,
     monospace;
 }
@@ -170,8 +171,8 @@ body {
   background: var(--selected);
   border-color: transparent;
 }
-/* A short fact stands on a soft fill of its own, with no frame: a question's number, a count, a key, a label.
-   The fill is a little light laid over whatever is below, so it stays as soft on a selected row. */
+/* A short fact stands on a fill of its own, with no frame: a question's number, a count, a key, a label.
+   On a selected or hovered row and on a pressed button the fill is a step lighter, or it would not show. */
 .number,
 #top .place b:not(:empty),
 #list h2 small,
@@ -181,6 +182,10 @@ kbd {
   background: var(--fill);
   border-radius: 4px;
   padding: 0 5px;
+}
+:is(.row[aria-current], .row:hover, button:hover, button[aria-pressed="true"]) :is(.number, kbd),
+#top .place:is(:hover, [aria-pressed="true"]) b:not(:empty) {
+  background: var(--fill-up);
 }
 .number {
   display: inline-block;

@@ -1644,6 +1644,60 @@ def test_the_parts_of_a_shown_thing_are_accepted_one_by_one(bakery: Path, capsys
     assert [line for line in said.words.split("\n") if line] == ["Accept: Cat", "Rework: Owl", "more cats"]
 
 
+def shown_in_parts(repo: Path, capsys: pytest.CaptureFixture[str], names: list[str], marked: str) -> str:
+    """A sound for each name, shown, marked as the person marked it, and taken: the number of the shown thing."""
+    call = ["show", "Crusts and crumbs", "--in-use", "in the game", "--path", str(repo)]
+    for i, name in enumerate(names):
+        (repo / f"{i}.wav").write_bytes(b"RIFF" + bytes([i]))
+        flag = "--before" if name.startswith("-") else "--part"
+        call += ["--file", str(repo / f"{i}.wav"), f"{flag}={name.removeprefix('-')}"]
+    assert desk.main(call) == 0
+    [sight] = on_desk(repo)[0]["sights"]
+    assert give(repo, sight["id"], capsys, kind="words", option=marked, words="so")[0] == 0
+    assert take(repo, "--understood", "Noted.", number=sight["id"]) == 0
+    return str(sight["id"])
+
+
+def reading_screen(repo: Path) -> str:
+    return desk_page.project_page(on_desk(repo)[0]).split("<section class='screen piece'")[1].split("</section>")[0]
+
+
+def test_a_piece_names_each_part_of_what_was_shown(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    names = ["Rye loaf, stone oven", "Seed roll [new try]", "-Old roll"]
+    shown_in_parts(bakery, capsys, names, "1+,2-")
+
+    piece = desk_reading.read(bakery / "docs/reading/1.md")
+    assert [name for name, _ in piece.pictures] == [
+        "Rye loaf, stone oven",
+        "Seed roll (new try)",
+        "Old roll, before",
+    ]
+    screen = reading_screen(bakery)
+    assert "<b class=number>1</b> <b>Rye loaf, stone oven</b> <span class=cap>Accept</span></p>" in screen
+    assert "<b class=number>2</b> <b>Seed roll (new try)</b> <span class=cap>Rework</span></p>" in screen
+    assert "<b class=number>3</b> <b>Old roll, before</b></p>" in screen
+
+
+def test_a_part_that_was_named_with_its_number_is_not_numbered_twice(bakery: Path, capsys: pytest.CaptureFixture[str]):
+    shown_in_parts(bakery, capsys, ["1 Rye loaf", "2 Seed roll"], "2+")
+    screen = reading_screen(bakery)
+    assert "<b class=number>1</b> <b>Rye loaf</b></p>" in screen
+    assert "<b class=number>2</b> <b>Seed roll</b> <span class=cap>Accept</span></p>" in screen
+
+
+def test_a_record_that_has_the_title_for_every_name_still_tells_the_parts_apart(
+    bakery: Path, capsys: pytest.CaptureFixture[str]
+):
+    shown_in_parts(bakery, capsys, ["Rye loaf", "Seed roll"], "")
+    file = bakery / "docs/reading/1.md"
+    old = file.read_text(encoding="utf-8").replace("[Rye loaf]", "[Crusts and crumbs]")
+    file.write_text(old.replace("[Seed roll]", "[Crusts and crumbs]"), encoding="utf-8")
+
+    screen = reading_screen(bakery)
+    assert "<p class=name><b class=number>1</b> </p>" in screen
+    assert "<p class=name><b class=number>2</b> </p>" in screen
+
+
 @pytest.mark.parametrize(
     ("stands", "left"), [("in-use", "stays"), ("", "not marked")], ids=["in use", "a card that never said"]
 )
@@ -3125,6 +3179,23 @@ def test_a_project_adds_what_is_behind_a_question(bakery: Path):
     page = desk_page.project_page(drawn)
     assert "<p>Both ovens are old.</p><p>The stone one came first.</p>" in page
     assert "<li>The two ovens: <code>docs/ovens.md</code></li><li>The bill: <code>docs/bill.md</code></li>" in page
+
+
+@pytest.mark.parametrize("key", ["show", "figures"])
+def test_several_pictures_of_a_question_without_captions_are_each_named(bakery: Path, key: str):
+    (bakery / "docs/decisions/2.md").write_text(GOOD, encoding="utf-8")
+    for name in ("dawn", "noon"):
+        (bakery / f"{name}.png").write_bytes(plain(30))
+    pictures = {name: {"file": f"{name}.png", "alt": f"The shop at {name}"} for name in ("dawn", "noon")}
+    asked = {"schema": "desk/1", "pictures": pictures, "questions": {"2": {key: ["dawn", "noon"]}}}
+    (bakery / "extras.json").write_text(json.dumps(asked), encoding="utf-8")
+    desk_screens.refresh(bakery, str(bakery / "extras.json"))
+
+    page = desk_page.project_page(on_desk(bakery)[0])
+
+    # as text that is read, not only as what the picture says to a screen reader
+    assert ">The shop at dawn</" in page
+    assert ">The shop at noon</" in page
 
 
 # ---------------------------------------------------------------- words and signs on the pages

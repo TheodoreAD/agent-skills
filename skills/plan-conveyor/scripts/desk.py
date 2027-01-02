@@ -92,6 +92,7 @@ from desk_screens import (
 )
 from desk_state import (
     AFTER,
+    BEFORE_RE,
     CORRECTION,
     DONE_WITH,
     FINE,
@@ -792,8 +793,8 @@ def _keep_piece(store: Store, sight: Sight, given: Given, args: argparse.Namespa
             "shown": sight.id,
         }
         pictures = [
-            (decisions.one_line(sight.title), keep_picture(pictures_of(project.repo), Path(file)))
-            for file in sight.files
+            (_picture_name(sight, i), keep_picture(pictures_of(project.repo), Path(file)))
+            for i, file in enumerate(sight.files, 1)
             if Path(file).is_file()
         ]
         piece = desk_reading.Piece(
@@ -811,6 +812,14 @@ def _keep_piece(store: Store, sight: Sight, given: Given, args: argparse.Namespa
     if not private:
         print("this repo is published and there is no plans store: the text and the person's words are not in it")
     return folder / f"{piece.number}.md"
+
+
+def _picture_name(sight: Sight, number: int) -> str:
+    """What a record calls one file of a shown thing: its part's name, and that an old version is one."""
+    name = sight.parts[number - 1] if sight.parts else sight.title
+    if number in sight.compared and not BEFORE_RE.search(name):
+        name = f"{name}, before"
+    return desk_reading.picture_name(decisions.one_line(name))
 
 
 def _in_store(folder: Path) -> bool:

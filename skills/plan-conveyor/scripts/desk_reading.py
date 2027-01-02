@@ -73,6 +73,11 @@ class Piece:
     extra: tuple[str, ...] = ()  # the frontmatter lines of keys that are not ours, as they stand
 
 
+def picture_name(name: str) -> str:
+    """As it can stand in `![name](file)`: a bracket would end it, and the line would be read as no picture."""
+    return name.translate(str.maketrans("[]", "()"))
+
+
 def parse(text: str, number: str, path: Path | None = None) -> Piece:
     text = text.replace("\r\n", "\n")
     front = {key: value for key, value in plans.parse_frontmatter(text).items() if key in KEYS and value}

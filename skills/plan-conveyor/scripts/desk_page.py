@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import desk_voice
 from decisions import ELSEWHERE_RE
-from desk_reading import WIKI_RE
+from desk_reading import WIKI_RE, picture_name
 from desk_state import decidable
 from desk_words import CHOSE, LABELS, SIGNS, STANDS, Stands, button, for_script, label, sign
 
@@ -351,7 +351,7 @@ def _options(drawn: Json, question: Json) -> str:
     else:
         above = ""
         beside = "".join(
-            f"<article class=ref><h2>{inline(drawn['pictures'].get(n, {}).get('heading') or 'Today')}</h2>"
+            f"<article class=ref><h2>{inline(_heading(drawn, n, several=len(shown) > 1))}</h2>"
             f"{picture(drawn, n, switch)}<span></span><span></span></article>"
             for n in shown
         )
@@ -369,7 +369,7 @@ def _shown(drawn: Json, names: Sequence[str], switch: Sequence[str]) -> str:
     units = "".join(
         _unit(
             i,
-            drawn["pictures"].get(name, {}).get("caption", ""),
+            _caption(drawn, name),
             f"<div class=today>{picture(drawn, name, switch)}</div>",
         )
         for i, name in enumerate(names, 1)
@@ -377,6 +377,17 @@ def _shown(drawn: Json, names: Sequence[str], switch: Sequence[str]) -> str:
     found = (drawn["pictures"].get(name, {}).get("views", {}).values() for name in names)
     sounds = all(is_sound(file["file"]) for views in found for file in views)
     return f"<div class='units{' sounds' if sounds else ''}'>{units}</div>"
+
+
+def _caption(drawn: Json, name: str) -> str:
+    """What a picture is called where it is one of several: its caption, else what it says it shows."""
+    found = drawn["pictures"].get(name, {})
+    return found.get("caption") or found.get("alt", "")
+
+
+def _heading(drawn: Json, name: str, *, several: bool) -> str:
+    """Over a picture that stands beside the options. "Today" over each of several would tell none apart."""
+    return drawn["pictures"].get(name, {}).get("heading") or (several and _caption(drawn, name)) or "Today"
 
 
 def _rows(question: Json) -> list[Json]:
@@ -452,8 +463,13 @@ def _details(drawn: Json, question: Json) -> str:
             for row in rows
         )
         out += f"<div class=wide><table><tr><td></td>{head}</tr>{body}</table></div>"
-    figures = (picture(drawn, name, question["switch"], caption=True) for name in question["figures"])
-    out += "".join(f"<div class=figure>{figure}</div>" for figure in figures)
+    several = len(question["figures"]) > 1
+    for name in question["figures"]:
+        figure = picture(drawn, name, question["switch"], caption=True)
+        # one of several that has no caption is still told from the others
+        if several and not drawn["pictures"].get(name, {}).get("caption"):
+            figure += f"<p class=cap>{inline(_caption(drawn, name))}</p>"
+        out += f"<div class=figure>{figure}</div>"
     for table in (table for table in question["tables"] if table["title"] not in needed):
         out += f"<h3>{inline(table['title'])}</h3>{_table(table['head'], table['rows'])}{paragraphs(table['note'])}"
     return out + _paths(_sounds(drawn, question))
@@ -470,11 +486,12 @@ def _paths(files: Sequence[str]) -> str:
     return found and f"<details class=files><summary>Sound files</summary>{found}</details>"
 
 
-def _unit(number: int, name: str, shown: str, below: str = "") -> str:
+def _unit(number: int, name: str, shown: str, below: str = "", after: str = "") -> str:
     """One piece of several in a box of its own: its number and name on top, then the piece, then what can be
-    pressed on it. `number` is 0 for a piece that is alone."""
+    pressed on it. `number` is 0 for a piece that is alone, `after` a word that stands behind the name."""
     head = f"<b class=number>{number}</b> " if number else ""
     head += f"<b>{inline(name)}</b>" if name else ""
+    head += f" <span class=cap>{esc(after)}</span>" if after else ""
     return f"<div class=unit>{f'<p class=name>{head}</p>' if head else ''}{shown}{below}</div>"
 
 
@@ -595,7 +612,7 @@ def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
     pid = _piece_id(drawn, number)
     facts = [drawn["title"], *piece["labels"], piece["day"], piece["asked_by"], SURE_WORDS.get(piece["sure"], "")]
     marks = "".join(_mark(text) for text in dict.fromkeys(facts) if text)
-    pictures = "".join(picture(drawn, name, caption=False) for name in piece["pictures"])
+    pictures = _piece_units(drawn, piece)
     desk = f"/{quote(drawn['desk'])}/" if drawn.get("desk") else ""
     whole = (
         f'<p><a class="source whole-page" target=_blank href="{desk}source?id=r-{esc(number)}" '
@@ -631,6 +648,53 @@ def _piece_screen(drawn: Json, number: str, piece: Json) -> str:
         lambda m: f"<a class=wiki href='#q{_piece_id(drawn, m[1])}'>" if m[1] in drawn["reading"] else m[0],
         out,
     )
+
+
+def _piece_units(drawn: Json, piece: Json) -> str:
+    """Each picture and sound of a piece under its name, numbered where there are several, with what the person
+    said of it."""
+    refs = piece["pictures"]
+    names = [drawn["pictures"][ref]["alt"] for ref in refs]
+    # its place in the file, which a picture that is gone does not move
+    numbers = [int(ref.rsplit("/", 1)[1]) + 1 for ref in refs]
+    verdicts = _verdicts(piece.get("in_file", ()), names)
+    several = len(refs) > 1
+    # names that a session numbered itself, "2 Seed roll", are not numbered twice
+    numbered = several and all(re.match(rf"{n}\b", name) for n, name in zip(numbers, names, strict=True))
+    out = ""
+    for ref, number, name in zip(refs, numbers, names, strict=True):
+        verdict = verdicts.get(name, "")
+        said = re.sub(rf"^{number}\b[.):]?\s*", "", name) if numbered else name
+        if said == picture_name(piece["title"]):  # a record of an older version: the title says nothing here
+            said = ""
+        shown = picture(drawn, ref)
+        place = number if several else 0
+        out += _unit(place, said, shown, after=verdict) if place or said or verdict else shown
+    return f"<div class=units>{out}</div>" if several else out
+
+
+def _verdicts(said: Sequence[Json], names: Sequence[str]) -> dict[str, str]:
+    """Which parts the person accepted and which not, by name, from their words in a piece's file. The last word
+    on a part counts. A name holds commas itself, so a line is read name by name."""
+    known = sorted(filter(None, names), key=len, reverse=True)
+    found: dict[str, str] = {}
+    for one in said:
+        # as one line, since a formatter may have wrapped it
+        parts = re.split(r"\b(Accept|Rework|Not marked): ", " ".join(one["words"].split()))
+        for word, line in zip(parts[1::2], parts[2::2], strict=True):
+            named = _read_names(picture_name(line), known)
+            if word != "Not marked":
+                found |= dict.fromkeys(named, word)
+    return found
+
+
+def _read_names(line: str, known: Sequence[str]) -> list[str]:
+    """The names that a line begins with, one after another."""
+    found: list[str] = []
+    while name := next((n for n in known if re.match(rf"{re.escape(n)}(?=, | |$)", line)), ""):
+        found.append(name)
+        line = line[len(name) + 2 :]
+    return found
 
 
 def _ask(pid: str) -> str:

@@ -79,7 +79,7 @@ import tempfile
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -1385,6 +1385,29 @@ class Routing:
         return [PlanDir(where, found) for where in self.rule.read if (found := self.dir_for(where)) is not None]
 
 
+# The questions about a repository that one short command may ask over and over.
+REMEMBERED = (
+    ("rev-parse",),
+    ("rev-list", "--max-parents=0"),
+    ("symbolic-ref",),
+    ("merge-base",),
+    ("worktree", "list"),
+)
+_remembered: dict[tuple[tuple[str, ...], str], str | None] | None = None
+
+
+@contextlib.contextmanager
+def remembered() -> Generator[None]:
+    """Each of the `REMEMBERED` questions is asked of git once inside this. Only for a command that ends in
+    seconds and moves no ref itself: a process that lives on would answer from what is no longer so."""
+    global _remembered  # noqa: PLW0603 - one memory for the process, and none outside this block
+    before, _remembered = _remembered, {}
+    try:
+        yield
+    finally:
+        _remembered = before
+
+
 def git(
     args: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 15, silence_stops: bool = False
 ) -> str | None:
@@ -1410,6 +1433,11 @@ def git(
     the second builds a parentless commit that orphans the history it meant to extend. Any new
     caller whose behaviour branches on emptiness belongs in that shape, not in an `or`.]
     """
+    asked = None
+    if _remembered is not None and env is None and any(tuple(args[: len(one)]) == one for one in REMEMBERED):
+        asked = (tuple(args), str(cwd))
+        if asked in _remembered:
+            return _remembered[asked]
     try:
         done = subprocess.run(
             ["git", *args],
@@ -1431,7 +1459,10 @@ def git(
         return None
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    answer = done.stdout.strip() if done.returncode == 0 else None
+    if asked is not None and _remembered is not None:  # only what git answered: a timeout is asked again
+        _remembered[asked] = answer
+    return answer
 
 
 def head_commit(repo: Path) -> str | None:

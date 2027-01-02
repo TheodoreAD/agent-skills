@@ -377,6 +377,24 @@ def _new_repo(repo: Path) -> Path:
     return repo
 
 
+def test_one_reading_of_a_desk_asks_git_each_thing_about_a_repo_once(bakery: Path, monkeypatch: pytest.MonkeyPatch):
+    """An open page has this run every half minute for every desk: 64 git processes each, once."""
+    git(bakery, "worktree", "add", "-q", str(bakery / ".claude/worktrees/oven"))
+    assert desk.main(["subjects", "--path", str(bakery)]) == 0
+    asked: list[tuple[str, str]] = []
+    run = subprocess.run
+
+    def seen(args: list[str], *rest: Any, **options: Any) -> Any:  # pyrefly: ignore[explicit-any] - run's own
+        if args[0] == "git" and any(tuple(args[1 : 1 + len(one)]) == one for one in desk.plans.REMEMBERED):
+            asked.append((" ".join(args[1:]), str(options.get("cwd"))))
+        return run(args, *rest, **options)
+
+    monkeypatch.setattr(desk.plans.subprocess, "run", seen)
+    assert desk.main(["subjects", "--path", str(bakery)]) == 0
+    assert asked
+    assert sorted(asked) == sorted(set(asked))
+
+
 def files_of(repo: Path) -> tuple[dict[str, object], dict[str, object]]:
     home = desk_screens.project_of(repo).home
     return tuple(json.loads((home / name).read_text(encoding="utf-8")) for name in ("desk.json", "waiting.json"))

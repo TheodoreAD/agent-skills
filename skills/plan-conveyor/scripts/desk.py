@@ -158,6 +158,11 @@ def _tell_what_is_not_shown(home: Path) -> None:
 
 
 def cmd_subjects(args: argparse.Namespace) -> int:
+    with plans.remembered():  # an open page has this run every half minute, for each desk
+        return _subjects(args)
+
+
+def _subjects(args: argparse.Namespace) -> int:
     if args.all:
         draw_places(args.path)
         found = [Path(str(read_json(file).get("repo"))) for file in sorted(desks_home().glob("*/desk.json"))]
